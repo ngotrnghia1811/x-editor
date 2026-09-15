@@ -1,0 +1,30 @@
+/* `y-prosemirror`'s `defaultCursorBuilder`
+   (node_modules/y-prosemirror/src/plugins/cursor-plugin.js) sets the caret
+   and label colours as inline styles. This stylesheet only supplies the
+   layout: a thin caret line and a small floating name label above it. */
+.ProseMirror-yjs-cursor {
+  position: relative;
+  margin-left: -1px;
+  margin-right: -1px;
+  border-left: 1px solid;
+  border-right: 1px solid;
+  word-break: normal;
+  pointer-events: none;
+}
+
+.ProseMirror-yjs-cursor > div {
+  position: absolute;
+  top: -1.4em;
+  left: -1px;
+  font-size: 0.7rem;
+  line-height: 1.4;
+  white-space: nowrap;
+  color: #ffffff;
+  padding: 0 0.3rem;
+  border-radius: 3px 3px 3px 0;
+  user-select: none;
+}
+
+.ProseMirror-yjs-selection {
+  pointer-events: none;
+}

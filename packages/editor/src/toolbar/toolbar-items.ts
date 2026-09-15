@@ -1,7 +1,5 @@
 import type { Ctx } from "@milkdown/kit/ctx"
 import { editorViewCtx } from "@milkdown/kit/core"
-import { undoCommand, redoCommand } from "@milkdown/kit/plugin/history"
-import { redoDepth, undoDepth } from "@milkdown/kit/prose/history"
 import type { MarkType, NodeType } from "@milkdown/kit/prose/model"
 import {
   blockquoteSchema,
@@ -27,6 +25,7 @@ import {
 } from "@milkdown/kit/preset/commonmark"
 import { insertTableCommand, tableSchema, toggleStrikethroughCommand, strikethroughSchema } from "@milkdown/kit/preset/gfm"
 import { findParentNode } from "@milkdown/kit/prose"
+import { redo as yRedo, undo as yUndo, yUndoPluginKey } from "y-prosemirror"
 import { toggleHighlightCommand, highlightSchema } from "../markdown/highlight-mark"
 import { toggleTaskListCommand } from "../markdown/task-list"
 import { isThemeName, THEME_LABELS, THEME_NAMES, type ThemeState } from "../themes"
@@ -125,16 +124,27 @@ export const HEADING_OPTIONS: ReadonlyArray<{ value: string; label: string }> = 
 
 export function buildToolbarItems(): ToolbarItem[] {
   return [
+    // Undo and redo call `y-prosemirror`'s own command functions directly,
+    // not a Milkdown-wrapped command, because collab replaces
+    // `prosemirror-history` with `Y.UndoManager` (see
+    // `../collab/setup-collab.ts`). `Y.UndoManager` tracks only local
+    // transactions, so these buttons can never undo another user's edit.
+    // `hasUndoOps`/`hasRedoOps` come straight from `yUndoPlugin`'s own
+    // plugin state (node_modules/y-prosemirror/src/plugins/undo-plugin.js),
+    // the Yjs equivalent of the old `undoDepth`/`redoDepth` check.
     {
       kind: "button",
       id: "undo",
       label: "Undo",
       glyph: "\u21B6",
       shortcut: "Mod-z",
-      run: () => {
-        undoCommand.run()
+      run: (context) => {
+        // `y-prosemirror`'s plain `undo` takes only `state`: it calls
+        // `undoManager.undo()` directly and the view repaints through
+        // `ySyncPlugin`'s own Yjs observer, not a returned transaction.
+        yUndo(context.ctx.get(editorViewCtx).state)
       },
-      isDisabled: (context) => undoDepth(context.ctx.get(editorViewCtx).state) === 0,
+      isDisabled: (context) => !(yUndoPluginKey.getState(context.ctx.get(editorViewCtx).state)?.hasUndoOps ?? false),
     },
     {
       kind: "button",
@@ -142,10 +152,10 @@ export function buildToolbarItems(): ToolbarItem[] {
       label: "Redo",
       glyph: "\u21B7",
       shortcut: "Mod-y",
-      run: () => {
-        redoCommand.run()
+      run: (context) => {
+        yRedo(context.ctx.get(editorViewCtx).state)
       },
-      isDisabled: (context) => redoDepth(context.ctx.get(editorViewCtx).state) === 0,
+      isDisabled: (context) => !(yUndoPluginKey.getState(context.ctx.get(editorViewCtx).state)?.hasRedoOps ?? false),
     },
     { kind: "separator" },
     {

@@ -1,0 +1,72 @@
+.x-connection-panel {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-left: auto;
+  padding: 0 0.25rem;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  font-size: 0.8rem;
+}
+
+.x-connection-dot {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: var(--x-connection-dot-color, #9e9e9e);
+  flex: none;
+}
+
+.x-connection-dot[data-state="offline"] {
+  --x-connection-dot-color: #9e9e9e;
+}
+
+.x-connection-dot[data-state="connecting"] {
+  --x-connection-dot-color: #fb8c00;
+}
+
+.x-connection-dot[data-state="connected"] {
+  --x-connection-dot-color: #1e88e5;
+}
+
+.x-connection-dot[data-state="synced"] {
+  --x-connection-dot-color: #43a047;
+}
+
+.x-connection-dot[data-state="error"] {
+  --x-connection-dot-color: #e53935;
+}
+
+.x-connection-label {
+  min-width: 5.5rem;
+}
+
+.x-connection-peers {
+  color: #666666;
+}
+
+.x-connection-input {
+  width: 13rem;
+  height: 1.7rem;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 4px;
+  padding: 0 0.35rem;
+  font-size: 0.8rem;
+}
+
+.x-connection-button {
+  height: 1.7rem;
+  padding: 0 0.5rem;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+  font-size: 0.8rem;
+}
+
+.x-connection-button:hover {
+  background: rgba(0, 0, 0, 0.06);
+}
+
+.x-connection-error {
+  color: #e53935;
+}

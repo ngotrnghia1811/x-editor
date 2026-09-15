@@ -3,3 +3,8 @@ dist
 .DS_Store
 *.log
 .opencode-workspace/
+
+# Hub room persistence. Written by packages/hub/src/persistence.ts. A
+# later round replaces this local snapshot with a Google Drive appDataFolder
+# chunk log, per ADR Decision 4.
+.x-editor-data/

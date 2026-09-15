@@ -1,0 +1,25 @@
+{
+  "name": "@x-editor/hub",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/index.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "lib0": "^0.2.102",
+    "y-protocols": "^1.0.7",
+    "yjs": "^13.6.32"
+  },
+  "devDependencies": {
+    "@types/node": "^26.5.1",
+    "@types/ws": "^8.18.1",
+    "@x-editor/sync": "workspace:*",
+    "fake-indexeddb": "^6.2.2",
+    "tsx": "^4.20.6",
+    "vitest": "^5.0.0",
+    "ws": "^8.21.3"
+  }
+}

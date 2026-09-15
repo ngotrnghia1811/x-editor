@@ -1,4 +1,5 @@
 import { Crepe } from "@milkdown/crepe"
+import { collab } from "@milkdown/plugin-collab"
 import { codeMirrorFeatureConfig } from "../code-block/code-mirror-config"
 import { highlightMarkPlugins } from "../markdown/highlight-mark"
 import { taskListPlugins } from "../markdown/task-list"
@@ -30,7 +31,9 @@ export function createEditor(options: CreateEditorOptions): Crepe {
     },
   })
 
-  crepe.editor.use(highlightMarkPlugins).use(taskListPlugins).use(extraShortcutsPlugins)
+  // `collab` only registers the plugin. `../collab/setup-collab.ts` binds
+  // the Yjs document and connects it, once the sync client exists.
+  crepe.editor.use(highlightMarkPlugins).use(taskListPlugins).use(extraShortcutsPlugins).use(collab)
 
   return crepe
 }

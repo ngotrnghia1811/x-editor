@@ -8,8 +8,9 @@
   "scripts": {
     "dev": "pnpm --filter @x-editor/editor dev",
     "build": "pnpm --filter @x-editor/editor build",
+    "hub": "pnpm --filter @x-editor/hub start",
     "typecheck": "pnpm -r run typecheck",
-    "test": "pnpm --filter @x-editor/editor test"
+    "test": "pnpm -r run test"
   },
   "devDependencies": {
     "typescript": "^7.0.2"
