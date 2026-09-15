@@ -8,17 +8,14 @@ import "./code-block/code-block.css"
 import "./diagnostics/diagnostics-panel.css"
 import "./collab/connection-panel.css"
 import "./collab/live-cursors.css"
+import "./sidebar/sidebar.css"
 
-import { createSyncClient } from "@x-editor/sync"
-import { enhanceCodeBlockCopyButtons } from "./code-block/copy-button-enhancer"
-import { createConnectionPanel } from "./collab/connection-panel"
-import { getRoomFromUrl } from "./collab/room"
-import { setupCollab } from "./collab/setup-collab"
-import { createEditor } from "./editor/create-editor"
+import { getRoomParamFromUrl, isReservedRoomName, urlWithRoom } from "./collab/room"
 import { isDiagnosticsRequested, mountDiagnosticsPanel } from "./diagnostics/diagnostics-panel"
-import { extractFrontmatter } from "./markdown/frontmatter"
-import { applyThemeToDocument, isThemeName, ThemeState } from "./themes"
-import { createToolbar } from "./toolbar/toolbar"
+import { createDocumentIndexClient } from "./documents/document-index"
+import { createSidebar } from "./sidebar/sidebar"
+import { deleteRoomOnHub } from "./workspace/hub-http"
+import { openDocumentSession, type DocumentSession } from "./workspace/document-session"
 
 function requireElement(id: string): HTMLElement {
   const element = document.getElementById(id)
@@ -29,42 +26,92 @@ function requireElement(id: string): HTMLElement {
 }
 
 async function main(): Promise<void> {
+  const sidebarRoot = requireElement("sidebar-root")
   const toolbarRoot = requireElement("toolbar-root")
   const editorRoot = requireElement("editor-root")
   const diagnosticsRoot = requireElement("diagnostics-root")
 
-  const room = getRoomFromUrl()
-  const syncClient = createSyncClient({ room })
-  // Offline-first is a hard requirement: wait for the local IndexedDB copy
-  // before the first render, so the editor never shows empty content that
-  // IndexedDB was about to replace a moment later.
-  await syncClient.whenIndexedDbSynced
+  // Section 2.4: "Keep the index connection ALIVE across a switch." This
+  // client is built once, here, and never destroyed by anything in this
+  // file except a future full-page teardown this application does not
+  // have today.
+  const documentIndex = createDocumentIndexClient()
+  await documentIndex.whenReady()
 
-  // The prototype starts from an empty document. Crepe's own Placeholder
-  // feature (on by default) shows hint text until the user types. Once
-  // `setupCollab` connects below, `ySyncPlugin` replaces this seed with
-  // whatever the room already holds, from IndexedDB or from the hub.
-  const { theme, body } = extractFrontmatter("")
-  const themeState = new ThemeState(theme && isThemeName(theme) ? theme : "default")
-  applyThemeToDocument(themeState.get())
-  themeState.subscribe(applyThemeToDocument)
+  let currentSession: DocumentSession | null = null
+  // Counts every call to `openDocument`. A stale call compares its own
+  // token against the current one after each `await` and stops instead of
+  // mounting a second, unreferenced session, which is exactly how a
+  // leaked `WebsocketProvider` happens when two switches overlap (section
+  // 2.4's failure-mode list, and the Part 5 "switch 10 times" check).
+  let switchToken = 0
 
-  const crepe = createEditor({ root: editorRoot, defaultValue: body })
-  await crepe.create()
-  await setupCollab(crepe, syncClient)
+  async function openDocument(id: string, pushHistory: boolean): Promise<void> {
+    const token = ++switchToken
+    const previous = currentSession
+    currentSession = null
+    if (previous) await previous.destroy()
+    if (token !== switchToken) return
 
-  const toolbar = createToolbar({ ctx: crepe.editor.ctx, themeState })
-  toolbarRoot.appendChild(toolbar.element)
+    const session = await openDocumentSession({ room: id, toolbarRoot, editorRoot, documentIndex })
+    if (token !== switchToken) {
+      await session.destroy()
+      return
+    }
 
-  const connectionPanel = createConnectionPanel(syncClient)
-  toolbar.element.appendChild(connectionPanel.element)
+    currentSession = session
+    sidebar.setCurrent(id)
+    if (pushHistory) history.pushState(null, "", urlWithRoom(id))
+  }
 
-  crepe.on((listenerApi) => {
-    listenerApi.selectionUpdated(() => toolbar.refresh())
-    listenerApi.updated(() => toolbar.refresh())
+  async function deleteDocument(id: string): Promise<void> {
+    if (currentSession?.room === id) {
+      const remaining = documentIndex.list().filter((entry) => entry.id !== id)
+      const [nextExisting] = remaining
+      const nextId = nextExisting?.id ?? documentIndex.createDocument()
+      await openDocument(nextId, true)
+    }
+
+    documentIndex.deleteDocument(id)
+    // Best-effort: section 2.5 requires the index entry to go first and
+    // the hub call second, and offline-first (part 3) requires that an
+    // unreachable hub never blocks that local removal. See
+    // `workspace/hub-http.ts` for the known gap this leaves when the hub
+    // is offline at the moment of deletion.
+    void deleteRoomOnHub(documentIndex.syncClient.getHubUrl(), id)
+  }
+
+  const sidebar = createSidebar({
+    root: sidebarRoot,
+    documentIndex,
+    onOpen: (id) => void openDocument(id, true),
+    onDelete: (id) => void deleteDocument(id),
   })
 
-  enhanceCodeBlockCopyButtons(editorRoot)
+  // Section 2.4: "Support the browser Back button through a popstate
+  // listener." A reserved or absent room in the new URL is left alone
+  // instead of opened, because neither one names an openable document.
+  window.addEventListener("popstate", () => {
+    const room = getRoomParamFromUrl()
+    if (!room || isReservedRoomName(room)) return
+    void openDocument(room, false)
+  })
+
+  function resolveInitialRoom(): string {
+    const urlRoom = getRoomParamFromUrl()
+    if (urlRoom && !isReservedRoomName(urlRoom)) return urlRoom
+    const [newest] = documentIndex.list()
+    if (newest) return newest.id
+    return documentIndex.createDocument()
+  }
+
+  const initialRoom = resolveInitialRoom()
+  await openDocument(initialRoom, false)
+  // `replaceState`, not `pushState`: the page has not navigated yet, so
+  // recording a new Back-button entry here would let Back do nothing on
+  // its first press. This only keeps a reload or a copied link pointed at
+  // the same document `resolveInitialRoom` just picked.
+  history.replaceState(null, "", urlWithRoom(initialRoom))
 
   if (isDiagnosticsRequested()) {
     mountDiagnosticsPanel(diagnosticsRoot)

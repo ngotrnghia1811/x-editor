@@ -1,0 +1,222 @@
+import * as Y from "yjs"
+import { createSyncClient, type SyncClient } from "@x-editor/sync"
+import { INDEX_ROOM_NAME } from "../collab/room"
+import { UNTITLED } from "./derive-title"
+
+// Section 2.2 of the brief: the document index is its own Yjs document, in
+// the reserved `__index` room, holding one `documents` map keyed by
+// document id. It rides the same hub WebSocket and the same IndexedDB
+// cache every other document uses, so a new document appears on every
+// machine with no page reload and no separate sync path to build.
+export const DOCUMENTS_MAP_NAME = "documents"
+
+// Section 2.6: "debounce it to at most one write every 5 seconds", so a
+// typing session writes the index once per quiet period, not once per
+// keystroke.
+const BODY_CHANGE_DEBOUNCE_MS = 5000
+
+export type DocumentEntry = Y.Map<unknown>
+export type DocumentsMap = Y.Map<DocumentEntry>
+
+export interface DocumentSummary {
+  id: string
+  title: string
+  titleIsExplicit: boolean
+  createdAt: number
+  updatedAt: number
+}
+
+export interface CreateDocumentOptions {
+  id?: string
+  title?: string
+}
+
+function readSummary(id: string, entry: DocumentEntry): DocumentSummary {
+  const title = entry.get("title")
+  const createdAt = entry.get("createdAt")
+  const updatedAt = entry.get("updatedAt")
+  return {
+    id,
+    title: typeof title === "string" && title.length > 0 ? title : UNTITLED,
+    titleIsExplicit: entry.get("titleIsExplicit") === true,
+    createdAt: typeof createdAt === "number" ? createdAt : 0,
+    updatedAt: typeof updatedAt === "number" ? updatedAt : 0,
+  }
+}
+
+// ---------------------------------------------------------------------
+// Pure operations on a `documents` map. Each one takes the map itself, not
+// a client or a room, so `tests/document-index.test.ts` can exercise every
+// one of them against a bare `Y.Doc`, with no `SyncClient` and no network.
+// `createDocumentIndexClient` below is the only caller that binds them to
+// a real, `__index`-room `SyncClient`.
+// ---------------------------------------------------------------------
+
+// Sorted newest-first, matching section 2.3's sidebar order.
+export function listDocuments(documents: DocumentsMap): DocumentSummary[] {
+  const summaries: DocumentSummary[] = []
+  documents.forEach((entry, id) => summaries.push(readSummary(id, entry)))
+  return summaries.sort((a, b) => b.updatedAt - a.updatedAt)
+}
+
+export function createDocumentEntry(documents: DocumentsMap, options: CreateDocumentOptions = {}): string {
+  const id = options.id ?? crypto.randomUUID()
+  const trimmedTitle = options.title?.trim() ?? ""
+  const now = Date.now()
+
+  const entry: DocumentEntry = new Y.Map()
+  entry.set("id", id)
+  entry.set("title", trimmedTitle.length > 0 ? trimmedTitle : UNTITLED)
+  entry.set("titleIsExplicit", trimmedTitle.length > 0)
+  entry.set("createdAt", now)
+  entry.set("updatedAt", now)
+
+  documents.set(id, entry)
+  return id
+}
+
+// An explicit rename always wins over a derived title (section 2.6), which
+// is exactly what setting `titleIsExplicit` to `true` here guarantees:
+// `applyDerivedTitle` below refuses to touch a title once this flag is set.
+export function renameDocumentEntry(documents: DocumentsMap, id: string, title: string): boolean {
+  const entry = documents.get(id)
+  if (!entry) return false
+  const trimmed = title.trim()
+  if (trimmed.length === 0) return false
+  entry.set("title", trimmed)
+  entry.set("titleIsExplicit", true)
+  entry.set("updatedAt", Date.now())
+  return true
+}
+
+export function deleteDocumentEntry(documents: DocumentsMap, id: string): void {
+  documents.delete(id)
+}
+
+export function touchUpdatedAt(documents: DocumentsMap, id: string): void {
+  const entry = documents.get(id)
+  if (!entry) return
+  entry.set("updatedAt", Date.now())
+}
+
+// Section 2.6: a derived title only ever applies while the document has no
+// explicit title of its own, and only ever writes when the derived value
+// actually changed, so an unchanged heading does not add a no-op Yjs
+// update on every debounce cycle.
+export function applyDerivedTitle(documents: DocumentsMap, id: string, derivedTitle: string): void {
+  const entry = documents.get(id)
+  if (!entry) return
+  if (entry.get("titleIsExplicit") === true) return
+  if (entry.get("title") === derivedTitle) return
+  entry.set("title", derivedTitle)
+}
+
+export interface BodyChangeScheduler {
+  // `deriveTitle` runs only once the debounce window actually elapses, not
+  // on every keystroke, because reading `view.state.doc` is cheap but
+  // still real work the caller should not repeat on every character typed.
+  schedule(id: string, deriveTitle: () => string): void
+  cancel(id: string): void
+}
+
+export function createBodyChangeScheduler(documents: DocumentsMap): BodyChangeScheduler {
+  const timers = new Map<string, ReturnType<typeof setTimeout>>()
+
+  return {
+    schedule(id, deriveTitle): void {
+      const existing = timers.get(id)
+      if (existing) clearTimeout(existing)
+      const timer = setTimeout(() => {
+        timers.delete(id)
+        applyDerivedTitle(documents, id, deriveTitle())
+        touchUpdatedAt(documents, id)
+      }, BODY_CHANGE_DEBOUNCE_MS)
+      timers.set(id, timer)
+    },
+    cancel(id): void {
+      const existing = timers.get(id)
+      if (!existing) return
+      clearTimeout(existing)
+      timers.delete(id)
+    },
+  }
+}
+
+// ---------------------------------------------------------------------
+// The live client: one `SyncClient` bound to the reserved `__index` room,
+// kept open for the whole page session. Section 2.4 requires the switch
+// between two open documents to leave this connection alone.
+// ---------------------------------------------------------------------
+
+export interface DocumentIndexClient {
+  readonly syncClient: SyncClient
+  readonly documents: DocumentsMap
+  whenReady(): Promise<void>
+  list(): DocumentSummary[]
+  subscribe(listener: () => void): () => void
+  createDocument(title?: string): string
+  renameDocument(id: string, title: string): boolean
+  deleteDocument(id: string): void
+  scheduleBodyChange(id: string, deriveTitle: () => string): void
+  cancelBodyChange(id: string): void
+  destroy(): Promise<void>
+}
+
+export function createDocumentIndexClient(): DocumentIndexClient {
+  const syncClient = createSyncClient({ room: INDEX_ROOM_NAME })
+  const documents: DocumentsMap = syncClient.doc.getMap(DOCUMENTS_MAP_NAME)
+  const scheduler = createBodyChangeScheduler(documents)
+
+  return {
+    syncClient,
+    documents,
+
+    whenReady(): Promise<void> {
+      return syncClient.whenIndexedDbSynced
+    },
+
+    list(): DocumentSummary[] {
+      return listDocuments(documents)
+    },
+
+    // `observeDeep` catches both a change to the `documents` map itself
+    // (an entry added or removed) and a change inside one nested entry
+    // (a rename, a derived-title update, a timestamp bump), which is
+    // exactly the set of changes the sidebar needs to repaint for.
+    subscribe(listener: () => void): () => void {
+      const handler = (): void => listener()
+      documents.observeDeep(handler)
+      return () => documents.unobserveDeep(handler)
+    },
+
+    createDocument(title): string {
+      return createDocumentEntry(documents, title ? { title } : {})
+    },
+
+    renameDocument(id, title) {
+      return renameDocumentEntry(documents, id, title)
+    },
+
+    deleteDocument(id): void {
+      scheduler.cancel(id)
+      deleteDocumentEntry(documents, id)
+    },
+
+    scheduleBodyChange(id, deriveTitle): void {
+      scheduler.schedule(id, deriveTitle)
+    },
+
+    cancelBodyChange(id): void {
+      scheduler.cancel(id)
+    },
+
+    // Section 2.4: "Keep the index connection ALIVE across a switch. Do
+    // not tear down the __index provider." Nothing in this module calls
+    // this during a document switch. It exists only for a full page
+    // teardown, which this application never triggers today (a page
+    // unload discards everything anyway), and for tests.
+    async destroy(): Promise<void> {
+      await syncClient.destroy()
+    },
+  }
+}

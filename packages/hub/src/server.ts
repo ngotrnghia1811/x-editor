@@ -1,4 +1,4 @@
-import { createServer, type Server as HttpServer } from "node:http"
+import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "node:http"
 import WebSocket, { WebSocketServer } from "ws"
 import * as encoding from "lib0/encoding"
 import * as decoding from "lib0/decoding"
@@ -6,7 +6,8 @@ import * as syncProtocol from "y-protocols/sync"
 import * as awarenessProtocol from "y-protocols/awareness"
 import * as Y from "yjs"
 import { createDriveTierRuntime, type DriveTierCredentials, type DriveTierRuntime } from "./drive/drive-tier-runtime"
-import { createRoomPersistence, type RoomPersistence } from "./persistence"
+import { createRoomPersistence, deleteRoomFile, type RoomPersistence } from "./persistence"
+import { validateRoomName } from "./room-name"
 
 // Wire framing matches `y-websocket`'s client exactly
 // (`node_modules/y-websocket/src/y-websocket.js`, `messageSync` /
@@ -63,10 +64,21 @@ function toUint8Array(data: WebSocket.RawData): Uint8Array {
   return new Uint8Array(data)
 }
 
+// WHY no "empty name defaults to 'default'" fallback: the client already
+// resolves an empty `?room=` to `"default"` before it ever opens a socket
+// (`packages/editor/src/collab/room.ts`'s `getRoomFromUrl`), so a request
+// that reaches this hub with a genuinely empty room name skipped that
+// step. Section 2.5 of the brief requires the hub to reject an empty name
+// outright, so this function returns whatever the URL actually named,
+// empty string included, and lets `validateRoomName` (`./room-name.ts`)
+// make that call.
 function roomNameFromUrl(url: string | undefined): string {
   const pathname = (url ?? "/").split("?")[0] ?? "/"
-  const name = decodeURIComponent(pathname.replace(/^\//, ""))
-  return name.length > 0 ? name : "default"
+  return decodeURIComponent(pathname.replace(/^\//, ""))
+}
+
+function pathnameOf(url: string | undefined): string {
+  return (url ?? "/").split("?")[0] ?? "/"
 }
 
 export async function startHub(options: HubOptions): Promise<Hub> {
@@ -142,7 +154,83 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     return room
   }
 
-  const httpServer: HttpServer = createServer((_req, res) => {
+  const DELETE_ROOM_PATH = /^\/rooms\/([^/]+)$/
+
+  // Section 2.5 of the brief: "Add a small HTTP endpoint or a control
+  // message. Choose one and explain your choice." This hub already runs
+  // one plain HTTP server underneath the WebSocket upgrade (`httpServer`
+  // below), so a `DELETE /rooms/:name` request costs no new port and no
+  // new listener, only one more route on a server that already exists. A
+  // control message would need a new entry in the `MESSAGE_SYNC` /
+  // `MESSAGE_AWARENESS` wire protocol that `y-websocket`'s own client does
+  // not know how to send, so the editor's `SyncClient` would need a raw
+  // socket escape hatch just for this one action. An HTTP call needs
+  // nothing from `SyncClient` at all: `workspace/hub-http.ts` builds the
+  // URL from the same hub address already configured for the WebSocket.
+  async function handleDeleteRoom(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const match = DELETE_ROOM_PATH.exec(pathnameOf(request.url))
+    if (!match) {
+      response.writeHead(404, { "content-type": "text/plain" })
+      response.end("Not found\n")
+      return
+    }
+
+    const roomName = decodeURIComponent(match[1] ?? "")
+    const validation = validateRoomName(roomName)
+    if (!validation.valid) {
+      response.writeHead(400, { "content-type": "text/plain" })
+      response.end(`Rejected room name: ${validation.reason ?? "invalid"}\n`)
+      return
+    }
+
+    // A room already open in this process must stop writing to disk and
+    // disconnect its sockets BEFORE the file is removed. Otherwise a
+    // pending debounced `scheduleSave` timer (`persistence.ts`) would
+    // recreate the very file this request is about to delete, and a
+    // connected client would keep editing a room whose file just vanished
+    // underneath it with no signal that anything changed.
+    const room = rooms.get(roomName)
+    if (room) {
+      room.persistence.dispose()
+      for (const connection of room.connections) {
+        connection.socket.close(4400, "Room deleted")
+      }
+      rooms.delete(roomName)
+    }
+
+    await deleteRoomFile(options.dataDir, roomName)
+
+    response.writeHead(204)
+    response.end()
+  }
+
+  const httpServer: HttpServer = createServer((req, res) => {
+    // WHY: the editor page and the hub are two different origins (the
+    // Vite dev server or a static host on one port, this hub on another),
+    // and `DELETE` is not a CORS "simple method", so a browser sends an
+    // `OPTIONS` preflight before the real `DELETE /rooms/:name` request
+    // (`workspace/hub-http.ts`). With no CORS headers at all, the browser
+    // blocks the preflight itself: "Response to preflight request doesn't
+    // pass access control check: No 'Access-Control-Allow-Origin' header
+    // is present". A hub unit test that calls this endpoint with Node's
+    // own `fetch` never catches this, because Node's `fetch` does not
+    // enforce CORS at all. Only a real browser, in a real two-context
+    // Playwright check against a real hub, does. This hub serves one
+    // person's own machines, never a third-party site, so a permissive
+    // `*` origin costs nothing this project needs to guard against.
+    res.setHeader("access-control-allow-origin", "*")
+    res.setHeader("access-control-allow-methods", "GET, DELETE, OPTIONS")
+    res.setHeader("access-control-allow-headers", "content-type")
+
+    if (req.method === "OPTIONS") {
+      res.writeHead(204)
+      res.end()
+      return
+    }
+    if (req.method === "DELETE") {
+      void handleDeleteRoom(req, res)
+      return
+    }
     res.writeHead(200, { "content-type": "text/plain" })
     res.end("x-editor hub\n")
   })
@@ -151,6 +239,20 @@ export async function startHub(options: HubOptions): Promise<Hub> {
 
   wss.on("connection", (socket: WebSocket, request) => {
     const roomName = roomNameFromUrl(request.url)
+
+    const validation = validateRoomName(roomName)
+    if (!validation.valid) {
+      // Close before any room is created and before a single message is
+      // read, so a rejected name never reaches `persistence.ts`'s
+      // `roomFilePath`. Code 4400 sits inside the 4400-4499 range
+      // `WebsocketProvider`'s own `defaultShouldReconnect` treats as
+      // permanent (`y-websocket/src/y-websocket.js`, referenced in the
+      // `MESSAGE_SYNC` comment above), so the client stops retrying and
+      // surfaces an "error" connection state instead of hammering a room
+      // name the hub will never accept.
+      socket.close(4400, `Rejected room name: ${validation.reason ?? "invalid"}`)
+      return
+    }
 
     // WHY: `getOrCreateRoom` performs real disk I/O the first time a
     // persisted room loads in this process, which is exactly what happens

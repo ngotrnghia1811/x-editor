@@ -145,10 +145,24 @@ export function createSyncClient(options: SyncClientOptions): SyncClient {
       stateStore.setState("offline")
     },
 
+    // Order matters here, and it is not arbitrary: `WebsocketProvider.destroy()`
+    // (`detachProvider` below) calls its own `disconnect()`, which reads the
+    // still-live `awareness` object to broadcast this client's states as
+    // removed (`y-websocket/src/y-websocket.js`, `closeWebsocketConnection`,
+    // `awarenessProtocol.removeAwarenessStates(provider.awareness, ...)`).
+    // Destroying `awareness` first would send that broadcast late or not at
+    // all, which is exactly how a remote peer keeps a ghost cursor for a
+    // machine that already left. `indexeddb.destroy()` has no such
+    // dependency on `awareness` (it only ever listens to `doc`), so it can
+    // run before or after `awareness.destroy()` with no functional
+    // difference. `doc.destroy()` stays last: both `IndexeddbPersistence`
+    // and `Awareness` also register their own `doc.on("destroy", ...)`
+    // cleanup, so destroying the doc first would race those listeners
+    // against this function's own explicit calls.
     async destroy(): Promise<void> {
       detachProvider()
-      awareness.destroy()
       await indexeddb.destroy()
+      awareness.destroy()
       doc.destroy()
     },
   }

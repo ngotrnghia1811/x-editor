@@ -26,6 +26,30 @@ body {
   color: #1a1a1a;
 }
 
+/* Section 2.3 of the brief: a left sidebar sits beside the editor. Both
+   columns scroll on their own, so `#toolbar-root`'s `position: sticky`
+   below keeps working relative to `#main-root`'s own scrollport. */
+#app-root {
+  display: flex;
+  height: 100vh;
+}
+
+/* `#sidebar-root` sets no width here on purpose. An ID selector always
+   outranks a class selector's specificity, so a width rule on `#sidebar-root`
+   would beat `sidebar.css`'s `.x-sidebar.is-collapsed` rule and the sidebar
+   could never visually collapse. `sidebar.css`'s `.x-sidebar` class owns
+   the width instead, where `.is-collapsed` can outrank it. */
+#sidebar-root {
+  flex: none;
+}
+
+#main-root {
+  flex: 1;
+  min-width: 0;
+  height: 100vh;
+  overflow-y: auto;
+}
+
 #toolbar-root {
   position: sticky;
   top: 0;

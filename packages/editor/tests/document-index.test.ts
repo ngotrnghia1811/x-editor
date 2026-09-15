@@ -1,0 +1,158 @@
+import * as Y from "yjs"
+import { describe, expect, it, vi } from "vitest"
+import {
+  createBodyChangeScheduler,
+  createDocumentEntry,
+  deleteDocumentEntry,
+  listDocuments,
+  renameDocumentEntry,
+  type DocumentsMap,
+} from "../src/documents/document-index"
+
+function freshDocumentsMap(): DocumentsMap {
+  const doc = new Y.Doc()
+  return doc.getMap("documents")
+}
+
+// Part 4, test 3: "Create three documents. Assert all three appear...
+// Rename one. Assert the title changed and titleIsExplicit is true.
+// Delete one. Assert it left the map and the other two remain." Every
+// assertion here runs against a bare `Y.Doc`, with no `SyncClient` and no
+// network, because these are pure operations on a `documents` map.
+describe("document index CRUD", () => {
+  it("lists three created documents", () => {
+    const documents = freshDocumentsMap()
+    const idA = createDocumentEntry(documents, { title: "First" })
+    const idB = createDocumentEntry(documents, { title: "Second" })
+    const idC = createDocumentEntry(documents, { title: "Third" })
+
+    const ids = listDocuments(documents).map((summary) => summary.id)
+    expect(ids).toHaveLength(3)
+    expect(ids).toEqual(expect.arrayContaining([idA, idB, idC]))
+  })
+
+  it("renames one document and marks its title explicit", () => {
+    const documents = freshDocumentsMap()
+    const id = createDocumentEntry(documents)
+    expect(listDocuments(documents)[0]?.titleIsExplicit).toBe(false)
+
+    const renamed = renameDocumentEntry(documents, id, "My real title")
+    expect(renamed).toBe(true)
+
+    const summary = listDocuments(documents).find((entry) => entry.id === id)
+    expect(summary?.title).toBe("My real title")
+    expect(summary?.titleIsExplicit).toBe(true)
+  })
+
+  it("ignores a rename to a blank title and reports it did nothing", () => {
+    const documents = freshDocumentsMap()
+    const id = createDocumentEntry(documents, { title: "Keep me" })
+
+    const renamed = renameDocumentEntry(documents, id, "   ")
+
+    expect(renamed).toBe(false)
+    expect(listDocuments(documents).find((entry) => entry.id === id)?.title).toBe("Keep me")
+  })
+
+  it("deletes one document and leaves the other two in place", () => {
+    const documents = freshDocumentsMap()
+    const idA = createDocumentEntry(documents, { title: "Keep A" })
+    const idB = createDocumentEntry(documents, { title: "Delete me" })
+    const idC = createDocumentEntry(documents, { title: "Keep C" })
+
+    deleteDocumentEntry(documents, idB)
+
+    const remainingIds = listDocuments(documents).map((summary) => summary.id)
+    expect(remainingIds).toEqual(expect.arrayContaining([idA, idC]))
+    expect(remainingIds).not.toContain(idB)
+    expect(remainingIds).toHaveLength(2)
+  })
+
+  it("sorts the list by updatedAt, newest first, per section 2.3", () => {
+    const documents = freshDocumentsMap()
+    const idOld = createDocumentEntry(documents, { title: "Old" })
+    documents.get(idOld)?.set("updatedAt", 1000)
+    const idNew = createDocumentEntry(documents, { title: "New" })
+    documents.get(idNew)?.set("updatedAt", 2000)
+
+    const summaries = listDocuments(documents)
+    expect(summaries[0]?.id).toBe(idNew)
+    expect(summaries[1]?.id).toBe(idOld)
+  })
+})
+
+// Beyond the six required tests (Part 4): the debounce scheduler behind
+// section 2.6's "at most one write every 5 seconds" rule has timer logic
+// subtle enough to deserve its own direct coverage. Listed under
+// "Additions beyond the brief" in the Phase 3 report.
+describe("body-change debounce scheduler", () => {
+  it("collapses many schedule calls inside the window into a single write", () => {
+    vi.useFakeTimers()
+    try {
+      const documents = freshDocumentsMap()
+      const id = createDocumentEntry(documents, { title: "Explicit" })
+      const entry = documents.get(id)
+      if (!entry) throw new Error("expected the created entry to exist")
+      entry.set("updatedAt", 0)
+
+      const scheduler = createBodyChangeScheduler(documents)
+      const deriveTitle = vi.fn(() => "Explicit")
+
+      scheduler.schedule(id, deriveTitle)
+      vi.advanceTimersByTime(1000)
+      scheduler.schedule(id, deriveTitle)
+      vi.advanceTimersByTime(1000)
+      scheduler.schedule(id, deriveTitle)
+      vi.advanceTimersByTime(4999)
+      expect(documents.get(id)?.get("updatedAt")).toBe(0)
+
+      vi.advanceTimersByTime(1)
+      expect(documents.get(id)?.get("updatedAt")).toBeGreaterThan(0)
+      expect(deriveTitle).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("derives the title from the callback only while the title is not explicit", () => {
+    vi.useFakeTimers()
+    try {
+      const documents = freshDocumentsMap()
+      const id = createDocumentEntry(documents)
+      const scheduler = createBodyChangeScheduler(documents)
+
+      scheduler.schedule(id, () => "Derived From Heading")
+      vi.advanceTimersByTime(5000)
+
+      expect(documents.get(id)?.get("title")).toBe("Derived From Heading")
+      expect(documents.get(id)?.get("titleIsExplicit")).toBe(false)
+
+      renameDocumentEntry(documents, id, "User Renamed")
+      scheduler.schedule(id, () => "Should not win over an explicit rename")
+      vi.advanceTimersByTime(5000)
+
+      expect(documents.get(id)?.get("title")).toBe("User Renamed")
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("cancel stops a write that has not fired yet", () => {
+    vi.useFakeTimers()
+    try {
+      const documents = freshDocumentsMap()
+      const id = createDocumentEntry(documents)
+      documents.get(id)?.set("updatedAt", 0)
+      const scheduler = createBodyChangeScheduler(documents)
+
+      scheduler.schedule(id, () => "Should not apply")
+      scheduler.cancel(id)
+      vi.advanceTimersByTime(10000)
+
+      expect(documents.get(id)?.get("updatedAt")).toBe(0)
+      expect(documents.get(id)?.get("title")).toBe("Untitled")
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

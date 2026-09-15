@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs"
-import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
 import * as Y from "yjs"
 import type { DriveTierRuntime } from "./drive/drive-tier-runtime"
@@ -18,10 +18,28 @@ export interface RoomPersistence {
   load(doc: Y.Doc): Promise<void>
   scheduleSave(doc: Y.Doc): void
   flush(doc: Y.Doc): Promise<void>
+  // Cancels any pending debounced write with no write of its own. This is
+  // the piece `flush` cannot do: `flush` exists to guarantee a write
+  // happens (for example on hub shutdown), while room deletion
+  // (`server.ts`'s `DELETE /rooms/:name`) needs the OPPOSITE guarantee,
+  // that no pending timer re-creates the file after `deleteRoomFile` below
+  // has just removed it.
+  dispose(): void
 }
 
 export function roomFilePath(dataDir: string, room: string): string {
   return path.join(dataDir, `${encodeURIComponent(room)}.ybin`)
+}
+
+// Section 2.5 of the brief: hub-side deletion removes the room's local
+// file. Drive chunk cleanup is OUT of scope this round (section 2.5 names
+// this explicitly), so a room that was ever backed by the Drive tier keeps
+// its chunk and snapshot objects there after this call. `{ force: true }`
+// makes deleting an already-deleted or never-created room file a silent
+// no-op instead of a thrown `ENOENT`, matching `flush`'s own tolerance for
+// a data directory that does not exist yet.
+export async function deleteRoomFile(dataDir: string, room: string): Promise<void> {
+  await rm(roomFilePath(dataDir, room), { force: true })
 }
 
 // `driveTier` is `undefined` or `null` on every hub that has not set
@@ -118,6 +136,17 @@ export function createRoomPersistence(
           driveTimer = null
         }
         await writeDriveChunkNow(doc)
+      }
+    },
+
+    dispose(): void {
+      if (timer) {
+        clearTimeout(timer)
+        timer = null
+      }
+      if (driveTimer) {
+        clearTimeout(driveTimer)
+        driveTimer = null
       }
     },
   }

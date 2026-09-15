@@ -15,6 +15,16 @@ export function isThemeName(value: string): value is ThemeName {
   return (THEME_NAMES as readonly string[]).includes(value)
 }
 
+// WHY: `main.ts` used to inline `theme && isThemeName(theme) ? theme : "default"`.
+// The synced `meta` Y.Map (`collab/theme-sync.ts`) needs the identical fallback
+// rule, because a remote peer running a newer build can write a theme name this
+// build does not ship. One function keeps both call sites, and any later one,
+// on the same rule: an unknown or missing name resolves to "default" and never
+// throws.
+export function resolveThemeName(value: string | null | undefined): ThemeName {
+  return value !== null && value !== undefined && isThemeName(value) ? value : "default"
+}
+
 export function applyThemeToDocument(theme: ThemeName): void {
   document.documentElement.dataset.xTheme = theme
 }

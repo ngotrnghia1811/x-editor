@@ -73,3 +73,42 @@ export async function setupCollab(crepe: Crepe, client: SyncClient): Promise<voi
     })
   })
 }
+
+// WHY this function exists: switching documents (section 2.4 of the
+// multi-document brief) changes this file's lifecycle from "connect once,
+// live forever" to "connect, then later disconnect, while the hub
+// connection is STILL live". `workspace/document-session.ts` calls this
+// before it calls `crepe.destroy()`, and a real two-context Playwright
+// switch test (not a typecheck, not a unit test) is what proved the order
+// matters:
+//
+// `CollabService.bindDoc(...).connect()` above installs `y-prosemirror`'s
+// `ySyncPlugin`, which registers its own `doc.on('update', ...)` listener
+// directly on the Yjs document, independent of Milkdown's own plugin
+// bookkeeping. `crepe.destroy()` tears down Milkdown's `ctx` (including
+// removing `editorStateCtx`), but the `WebsocketProvider` this session's
+// `syncClient` still owns at that point (`document-session.ts` destroys it
+// AFTER `crepe.destroy()`, per section 2.4's numbered order) can keep
+// delivering real remote updates from the hub for the whole span
+// `crepe.destroy()` takes to run, because `crepe.destroy()` is `async` and
+// `await`s its own internal cleanup. A remote update landing in that
+// window still fires `ySyncPlugin`'s listener, which still tries to
+// dispatch a transaction into the view, and by then Milkdown's `ctx` no
+// longer has `editorState` registered: `MilkdownError: Context
+// "editorState" not found, do you forget to inject it?`, thrown from deep
+// inside `y-prosemirror`, with no `try`/`catch` in this codebase positioned
+// to catch it.
+//
+// The fix calls `CollabService.disconnect()` (`node_modules/@milkdown/plugin-collab/src/collab-service.ts`)
+// BEFORE `crepe.destroy()` runs. `disconnect()` removes `ySyncPlugin`,
+// `yUndoPlugin`, the collab keymap, and `yCursorPlugin` from the view's own
+// plugin list through `view.updateState`, which runs `ySyncPlugin`'s own
+// ProseMirror plugin teardown and detaches its Yjs-side listener
+// synchronously, before this function returns. No remote update arriving
+// after that point has anywhere left to dispatch into.
+export function disconnectCollab(crepe: Crepe): void {
+  crepe.editor.action((ctx) => {
+    const collabService = ctx.get(collabServiceCtx)
+    collabService.disconnect()
+  })
+}

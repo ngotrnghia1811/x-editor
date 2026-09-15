@@ -1,0 +1,38 @@
+// Section 2.5 of the brief chose an HTTP endpoint over a control message
+// for hub-side room deletion (`packages/hub/src/server.ts` explains the
+// choice in full). This module derives that endpoint's plain HTTP origin
+// from the same `ws://`/`wss://` address already configured for the
+// WebSocket connection, so deleting a document needs no separate address
+// to configure.
+function httpOriginFromHubUrl(hubUrl: string): string | null {
+  let url: URL
+  try {
+    url = new URL(hubUrl)
+  } catch {
+    return null
+  }
+  if (url.protocol === "ws:") url.protocol = "http:"
+  else if (url.protocol === "wss:") url.protocol = "https:"
+  else return null
+  return url.origin
+}
+
+// Best-effort by design: section 2.5 requires deleting the index entry
+// first and reaching the hub second, and offline-first (part 3 of the
+// brief) requires that an unreachable hub never blocks a local action. A
+// hub that is offline when this call runs keeps the room's file on disk
+// until a later delete call reaches it. `main.ts`'s Phase 3 report lists
+// this as a known gap, not a silent bug.
+export async function deleteRoomOnHub(hubUrl: string | null, room: string): Promise<boolean> {
+  if (!hubUrl) return false
+  const origin = httpOriginFromHubUrl(hubUrl)
+  if (!origin) return false
+
+  try {
+    const response = await fetch(`${origin}/rooms/${encodeURIComponent(room)}`, { method: "DELETE" })
+    return response.ok
+  } catch (error) {
+    console.error(`[x-editor] could not delete room "${room}" on the hub`, error)
+    return false
+  }
+}

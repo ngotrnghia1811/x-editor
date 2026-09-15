@@ -1,0 +1,180 @@
+import { editorViewCtx } from "@milkdown/kit/core"
+import { createSyncClient, type SyncClient } from "@x-editor/sync"
+import { enhanceCodeBlockCopyButtons } from "../code-block/copy-button-enhancer"
+import { createConnectionPanel } from "../collab/connection-panel"
+import { bindThemeMeta, getMetaMap, readThemeFromMeta } from "../collab/theme-sync"
+import { disconnectCollab, setupCollab } from "../collab/setup-collab"
+import { setYjsUndoRedoBridge } from "../collab/yjs-undo-bridge"
+import { deriveTitleFromDoc } from "../documents/derive-title"
+import type { DocumentIndexClient } from "../documents/document-index"
+import { createEditor } from "../editor/create-editor"
+import { applyThemeToDocument, ThemeState } from "../themes"
+import { createToolbar } from "../toolbar/toolbar"
+
+export interface DocumentSessionOptions {
+  room: string
+  toolbarRoot: HTMLElement
+  editorRoot: HTMLElement
+  documentIndex: DocumentIndexClient
+}
+
+export interface DocumentSession {
+  readonly room: string
+  destroy(): Promise<void>
+}
+
+// The hub address is one app-wide setting, not a per-document one, but
+// `documentIndex.syncClient` (section 2.2's `__index` room) has no
+// connection panel of its own for the user to type it into. The one panel
+// the user sees is this session's own (`collab/connection-panel.ts`), and
+// it only ever calls two methods on the `SyncClient` it is given:
+// `setHubUrl` and `disconnect`. Wrapping exactly those two calls to also
+// run on `documentIndex.syncClient` keeps the index riding the same hub
+// with no change to `connection-panel.ts` itself, which stays a generic
+// component that knows about exactly one `SyncClient`. Without this, the
+// index client's `hubUrl` stays whatever `readHubUrl(storage)` returned
+// the moment `main.ts` built it, once, at startup, before the user ever
+// had a chance to type an address in, and every later document created on
+// one machine would never reach another machine's sidebar.
+function withMirroredHubUrl(client: SyncClient, indexClient: SyncClient): SyncClient {
+  return {
+    ...client,
+    setHubUrl(url: string | null): void {
+      client.setHubUrl(url)
+      indexClient.setHubUrl(url)
+    },
+    disconnect(): void {
+      client.disconnect()
+      indexClient.disconnect()
+    },
+  }
+}
+
+// Mounts one open document: its own `SyncClient` (`Y.Doc`, provider,
+// IndexedDB cache, awareness), the Milkdown editor bound to it, the
+// toolbar, and the connection panel. `main.ts` calls this once per
+// document switch and calls `destroy()` on the previous session first.
+// Section 2.4 of the brief locks the failure modes this function and its
+// `destroy()` guard against: a leaked observer against a destroyed
+// `Y.Doc`, a ghost awareness cursor, a doubled `WebsocketProvider`, and an
+// `IndexedDB` connection left open past its use.
+export async function openDocumentSession(options: DocumentSessionOptions): Promise<DocumentSession> {
+  const { room, toolbarRoot, editorRoot, documentIndex } = options
+
+  const syncClient = createSyncClient({ room })
+  // Offline-first is a hard requirement: wait for the local IndexedDB copy
+  // before the first render, so the editor never shows empty content that
+  // IndexedDB was about to replace a moment later.
+  await syncClient.whenIndexedDbSynced
+
+  const meta = getMetaMap(syncClient.doc)
+  const themeState = new ThemeState(readThemeFromMeta(meta))
+  applyThemeToDocument(themeState.get())
+  const unsubscribeThemeCss = themeState.subscribe(applyThemeToDocument)
+  const unbindThemeMeta = bindThemeMeta(themeState, meta)
+
+  // The prototype starts from an empty document. Crepe's own Placeholder
+  // feature (on by default) shows hint text until the user types. Once
+  // `setupCollab` connects below, `ySyncPlugin` replaces this seed with
+  // whatever the room already holds, from IndexedDB or from the hub.
+  const crepe = createEditor({ root: editorRoot, defaultValue: "" })
+  await crepe.create()
+  await setupCollab(crepe, syncClient)
+
+  const toolbar = createToolbar({ ctx: crepe.editor.ctx, themeState })
+  toolbarRoot.appendChild(toolbar.element)
+
+  // `toolbar.refresh()` otherwise only runs from `crepe.on("updated" |
+  // "selectionUpdated")` below, both of which fire for a ProseMirror
+  // document or selection change, never for a theme change that arrived
+  // through `bindThemeMeta` from a remote machine. Without this
+  // subscription, `applyThemeToDocument` still repaints the CSS custom
+  // properties correctly (`main.ts`'s original single-document version
+  // proved that much already), but the toolbar's own theme dropdown keeps
+  // showing the value it had before the remote change, because nothing
+  // ever calls `select.value = item.getValue(context)` again for it. A
+  // real two-context Playwright check, not a typecheck, caught this: the
+  // rendered font changed on the second context, but its dropdown did not.
+  const unsubscribeThemeToolbar = themeState.subscribe(() => toolbar.refresh())
+
+  const connectionPanel = createConnectionPanel(withMirroredHubUrl(syncClient, documentIndex.syncClient))
+  toolbar.element.appendChild(connectionPanel.element)
+
+  let destroyed = false
+
+  // Section 2.6: title derivation and the `updatedAt` bump both ride the
+  // same 5-second debounce, because both stem from "the body changed".
+  // `destroyed` is checked here, not only cancelled in `destroy()` below,
+  // because `documentIndex.cancelBodyChange` only stops a timer that has
+  // not fired YET; it cannot un-schedule a call this function is making
+  // right now, in the same tick `destroy()` began.
+  function onBodyChanged(): void {
+    if (destroyed) return
+    documentIndex.scheduleBodyChange(room, () => {
+      const doc = crepe.editor.ctx.get(editorViewCtx).state.doc
+      return deriveTitleFromDoc(doc)
+    })
+  }
+
+  crepe.on((listenerApi) => {
+    listenerApi.selectionUpdated(() => toolbar.refresh())
+    listenerApi.updated(() => {
+      toolbar.refresh()
+      onBodyChanged()
+    })
+  })
+
+  const disconnectCopyButtonWatcher = enhanceCodeBlockCopyButtons(editorRoot)
+
+  return {
+    room,
+
+    async destroy(): Promise<void> {
+      if (destroyed) return
+      destroyed = true
+
+      // Stop everything this session owns OUTSIDE the sync client and the
+      // editor first, so none of it can fire again while the five
+      // numbered steps below run.
+      documentIndex.cancelBodyChange(room)
+      disconnectCopyButtonWatcher()
+      connectionPanel.destroy()
+      unbindThemeMeta()
+      unsubscribeThemeCss()
+      unsubscribeThemeToolbar()
+      toolbar.element.remove()
+
+      // Re-point the undo bridge before the Milkdown editor's own destroy
+      // runs, so a keydown already in flight can never call `yUndo`/`yRedo`
+      // against a view mid-teardown. `setup-collab.ts` points it at the
+      // next session's view the moment that session's own `setupCollab`
+      // call runs.
+      setYjsUndoRedoBridge(null)
+
+      // Disconnect `CollabService` before `crepe.destroy()` below, not
+      // after. `crepe.destroy()` is `async`, the `WebsocketProvider` is
+      // still alive at this point (it is destroyed two steps from now, per
+      // the numbered order below), and a remote update landing during that
+      // `await` would otherwise still dispatch into the view Milkdown is
+      // mid-teardown on. See the WHY comment on `disconnectCollab` in
+      // `../collab/setup-collab.ts` for the exact failure a real
+      // two-context Playwright switch caught here.
+      disconnectCollab(crepe)
+
+      // 1. The Milkdown editor instance, through its own destroy method.
+      await crepe.destroy()
+
+      // 2. WebsocketProvider (`destroy()`, not only `disconnect()`).
+      // 3. IndexeddbPersistence.
+      // 4. The Awareness instance.
+      // 5. The Y.Doc.
+      // `packages/sync/src/create-sync-client.ts`'s `destroy()` performs
+      // exactly this sequence, in this order, with the WHY comment that
+      // explains why the order matters (a `WebsocketProvider` reads the
+      // still-live `awareness` object while it disconnects, to broadcast
+      // this client's states as removed; destroying `awareness` first
+      // would leave a ghost cursor on every remote peer).
+      await syncClient.destroy()
+    },
+  }
+}

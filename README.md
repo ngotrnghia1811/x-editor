@@ -41,6 +41,30 @@ machine's copy readable offline. See
 The editor works with no hub running. It reads and writes through its own
 IndexedDB copy.
 
+## Multiple documents
+
+The editor keeps every document in a left sidebar.
+
+1. Click **New document** to create a document and open it.
+2. Click a document's title in the sidebar to open that document.
+3. Click **Rename** next to a document to give it its own title. A rename
+   replaces any title the editor derived from the document's own first
+   heading.
+4. Click **Delete** to remove a document. The editor asks for
+   confirmation first, because deletion is irreversible.
+5. Click the collapse button at the top of the sidebar to hide the list.
+   The editor remembers this choice in the browser's own local storage.
+
+The sidebar sorts documents newest first, by the time each one last
+changed. A document with no explicit title shows the text of its own
+first heading instead of "Untitled".
+
+Every open document still gets its own `?room=<id>` value in the address
+bar, so a reload and the browser Back button both return to the correct
+document. A room name that starts with two underscores, for example
+`__index`, is reserved for the editor's own document list and cannot be
+opened as a document.
+
 ## Run the hub, and connect the other machines
 
 One machine runs the hub. The other machines connect to it over the LAN.
@@ -57,9 +81,9 @@ One machine runs the hub. The other machines connect to it over the LAN.
    hub address field.
 4. Press Connect.
 
-Add `?room=<name>` to the editor URL to open a named room. Machines must
-use the same room name to share one document. The default room name is
-`default`.
+Two machines share one document by opening the same sidebar entry. See
+"Multiple documents" above for the sidebar controls, and for how the
+`?room=` address in the URL now follows the open document automatically.
 
 ## Keep the connection stable
 
