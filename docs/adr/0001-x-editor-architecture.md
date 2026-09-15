@@ -1,0 +1,252 @@
+# ADR 0001: x-editor Architecture
+
+**Date:** 2026-09-14
+**Status:** Accepted for Decision 1 through Decision 6. Deferred for Decision 7.
+
+## Context
+
+- `x-editor` is a cross-platform, cross-machine text editor for real-time text editing across 3 personal machines.
+- One human owns all 3 machines. There is no team, no multi-tenant requirement, and no public deployment.
+- The machines run a mix of Ubuntu and macOS. All 3 machines sit on the same WiFi network.
+- The user locked a batch of decisions on 2026-09-14 at 15:30. This document records that batch as Decision 1, Decision 5, and Decision 6.
+- The batch also set a build principle: a clean codebase that borrows named patterns from other projects, with attribution. That principle appears across every decision below that cites a source project.
+- The user deferred one choice, the desktop shell. This document records that choice as Decision 7, with a 4-axis efficiency analysis and a trigger that will settle it.
+- The user chose a written architecture decision record over a prototype for this round. This document is that record. It contains no application code.
+
+## Decision 1: Two-tier sync topology
+
+- **Status:** Accepted
+- **Decision:**
+  - The application uses 2 sync tiers.
+  - Tier 1 is the sub-second path. A CRDT travels over a plain WebSocket on the local network.
+  - Tier 2 is the durable path. Google Drive `appDataFolder` holds append-only CRDT update chunks.
+  - One machine stays awake as the hub for Tier 1. The user accepted this cost.
+- **Reasons:**
+  - The Google Drive Realtime API shut down on 2019-01-15, and Google shipped no equivalent replacement. Drive cannot serve as a real-time transport.
+  - `changes.watch` notification bodies stay empty, as Decision 4 records in detail. The Drive `address` field needs an HTTPS webhook URL, which a laptop on a home network lacks. Drive cannot push real-time events to the application.
+  - The local network holds no NAT between the 3 machines on one subnet. A direct WebSocket connection needs no hole punching and no relay server.
+  - A durable off-network copy still matters, because Drive keeps the document available if all 3 machines go offline at the same time.
+- **Rejected alternatives:**
+  - A single Drive-only sync path: rejected. Every Obsidian Drive plugin that works today uses poll-based file sync, with last-writer-wins. This path loses concurrent edits and adds poll latency instead of sub-second sync.
+  - A single local-network mesh with no cloud tier: `obsidian-livesync` states in its own documentation that "at least one device must be online to synchronise". A local-only mesh removes the cloud server, but it keeps the always-on-peer requirement, and it loses all history the moment every machine goes offline together.
+- **Consequences:**
+  - The hub machine must stay awake and reachable for Tier 1 sync to work.
+  - If the hub machine goes offline, Tier 1 sync stops. Local edits continue on each machine inside its own CRDT copy. Tier 2 sync through Drive resumes when the machine regains Drive access.
+  - The application needs one WebSocket client and one Drive chunk reader and writer, and both feed the same Yjs document. The CRDT merges updates from both tiers on its own, with no separate reconciliation step.
+
+## Decision 2: Yjs as the CRDT engine
+
+- **Status:** Accepted
+- **Decision:**
+  - The application uses Yjs v13 as the CRDT engine for the document model.
+  - The project plans a later move to Yjs v14, once v14 leaves release-candidate status.
+- **Reasons:**
+  - Yjs v13 is the only engine in the survey with a mature provider ecosystem.
+  - Milkdown Crepe's collaboration plugin, covered in Decision 6, already lists `y-prosemirror`, `y-protocols`, and `yjs` as peer dependencies. Yjs matches the editor stack with no adapter layer.
+  - Yjs v14 entered release-candidate status on 2026-02-25. It keeps the document format, the update format, and the sync protocol unchanged from v13. A later version bump carries low risk. The only changes are the npm package names, which move to `@y/y` and `@y/protocols`, and a merge of `Y.Map`, `Y.Array`, and `Y.Text` into one `Y.Type`.
+- **Rejected alternatives:**
+  - Loro 1.13.7: ships `loro-protocol` since 2025, and it stands as the named second-version migration target. Its editor bindings for ProseMirror, TipTap, and CodeMirror stayed in beta as of May 2026.
+  - Automerge 3.0, from July 2025: fixed its memory problem. A paste of the text of Moby Dick used roughly 700 MB of memory under Automerge 2 and roughly 1.3 MB under Automerge 3. Its rich-text support stays the weakest of the 3 engines in the survey.
+  - Diamond Types and cola: both stay research-grade. Neither ships a network provider, and neither models rich text.
+  - Operational Transformation, for example Etherpad 3.3.2 and CryptPad 2026.5.0: legacy for new projects, because OT needs a central server and turns offline editing into the hard case. This project needs offline editing to stay the easy case, across 3 machines that will not always share a network.
+- **Consequences:**
+  - The application commits to the Yjs document types `Y.Map`, `Y.Array`, and `Y.Text` for the current version.
+  - A future move to Yjs v14 needs a package rename and an import rename across the codebase, not a document rewrite.
+  - Loro stays the recorded fallback path. See Switch triggers for the condition that reopens this decision.
+
+## Decision 3: LAN WebSocket hub as the real-time transport
+
+- **Status:** Accepted
+- **Decision:**
+  - The application connects to one nominated hub machine over a plain WebSocket for Tier 1 sync.
+  - The application finds the hub through a local discovery broadcast, styled after Syncthing.
+  - The application also ships a manual hub address field. This field works with no discovery step, and it never depends on discovery.
+- **Reasons:**
+  - All 3 machines sit on one WiFi subnet. No NAT sits between them, so the connection needs no hole punching.
+  - The discovery protocol borrows its design from Syncthing: broadcast UDP to `255.255.255.255` port `21027` for IPv4, multicast to `ff12::8384` port `21027` for IPv6, an announcement every 30 to 60 seconds, and a cache life of 3 announce intervals.
+  - macOS 15 and later block Bonjour operations until the user grants local network access. MDM tools cannot set this permission, and `tccutil` cannot reset it. A persistent bug drops the grant after reboot, and the bug recurred on macOS 15.3, 26.x, and 27.x. A manual hub address field removes this failure mode, because it does not depend on Bonjour or mDNS at all.
+- **Rejected alternatives:**
+  - `y-webrtc`: its last npm publish is 2023-12-28. Issue #73, filed 2026-04-25, reports that the default `wss://y-webrtc-eu.fly.dev` signalling server opens the socket but never relays the subscribe frame. The WordPress core team wrote on 2026-04-01 that `y-webrtc` "is not recommended unless you are willing to invest in those servers".
+  - A full peer-to-peer mesh with no nominated hub: `obsidian-livesync` states in its own documentation that "at least one device must be online to synchronise". A mesh removes the cloud relay, but it keeps the always-on-peer requirement recorded in Decision 1.
+  - Iroh 1.0, released 2026-06-15: strong QUIC engineering, but it solves a cross-network problem this project does not have while the 3 machines share one WiFi network.
+- **Consequences:**
+  - The nominated hub machine carries the same always-awake cost recorded in Decision 1.
+  - The manual hub address field ships in the first release. It is not a later fallback feature added after complaints.
+  - See Switch triggers for the condition that points this decision toward Iroh 1.0.
+
+## Decision 4: Google Drive `appDataFolder` as durable storage
+
+- **Status:** Accepted
+- **Decision:**
+  - The application stores append-only CRDT update chunks inside the Google Drive `appDataFolder`.
+  - The application requests the `drive.appdata` scope only.
+  - Drive never serves as the real-time transport. Decision 1 and Decision 3 cover that role.
+  - The storage layout uses one append-only update-log namespace per device, immutable and monotonically numbered chunk objects, and periodic compaction into one snapshot object.
+- **Reasons:**
+  - The Drive Realtime API shut down on 2019-01-15, and Google shipped no equivalent replacement.
+  - Google states that `changes.watch` notification bodies "are always empty (the HTTP request body is empty, i.e., `Content-Length: 0`)". The `address` field needs an HTTPS webhook URL, which a laptop on a home network lacks.
+  - Notification channels expire in at most 1 day for `files` and 1 week for `changes`, and they never renew on their own.
+  - Drive v3 exposes no `etag` on the `File` resource and no conditional-write precondition. Concurrent writers overwrite each other, with no server-enforced lock and no transaction. An append-only chunk log avoids this problem, because each write creates a new immutable object. No write overwrites shared state.
+  - Google classifies `drive.appdata` and `drive.file` as non-sensitive scopes, and Google states that a non-sensitive scope needs no additional security assessment. Restricted scopes such as `drive`, `drive.readonly`, and `drive.metadata` need an annual CASA security assessment, so the project avoids them.
+  - Google's personal-use exception applies here, because one person owns all 3 machines: "One use case is if you are the only user of your app or if your app is used by only a few users, all of whom are known personally to you." The project stays in Testing mode with 3 test users.
+  - The chunk layout borrows the content-chunking pattern from `vrtmrz/obsidian-livesync` (MIT license). This pattern also brings chunk-level conflict handling at the chunk boundary. The project can add that project's end-to-end encryption pattern later, where the remote stores ciphertext only. This addition is optional. It is not a locked requirement of this ADR.
+  - The object-storage-backed document store design borrows from `jamsocket/y-sweet` (MIT license). Upstream stewardship weakened after the Jamsocket platform ended on 2026-03-04. The project treats `y-sweet` as a design reference, not as a runtime dependency.
+  - The compaction cycle borrows the snapshot-plus-scattered-updates pattern from Loro. Automerge's `StorageAdapter` contract documents the same concurrent-write safety property, for the same reason: writes append rather than overwrite.
+- **Rejected alternatives:**
+  - A filesystem mount of Drive, for example through rclone, for the write path: rejected. rclone's own documentation states that filesystems expect 100 percent reliability, and cloud storage falls short of that standard. Its `--vfs-write-back` setting defaults to 5 seconds after last use, so a save is not durable at the moment the editor reports it as saved.
+  - Drive revisions as the document history store: rejected. Unpinned revisions purge 30 days after newer content uploads, and pinned revisions cap at 200. Document history must live inside the CRDT instead.
+- **Consequences:**
+  - The application needs truncated exponential backoff, with a maximum backoff of 32 or 64 seconds. Drive quotas as of 2026-05-01 cap at 1,000,000 quota units per minute per project, 325,000 per minute per user per project, and 1 TB egress per day. A caller that exceeds these limits receives a `403: User rate limit exceeded` or a `429: Rate limit exceeded` error.
+  - The application needs a compaction routine that folds old chunks into one snapshot object. This routine follows the Loro pattern, so the `appDataFolder` does not grow without limit.
+  - Drive access failures never block local editing, because Drive holds durable storage only, and Tier 1 sync does not depend on it.
+  - A Joplin maintainer answered on 2025-11-16 that "No, Google Drive is not natively supported". Record this as negative evidence. No mainstream editor treats Drive as a first-class real-time backend today. The x-editor 2-tier split is the response to that gap, not an assumption that Drive already solves it.
+
+## Decision 5: Markdown fidelity contract and restricted toolbar
+
+- **Status:** Accepted
+- **Decision:**
+  - The toolbar exposes 6 inline marks only: bold, italic, strikethrough, inline code, link, and `==highlight==`.
+  - The toolbar exposes 9 block types only: heading, bullet list, ordered list, task list, blockquote, table, fenced code, image, and horizontal rule.
+  - Font family, font size, line height, and text colour are not inline marks. They form a per-document theme, stored in YAML frontmatter, for example `theme: serif-large`, and rendered through CSS variables.
+  - The `.md` file on Drive stays a real, portable Markdown file. Any other Markdown tool can open it and edit it.
+- **Reasons:**
+  - `remark` with `remark-stringify` serialises a parsed document back into Markdown text. `markdown-it` and `marked` offer no such round trip, so the pipeline builds on `remark`.
+  - `remark-gfm` covers tables, task lists, strikethrough, autolinks, and footnotes. This covers most of the locked block and mark list directly.
+  - `==highlight==` sits outside GFM, and it will never join `remark-gfm`. The project adds the separate `remark-highlight-mark` package for that one token.
+- **Rejected alternatives:**
+  - Inline marks for font family, font size, line height, or colour: rejected. Markdown carries no native syntax for these. Any such mark breaks portability with other Markdown tools, and it contradicts the locked requirement that the `.md` file stay real and portable.
+  - `markdown-it` or `marked` as the pipeline base: rejected. Neither turns its parsed structure back into Markdown text, and this project needs that round trip, not one-direction rendering.
+  - A Markdown-mirror architecture, where the editor keeps an internal document format and writes out a separate Markdown copy on a schedule: rejected, because it breaks the requirement that the `.md` file stay the real file, not a generated mirror of a hidden source of truth. Logseq's Markdown Mirror concept stands as prior art for this rejected approach, cited here for attribution only.
+- **Consequences:**
+  - The project must read the source of `remark-highlight-mark` before it depends on the package, because the package carries a single maintainer.
+  - `remark-stringify` writes a break at the end of a paragraph as a backslash plus a newline, and `remark-parse` reads that text back as a literal backslash character. Shift+Enter inside a WYSIWYG editor triggers this path. The plugin maintainer calls this input AST invalid, so the editor must normalise the document before it serialises the document.
+  - `remark-stringify` promises compatibility with the Markdown format. It does not promise byte-for-byte stability. The project must write an idempotency property test before it ships any editor feature.
+
+## Decision 6: Milkdown Crepe as the editor
+
+- **Status:** Accepted
+- **Decision:**
+  - The application builds its editor on `@milkdown/crepe` plus Yjs, as a clean codebase written for this project.
+  - The project does not fork `obsidian-livesync`. The project does not fork MarkText.
+- **Reasons:**
+  - The user wrote exactly: "option 1. you write everying, see what can be adopt from others."
+  - Milkdown builds on ProseMirror, Yjs, and `remark`. Markdown works as the native parse and serialise format, not as a converter added at the edges.
+  - `@milkdown/crepe` carries an MIT license, sits at version 7.22.0 as updated on npm on 2026-08-03, and reports roughly 233,000 weekly downloads.
+  - Crepe ships these default features, and most match the locked toolbar directly: `Cursor`, `ListItem`, `LinkTooltip`, `ImageBlock`, `BlockEdit`, `Placeholder`, `Toolbar`, `CodeMirror`, `Table`, and `Latex`. Crepe disables `TopBar` by default.
+  - The `CodeMirror` feature replaces standard code blocks with full CodeMirror 6 instances, and it exposes `theme`, `languages`, `extensions`, and `renderPreview` options for the fenced-code block.
+  - `@milkdown/plugin-collab` carries an MIT license and lists `y-prosemirror`, `y-protocols`, and `yjs` as peer dependencies. This matches Decision 2 directly.
+- **Rejected alternatives:**
+  - A fork of `obsidian-livesync` or MarkText: rejected directly, because the user locked a clean-build choice over a fork.
+  - Tiptap v3, MIT core, with `@tiptap/markdown` 3.7.0 and `@tiptap/y-tiptap`: kept as the recorded fallback, not the primary pick, because Milkdown already treats Markdown as its native format and Tiptap does not.
+- **Consequences:**
+  - `@milkdown/crepe` declares `vue ^3.5.20` as a dependency, because its UI components are built in Vue. Milkdown's core does not need Vue, but the batteries-included Crepe layer does. The host application carries a Vue runtime as a result.
+  - No MIT-licensed component in the survey ships a font-family picker or a font-size picker. Under Decision 5 this gap does not matter, because those controls become theme settings instead of toolbar buttons.
+  - The fenced-code block needs a node view that embeds a CodeMirror 6 instance inside ProseMirror. 3 references document this pattern: the official ProseMirror "Embedded code editor" example, the `prosemirror-codemirror-block` package from Emergence Engineering (0.5.10, March 2026), and Milkdown Crepe's own implementation.
+  - `prosemirror-codemirror-block` warns that its `undo` and `redo` callbacks come from `prosemirror-history`, and it adds: "YJS uses a different one!" The node view must pass the Yjs undo commands into the code block, not the ProseMirror history commands.
+  - Code highlighting inside the block uses Lezer, because the block already runs as a CodeMirror 6 instance.
+  - The copy button attaches as a node view button, not as a decoration, because the same block also needs a language selector next to it.
+  - The copy helper needs this exact signature: `copyText(text: string): Promise<boolean>`. It tries 3 tiers in order: a native host clipboard command first, `navigator.clipboard.writeText` second, and a hidden `<textarea>` with `document.execCommand('copy')` third, inside the user gesture. The visible "Copied" state gates on the returned boolean, because `navigator.clipboard` exists only in a secure context, and it fails silently in WebKitGTK on Linux.
+  - See Switch triggers for the condition that points this decision toward Tiptap v3.
+
+## Decision 7: Desktop shell
+
+- **Status:** Deferred
+- **Decision:**
+  - The project does not choose the desktop shell now.
+  - The project decides after the editor prototype runs, against the trigger named below.
+  - This ADR records the efficiency analysis behind the user's question: "What is the most efficient option for ubuntu and macos?"
+- **Reasons:**
+  - **Candidates surveyed:**
+    - Electron bundles one Chromium engine inside the application. Ubuntu and macOS render the editor through the identical engine.
+      - Reported install size: 130 to 250 MB.
+      - Reported background memory for a main-process-only design: roughly 50 to 80 MB.
+    - Tauri 2 uses the operating system webview instead of a bundled engine. This means WebKitGTK on Ubuntu and WKWebView on macOS.
+      - Both engines belong to the WebKit family, so this 2-platform target is a closer match than a 3-platform target that also needs WebView2.
+      - One divergence remains: each Ubuntu release pins its own WebKitGTK version, so engine behaviour can shift between Ubuntu releases.
+      - Reported background memory for a Rust core plus a Node sidecar: roughly 50 to 70 MB.
+      - Tauri documentation warns that an AppImage grows from a few megabytes to 70 MB or more, because it must carry WebKitGTK and its dependency closure. The size advantage shrinks on Ubuntu, and Ubuntu is the platform where that advantage matters most.
+    - A browser-based PWA plus a local sync daemon: the browser already on the machine hosts the editor, and a small daemon runs the LAN and Drive sync logic in the background.
+      - A `launchd` daemon on macOS does not trigger the macOS local network privacy prompt. This removes a whole class of permission failure, the same class that Decision 3 records for Bonjour and mDNS.
+      - Cost: no native menus, no system tray, and the browser tab must stay open for the editor to work.
+      - The survey gives no install-size or background-memory number for this option, because it reuses a browser the machine already carries. Not verified: the exact memory and disk cost of the daemon process itself.
+  - **Documented WebKitGTK defects that hit a rich-text editor directly, Tauri path only:**
+    - `tauri#14772`, filed 2026-01-14, on Ubuntu 24.04 with webkit2gtk 2.50.3: typed characters cannot be deleted.
+    - `tauri#13157`, filed 2025-04-06: a shadow copy of the DOM renders over the real DOM after the window maximises.
+    - `wry` pull request #1724, from 2026-05: wry disables IME preedit on Linux, so CJK character composition does not appear inside `contenteditable`. The fix stays opt-in, and the default stays `false`.
+    - The Tauri Linux Graphics Issues page, updated 2026-06-15: blank windows, flicker during resize, and an `AcceleratedSurfaceDMABuf was unable to construct a complete framebuffer` error.
+    - `navigator.clipboard.writeText` fails silently in WebKitGTK on Linux, because of focus and permission issues.
+    - Observation: every defect in this list targets `contenteditable`, IME input, or clipboard behaviour. All 3 surfaces sit at the center of a rich-text editor.
+  - **Efficiency analysis across 4 axes:**
+
+    | Axis | Electron | Tauri 2 | PWA plus local daemon |
+    |---|---|---|---|
+    | Developer time to a working editor | The developer targets one engine on both platforms. No per-distro engine variance needs a test. | The developer must test against the WebKitGTK version each Ubuntu release pins. The developer must also work around 5 documented `contenteditable` defects. | The project reuses the browser engine already on the machine. The project still needs a native daemon for hub discovery and Drive sync. |
+    | Runtime memory on a laptop | Background memory runs roughly 50 to 80 MB, for a main-process-only design. | Background memory runs roughly 50 to 70 MB, for a Rust core plus a Node sidecar. | Not verified. The survey gives no number. The daemon alone is likely smaller than a bundled runtime, because the browser process is not a new cost. |
+    | Install size and update size | Install size runs 130 to 250 MB. | Install size stays small on macOS, through the system WKWebView. On Ubuntu, the AppImage grows to 70 MB or more, because it carries WebKitGTK and its dependency closure. | Not verified. The survey gives no number. No bundled engine ships at all, because the daemon rides on the browser already installed. |
+    | Defect risk for the rich-text component | Not verified. The survey lists no Chromium-specific `contenteditable` defect. The survey ran a defect search against WebKitGTK, but it ran no equivalent search against Chromium. Absence of a listed defect is not evidence of a defect-free engine. | Highest documented risk. 5 separate, dated, named defects hit `contenteditable`, IME, or clipboard. These are the exact surfaces a rich-text editor needs every day. | Runs inside the browser the user already runs daily, most often a Chromium-family browser, and it shares Electron's engine-maturity profile. Not verified. The survey lists no dedicated defect list for this path. |
+
+  - **Recommendation for developer time:** choose Electron or the PWA-plus-daemon path. Both target one well-understood engine, and both avoid the per-distro WebKitGTK variance and the 5 documented Tauri defects.
+  - **Recommendation for runtime memory:** the given ranges favor Tauri by a small margin, 50 to 70 MB against 50 to 80 MB for Electron. Treat this margin as small. The reported ranges are wide.
+  - **Recommendation for install and update size:** the PWA-plus-daemon path carries the smallest footprint, because it ships no bundled engine. Between the other 2 shells, Tauri wins clearly only on macOS. On Ubuntu, the AppImage growth narrows the gap with Electron.
+  - **Recommendation for defect risk:** avoid Tauri until the trigger test below clears. The 5 documented defects hit `contenteditable`, IME, and clipboard directly, and a Markdown editor needs all 3 every day.
+  - **Overall recommendation:** treat Electron and the PWA-plus-daemon path as the safe default, because neither carries a documented list of `contenteditable` defects. Treat Tauri 2 as the higher-reward, higher-risk option. Its memory range beats Electron's by a small margin, and it can cut install size sharply on macOS, but only if the trigger test below shows that the 5 documented WebKitGTK defects do not reproduce on the target Ubuntu release. Do not lock Decision 7 before that test runs.
+- **Rejected alternatives:**
+  - A locked shell choice today, with no prototype evidence: rejected, because the WebKitGTK defect list is specific and recent enough to change the answer, and the memory and install-size margins between Electron and Tauri sit too close to call without a live check.
+- **Consequences:**
+  - The project builds an editor prototype as a plain web page before it commits to a shell.
+  - **Trigger that settles the deferral:** build the editor as a plain web page. Open it in Chrome and in Epiphany on Ubuntu 24.04. Record whether backspace, IME composition, and clipboard copy and paste work in both browsers.
+    - If Epiphany, which runs on WebKitGTK, reproduces the delete-character defect, the IME defect, or the clipboard defect, treat this as evidence against Tauri. Choose Electron or the PWA-plus-daemon path in that case.
+    - If Epiphany shows none of these 3 defects on the target Ubuntu release, treat this as evidence that Tauri stays viable. Weigh its memory and install-size margins against the other defects in the documented list, for example the shadow-DOM defect and the graphics defects.
+  - The final shell choice can still change later, if a future Ubuntu release ships a different WebKitGTK version than the one tested at trigger time.
+
+## Markdown fidelity contract
+
+- `remark-stringify` promises compatibility with the Markdown format. It does not promise byte-for-byte stability. Read every "Yes" in this table as "yes, subject to the idempotency test required in Decision 5."
+
+| Construct | Markdown representation | Round-trip safe | Notes |
+|---|---|---|---|
+| Bold | `**text**` | Yes | Base CommonMark syntax, handled by `remark` and `remark-stringify` directly. |
+| Italic | `*text*` | Yes | Base CommonMark syntax, handled by `remark` and `remark-stringify` directly. |
+| Strikethrough | `~~text~~` | Yes | Covered by `remark-gfm`. |
+| Inline code | A span wrapped in single backtick characters | Yes | Base CommonMark syntax, handled by `remark` and `remark-stringify` directly. |
+| Link | `[text](url)` | Yes | Base CommonMark syntax, handled by `remark` and `remark-stringify` directly. |
+| Highlight | `==text==` | Not verified | Outside GFM. Needs the separate `remark-highlight-mark` package, which carries a single maintainer. Read its source before you depend on it. |
+| Heading | `# text` through `###### text` | Yes | Base CommonMark syntax. |
+| Bullet list | `- item` | Yes | Base CommonMark syntax. |
+| Ordered list | `1. item` | Yes | Base CommonMark syntax. |
+| Task list | `- [ ] item` | Yes | Covered by `remark-gfm`. |
+| Blockquote | `> text` | Yes | Base CommonMark syntax. |
+| Table | Rows of cells. Each row starts and ends with a vertical bar character. A vertical bar sits between cells. | Yes | Covered by `remark-gfm`. |
+| Fenced code | A block that opens and closes with a line of 3 backtick characters, with an optional language tag after the opening line | Yes | Base CommonMark syntax. Also the CodeMirror 6 node view described in Decision 6. |
+| Image | `![alt](url)` | Yes | Base CommonMark syntax. |
+| Horizontal rule | `---` | Yes | Base CommonMark syntax. |
+
+- One hazard sits outside this table: a Shift+Enter soft break inside a paragraph serialises as a backslash plus a newline, and the parser reads that text back as a literal backslash character. Decision 5 records the fix, namely document normalisation before serialisation.
+
+## Risks
+
+| Risk | Severity | Mitigation |
+|---|---|---|
+| WebKitGTK defects break `contenteditable`, IME, or clipboard, if Tauri becomes the shell | High | Run the Decision 7 trigger test before Decision 7 locks. Keep Electron and the PWA-plus-daemon path as ready fallbacks. |
+| macOS blocks Bonjour and mDNS discovery behind a local network privacy prompt that MDM cannot set and `tccutil` cannot reset, and the grant drops after reboot on 15.3, 26.x, and 27.x | High | Ship the manual hub address field from the first release, so discovery is never the only path to a hub connection that works. |
+| Drive v3 exposes no `etag` and no conditional write, so concurrent writers can overwrite each other, with no lock and no transaction | High | Store append-only, immutable, per-device chunk objects. Do not overwrite one shared file. |
+| `remark-stringify` turns a Shift+Enter soft break into a backslash plus a newline, and `remark-parse` reads that text back as a literal backslash character | Medium | Normalise the document before serialisation, and add an idempotency property test before any editor feature ships. |
+| `y-webrtc` depends on an unmaintained signalling server, last published 2023-12-28, that opens a socket but does not relay the subscribe frame | Medium | Use the Decision 3 WebSocket-to-hub transport. Do not adopt `y-webrtc` for this project. |
+| Drive API quota limits return `403` or `429` errors under bursty sync traffic | Medium | Apply truncated exponential backoff, with a maximum backoff of 32 or 64 seconds. |
+
+## Switch triggers
+
+- **Decision 1, two-tier topology:** reopens if the plan to keep one machine always awake as the hub no longer suits the user's routine.
+- **Decision 2, Yjs:** reopens if Loro's ProseMirror, TipTap, and CodeMirror bindings leave beta before Yjs v14 ships as stable.
+- **Decision 3, LAN WebSocket hub:** reopens if the 3 machines start to sync across separate networks. Iroh 1.0 is the named upgrade path for that case.
+- **Decision 4, Drive durable storage:** reopens if Google ships a real-time Drive mechanism that a laptop on a home network can receive with no HTTPS webhook endpoint.
+- **Decision 5, Markdown fidelity contract:** reopens if the required idempotency property test finds a round-trip loss in the locked block or mark set, beyond the known Shift+Enter break defect.
+- **Decision 6, Milkdown Crepe:** reopens if the Vue dependency that `@milkdown/crepe` pulls in becomes unacceptable for the chosen shell. Tiptap v3 is the recorded fallback for that case.
+- **Decision 7, desktop shell:** settles once the trigger test runs. The test builds the editor as a plain web page, opens it in Chrome and in Epiphany on Ubuntu 24.04, and records whether backspace, IME, and clipboard work in both.
+
+## Open questions
+
+- Which desktop shell the project ships: Electron, Tauri 2, or a PWA plus a local daemon. Decision 7 stays deferred until the trigger test runs.
+- Whether the project accepts `remark-highlight-mark` after the required source review, or forks or vendors the package instead, because the package carries a single maintainer.
+- Whether the project schedules the Yjs v14 upgrade as soon as v14 leaves release-candidate status, or waits for a later window.
+- Whether the project revisits Loro once its ProseMirror, TipTap, and CodeMirror bindings leave beta.

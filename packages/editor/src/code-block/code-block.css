@@ -1,0 +1,35 @@
+/* Crepe's own copy button calls navigator.clipboard directly. It stays
+   hidden here because section 6.3 requires every copy site in the app to
+   call the one shared `copyText` helper instead. */
+.milkdown-code-block .copy-button {
+  display: none;
+}
+
+.milkdown-code-block {
+  position: relative;
+}
+
+.x-code-copy-button {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  z-index: 1;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 4px;
+  background: var(--x-surface-color, #ffffff);
+  color: inherit;
+  font-size: 0.75rem;
+  line-height: 1;
+  padding: 0.35rem 0.6rem;
+  cursor: pointer;
+}
+
+.x-code-copy-button.is-copied {
+  border-color: #2e7d32;
+  color: #2e7d32;
+}
+
+.x-code-copy-button.is-failed {
+  border-color: #c62828;
+  color: #c62828;
+}

@@ -1,0 +1,17 @@
+{
+  "name": "x-editor",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @x-editor/editor dev",
+    "build": "pnpm --filter @x-editor/editor build",
+    "typecheck": "pnpm -r run typecheck",
+    "test": "pnpm --filter @x-editor/editor test"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2"
+  }
+}

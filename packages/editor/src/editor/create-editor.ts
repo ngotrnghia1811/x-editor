@@ -1,0 +1,36 @@
+import { Crepe } from "@milkdown/crepe"
+import { codeMirrorFeatureConfig } from "../code-block/code-mirror-config"
+import { highlightMarkPlugins } from "../markdown/highlight-mark"
+import { taskListPlugins } from "../markdown/task-list"
+import { extraShortcutsPlugins } from "./extra-keymap"
+
+export interface CreateEditorOptions {
+  root: HTMLElement
+  defaultValue: string
+}
+
+// Section 3.3 forbids any inline mark the fidelity contract does not name.
+// Crepe's selection bubble Toolbar and its disabled-by-default TopBar both
+// carry a math (Latex) icon and, on TopBar, an AI icon, neither of which
+// section 3 allows, so both features stay off along with Latex and AI
+// themselves. `packages/editor/src/toolbar` builds the one persistent
+// toolbar section 5.1 requires, calling these same Milkdown commands.
+export function createEditor(options: CreateEditorOptions): Crepe {
+  const crepe = new Crepe({
+    root: options.root,
+    defaultValue: options.defaultValue,
+    features: {
+      [Crepe.Feature.Toolbar]: false,
+      [Crepe.Feature.TopBar]: false,
+      [Crepe.Feature.Latex]: false,
+      [Crepe.Feature.AI]: false,
+    },
+    featureConfigs: {
+      [Crepe.Feature.CodeMirror]: codeMirrorFeatureConfig,
+    },
+  })
+
+  crepe.editor.use(highlightMarkPlugins).use(taskListPlugins).use(extraShortcutsPlugins)
+
+  return crepe
+}

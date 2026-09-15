@@ -1,0 +1,26 @@
+{
+  "name": "@x-editor/editor",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@codemirror/language-data": "^6.5.2",
+    "@milkdown/crepe": "^7.22.1",
+    "@milkdown/kit": "^7.22.1",
+    "remark": "^15.0.1",
+    "remark-gfm": "^4.0.1",
+    "remark-highlight-mark": "^1.4.0",
+    "unist-util-visit": "^5.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.5.1",
+    "vite": "^8.3.0",
+    "vitest": "^5.0.0"
+  }
+}

@@ -1,0 +1,46 @@
+/* Section 3.4 themes. Font, size, and line height live here as CSS custom
+   properties, never as inline marks in the document content. */
+:root {
+  --x-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  --x-font-size: 16px;
+  --x-line-height: normal;
+  --x-border-color: #d0d0d0;
+  --x-surface-color: #ffffff;
+}
+
+[data-x-theme="serif-large"] {
+  --x-font-family: Georgia, "Times New Roman", Times, serif;
+  --x-font-size: 19px;
+  --x-line-height: 1.75;
+}
+
+[data-x-theme="mono-compact"] {
+  --x-font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  --x-font-size: 14px;
+  --x-line-height: 1.4;
+}
+
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  color: #1a1a1a;
+}
+
+#toolbar-root {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+
+#editor-root {
+  max-width: 840px;
+  margin: 0 auto;
+  padding: 1.5rem 1rem 4rem;
+}
+
+/* The theme only changes how the document looks, never its text content. */
+#editor-root .milkdown {
+  font-family: var(--x-font-family);
+  font-size: var(--x-font-size);
+  line-height: var(--x-line-height);
+}

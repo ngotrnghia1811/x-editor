@@ -1,0 +1,297 @@
+import type { Ctx } from "@milkdown/kit/ctx"
+import { editorViewCtx } from "@milkdown/kit/core"
+import { undoCommand, redoCommand } from "@milkdown/kit/plugin/history"
+import { redoDepth, undoDepth } from "@milkdown/kit/prose/history"
+import type { MarkType, NodeType } from "@milkdown/kit/prose/model"
+import {
+  blockquoteSchema,
+  bulletListSchema,
+  codeBlockSchema,
+  createCodeBlockCommand,
+  emphasisSchema,
+  headingSchema,
+  inlineCodeSchema,
+  insertHrCommand,
+  isMarkSelectedCommand,
+  isNodeSelectedCommand,
+  linkSchema,
+  orderedListSchema,
+  strongSchema,
+  toggleEmphasisCommand,
+  toggleInlineCodeCommand,
+  toggleStrongCommand,
+  wrapInBlockquoteCommand,
+  wrapInBulletListCommand,
+  wrapInHeadingCommand,
+  wrapInOrderedListCommand,
+} from "@milkdown/kit/preset/commonmark"
+import { insertTableCommand, tableSchema, toggleStrikethroughCommand, strikethroughSchema } from "@milkdown/kit/preset/gfm"
+import { findParentNode } from "@milkdown/kit/prose"
+import { toggleHighlightCommand, highlightSchema } from "../markdown/highlight-mark"
+import { toggleTaskListCommand } from "../markdown/task-list"
+import { isThemeName, THEME_LABELS, THEME_NAMES, type ThemeState } from "../themes"
+import { insertImageWithPrompt, toggleOrInsertLink } from "../editor/link-image-actions"
+
+export interface ToolbarContext {
+  ctx: Ctx
+  themeState: ThemeState
+}
+
+export interface ToolbarButtonItem {
+  kind: "button"
+  id: string
+  label: string
+  glyph: string
+  shortcut?: string
+  run: (context: ToolbarContext) => void
+  isActive?: (context: ToolbarContext) => boolean
+  isDisabled?: (context: ToolbarContext) => boolean
+}
+
+export interface ToolbarDropdownItem {
+  kind: "dropdown"
+  id: string
+  label: string
+  options: ReadonlyArray<{ value: string; label: string }>
+  getValue: (context: ToolbarContext) => string
+  setValue: (context: ToolbarContext, value: string) => void
+}
+
+export interface ToolbarSeparator {
+  kind: "separator"
+}
+
+export type ToolbarItem = ToolbarButtonItem | ToolbarDropdownItem | ToolbarSeparator
+
+function markButton(options: {
+  id: string
+  label: string
+  glyph: string
+  shortcut: string
+  toggle: () => boolean
+  markType: (ctx: Ctx) => MarkType
+}): ToolbarButtonItem {
+  return {
+    kind: "button",
+    id: options.id,
+    label: options.label,
+    glyph: options.glyph,
+    shortcut: options.shortcut,
+    run: () => {
+      options.toggle()
+    },
+    isActive: (context) => isMarkSelectedCommand.run(options.markType(context.ctx)),
+  }
+}
+
+function nodeButton(options: {
+  id: string
+  label: string
+  glyph: string
+  shortcut?: string
+  run: () => void
+  nodeType: (ctx: Ctx) => NodeType
+}): ToolbarButtonItem {
+  return {
+    kind: "button",
+    id: options.id,
+    label: options.label,
+    glyph: options.glyph,
+    shortcut: options.shortcut,
+    run: () => {
+      options.run()
+    },
+    isActive: (context) => isNodeSelectedCommand.run(options.nodeType(context.ctx)),
+  }
+}
+
+function getHeadingValue(context: ToolbarContext): string {
+  const view = context.ctx.get(editorViewCtx)
+  const headingType = headingSchema.type(context.ctx)
+  const found = findParentNode((node) => node.type === headingType)(view.state.selection)
+  if (!found) return "0"
+  return String(found.node.attrs.level)
+}
+
+export const HEADING_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
+  { value: "0", label: "Paragraph" },
+  { value: "1", label: "Heading 1" },
+  { value: "2", label: "Heading 2" },
+  { value: "3", label: "Heading 3" },
+  { value: "4", label: "Heading 4" },
+  { value: "5", label: "Heading 5" },
+  { value: "6", label: "Heading 6" },
+]
+
+export function buildToolbarItems(): ToolbarItem[] {
+  return [
+    {
+      kind: "button",
+      id: "undo",
+      label: "Undo",
+      glyph: "\u21B6",
+      shortcut: "Mod-z",
+      run: () => {
+        undoCommand.run()
+      },
+      isDisabled: (context) => undoDepth(context.ctx.get(editorViewCtx).state) === 0,
+    },
+    {
+      kind: "button",
+      id: "redo",
+      label: "Redo",
+      glyph: "\u21B7",
+      shortcut: "Mod-y",
+      run: () => {
+        redoCommand.run()
+      },
+      isDisabled: (context) => redoDepth(context.ctx.get(editorViewCtx).state) === 0,
+    },
+    { kind: "separator" },
+    {
+      kind: "dropdown",
+      id: "heading",
+      label: "Paragraph style",
+      options: HEADING_OPTIONS,
+      getValue: getHeadingValue,
+      setValue: (_context, value) => {
+        wrapInHeadingCommand.run(Number(value))
+      },
+    },
+    { kind: "separator" },
+    markButton({
+      id: "bold",
+      label: "Bold",
+      glyph: "B",
+      shortcut: "Mod-b",
+      toggle: () => toggleStrongCommand.run(),
+      markType: (ctx) => strongSchema.type(ctx),
+    }),
+    markButton({
+      id: "italic",
+      label: "Italic",
+      glyph: "I",
+      shortcut: "Mod-i",
+      toggle: () => toggleEmphasisCommand.run(),
+      markType: (ctx) => emphasisSchema.type(ctx),
+    }),
+    markButton({
+      id: "strikethrough",
+      label: "Strikethrough",
+      glyph: "S",
+      shortcut: "Mod-Alt-x",
+      toggle: () => toggleStrikethroughCommand.run(),
+      markType: (ctx) => strikethroughSchema.type(ctx),
+    }),
+    markButton({
+      id: "inline-code",
+      label: "Inline code",
+      glyph: "<>",
+      shortcut: "Mod-e",
+      toggle: () => toggleInlineCodeCommand.run(),
+      markType: (ctx) => inlineCodeSchema.type(ctx),
+    }),
+    { kind: "separator" },
+    markButton({
+      id: "highlight",
+      label: "Highlight",
+      glyph: "\u2591",
+      shortcut: "Mod-Alt-h",
+      toggle: () => toggleHighlightCommand.run(),
+      markType: (ctx) => highlightSchema.type(ctx),
+    }),
+    { kind: "separator" },
+    {
+      kind: "button",
+      id: "link",
+      label: "Link",
+      glyph: "\u{1F517}",
+      shortcut: "Mod-k",
+      run: (context) => toggleOrInsertLink(context.ctx),
+      isActive: (context) => isMarkSelectedCommand.run(linkSchema.type(context.ctx)),
+    },
+    { kind: "separator" },
+    nodeButton({
+      id: "bullet-list",
+      label: "Bullet list",
+      glyph: "\u2022",
+      shortcut: "Mod-Alt-8",
+      run: () => wrapInBulletListCommand.run(),
+      nodeType: (ctx) => bulletListSchema.type(ctx),
+    }),
+    nodeButton({
+      id: "ordered-list",
+      label: "Ordered list",
+      glyph: "1.",
+      shortcut: "Mod-Alt-7",
+      run: () => wrapInOrderedListCommand.run(),
+      nodeType: (ctx) => orderedListSchema.type(ctx),
+    }),
+    {
+      kind: "button",
+      id: "task-list",
+      label: "Task list",
+      glyph: "\u2611",
+      shortcut: "Mod-Alt-9",
+      run: () => {
+        toggleTaskListCommand.run()
+      },
+    },
+    { kind: "separator" },
+    nodeButton({
+      id: "blockquote",
+      label: "Blockquote",
+      glyph: "\u275D",
+      shortcut: "Mod-Shift-b",
+      run: () => wrapInBlockquoteCommand.run(),
+      nodeType: (ctx) => blockquoteSchema.type(ctx),
+    }),
+    nodeButton({
+      id: "code-block",
+      label: "Fenced code block",
+      glyph: "{ }",
+      shortcut: "Mod-Alt-c",
+      run: () => createCodeBlockCommand.run(""),
+      nodeType: (ctx) => codeBlockSchema.type(ctx),
+    }),
+    nodeButton({
+      id: "table",
+      label: "Table",
+      glyph: "\u2637",
+      shortcut: "Mod-Alt-t",
+      run: () => insertTableCommand.run({}),
+      nodeType: (ctx) => tableSchema.type(ctx),
+    }),
+    {
+      kind: "button",
+      id: "hr",
+      label: "Horizontal rule",
+      glyph: "\u2015",
+      shortcut: "Mod-Alt-r",
+      run: () => {
+        insertHrCommand.run()
+      },
+    },
+    {
+      kind: "button",
+      id: "image",
+      label: "Image",
+      glyph: "\u{1F5BC}",
+      shortcut: "Mod-Alt-m",
+      run: insertImageWithPrompt,
+    },
+    { kind: "separator" },
+    {
+      kind: "dropdown",
+      id: "theme",
+      label: "Document theme",
+      options: THEME_NAMES.map((name) => ({ value: name, label: THEME_LABELS[name] })),
+      getValue: (context) => context.themeState.get(),
+      setValue: (context, value) => {
+        if (isThemeName(value)) {
+          context.themeState.set(value)
+        }
+      },
+    },
+  ]
+}
