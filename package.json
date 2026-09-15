@@ -9,6 +9,7 @@
     "dev": "pnpm --filter @x-editor/editor dev",
     "build": "pnpm --filter @x-editor/editor build",
     "hub": "pnpm --filter @x-editor/hub start",
+    "drive-login": "pnpm --filter @x-editor/hub run drive-login",
     "typecheck": "pnpm -r run typecheck",
     "test": "pnpm -r run test"
   },

@@ -2,11 +2,17 @@ import { existsSync } from "node:fs"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import * as Y from "yjs"
+import type { DriveTierRuntime } from "./drive/drive-tier-runtime"
 
 // Debounce window for disk writes. A keystroke fires a Yjs update on every
 // character, and writing a file that often would thrash the disk for no
 // benefit, so this collapses a burst of updates into one write.
 const PERSIST_DEBOUNCE_MS = 1000
+
+// Drive has a per-minute quota and local disk does not (ADR Decision 4's
+// Consequences), so the Drive tier waits longer than the local file tier
+// before it writes (Part 4.4 of the brief).
+const DRIVE_DEBOUNCE_MS = 5000
 
 export interface RoomPersistence {
   load(doc: Y.Doc): Promise<void>
@@ -18,25 +24,69 @@ export function roomFilePath(dataDir: string, room: string): string {
   return path.join(dataDir, `${encodeURIComponent(room)}.ybin`)
 }
 
-export function createRoomPersistence(dataDir: string, room: string): RoomPersistence {
+// `driveTier` is `undefined` or `null` on every hub that has not set
+// `X_EDITOR_DRIVE=1` with valid credentials, which is the default (Part
+// 4.4 of the brief). Every Drive-shaped branch below is skipped entirely
+// in that case, so a hub with no Google account configured pays no cost
+// for this tier beyond the one `if` check per call.
+export function createRoomPersistence(
+  dataDir: string,
+  room: string,
+  driveTier?: DriveTierRuntime | null
+): RoomPersistence {
   const filePath = roomFilePath(dataDir, room)
   let timer: ReturnType<typeof setTimeout> | null = null
+
+  const driveStore = driveTier ? driveTier.makeRoomStore(room) : null
+  let driveTimer: ReturnType<typeof setTimeout> | null = null
+  // The state vector as of the last Drive chunk write, so the next chunk
+  // carries only the delta since then, not the whole document (Part 4.4:
+  // "Write the delta since the last chunk, not the whole document").
+  // `undefined` tells `Y.encodeStateAsUpdate` to encode the full document,
+  // which is exactly right for the very first chunk this process writes.
+  let driveBaseline: Uint8Array | undefined
 
   async function writeNow(doc: Y.Doc): Promise<void> {
     await mkdir(dataDir, { recursive: true })
     const update = Y.encodeStateAsUpdate(doc)
-    // WHY: this single binary snapshot is the whole durable copy for this
-    // round. ADR Decision 4 assigns durable storage to Google Drive
-    // `appDataFolder` as an append-only chunk log, written by a later
-    // round. This file is the local stand-in until that round lands.
+    // WHY: this single binary snapshot is the local storage tier. ADR
+    // Decision 4 assigns durable, off-machine storage to the Google Drive
+    // `appDataFolder` chunk log handled below. The two tiers run side by
+    // side. This file does not replace the Drive tier, and the Drive tier
+    // does not replace this file (Part 4.4 of the brief).
     await writeFile(filePath, update)
+  }
+
+  async function writeDriveChunkNow(doc: Y.Doc): Promise<void> {
+    if (!driveStore) return
+    const delta = Y.encodeStateAsUpdate(doc, driveBaseline)
+    driveBaseline = Y.encodeStateVector(doc)
+    try {
+      await driveStore.recordUpdate(delta)
+    } catch (error) {
+      // A Drive write failure must never take down the hub or block local
+      // editing (ADR Decision 4's Consequences). The next debounce cycle
+      // computes a fresh delta from the same `driveBaseline`, so the
+      // content of this failed attempt is delayed, not lost.
+      console.error(`[hub] drive chunk write failed for room "${room}"`, error)
+    }
   }
 
   return {
     async load(doc: Y.Doc): Promise<void> {
-      if (!existsSync(filePath)) return
-      const bytes = await readFile(filePath)
-      Y.applyUpdate(doc, new Uint8Array(bytes), "hub-persistence-load")
+      if (existsSync(filePath)) {
+        const bytes = await readFile(filePath)
+        Y.applyUpdate(doc, new Uint8Array(bytes), "hub-persistence-load")
+      }
+
+      if (driveStore) {
+        try {
+          await driveStore.restoreInto(doc)
+        } catch (error) {
+          console.error(`[hub] drive restore failed for room "${room}", continuing with the local copy only`, error)
+        }
+        driveBaseline = Y.encodeStateVector(doc)
+      }
     },
 
     scheduleSave(doc: Y.Doc): void {
@@ -45,6 +95,14 @@ export function createRoomPersistence(dataDir: string, room: string): RoomPersis
         timer = null
         void writeNow(doc)
       }, PERSIST_DEBOUNCE_MS)
+
+      if (driveStore) {
+        if (driveTimer) clearTimeout(driveTimer)
+        driveTimer = setTimeout(() => {
+          driveTimer = null
+          void writeDriveChunkNow(doc)
+        }, DRIVE_DEBOUNCE_MS)
+      }
     },
 
     async flush(doc: Y.Doc): Promise<void> {
@@ -53,6 +111,14 @@ export function createRoomPersistence(dataDir: string, room: string): RoomPersis
         timer = null
       }
       await writeNow(doc)
+
+      if (driveStore) {
+        if (driveTimer) {
+          clearTimeout(driveTimer)
+          driveTimer = null
+        }
+        await writeDriveChunkNow(doc)
+      }
     },
   }
 }

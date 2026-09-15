@@ -1,16 +1,12 @@
 import { randomUUID } from "node:crypto"
-import path from "node:path"
 import { formatStartupBanner, listLanAddresses } from "./banner"
+import { resolveDataDir } from "./data-dir"
 import { startAnnouncing } from "./discovery"
+import type { DriveTierCredentials } from "./drive/drive-tier-runtime"
 import { startHub } from "./server"
 
 const DEFAULT_PORT = 1234
 const DEFAULT_HOST = "0.0.0.0"
-
-// Three levels up from `packages/hub/src` is the repository root, so the
-// default data directory lands at `<repo-root>/.x-editor-data` regardless
-// of the working directory `pnpm hub` was launched from.
-const DEFAULT_DATA_DIR = path.resolve(import.meta.dirname, "..", "..", "..", ".x-editor-data")
 
 function readPort(): number {
   const raw = process.env["X_EDITOR_HUB_PORT"]
@@ -22,12 +18,33 @@ function readPort(): number {
   return parsed
 }
 
+// Reads the two Drive credential env vars only when `X_EDITOR_DRIVE=1`.
+// Every path that leaves the hub unable to reach Drive returns `null`
+// after logging exactly why, so a startup mistake here degrades to
+// local-only storage instead of crashing the whole hub (Part 4.4 of the
+// brief, and its verification step 6).
+function readDriveCredentials(): DriveTierCredentials | null {
+  if (process.env["X_EDITOR_DRIVE"] !== "1") return null
+
+  const clientId = process.env["X_EDITOR_GOOGLE_CLIENT_ID"]
+  const clientSecret = process.env["X_EDITOR_GOOGLE_CLIENT_SECRET"]
+  if (!clientId || !clientSecret) {
+    console.error(
+      "[hub] X_EDITOR_DRIVE=1 but X_EDITOR_GOOGLE_CLIENT_ID or X_EDITOR_GOOGLE_CLIENT_SECRET is not set. " +
+        'Continuing with local storage only. Export both variables and run "pnpm drive-login", then restart the hub.'
+    )
+    return null
+  }
+  return { clientId, clientSecret }
+}
+
 async function main(): Promise<void> {
   const port = readPort()
   const host = process.env["X_EDITOR_HUB_HOST"] ?? DEFAULT_HOST
-  const dataDir = process.env["X_EDITOR_HUB_DATA_DIR"] ?? DEFAULT_DATA_DIR
+  const dataDir = resolveDataDir()
+  const drive = readDriveCredentials()
 
-  const hub = await startHub({ host, port, dataDir })
+  const hub = await startHub({ host, port, dataDir, drive })
 
   console.log(formatStartupBanner(hub.port, listLanAddresses()))
   console.log(`Data directory: ${dataDir}`)

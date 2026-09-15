@@ -5,10 +5,13 @@
   "type": "module",
   "scripts": {
     "start": "tsx src/index.ts",
+    "drive-login": "tsx src/drive/drive-login-cli.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run"
   },
   "dependencies": {
+    "google-auth-library": "^11.0.2",
+    "googleapis": "^180.0.0",
     "lib0": "^0.2.102",
     "y-protocols": "^1.0.7",
     "yjs": "^13.6.32"

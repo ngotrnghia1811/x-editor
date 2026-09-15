@@ -1,71 +1,178 @@
 # x-editor
 
 `x-editor` is a Markdown editor for one person across 3 personal machines.
-This round adds the real-time sync layer: a LAN WebSocket hub, an offline
-IndexedDB cache, and live cursors, on top of the Milkdown Crepe editor from
-the previous round. See `docs/adr/0001-x-editor-architecture.md` for the
-full architecture decision record.
+It syncs edits in real time through a LAN hub, and it keeps every
+machine's copy readable offline. See
+`docs/adr/0001-x-editor-architecture.md` for the full architecture record.
 
-## Run it
+## Requirements
 
-This project needs pnpm and Node.js 20 or later.
+- Node.js 20 or newer.
+- pnpm 10 or newer.
+- This repository builds and runs its tests with Node.js v26.7.0 and pnpm
+  12.4.1.
+
+## Install
+
+1. Clone the repository, then move into it.
+
+   ```sh
+   git clone https://github.com/<your-account>/x-editor.git
+   cd x-editor
+   ```
+
+2. Install dependencies.
+
+   ```sh
+   pnpm install
+   ```
+
+## Run the editor alone, with no sync
+
+1. Start the editor.
+
+   ```sh
+   pnpm dev
+   ```
+
+2. Open the URL that the command prints, for example
+   `http://localhost:5173/`.
+
+The editor works with no hub running. It reads and writes through its own
+IndexedDB copy.
+
+## Run the hub, and connect the other machines
+
+One machine runs the hub. The other machines connect to it over the LAN.
+
+1. On the hub machine, start the hub.
+
+   ```sh
+   pnpm hub
+   ```
+
+2. Copy one `Network:` line that the hub prints, for example
+   `ws://192.0.2.20:1234`.
+3. On each other machine, open the editor and paste that address into the
+   hub address field.
+4. Press Connect.
+
+Add `?room=<name>` to the editor URL to open a named room. Machines must
+use the same room name to share one document. The default room name is
+`default`.
+
+## Keep the connection stable
+
+This section covers how to keep three machines synced over many days, not
+only for one test session.
+
+### Give the hub machine a fixed address
+
+1. Reserve a DHCP lease for the hub machine on your router, so its IP
+   address never changes.
+2. As an alternative, use the machine's `.local` name instead of its IP
+   address.
+3. On Ubuntu, `.local` name resolution needs the `avahi-daemon` package.
+
+   ```sh
+   sudo apt install avahi-daemon
+   ```
+
+### Stop the hub machine from sleeping
+
+1. On macOS, turn off system sleep.
+
+   ```sh
+   sudo pmset -a sleep 0
+   ```
+
+2. A sleeping hub machine strands edits typed on the other machines until
+   it wakes.
+3. No edit is lost while the hub sleeps, because every machine keeps its
+   own IndexedDB copy.
+
+### Allow the port through the firewall
+
+1. The hub listens on TCP port 1234 by default.
+2. On Ubuntu, open the port.
+
+   ```sh
+   sudo ufw allow 1234/tcp
+   ```
+
+3. On macOS, approve the firewall prompt for the Node process the first
+   time it appears.
+
+### Check the router
+
+Client isolation, sometimes called AP isolation, blocks traffic between
+machines on the same WiFi network. If the machines cannot reach each
+other, turn that router setting off.
+
+### Prefer a wired connection for the hub machine
+
+WiFi roaming can drop an open socket when a laptop switches access
+points. A wired connection does not roam.
+
+## Google Drive backup, optional
+
+Drive backup stays off by default. The editor works fully with no Google
+account configured.
+
+### Create the OAuth client
+
+1. Open the Google Cloud console and create a project.
+2. Enable the Google Drive API for that project.
+3. Configure the OAuth consent screen. Choose External, and keep the app
+   in Testing mode.
+4. Add your own Google account as a test user.
+5. Create an OAuth client of type Desktop app.
+6. Copy the client ID and the client secret.
+
+Testing mode with a few known test users needs no Google security
+assessment. The hub requests only the `drive.appdata` scope, and Google
+classifies that scope as non-sensitive.
+
+### Grant access and start the hub with Drive on
+
+1. Export the client ID and the client secret.
+
+   ```sh
+   export X_EDITOR_GOOGLE_CLIENT_ID=<your-client-id>
+   export X_EDITOR_GOOGLE_CLIENT_SECRET=<your-client-secret>
+   ```
+
+2. Run the login command once. It opens a consent page in your browser.
+
+   ```sh
+   pnpm drive-login
+   ```
+
+3. Start the hub with Drive turned on.
+
+   ```sh
+   X_EDITOR_DRIVE=1 pnpm hub
+   ```
+
+The login command writes a token file to
+`.x-editor-data/google-token.json`. This file is a credential.
+`.gitignore` already excludes it. You must never commit it.
+
+## Run the checks
 
 ```sh
-pnpm install
-pnpm dev
+pnpm typecheck
+pnpm test
+pnpm build
 ```
 
-`pnpm dev` starts a Vite dev server and prints the local URL. The editor
-loads, edits, and saves with no hub running, through its IndexedDB cache.
+## What does not work yet
 
-## Run the hub
-
-Start the LAN sync hub in a separate terminal:
-
-```sh
-pnpm hub
-```
-
-The hub prints every `ws://` address on the LAN. Paste one of them into the
-editor's connection panel, at the right end of the toolbar, and press
-Connect. The manual address always wins over any discovered address.
-
-Add `?room=<name>` to the editor URL to work in a named room. The default
-room is `default`.
-
-Other scripts:
-
-- `pnpm build` builds the editor package for production.
-- `pnpm typecheck` runs `tsc --noEmit` across the workspace.
-- `pnpm test` runs the Vitest suite across all three packages.
-
-Open the printed URL with `?diagnostics=1` added to the query string to see
-the diagnostics panel. That panel is the trigger test named in the ADR for
-the deferred desktop-shell decision (Decision 7).
-
-## Packages
-
-- `packages/editor` (`@x-editor/editor`): the browser application.
-- `packages/sync` (`@x-editor/sync`): the browser-safe Yjs client, the
-  hub-address field, and the connection state machine.
-- `packages/hub` (`@x-editor/hub`): the Node-only WebSocket relay and LAN
-  announcer. Never imported by the browser bundle.
-
-## What this round does not include
-
-- No Electron, no Tauri, and no desktop packaging.
-- No Google Drive code, no OAuth, and no chunk format.
-- No automatic LAN discovery in the browser. A browser cannot listen for a
-  UDP broadcast, so the manual hub address is the primary path. The hub's
-  UDP announcer waits for a later desktop-shell round to consume it.
-- No user accounts.
-
-## Markdown fidelity
-
-The toolbar produces only the inline marks and block types the fidelity
-contract in the ADR allows. Font, size, and line height are not inline
-marks. They are a per-document theme, chosen from the theme dropdown, stored
-in YAML frontmatter, for example `theme: serif-large`.
+- There is no desktop application. The editor runs in a browser tab.
+- Automatic hub discovery does not work in a browser. Type the hub
+  address by hand.
+- Chunk encryption is designed but not implemented. Drive holds
+  plaintext today.
 
 ## License
 

@@ -5,6 +5,7 @@ import * as decoding from "lib0/decoding"
 import * as syncProtocol from "y-protocols/sync"
 import * as awarenessProtocol from "y-protocols/awareness"
 import * as Y from "yjs"
+import { createDriveTierRuntime, type DriveTierCredentials, type DriveTierRuntime } from "./drive/drive-tier-runtime"
 import { createRoomPersistence, type RoomPersistence } from "./persistence"
 
 // Wire framing matches `y-websocket`'s client exactly
@@ -38,6 +39,10 @@ export interface HubOptions {
   host?: string
   port?: number
   dataDir: string
+  // Present only when `X_EDITOR_DRIVE=1` and both Google credential env
+  // vars are set (Part 4.4 of the brief). `null` or omitted keeps the hub
+  // on local file storage only, which is the default.
+  drive?: DriveTierCredentials | null
 }
 
 export interface Hub {
@@ -67,6 +72,16 @@ function roomNameFromUrl(url: string | undefined): string {
 export async function startHub(options: HubOptions): Promise<Hub> {
   const host = options.host ?? "0.0.0.0"
   const rooms = new Map<string, Room>()
+
+  // WHY this runs once per process, not once per room: every room shares
+  // the same Google account and the same OAuth token, so there is exactly
+  // one Drive tier to bootstrap regardless of how many rooms this hub ever
+  // opens. `createDriveTierRuntime` never throws. A Drive that cannot
+  // start leaves this `null`, and every room falls back to local-only
+  // storage, per Part 4.4 of the brief.
+  const driveTier: DriveTierRuntime | null = options.drive
+    ? await createDriveTierRuntime(options.drive, options.dataDir)
+    : null
 
   function broadcastUpdate(room: Room, update: Uint8Array, origin: unknown): void {
     const encoder = encoding.createEncoder()
@@ -103,7 +118,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     // cleared immediately, before any real client can observe it.
     awareness.setLocalState(null)
 
-    const persistence = createRoomPersistence(options.dataDir, name)
+    const persistence = createRoomPersistence(options.dataDir, name, driveTier)
     await persistence.load(doc)
 
     const room: Room = { doc, awareness, connections: new Set(), persistence }
