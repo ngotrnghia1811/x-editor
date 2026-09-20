@@ -8,3 +8,9 @@ dist
 # later round replaces this local snapshot with a Google Drive appDataFolder
 # chunk log, per ADR Decision 4.
 .x-editor-data/
+
+# Google OAuth client credentials. This file holds a real client secret.
+# It must never reach the remote repository. Use .env.example as the template.
+.env
+.env.*
+!.env.example
