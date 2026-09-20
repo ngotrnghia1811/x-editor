@@ -1,4 +1,5 @@
 import { editorViewCtx } from "@milkdown/kit/core"
+import { replaceAll } from "@milkdown/kit/utils"
 import { createSyncClient, type SyncClient } from "@x-editor/sync"
 import { enhanceCodeBlockCopyButtons } from "../code-block/copy-button-enhancer"
 import { createConnectionPanel } from "../collab/connection-panel"
@@ -8,7 +9,8 @@ import { setYjsUndoRedoBridge } from "../collab/yjs-undo-bridge"
 import { deriveTitleFromDoc } from "../documents/derive-title"
 import type { DocumentIndexClient } from "../documents/document-index"
 import { createEditor } from "../editor/create-editor"
-import { applyThemeToDocument, ThemeState } from "../themes"
+import { createFileTransferControls, type ImportedDocumentSeed } from "../file-transfer/file-transfer-controls"
+import { applyThemeToDocument, ThemeState, type ThemeName } from "../themes"
 import { createToolbar } from "../toolbar/toolbar"
 
 export interface DocumentSessionOptions {
@@ -16,6 +18,11 @@ export interface DocumentSessionOptions {
   toolbarRoot: HTMLElement
   editorRoot: HTMLElement
   documentIndex: DocumentIndexClient
+  // Set only by `main.ts`'s import handler, for the one document open this
+  // session must seed instead of starting empty. Every other open (new
+  // document, sidebar click, page load, popstate) leaves this undefined.
+  initialContent?: { markdown: string; theme: ThemeName }
+  onImportFile: (seed: ImportedDocumentSeed) => Promise<void>
 }
 
 export interface DocumentSession {
@@ -73,6 +80,14 @@ export async function openDocumentSession(options: DocumentSessionOptions): Prom
   const unsubscribeThemeCss = themeState.subscribe(applyThemeToDocument)
   const unbindThemeMeta = bindThemeMeta(themeState, meta)
 
+  // An imported file's theme must win over the fresh room's own empty
+  // meta map. This runs after `bindThemeMeta` wires the two-way bridge
+  // above, so the write also lands in the synced map, not only in the
+  // local `ThemeState`.
+  if (options.initialContent) {
+    themeState.set(options.initialContent.theme)
+  }
+
   // The prototype starts from an empty document. Crepe's own Placeholder
   // feature (on by default) shows hint text until the user types. Once
   // `setupCollab` connects below, `ySyncPlugin` replaces this seed with
@@ -81,8 +96,28 @@ export async function openDocumentSession(options: DocumentSessionOptions): Prom
   await crepe.create()
   await setupCollab(crepe, syncClient)
 
+  // Section 2.2 of the brief: an imported file's body lands here, once,
+  // right after collab binds. `replaceAll` (default `flush: false`)
+  // dispatches one normal ProseMirror transaction through the already-bound
+  // view, so `ySyncPlugin` mirrors it into this fresh room's `Y.Doc` the
+  // same way a normal keystroke would, instead of rebuilding editor state
+  // from scratch and bypassing that sync path.
+  if (options.initialContent) {
+    crepe.editor.action(replaceAll(options.initialContent.markdown))
+  }
+
   const toolbar = createToolbar({ ctx: crepe.editor.ctx, themeState })
   toolbarRoot.appendChild(toolbar.element)
+
+  const fileTransferControls = createFileTransferControls({
+    ctx: crepe.editor.ctx,
+    themeState,
+    documentIndex,
+    room,
+    editorRoot,
+    onImportFile: options.onImportFile,
+  })
+  toolbar.element.appendChild(fileTransferControls.element)
 
   // `toolbar.refresh()` otherwise only runs from `crepe.on("updated" |
   // "selectionUpdated")` below, both of which fire for a ProseMirror
@@ -138,6 +173,7 @@ export async function openDocumentSession(options: DocumentSessionOptions): Prom
       // numbered steps below run.
       documentIndex.cancelBodyChange(room)
       disconnectCopyButtonWatcher()
+      fileTransferControls.destroy()
       connectionPanel.destroy()
       unbindThemeMeta()
       unsubscribeThemeCss()

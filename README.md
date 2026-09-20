@@ -119,6 +119,20 @@ document. A room name that starts with two underscores, for example
 `__index`, is reserved for the editor's own document list and cannot be
 opened as a document.
 
+### Import and export
+
+- Click **Export**, or press Ctrl+S (Cmd+S on macOS), to download the open
+  document as a `.md` file. The file name comes from the document title.
+  The file carries a `theme:` frontmatter line only when the theme is not
+  `default`.
+- Click **Import**, or press Ctrl+O (Cmd+O on macOS), to open a file
+  picker. You can also drop a `.md` file onto the editor area.
+- Import accepts `.md` and `.markdown` files up to 2 MB. A file that fails
+  either check shows a message next to the Export and Import buttons.
+- Import always creates a new document. It never overwrites the open
+  document, because overwriting a synced document destroys every other
+  machine's copy with no undo.
+
 ## Run the hub, and connect the other machines
 
 One machine runs the hub. The other machines connect to it over the LAN.

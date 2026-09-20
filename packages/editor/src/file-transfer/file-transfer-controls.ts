@@ -1,0 +1,237 @@
+import type { Ctx } from "@milkdown/kit/ctx"
+import { getMarkdown } from "@milkdown/kit/utils"
+import type { DocumentIndexClient } from "../documents/document-index"
+import type { ThemeName, ThemeState } from "../themes"
+import { buildExportContent, downloadMarkdownFile } from "./export-content"
+import { buildExportFilename } from "./filename"
+import {
+  deriveImportTitle,
+  parseImportedMarkdown,
+  validateImportFilename,
+  validateImportFileSize,
+} from "./import-content"
+import { createStatusLine } from "./status-line"
+
+export interface ImportedDocumentSeed {
+  title: string
+  markdown: string
+  theme: ThemeName
+}
+
+export interface FileTransferControlsOptions {
+  ctx: Ctx
+  themeState: ThemeState
+  documentIndex: DocumentIndexClient
+  room: string
+  editorRoot: HTMLElement
+  // Owned by `main.ts`, because only that module can create the new
+  // document's index entry and drive the session switch. Section 2.2
+  // forbids overwriting the open document, so this callback always lands
+  // on a document this component never touches directly.
+  onImportFile: (seed: ImportedDocumentSeed) => Promise<void>
+}
+
+export interface FileTransferControls {
+  element: HTMLElement
+  destroy(): void
+}
+
+function createActionButton(label: string, shortcut: string, glyph: string): HTMLButtonElement {
+  const button = document.createElement("button")
+  button.type = "button"
+  // Matches `toolbar.ts`'s own button rendering exactly: the same class,
+  // the same "label (shortcut)" aria-label and title convention. This
+  // component stays separate from `toolbar-items.ts`'s `ToolbarItem` list
+  // for the same reason `connection-panel.ts` already does: Export and
+  // Import need `documentIndex` and a cross-document switch, which the
+  // generic `ToolbarContext` does not carry.
+  button.className = "x-toolbar-button"
+  button.textContent = glyph
+  const accessibleLabel = `${label} (${shortcut})`
+  button.setAttribute("aria-label", accessibleLabel)
+  button.title = accessibleLabel
+  return button
+}
+
+async function readFileAsText(file: File): Promise<string> {
+  const buffer = await file.arrayBuffer()
+  // `fatal: true` makes an invalid UTF-8 byte sequence throw instead of
+  // silently substituting the Unicode replacement character, so a binary
+  // file is caught here instead of importing as corrupted text.
+  const decoder = new TextDecoder("utf-8", { fatal: true })
+  return decoder.decode(buffer)
+}
+
+function isFileDrag(event: DragEvent): boolean {
+  const types = event.dataTransfer?.types
+  return types ? Array.from(types).includes("Files") : false
+}
+
+// Section 2.2 and 2.3: the toolbar Import and Export buttons, the hidden
+// file input, drag-and-drop onto the editor area, the `Mod-s`/`Mod-o`
+// shortcuts, and the one visible status line both features share.
+export function createFileTransferControls(options: FileTransferControlsOptions): FileTransferControls {
+  const { ctx, themeState, documentIndex, room, editorRoot } = options
+
+  const statusLine = createStatusLine()
+
+  const exportButton = createActionButton("Export Markdown", "Mod-s", "\u2B07")
+  const importButton = createActionButton("Import Markdown", "Mod-o", "\u2B06")
+
+  const fileInput = document.createElement("input")
+  fileInput.type = "file"
+  fileInput.accept = ".md,text/markdown"
+  fileInput.className = "x-file-transfer-input"
+  fileInput.tabIndex = -1
+  fileInput.setAttribute("aria-hidden", "true")
+
+  const root = document.createElement("div")
+  root.className = "x-file-transfer-controls"
+  root.append(exportButton, importButton, fileInput, statusLine.element)
+
+  function handleExport(): void {
+    try {
+      const body = getMarkdown()(ctx)
+      const theme = themeState.get()
+      const content = buildExportContent(theme, body)
+      const currentTitle = documentIndex.list().find((entry) => entry.id === room)?.title ?? ""
+      const filename = buildExportFilename(currentTitle)
+      downloadMarkdownFile(filename, content)
+    } catch (caught) {
+      statusLine.showError(caught instanceof Error ? caught.message : "Export failed for an unknown reason.")
+    }
+  }
+
+  async function handleImportFile(file: File): Promise<void> {
+    const filenameError = validateImportFilename(file.name)
+    if (filenameError) {
+      statusLine.showError(filenameError)
+      return
+    }
+
+    const sizeError = validateImportFileSize(file.size, file.name)
+    if (sizeError) {
+      statusLine.showError(sizeError)
+      return
+    }
+
+    let source: string
+    try {
+      source = await readFileAsText(file)
+    } catch {
+      statusLine.showError(`The file "${file.name}" is not valid UTF-8 text. x-editor cannot import a binary file.`)
+      return
+    }
+
+    const { theme, body } = parseImportedMarkdown(source)
+    const title = deriveImportTitle(file.name)
+
+    try {
+      await options.onImportFile({ title, markdown: body, theme })
+    } catch (caught) {
+      statusLine.showError(caught instanceof Error ? caught.message : "Import failed for an unknown reason.")
+    }
+  }
+
+  exportButton.addEventListener("click", handleExport)
+
+  importButton.addEventListener("click", () => {
+    fileInput.click()
+  })
+
+  fileInput.addEventListener("change", () => {
+    const file = fileInput.files?.[0]
+    // Reset now, not only after a successful read, so choosing the exact
+    // same file again after fixing it still fires a `change` event.
+    fileInput.value = ""
+    if (!file) return
+    void handleImportFile(file)
+  })
+
+  // These two operate outside the ProseMirror transaction model: Export
+  // only reads the current document, and Import creates a document
+  // elsewhere. `extra-keymap.ts`'s `$useKeymap` is built for a command
+  // that runs through `commandsCtx` against the current document, so a
+  // plain window-level listener is the smaller change here.
+  function onWindowKeydown(event: KeyboardEvent): void {
+    const modifierPressed = event.metaKey || event.ctrlKey
+    if (!modifierPressed) return
+    const key = event.key.toLowerCase()
+    if (key === "s") {
+      event.preventDefault()
+      handleExport()
+    } else if (key === "o") {
+      event.preventDefault()
+      fileInput.click()
+    }
+  }
+
+  window.addEventListener("keydown", onWindowKeydown)
+
+  // Section 2.2, drag-and-drop detail: counts nested `dragenter`/`dragleave`
+  // pairs, because the browser fires both for every descendant element the
+  // pointer crosses while a file is dragged over the editor, not once for
+  // `editorRoot` as a whole. Without the count, the highlight would flicker
+  // off every time the pointer crossed from one paragraph into another.
+  let dragDepth = 0
+
+  function onDragEnter(event: DragEvent): void {
+    if (!isFileDrag(event)) return
+    event.preventDefault()
+    dragDepth += 1
+    editorRoot.classList.add("x-file-transfer-drop-active")
+  }
+
+  function onDragOver(event: DragEvent): void {
+    if (!isFileDrag(event)) return
+    // Without this, the browser's default behaviour navigates the whole
+    // tab to the dropped file instead of handing it to `onDrop` below.
+    event.preventDefault()
+  }
+
+  function onDragLeave(event: DragEvent): void {
+    if (!isFileDrag(event)) return
+    dragDepth = Math.max(0, dragDepth - 1)
+    if (dragDepth === 0) editorRoot.classList.remove("x-file-transfer-drop-active")
+  }
+
+  function onDrop(event: DragEvent): void {
+    if (!isFileDrag(event)) return
+    event.preventDefault()
+    // Stops the CodeMirror node view's own drop handling (`code-mirror-config.ts`)
+    // and ProseMirror's own node-drop handling from also acting on the same
+    // file drop, once this listener has claimed it.
+    event.stopPropagation()
+    dragDepth = 0
+    editorRoot.classList.remove("x-file-transfer-drop-active")
+    const file = event.dataTransfer?.files?.[0]
+    if (!file) return
+    void handleImportFile(file)
+  }
+
+  // Capture phase, because the CodeMirror 6 instance inside a fenced code
+  // block installs its own drag-and-drop handling on its own DOM nodes,
+  // nested inside `editorRoot`. Capturing on `editorRoot` runs before any
+  // listener on a descendant node, in either phase, so a file dropped
+  // anywhere inside the editor, a code block included, always reaches this
+  // handler first. `isFileDrag` still guards every call, so a plain
+  // ProseMirror content drag, for example reordering a list item, is left
+  // completely alone.
+  editorRoot.addEventListener("dragenter", onDragEnter, true)
+  editorRoot.addEventListener("dragover", onDragOver, true)
+  editorRoot.addEventListener("dragleave", onDragLeave, true)
+  editorRoot.addEventListener("drop", onDrop, true)
+
+  return {
+    element: root,
+
+    destroy(): void {
+      window.removeEventListener("keydown", onWindowKeydown)
+      editorRoot.removeEventListener("dragenter", onDragEnter, true)
+      editorRoot.removeEventListener("dragover", onDragOver, true)
+      editorRoot.removeEventListener("dragleave", onDragLeave, true)
+      editorRoot.removeEventListener("drop", onDrop, true)
+      statusLine.destroy()
+    },
+  }
+}

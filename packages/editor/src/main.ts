@@ -9,11 +9,14 @@ import "./diagnostics/diagnostics-panel.css"
 import "./collab/connection-panel.css"
 import "./collab/live-cursors.css"
 import "./sidebar/sidebar.css"
+import "./file-transfer/file-transfer.css"
 
 import { getRoomParamFromUrl, isReservedRoomName, urlWithRoom } from "./collab/room"
 import { isDiagnosticsRequested, mountDiagnosticsPanel } from "./diagnostics/diagnostics-panel"
 import { createDocumentIndexClient } from "./documents/document-index"
+import type { ImportedDocumentSeed } from "./file-transfer/file-transfer-controls"
 import { createSidebar } from "./sidebar/sidebar"
+import type { ThemeName } from "./themes"
 import { deleteRoomOnHub } from "./workspace/hub-http"
 import { openDocumentSession, type DocumentSession } from "./workspace/document-session"
 
@@ -46,14 +49,25 @@ async function main(): Promise<void> {
   // 2.4's failure-mode list, and the Part 5 "switch 10 times" check).
   let switchToken = 0
 
-  async function openDocument(id: string, pushHistory: boolean): Promise<void> {
+  async function openDocument(
+    id: string,
+    pushHistory: boolean,
+    initialContent?: { markdown: string; theme: ThemeName },
+  ): Promise<void> {
     const token = ++switchToken
     const previous = currentSession
     currentSession = null
     if (previous) await previous.destroy()
     if (token !== switchToken) return
 
-    const session = await openDocumentSession({ room: id, toolbarRoot, editorRoot, documentIndex })
+    const session = await openDocumentSession({
+      room: id,
+      toolbarRoot,
+      editorRoot,
+      documentIndex,
+      initialContent,
+      onImportFile: importMarkdownFile,
+    })
     if (token !== switchToken) {
       await session.destroy()
       return
@@ -62,6 +76,14 @@ async function main(): Promise<void> {
     currentSession = session
     sidebar.setCurrent(id)
     if (pushHistory) history.pushState(null, "", urlWithRoom(id))
+  }
+
+  // Section 2.2 of the brief: import always creates a new document instead
+  // of overwriting the open one, because overwriting a synced document
+  // destroys every other machine's copy with no undo.
+  async function importMarkdownFile(seed: ImportedDocumentSeed): Promise<void> {
+    const id = documentIndex.createDocument(seed.title)
+    await openDocument(id, true, { markdown: seed.markdown, theme: seed.theme })
   }
 
   async function deleteDocument(id: string): Promise<void> {
