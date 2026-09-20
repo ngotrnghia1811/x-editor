@@ -27,6 +27,33 @@ machine's copy readable offline. See
   nvm install 24 && nvm use 24
   ```
 
+### If `pnpm dev` still fails with a missing native binding
+
+A Node.js upgrade on Ubuntu 24.04 can reveal this second, different error.
+
+```
+Error: Cannot find native binding. npm has a bug related to optional dependencies
+  cause: Error: Cannot find module '@rolldown/binding-wasm32-wasi'
+    cause: Error: Cannot find module '@rolldown/binding-linux-x64-gnu'
+      cause: Error: Cannot find module '../rolldown-binding.linux-x64-gnu.node'
+Node.js v24.21.0
+```
+
+1. Remove the stale install.
+2. Reinstall.
+3. Start the dev server.
+
+```sh
+rm -rf node_modules packages/*/node_modules
+pnpm install
+pnpm dev
+```
+
+The first `pnpm install` here ran under the old Node.js 18.19.1 and left
+`node_modules` without a working native binary for `rolldown`. A plain
+`pnpm install` later reports `Already up to date` and skips repair,
+because pnpm does not verify that every native binary exists on disk.
+
 ## Install
 
 1. Clone the repository, then move into it.
@@ -41,6 +68,18 @@ machine's copy readable offline. See
    ```sh
    pnpm install
    ```
+
+## Set up the `.env` file
+
+The hub reads `.env` at the repository root. Git ignores the file.
+
+```sh
+cp .env.example .env
+```
+
+Edit `.env` and fill in `X_EDITOR_GOOGLE_CLIENT_ID`,
+`X_EDITOR_GOOGLE_CLIENT_SECRET`, and `X_EDITOR_DRIVE`. A shell variable
+always overrides the value in `.env`.
 
 ## Run the editor alone, with no sync
 
@@ -180,24 +219,23 @@ classifies that scope as non-sensitive.
 
 ### Grant access and start the hub with Drive on
 
-1. Export the client ID and the client secret.
+Fill in `.env` with the client ID and secret from the step above.
 
-   ```sh
-   export X_EDITOR_GOOGLE_CLIENT_ID=<your-client-id>
-   export X_EDITOR_GOOGLE_CLIENT_SECRET=<your-client-secret>
-   ```
+1. Run the login command once. It opens a consent page in your browser.
+2. Start the hub.
 
-2. Run the login command once. It opens a consent page in your browser.
+```sh
+pnpm drive-login
+pnpm hub
+```
 
-   ```sh
-   pnpm drive-login
-   ```
+Export the same three variables by hand instead.
 
-3. Start the hub with Drive turned on.
-
-   ```sh
-   X_EDITOR_DRIVE=1 pnpm hub
-   ```
+```sh
+export X_EDITOR_GOOGLE_CLIENT_ID=<your-client-id>
+export X_EDITOR_GOOGLE_CLIENT_SECRET=<your-client-secret>
+export X_EDITOR_DRIVE=1
+```
 
 The login command writes a token file to
 `.x-editor-data/google-token.json`. This file is a credential.

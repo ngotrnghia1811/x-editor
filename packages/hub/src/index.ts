@@ -4,6 +4,7 @@ import { resolveDataDir } from "./data-dir"
 import { startAnnouncing } from "./discovery"
 import type { DriveTierCredentials } from "./drive/drive-tier-runtime"
 import { readHubPort } from "./hub-config"
+import { loadEnvFile } from "./load-env"
 import { buildPortBusyMessage } from "./port-busy-message"
 import { findPortHolder } from "./port-holder"
 import { startHub, type Hub } from "./server"
@@ -35,6 +36,7 @@ function readDriveCredentials(): DriveTierCredentials | null {
 }
 
 async function main(): Promise<void> {
+  loadEnvFile()
   const port = readHubPort()
   const host = process.env["X_EDITOR_HUB_HOST"] ?? DEFAULT_HOST
   const dataDir = resolveDataDir()

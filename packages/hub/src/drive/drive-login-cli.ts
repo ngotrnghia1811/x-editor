@@ -1,8 +1,10 @@
 import { resolveDataDir } from "../data-dir"
+import { loadEnvFile } from "../load-env"
 import { runLoopbackConsentFlow } from "./oauth"
 import { saveToken, tokenFilePath } from "./token-store"
 
 async function main(): Promise<void> {
+  loadEnvFile()
   const clientId = process.env["X_EDITOR_GOOGLE_CLIENT_ID"]
   const clientSecret = process.env["X_EDITOR_GOOGLE_CLIENT_SECRET"]
   if (!clientId || !clientSecret) {

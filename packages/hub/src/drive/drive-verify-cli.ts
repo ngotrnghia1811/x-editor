@@ -2,6 +2,7 @@ import type { Credentials } from "google-auth-library"
 import { google } from "googleapis"
 import * as Y from "yjs"
 import { resolveDataDir } from "../data-dir"
+import { loadEnvFile } from "../load-env"
 import type { DriveApi } from "./drive-api"
 import { DriveRoomStore } from "./drive-room-store"
 import { ensureDeviceId } from "./device-id"
@@ -63,6 +64,7 @@ async function cleanupRoom(api: DriveApi, room: string): Promise<{ deleted: numb
 }
 
 async function main(): Promise<void> {
+  loadEnvFile()
   const clientId = process.env["X_EDITOR_GOOGLE_CLIENT_ID"]
   const clientSecret = process.env["X_EDITOR_GOOGLE_CLIENT_SECRET"]
   const missing: string[] = []
