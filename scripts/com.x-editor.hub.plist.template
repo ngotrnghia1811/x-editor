@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.x-editor.hub</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>__PNPM_PATH__</string>
+		<string>hub</string>
+	</array>
+	<key>WorkingDirectory</key>
+	<string>__REPO_ROOT__</string>
+	<key>RunAtLoad</key>
+	<true/>
+	<!-- KeepAlive is unconditional, not a SuccessfulExit dict, because the
+	     program pnpm wraps two more layers before the real hub process
+	     (packages/hub/src/index.ts). A direct kill of that inner process
+	     lets its own SIGTERM handler exit 0, and pnpm relays that success
+	     up through both layers, so the top-level exit code launchd sees
+	     is 0 even for a forced kill. Measured on 2026-09-19: a dict with
+	     SuccessfulExit=false did not restart the job after "kill" on the
+	     inner process, because launchd saw a successful exit. A clean
+	     stop is done by removing the job with "launchctl bootout"
+	     (scripts/install-hub-service.sh --uninstall), not by an exit-code
+	     rule, since bootout leaves no job for KeepAlive to act on. -->
+	<key>KeepAlive</key>
+	<true/>
+	<key>StandardOutPath</key>
+	<string>__LOG_OUT_PATH__</string>
+	<key>StandardErrorPath</key>
+	<string>__LOG_ERR_PATH__</string>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>__PATH_VALUE__</string>
+	</dict>
+</dict>
+</plist>

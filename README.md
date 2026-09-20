@@ -268,6 +268,72 @@ pnpm build
 - Chunk encryption is designed but not implemented. Drive holds
   plaintext today.
 
+## Operations
+
+### Set up an Ubuntu machine
+
+After you pull this repository on the Ubuntu machine, run
+`scripts/setup-ubuntu.sh`. The script checks Node.js and pnpm, removes a
+stale `node_modules` tree, reinstalls dependencies, and checks that the
+Linux native binding for the rolldown bundler exists.
+
+```sh
+scripts/setup-ubuntu.sh
+```
+
+Pass `--yes` to skip every confirmation prompt. Pass `--help` to print
+usage and exit.
+
+The script refuses to run on a non-Linux machine. It never runs `sudo`
+itself. It only prints a `sudo` command for you to run by hand, for
+example the `epiphany-browser` install line at the end.
+
+### Run the hub as a service
+
+`scripts/install-hub-service.sh` installs the hub as a `launchd` agent
+under your own user account, at
+`~/Library/LaunchAgents/com.x-editor.hub.plist`.
+
+```sh
+scripts/install-hub-service.sh
+```
+
+An agent runs as the logged-in user and needs no `sudo`. It starts at
+login, not at boot, and it is subject to the macOS local network privacy
+policy. See "Run the hub as a root daemon instead" below for the
+trade-off of the alternative.
+
+The script finds `pnpm` on your `PATH`, writes the plist from
+`scripts/com.x-editor.hub.plist.template`, then loads and starts the
+service. It waits for the hub to bind port 17017, and it fails with the
+log paths printed if the hub does not start.
+
+### Check the service
+
+```sh
+launchctl print gui/501/com.x-editor.hub
+tail -f ~/Library/Logs/x-editor/hub.out.log
+tail -f ~/Library/Logs/x-editor/hub.err.log
+scripts/install-hub-service.sh --uninstall
+```
+
+If your user ID differs, replace `501` with the number that `id -u`
+prints. The uninstall step stops the agent and deletes the plist. It
+does not delete the log files or `.x-editor-data/`.
+
+### Run the hub as a root daemon instead
+
+A `launchd` daemon runs as root from `/Library/LaunchDaemons/`, starts at
+boot before any login, and needs `sudo` to install. A daemon is NOT
+subject to the macOS local network privacy policy. That policy applies
+only inside a user's own login session.
+
+This project does not install a daemon by default. The hub process needs
+to read this repository under your own home directory. A root process
+that reads a user directory can hit file permission problems. Build a
+daemon variant only if the hub must survive a machine that never logs in
+a user, for example a headless server.
+
 ## License
 
 MIT. See LICENSE.
