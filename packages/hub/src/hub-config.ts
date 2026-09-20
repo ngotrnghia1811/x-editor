@@ -1,0 +1,21 @@
+// The hub's default WebSocket port. Port 1234 collided constantly with
+// other local tools, most recently a stale hub from 2026-09-14 that a
+// user found still bound five days later, on 2026-09-19, blocking a new
+// Drive-enabled hub from starting (Part 1 of the brief). 17017 carries no
+// entry in `/etc/services` and sits below both the Linux (32768) and
+// macOS (49152) ephemeral port ranges, so it is unlikely to collide with
+// a registered service or a short-lived outbound socket either.
+export const DEFAULT_HUB_PORT = 17017
+
+// `env` defaults to `process.env` but accepts an explicit object too, so
+// a test can assert the override behavior with no global state to reset
+// afterward.
+export function readHubPort(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env["X_EDITOR_HUB_PORT"]
+  if (!raw) return DEFAULT_HUB_PORT
+  const parsed = Number.parseInt(raw, 10)
+  if (Number.isNaN(parsed)) {
+    throw new Error(`X_EDITOR_HUB_PORT must be a number. Got: ${raw}`)
+  }
+  return parsed
+}

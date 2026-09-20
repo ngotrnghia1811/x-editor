@@ -3,19 +3,15 @@ import { formatStartupBanner, listLanAddresses } from "./banner"
 import { resolveDataDir } from "./data-dir"
 import { startAnnouncing } from "./discovery"
 import type { DriveTierCredentials } from "./drive/drive-tier-runtime"
-import { startHub } from "./server"
+import { readHubPort } from "./hub-config"
+import { buildPortBusyMessage } from "./port-busy-message"
+import { findPortHolder } from "./port-holder"
+import { startHub, type Hub } from "./server"
 
-const DEFAULT_PORT = 1234
 const DEFAULT_HOST = "0.0.0.0"
 
-function readPort(): number {
-  const raw = process.env["X_EDITOR_HUB_PORT"]
-  if (!raw) return DEFAULT_PORT
-  const parsed = Number.parseInt(raw, 10)
-  if (Number.isNaN(parsed)) {
-    throw new Error(`X_EDITOR_HUB_PORT must be a number. Got: ${raw}`)
-  }
-  return parsed
+function isAddrInUseError(error: unknown): error is NodeJS.ErrnoException {
+  return typeof error === "object" && error !== null && (error as NodeJS.ErrnoException).code === "EADDRINUSE"
 }
 
 // Reads the two Drive credential env vars only when `X_EDITOR_DRIVE=1`.
@@ -39,12 +35,28 @@ function readDriveCredentials(): DriveTierCredentials | null {
 }
 
 async function main(): Promise<void> {
-  const port = readPort()
+  const port = readHubPort()
   const host = process.env["X_EDITOR_HUB_HOST"] ?? DEFAULT_HOST
   const dataDir = resolveDataDir()
   const drive = readDriveCredentials()
 
-  const hub = await startHub({ host, port, dataDir, drive })
+  let hub: Hub
+  try {
+    hub = await startHub({ host, port, dataDir, drive })
+  } catch (error) {
+    if (!isAddrInUseError(error)) throw error
+    // WHY this branch exists: a hub started on 2026-09-14 was still bound
+    // to port 1234 five days later, on 2026-09-19, and a second,
+    // Drive-enabled hub could not start. The user saw only a raw Node
+    // stack trace naming the port, so they had to be told to run `lsof`
+    // by hand to find the five-day-old culprit. This prints the PID, its
+    // start time and command, and the exact `kill` command instead, and
+    // never kills anything itself.
+    const holder = findPortHolder(port)
+    console.error(buildPortBusyMessage(port, holder?.pid ?? null, holder?.detail ?? null))
+    process.exitCode = 1
+    return
+  }
 
   console.log(formatStartupBanner(hub.port, listLanAddresses()))
   console.log(`Data directory: ${dataDir}`)

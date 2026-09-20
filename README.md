@@ -7,10 +7,25 @@ machine's copy readable offline. See
 
 ## Requirements
 
-- Node.js 20 or newer.
+- Node.js 20.19.0 or newer. Older versions lack `node:util`'s
+  `styleText` export, which the editor's `rolldown` bundler needs.
 - pnpm 10 or newer.
 - This repository builds and runs its tests with Node.js v26.7.0 and pnpm
   12.4.1.
+- Ubuntu 24.04 ships Node.js 18.19.1, which fails the check above. Fix it
+  with NodeSource, for one pinned system version.
+
+  ```sh
+  curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash -
+  sudo apt-get install -y nodejs
+  ```
+
+  As an alternative, use nvm, to switch Node versions per project.
+
+  ```sh
+  curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.7/install.sh | bash
+  nvm install 24 && nvm use 24
+  ```
 
 ## Install
 
@@ -76,7 +91,7 @@ One machine runs the hub. The other machines connect to it over the LAN.
    ```
 
 2. Copy one `Network:` line that the hub prints, for example
-   `ws://192.0.2.20:1234`.
+   `ws://192.0.2.20:17017`.
 3. On each other machine, open the editor and paste that address into the
    hub address field.
 4. Press Connect.
@@ -84,6 +99,12 @@ One machine runs the hub. The other machines connect to it over the LAN.
 Two machines share one document by opening the same sidebar entry. See
 "Multiple documents" above for the sidebar controls, and for how the
 `?room=` address in the URL now follows the open document automatically.
+
+## If the port is busy
+
+A second hub cannot bind a port another hub already holds. It prints the
+port, the PID already using it, its start time and command, and the
+exact `kill` command to run. It never kills a process by itself.
 
 ## Keep the connection stable
 
@@ -117,11 +138,11 @@ only for one test session.
 
 ### Allow the port through the firewall
 
-1. The hub listens on TCP port 1234 by default.
+1. The hub listens on TCP port 17017 by default.
 2. On Ubuntu, open the port.
 
    ```sh
-   sudo ufw allow 1234/tcp
+   sudo ufw allow 17017/tcp
    ```
 
 3. On macOS, approve the firewall prompt for the Node process the first
@@ -181,6 +202,17 @@ classifies that scope as non-sensitive.
 The login command writes a token file to
 `.x-editor-data/google-token.json`. This file is a credential.
 `.gitignore` already excludes it. You must never commit it.
+
+### Verify Google Drive end to end
+
+`pnpm drive-verify` writes real chunks to your Drive account, compacts
+them, restores from the result, and deletes everything it created.
+
+```sh
+pnpm drive-verify
+```
+
+Each step prints `PASS` or `FAIL`, and a final line names the total.
 
 ## Run the checks
 

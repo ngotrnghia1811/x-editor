@@ -237,6 +237,28 @@ export async function startHub(options: HubOptions): Promise<Hub> {
 
   const wss = new WebSocketServer({ server: httpServer })
 
+  // WHY this listener exists, and why it is attached to `wss`, not to
+  // `httpServer`: `ws`'s own `WebSocketServer`, constructed with
+  // `{ server: httpServer }`, attaches its own `error` listener directly
+  // onto `httpServer` and re-emits that event on itself
+  // (`ws/lib/websocket-server.js`'s `addListeners` call in its
+  // constructor, read from the installed `ws@8.21.3` source). An
+  // `EventEmitter`'s default behavior for an unhandled `error` event is
+  // to throw, so `wss`'s re-emitted copy crashes the process with a raw
+  // stack trace even when `httpServer` itself has its own listener. This
+  // is exactly the bare `Error: listen EADDRINUSE` trace a user saw when
+  // a five-day-old stale hub still held the port (Part 2 of the brief).
+  // A permanent listener, not a `.once`, because a startup failure is not
+  // the only time this can fire, and this file already logs a
+  // per-connection socket error the same way instead of letting it crash
+  // the hub (see `socket.on("error", ...)` below).
+  let startupSettled = false
+  wss.on("error", (error: Error) => {
+    if (startupSettled) {
+      console.error("[hub] websocket server error", error)
+    }
+  })
+
   wss.on("connection", (socket: WebSocket, request) => {
     const roomName = roomNameFromUrl(request.url)
 
@@ -360,8 +382,24 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     })
   })
 
-  await new Promise<void>((resolve) => {
-    httpServer.listen(options.port ?? 0, host, resolve)
+  // Listening on `wss`, not on `httpServer` directly, is what actually
+  // catches a bind failure such as `EADDRINUSE`: see the `wss.on("error",
+  // ...)` comment above for why `httpServer`'s own `error` event is not
+  // enough by itself. Converting it into a rejected promise lets the
+  // caller (`index.ts`'s `main`) catch `EADDRINUSE` specifically and
+  // print a message naming the port and the process holding it, instead
+  // of a bare stack trace.
+  await new Promise<void>((resolve, reject) => {
+    const handleStartupError = (error: Error): void => {
+      startupSettled = true
+      reject(error)
+    }
+    wss.once("error", handleStartupError)
+    httpServer.listen(options.port ?? 0, host, () => {
+      wss.off("error", handleStartupError)
+      startupSettled = true
+      resolve()
+    })
   })
 
   const address = httpServer.address()
