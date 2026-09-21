@@ -69,13 +69,31 @@ async function main(): Promise<void> {
     addresses: listLanAddresses(),
   })
 
+  // A held handle this file never anticipated (a future dependency's own
+  // keep-alive agent, for example) must not strand the port the way Part
+  // 1's incident did. This backstop is independent of what `hub.close()`
+  // itself releases, and it names the still-open handle types before it
+  // forces the exit, so the next person sees the cause in the log
+  // instead of only a late `kill -9`.
+  const SHUTDOWN_GUARD_MS = 10000
+
   let shuttingDown = false
   async function shutdown(signal: NodeJS.Signals): Promise<void> {
     if (shuttingDown) return
     shuttingDown = true
     console.log(`\n[hub] received ${signal}, saving rooms and closing`)
     announcer.stop()
+
+    const guard = setTimeout(() => {
+      const stillOpen = process.getActiveResourcesInfo()
+      console.error(
+        `[hub] still alive ${SHUTDOWN_GUARD_MS / 1000}s after ${signal}, forcing exit. Open handles: ${stillOpen.join(", ")}`
+      )
+      process.exit(0)
+    }, SHUTDOWN_GUARD_MS)
+
     await hub.close()
+    clearTimeout(guard)
     process.exit(0)
   }
 

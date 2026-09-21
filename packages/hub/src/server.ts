@@ -453,18 +453,51 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     port,
     host,
     async close(): Promise<void> {
-      for (const room of rooms.values()) {
-        await room.persistence.flush(room.doc)
-        for (const connection of room.connections) {
-          connection.socket.close()
-        }
-      }
-      await new Promise<void>((resolve, reject) => {
+      // Order matters (Part 1.3 of the brief): stop accepting new work
+      // first, then flush, then release handles. These two calls only
+      // REGISTER the close intent, they do not wait for it, so no new
+      // connection or room can start from this line on, before a single
+      // byte of the flush below has run.
+      const wssClosed = new Promise<void>((resolve, reject) => {
         wss.close((error) => (error ? reject(error) : resolve()))
       })
-      await new Promise<void>((resolve, reject) => {
+      const httpClosed = new Promise<void>((resolve, reject) => {
         httpServer.close((error) => (error ? reject(error) : resolve()))
       })
+
+      for (const room of rooms.values()) {
+        await room.persistence.flush(room.doc)
+      }
+
+      // Release handles. `socket.close()` performs a graceful WebSocket
+      // handshake that waits for the peer to send its own close frame
+      // back, and an unresponsive peer gets up to `ws`'s own 30 second
+      // `CLOSE_TIMEOUT` (installed at
+      // `ws/lib/constants.js`, read directly, not assumed) before the
+      // library forces the socket shut on its own. A laptop that went to
+      // sleep mid-session, one WiFi drop away on any of the 3 machines
+      // this hub serves, never sends that frame, so `wss.close()` above
+      // (which waits for every tracked client to finish closing) and
+      // `httpServer.close()` right behind it both stall on exactly this,
+      // which is the confirmed cause of Part 1's incident: a real repro
+      // with one unresponsive client held the process alive for 30.08s,
+      // matching that constant exactly. Every room already flushed
+      // above, so no data depends on a graceful handshake finishing.
+      // `terminate()` drops the TCP socket immediately, with no round
+      // trip to a peer that may never answer.
+      for (const room of rooms.values()) {
+        for (const connection of room.connections) {
+          connection.socket.terminate()
+        }
+      }
+      // Covers a socket `wss` never tracked at all, for example an idle
+      // HTTP keep-alive connection that made one plain request (the
+      // `DELETE /rooms/:name` caller, or a CORS preflight) and never
+      // upgraded to WebSocket. `httpServer.close()` on its own waits for
+      // a connection like that to end on its own timing, with no bound.
+      httpServer.closeAllConnections()
+
+      await Promise.all([wssClosed, httpClosed])
     },
   }
 }
