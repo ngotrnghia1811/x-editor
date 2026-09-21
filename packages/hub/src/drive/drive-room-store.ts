@@ -29,6 +29,11 @@ export interface CompactionResult {
   undeletedCount?: number
 }
 
+export interface DeleteRoomResult {
+  deletedFileNames: string[]
+  failedIds: string[]
+}
+
 interface DecodedFile {
   file: DriveFile
   decoded: DecodedChunk
@@ -246,5 +251,33 @@ export class DriveRoomStore {
       deletedCount: toDelete.length - failedDeletes,
       undeletedCount: failedDeletes,
     }
+  }
+
+  // Removes every Drive object this room ever created: every chunk,
+  // every snapshot, and every lease file `compact()` itself never
+  // deletes on its own. The query names `xeRoom` ALONE, with no
+  // `xeType` filter, for exactly that last reason. This is the shared
+  // implementation behind both `server.ts`'s automatic cleanup when a
+  // document is deleted and the `pnpm drive-verify --clean-room` CLI
+  // flag, so both stay correct together if the file-naming scheme ever
+  // grows a new `xeType`. Mirrors the query shape `drive-verify-cli.ts`'s
+  // own `cleanupRoom` already used for its own temporary verify room.
+  async deleteRoom(): Promise<DeleteRoomResult> {
+    const files = await this.api.listFiles({ appProperties: { xeRoom: this.room } })
+    const results = await Promise.allSettled(files.map((file) => this.api.deleteFile(file.id)))
+
+    const deletedFileNames: string[] = []
+    const failedIds: string[] = []
+    results.forEach((result, index) => {
+      const file = files[index]
+      if (!file) return
+      if (result.status === "fulfilled") {
+        deletedFileNames.push(file.name)
+      } else {
+        failedIds.push(file.id)
+      }
+    })
+
+    return { deletedFileNames, failedIds }
   }
 }

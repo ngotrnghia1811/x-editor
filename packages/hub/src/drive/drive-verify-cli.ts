@@ -41,6 +41,39 @@ async function runStep(name: string, fn: () => Promise<string>): Promise<StepRes
   }
 }
 
+// Returns `undefined` when `--clean-room` is absent from argv, so `main`
+// runs the normal 8-step self-test below. Returns an empty string when
+// the flag is present but carries no room id, which `main` treats as a
+// usage error. Returns the room id otherwise. A dedicated flag, not a
+// throwaway script, is the reusable tool this brief asks for: the exact
+// same `DriveRoomStore.deleteRoom()` this function drives also backs
+// `server.ts`'s cleanup on an ordinary document delete, so both paths
+// stay correct together.
+function readCleanRoomFlag(argv: string[]): string | undefined {
+  const flagIndex = argv.indexOf("--clean-room")
+  if (flagIndex === -1) return undefined
+  return argv[flagIndex + 1] ?? ""
+}
+
+// The one-shot orphan cleanup this brief calls for, and the tool for
+// every future one: `deleteRoom()` queries by `xeRoom` alone, so it never
+// touches a different room's files, the live `__index` document included,
+// because that room's own chunks carry `xeRoom: "__index"`, never the
+// room id this call was given.
+async function runCleanRoom(driveApi: DriveApi, deviceId: string, room: string): Promise<void> {
+  const store = new DriveRoomStore(driveApi, { room, deviceId })
+  console.log(`Deleting every Drive file for room "${room}"...`)
+  const result = await store.deleteRoom()
+  for (const name of result.deletedFileNames) {
+    console.log(`  deleted: ${name}`)
+  }
+  console.log(`Deleted ${result.deletedFileNames.length} file(s).`)
+  if (result.failedIds.length > 0) {
+    console.error(`Could not delete ${result.failedIds.length} file(s), id(s): ${result.failedIds.join(", ")}`)
+    process.exitCode = 1
+  }
+}
+
 async function cleanupRoom(api: DriveApi, room: string): Promise<{ deleted: number; failedIds: string[] }> {
   // Naming only `xeRoom` in the query, with no `xeType`, matches every
   // chunk, snapshot, and lease file this run could have created (Part
@@ -97,6 +130,20 @@ async function main(): Promise<void> {
   })
 
   const driveApi = new GoogleDriveApi(oauth2Client)
+
+  const cleanRoomArg = readCleanRoomFlag(process.argv.slice(2))
+  if (cleanRoomArg !== undefined) {
+    if (cleanRoomArg.length === 0) {
+      console.error(
+        "--clean-room needs a room id. Example: pnpm drive-verify -- --clean-room e72b645a-d8ae-4d91-b590-5876bd834337"
+      )
+      process.exitCode = 1
+      return
+    }
+    await runCleanRoom(driveApi, deviceId, cleanRoomArg)
+    return
+  }
+
   const api = withRetryingDriveApi(driveApi)
   const room = `__verify-${Date.now()}`
   const roomStore = new DriveRoomStore(driveApi, { room, deviceId })

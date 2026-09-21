@@ -44,6 +44,14 @@ export interface HubOptions {
   // vars are set (Part 4.4 of the brief). `null` or omitted keeps the hub
   // on local file storage only, which is the default.
   drive?: DriveTierCredentials | null
+  // Test-only seam, mirroring `hub-config.ts`'s `readHubPort(env = ...)`
+  // override pattern: when present, this exact runtime is used instead
+  // of building one from `drive` through a real Google OAuth client.
+  // Lets a test prove the Drive-delete-on-room-delete policy over a
+  // real HTTP call, backed by `InMemoryDriveApi`, with no real Google
+  // account involved. `index.ts`, the one production caller, never sets
+  // this and always goes through `drive` above.
+  driveTierForTests?: DriveTierRuntime | null
 }
 
 export interface Hub {
@@ -81,6 +89,32 @@ function pathnameOf(url: string | undefined): string {
   return (url ?? "/").split("?")[0] ?? "/"
 }
 
+// Deletes every Drive object a room ever created, once the room's local
+// file is already gone. Exported, not only called from `handleDeleteRoom`
+// below, so `delete-room-drive-cleanup.test.ts` can prove this exact
+// policy against `InMemoryDriveApi`, with no real Google account and no
+// dependency on `startHub`'s own closures. `driveTier` is `null` on every
+// hub with Drive off, which is the default, so that case returns with no
+// log line and no Drive call at all.
+export async function cleanupDriveForRoom(driveTier: DriveTierRuntime | null, room: string): Promise<void> {
+  if (!driveTier) return
+  try {
+    const result = await driveTier.makeRoomStore(room).deleteRoom()
+    const failedNote = result.failedIds.length > 0 ? `, ${result.failedIds.length} file(s) could not be deleted` : ""
+    console.log(`[hub] drive cleanup for room "${room}": deleted ${result.deletedFileNames.length} file(s)${failedNote}`)
+  } catch (error) {
+    // WHY this never rethrows: by the time this runs, `handleDeleteRoom`
+    // has already removed the room's local file, so the document IS gone
+    // locally regardless of what happens here. Failing the HTTP response
+    // at this point would tell the caller the delete failed when it did
+    // not. ADR Decision 4 makes the same call for a Drive write: a Drive
+    // failure never blocks local editing. This applies that same rule to
+    // deletion, the caller's local delete always runs first and always
+    // succeeds on its own, and a Drive failure here only ever gets logged.
+    console.error(`[hub] drive cleanup failed for room "${room}"`, error)
+  }
+}
+
 export async function startHub(options: HubOptions): Promise<Hub> {
   const host = options.host ?? "0.0.0.0"
   const rooms = new Map<string, Room>()
@@ -91,9 +125,12 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   // opens. `createDriveTierRuntime` never throws. A Drive that cannot
   // start leaves this `null`, and every room falls back to local-only
   // storage, per Part 4.4 of the brief.
-  const driveTier: DriveTierRuntime | null = options.drive
-    ? await createDriveTierRuntime(options.drive, options.dataDir)
-    : null
+  const driveTier: DriveTierRuntime | null =
+    options.driveTierForTests !== undefined
+      ? options.driveTierForTests
+      : options.drive
+        ? await createDriveTierRuntime(options.drive, options.dataDir)
+        : null
 
   function broadcastUpdate(room: Room, update: Uint8Array, origin: unknown): void {
     const encoder = encoding.createEncoder()
@@ -199,6 +236,13 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     }
 
     await deleteRoomFile(options.dataDir, roomName)
+
+    // Runs AFTER the local delete above, and its own errors never reach
+    // this response. See `cleanupDriveForRoom`'s own WHY comment for the
+    // full reasoning: the document is already gone locally by this line,
+    // so a Drive-side failure here must never turn into a failed
+    // response for a delete that, from the user's point of view, worked.
+    await cleanupDriveForRoom(driveTier, roomName)
 
     response.writeHead(204)
     response.end()
