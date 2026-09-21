@@ -337,6 +337,33 @@ The script refuses to run on a non-Linux machine. It never runs `sudo`
 itself. It only prints a `sudo` command for you to run by hand, for
 example the `epiphany-browser` install line at the end.
 
+### Build the Linux AppImage
+
+Run this on the Ubuntu machine itself, after you pull this repository.
+
+```sh
+pnpm build-appimage
+```
+
+The script checks Node.js, checks for FUSE and for the system libraries
+Electron needs, warns about the roughly 300 MB Electron download, builds
+the editor and desktop bundles, and runs `electron-builder` for the
+Linux AppImage x64 target. It prints the finished file's path and size.
+
+If the app aborts with a message naming "The SUID sandbox helper binary
+was found," this is a known Ubuntu 24.04 defect, not a bug in this
+project. Ubuntu 23.10 and later restrict the Chromium sandbox's
+unprivileged user namespace through AppArmor by default. The script
+prints the fix at the end of the build: an AppArmor profile that grants
+this one file a `userns,` permission, which keeps the real sandbox. A
+manual `--no-sandbox` flag is also printed, as an explicit choice you can
+run once by hand. This project's own code never sets that flag for you.
+
+FUSE 2 must be present to run the AppImage. On Ubuntu 24.04, install it
+with `sudo apt install libfuse2t64`. Ubuntu renamed the package from
+`libfuse2` on that release. The script checks for it and prints this
+same command if it is missing.
+
 ### Run the hub as a service
 
 `scripts/install-hub-service.sh` installs the hub as a `launchd` agent

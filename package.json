@@ -16,7 +16,8 @@
     "typecheck": "pnpm -r run typecheck",
     "test": "pnpm -r run test",
     "diagnostics": "node scripts/run-webview-diagnostics.mjs",
-    "verify-desktop": "node scripts/verify-desktop.mjs"
+    "verify-desktop": "node scripts/verify-desktop.mjs",
+    "build-appimage": "bash scripts/build-appimage.sh"
   },
   "devDependencies": {
     "playwright": "1.61.0",
