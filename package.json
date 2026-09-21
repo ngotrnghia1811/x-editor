@@ -15,7 +15,8 @@
     "drive-verify": "pnpm --filter @x-editor/hub run drive-verify",
     "typecheck": "pnpm -r run typecheck",
     "test": "pnpm -r run test",
-    "diagnostics": "node scripts/run-webview-diagnostics.mjs"
+    "diagnostics": "node scripts/run-webview-diagnostics.mjs",
+    "verify-desktop": "node scripts/verify-desktop.mjs"
   },
   "devDependencies": {
     "playwright": "1.61.0",
