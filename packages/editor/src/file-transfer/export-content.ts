@@ -1,4 +1,4 @@
-import { applyFrontmatter } from "../markdown/frontmatter"
+import { applyFrontmatter, type FrontmatterExtras } from "../markdown/frontmatter"
 import type { ThemeName } from "../themes"
 
 // Section 2.1, steps 3 and 4: the frontmatter block appears only when the
@@ -6,9 +6,11 @@ import type { ThemeName } from "../themes"
 // frontmatter block for it would add noise to every exported file.
 // `applyFrontmatter` itself only omits its block for a null theme, so this
 // function is the one place that turns the resolved "default" name into
-// that null.
-export function buildExportContent(theme: ThemeName, body: string): string {
-  return applyFrontmatter(theme === "default" ? null : theme, body)
+// that null. `frontmatterExtras` is optional so the two-argument call
+// sites already covered by `file-transfer.test.ts` keep working exactly
+// as before, for a document with no other preserved keys.
+export function buildExportContent(theme: ThemeName, body: string, frontmatterExtras?: FrontmatterExtras): string {
+  return applyFrontmatter(theme === "default" ? null : theme, body, frontmatterExtras)
 }
 
 // Section 2.1, implementation detail: create the object URL, click the

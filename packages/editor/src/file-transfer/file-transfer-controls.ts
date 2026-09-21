@@ -1,6 +1,9 @@
 import type { Ctx } from "@milkdown/kit/ctx"
 import { getMarkdown } from "@milkdown/kit/utils"
+import type * as Y from "yjs"
+import { readFrontmatterExtrasFromMeta } from "../collab/frontmatter-sync"
 import type { DocumentIndexClient } from "../documents/document-index"
+import type { FrontmatterExtras } from "../markdown/frontmatter"
 import type { ThemeName, ThemeState } from "../themes"
 import { buildExportContent, downloadMarkdownFile } from "./export-content"
 import { buildExportFilename } from "./filename"
@@ -16,11 +19,20 @@ export interface ImportedDocumentSeed {
   title: string
   markdown: string
   theme: ThemeName
+  // Every frontmatter key the source file carried besides `theme`. Carried
+  // through to `document-session.ts` so the new room's `meta` map starts
+  // with the same shape the file had, and export can write it back.
+  frontmatterExtras: FrontmatterExtras
 }
 
 export interface FileTransferControlsOptions {
   ctx: Ctx
   themeState: ThemeState
+  // The same synced `meta` `Y.Map` `document-session.ts` already reads
+  // the theme from, so Export reads back whatever this room's own import
+  // wrote (`frontmatter-sync.ts`), even in a session opened long after
+  // that import, on any of the three machines.
+  meta: Y.Map<unknown>
   documentIndex: DocumentIndexClient
   room: string
   editorRoot: HTMLElement
@@ -71,7 +83,7 @@ function isFileDrag(event: DragEvent): boolean {
 // file input, drag-and-drop onto the editor area, the `Mod-s`/`Mod-o`
 // shortcuts, and the one visible status line both features share.
 export function createFileTransferControls(options: FileTransferControlsOptions): FileTransferControls {
-  const { ctx, themeState, documentIndex, room, editorRoot } = options
+  const { ctx, themeState, meta, documentIndex, room, editorRoot } = options
 
   const statusLine = createStatusLine()
 
@@ -93,7 +105,8 @@ export function createFileTransferControls(options: FileTransferControlsOptions)
     try {
       const body = getMarkdown()(ctx)
       const theme = themeState.get()
-      const content = buildExportContent(theme, body)
+      const frontmatterExtras = readFrontmatterExtrasFromMeta(meta)
+      const content = buildExportContent(theme, body, frontmatterExtras)
       const currentTitle = documentIndex.list().find((entry) => entry.id === room)?.title ?? ""
       const filename = buildExportFilename(currentTitle)
       downloadMarkdownFile(filename, content)
@@ -123,11 +136,11 @@ export function createFileTransferControls(options: FileTransferControlsOptions)
       return
     }
 
-    const { theme, body } = parseImportedMarkdown(source)
+    const { theme, body, frontmatterExtras } = parseImportedMarkdown(source)
     const title = deriveImportTitle(file.name)
 
     try {
-      await options.onImportFile({ title, markdown: body, theme })
+      await options.onImportFile({ title, markdown: body, theme, frontmatterExtras })
     } catch (caught) {
       statusLine.showError(caught instanceof Error ? caught.message : "Import failed for an unknown reason.")
     }

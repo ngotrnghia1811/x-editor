@@ -3,6 +3,7 @@ import { replaceAll } from "@milkdown/kit/utils"
 import { createSyncClient, type SyncClient } from "@x-editor/sync"
 import { enhanceCodeBlockCopyButtons } from "../code-block/copy-button-enhancer"
 import { createConnectionPanel } from "../collab/connection-panel"
+import { writeFrontmatterExtrasToMeta } from "../collab/frontmatter-sync"
 import { bindThemeMeta, getMetaMap, readThemeFromMeta } from "../collab/theme-sync"
 import { disconnectCollab, setupCollab } from "../collab/setup-collab"
 import { setYjsUndoRedoBridge } from "../collab/yjs-undo-bridge"
@@ -10,6 +11,7 @@ import { deriveTitleFromDoc } from "../documents/derive-title"
 import type { DocumentIndexClient } from "../documents/document-index"
 import { createEditor } from "../editor/create-editor"
 import { createFileTransferControls, type ImportedDocumentSeed } from "../file-transfer/file-transfer-controls"
+import type { FrontmatterExtras } from "../markdown/frontmatter"
 import { applyThemeToDocument, ThemeState, type ThemeName } from "../themes"
 import { createToolbar } from "../toolbar/toolbar"
 
@@ -21,7 +23,7 @@ export interface DocumentSessionOptions {
   // Set only by `main.ts`'s import handler, for the one document open this
   // session must seed instead of starting empty. Every other open (new
   // document, sidebar click, page load, popstate) leaves this undefined.
-  initialContent?: { markdown: string; theme: ThemeName }
+  initialContent?: { markdown: string; theme: ThemeName; frontmatterExtras?: FrontmatterExtras }
   onImportFile: (seed: ImportedDocumentSeed) => Promise<void>
 }
 
@@ -83,9 +85,14 @@ export async function openDocumentSession(options: DocumentSessionOptions): Prom
   // An imported file's theme must win over the fresh room's own empty
   // meta map. This runs after `bindThemeMeta` wires the two-way bridge
   // above, so the write also lands in the synced map, not only in the
-  // local `ThemeState`.
+  // local `ThemeState`. The other preserved frontmatter keys have no
+  // live two-way UI of their own, so they write straight into `meta`
+  // once here, through the same map every machine already reads.
   if (options.initialContent) {
     themeState.set(options.initialContent.theme)
+    if (options.initialContent.frontmatterExtras) {
+      writeFrontmatterExtrasToMeta(meta, options.initialContent.frontmatterExtras)
+    }
   }
 
   // The prototype starts from an empty document. Crepe's own Placeholder
@@ -112,6 +119,7 @@ export async function openDocumentSession(options: DocumentSessionOptions): Prom
   const fileTransferControls = createFileTransferControls({
     ctx: crepe.editor.ctx,
     themeState,
+    meta,
     documentIndex,
     room,
     editorRoot,

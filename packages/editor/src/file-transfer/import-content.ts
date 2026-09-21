@@ -1,4 +1,4 @@
-import { extractFrontmatter } from "../markdown/frontmatter"
+import { extractFrontmatter, type FrontmatterExtras } from "../markdown/frontmatter"
 import { resolveThemeName, type ThemeName } from "../themes"
 
 // Section 2.2 guard rail: "Refuse a file larger than 2 MB."
@@ -10,6 +10,11 @@ const MARKDOWN_EXTENSIONS = [".md", ".markdown"] as const
 export interface ParsedImportFile {
   theme: ThemeName
   body: string
+  // Every frontmatter key besides `theme`, plus where `theme` sat among
+  // them. `file-transfer-controls.ts` carries this into the new
+  // document's session, which writes it into the synced `meta` map so
+  // export can put it back. See `markdown/frontmatter.ts`.
+  frontmatterExtras: FrontmatterExtras
 }
 
 // Section 2.2, step 1: read the frontmatter theme through the same helper
@@ -17,8 +22,8 @@ export interface ParsedImportFile {
 // `themes.ts`, so an unknown or missing theme name always becomes
 // "default" and never throws.
 export function parseImportedMarkdown(source: string): ParsedImportFile {
-  const { theme, body } = extractFrontmatter(source)
-  return { theme: resolveThemeName(theme), body }
+  const { theme, body, extras } = extractFrontmatter(source)
+  return { theme: resolveThemeName(theme), body, frontmatterExtras: extras }
 }
 
 function matchedMarkdownExtension(fileName: string): (typeof MARKDOWN_EXTENSIONS)[number] | null {

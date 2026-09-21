@@ -15,6 +15,7 @@ import { getRoomParamFromUrl, isReservedRoomName, urlWithRoom } from "./collab/r
 import { isDiagnosticsRequested, mountDiagnosticsPanel } from "./diagnostics/diagnostics-panel"
 import { createDocumentIndexClient } from "./documents/document-index"
 import type { ImportedDocumentSeed } from "./file-transfer/file-transfer-controls"
+import type { FrontmatterExtras } from "./markdown/frontmatter"
 import { createSidebar } from "./sidebar/sidebar"
 import type { ThemeName } from "./themes"
 import { deleteRoomOnHub } from "./workspace/hub-http"
@@ -52,7 +53,7 @@ async function main(): Promise<void> {
   async function openDocument(
     id: string,
     pushHistory: boolean,
-    initialContent?: { markdown: string; theme: ThemeName },
+    initialContent?: { markdown: string; theme: ThemeName; frontmatterExtras?: FrontmatterExtras },
   ): Promise<void> {
     const token = ++switchToken
     const previous = currentSession
@@ -83,7 +84,11 @@ async function main(): Promise<void> {
   // destroys every other machine's copy with no undo.
   async function importMarkdownFile(seed: ImportedDocumentSeed): Promise<void> {
     const id = documentIndex.createDocument(seed.title)
-    await openDocument(id, true, { markdown: seed.markdown, theme: seed.theme })
+    await openDocument(id, true, {
+      markdown: seed.markdown,
+      theme: seed.theme,
+      frontmatterExtras: seed.frontmatterExtras,
+    })
   }
 
   async function deleteDocument(id: string): Promise<void> {

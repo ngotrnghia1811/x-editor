@@ -2,7 +2,7 @@ import type { Root } from "mdast"
 import { remark } from "remark"
 import remarkGfm from "remark-gfm"
 import { remarkHighlightMark } from "remark-highlight-mark"
-import { applyFrontmatter, extractFrontmatter } from "./frontmatter"
+import { applyFrontmatter, extractFrontmatter, type FrontmatterExtras } from "./frontmatter"
 import { stripTrailingParagraphBreak } from "./normalize-trailing-break"
 
 // The standalone round-trip pipeline behind the idempotency test in section
@@ -15,12 +15,17 @@ const processor = remark().use(remarkGfm).use(remarkHighlightMark).use(stripTrai
 export interface ParsedDocument {
   theme: string | null
   tree: Root
+  // Optional so a caller that builds one of these by hand, for example a
+  // test that only needs a bare tree, still type checks with no
+  // frontmatter shape to carry. `serializeMarkdown` treats a missing
+  // value the same as an empty one.
+  extras?: FrontmatterExtras
 }
 
 export function parseMarkdown(source: string): ParsedDocument {
-  const { theme, body } = extractFrontmatter(source)
+  const { theme, body, extras } = extractFrontmatter(source)
   const tree = processor.parse(body)
-  return { theme, tree }
+  return { theme, tree, extras }
 }
 
 // Normalisation runs here, not in `parseMarkdown`, because the trailing
@@ -30,5 +35,5 @@ export function parseMarkdown(source: string): ParsedDocument {
 export function serializeMarkdown(document: ParsedDocument): string {
   const normalized = processor.runSync(document.tree) as Root
   const body = String(processor.stringify(normalized))
-  return applyFrontmatter(document.theme, body)
+  return applyFrontmatter(document.theme, body, document.extras)
 }

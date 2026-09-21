@@ -2,6 +2,7 @@ import { Crepe } from "@milkdown/crepe"
 import { collab } from "@milkdown/plugin-collab"
 import { codeMirrorFeatureConfig } from "../code-block/code-mirror-config"
 import { highlightMarkPlugins } from "../markdown/highlight-mark"
+import { normalizeTrailingBreakPlugins } from "../markdown/normalize-trailing-break-plugin"
 import { taskListPlugins } from "../markdown/task-list"
 import { extraShortcutsPlugins } from "./extra-keymap"
 
@@ -33,7 +34,12 @@ export function createEditor(options: CreateEditorOptions): Crepe {
 
   // `collab` only registers the plugin. `../collab/setup-collab.ts` binds
   // the Yjs document and connects it, once the sync client exists.
-  crepe.editor.use(highlightMarkPlugins).use(taskListPlugins).use(extraShortcutsPlugins).use(collab)
+  crepe.editor
+    .use(highlightMarkPlugins)
+    .use(normalizeTrailingBreakPlugins)
+    .use(taskListPlugins)
+    .use(extraShortcutsPlugins)
+    .use(collab)
 
   return crepe
 }
