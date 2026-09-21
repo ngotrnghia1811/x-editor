@@ -1,15 +1,57 @@
 // Font, size, and line height are not Markdown inline marks. Section 3.4
 // makes them a document theme instead, applied through CSS custom
 // properties and selected by a `data-x-theme` attribute on `<html>`.
-export type ThemeName = "default" | "serif-large" | "mono-compact"
+//
+// Round 16 grows this list from 3 to 8, per the brief "Add more themes
+// instead of per-word controls." ADR Decision 5 still stands: every name
+// here is a document-level YAML frontmatter value, for example
+// `theme: warm-reading`, never a per-word font, size, or colour control.
+export type ThemeName =
+  | "default"
+  | "serif-large"
+  | "mono-compact"
+  | "high-contrast-dark"
+  | "warm-reading"
+  | "technical-wide"
+  | "compact-dense"
+  | "generous-legible"
 
-export const THEME_NAMES: readonly ThemeName[] = ["default", "serif-large", "mono-compact"]
+export const THEME_NAMES: readonly ThemeName[] = [
+  "default",
+  "serif-large",
+  "mono-compact",
+  "high-contrast-dark",
+  "warm-reading",
+  "technical-wide",
+  "compact-dense",
+  "generous-legible",
+]
 
 export const THEME_LABELS: Record<ThemeName, string> = {
   default: "Default",
   "serif-large": "Serif large",
   "mono-compact": "Mono compact",
+  "high-contrast-dark": "High contrast dark",
+  "warm-reading": "Warm reading",
+  "technical-wide": "Technical wide",
+  "compact-dense": "Compact dense",
+  "generous-legible": "Generous legible",
 }
+
+// The 7 CSS custom properties section 3.2 of the brief requires every
+// theme to set. `style.css` is the single source of truth for the real
+// values. This list only names the properties, so a test can check
+// presence against the real CSS file with no second, hand-kept copy of
+// the theme list itself (see `tests/theme-css-properties.test.ts`).
+export const REQUIRED_THEME_CSS_PROPERTIES: readonly string[] = [
+  "--x-font-family",
+  "--x-font-family-code",
+  "--x-font-size",
+  "--x-line-height",
+  "--x-text-color",
+  "--x-bg-color",
+  "--x-accent-color",
+]
 
 export function isThemeName(value: string): value is ThemeName {
   return (THEME_NAMES as readonly string[]).includes(value)

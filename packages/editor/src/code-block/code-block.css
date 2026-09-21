@@ -9,6 +9,14 @@
   position: relative;
 }
 
+/* Section 3.2 of the brief: every theme sets its own code font stack.
+   `.cm-editor` is CodeMirror 6's own outer class, and `font-family`
+   inherits from it into `.cm-content` and every line CodeMirror renders,
+   so one rule here covers the whole fenced code block. */
+.milkdown-code-block .cm-editor {
+  font-family: var(--x-font-family-code);
+}
+
 .x-code-copy-button {
   position: absolute;
   top: 0.5rem;

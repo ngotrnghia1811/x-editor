@@ -1,29 +1,126 @@
-/* Section 3.4 themes. Font, size, and line height live here as CSS custom
-   properties, never as inline marks in the document content. */
+/* Section 3.4 themes. Font, size, line height, and colour live here as CSS
+   custom properties, never as inline marks in the document content. Round
+   16 grows the list from 3 to 8 (brief "Add more themes instead of
+   per-word controls"). Every font stack below names a font that ships by
+   default on macOS or on Ubuntu 24.04 GNOME, and every stack ends in a
+   generic family (`serif`, `sans-serif`, or `monospace`) so a machine
+   with neither still renders a readable fallback. No stack names a web
+   font, so the editor keeps working fully offline.
+
+   `[data-x-theme="default"]` restates `:root`'s own values explicitly,
+   rather than relying on `:root` alone, so every theme name in
+   `THEME_NAMES` has the same `[data-x-theme="X"]` selector shape for
+   `tests/theme-css-properties.test.ts` to read with no special case. */
 :root {
   --x-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  --x-font-family-code: "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
   --x-font-size: 16px;
   --x-line-height: normal;
+  --x-text-color: #1a1a1a;
+  --x-bg-color: #ffffff;
+  --x-accent-color: #1e6fd9;
   --x-border-color: #d0d0d0;
   --x-surface-color: #ffffff;
 }
 
+[data-x-theme="default"] {
+  --x-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  --x-font-family-code: "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+  --x-font-size: 16px;
+  --x-line-height: normal;
+  --x-text-color: #1a1a1a;
+  --x-bg-color: #ffffff;
+  --x-accent-color: #1e6fd9;
+}
+
 [data-x-theme="serif-large"] {
-  --x-font-family: Georgia, "Times New Roman", Times, serif;
+  --x-font-family: Georgia, "Times New Roman", "Liberation Serif", "Noto Serif", Times, serif;
+  --x-font-family-code: "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
   --x-font-size: 19px;
   --x-line-height: 1.75;
+  --x-text-color: #1a1a1a;
+  --x-bg-color: #ffffff;
+  --x-accent-color: #8a5a2b;
 }
 
 [data-x-theme="mono-compact"] {
   --x-font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  --x-font-family-code: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
   --x-font-size: 14px;
   --x-line-height: 1.4;
+  --x-text-color: #1a1a1a;
+  --x-bg-color: #ffffff;
+  --x-accent-color: #0f766e;
+}
+
+/* A high-contrast dark theme: near-white text on a near-black background,
+   with a bright yellow accent that stays readable on both. */
+[data-x-theme="high-contrast-dark"] {
+  --x-font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, "Noto Sans", Arial, sans-serif;
+  --x-font-family-code: Menlo, "SFMono-Regular", "Ubuntu Mono", "DejaVu Sans Mono", monospace;
+  --x-font-size: 16px;
+  --x-line-height: 1.6;
+  --x-text-color: #f2f2f2;
+  --x-bg-color: #0d0d0d;
+  --x-accent-color: #ffd60a;
+}
+
+/* A warm, low-contrast reading theme: a sepia background and a soft brown
+   text colour instead of stark black on white. */
+[data-x-theme="warm-reading"] {
+  --x-font-family: "Noto Serif", Georgia, "Liberation Serif", serif;
+  --x-font-family-code: "Liberation Mono", Menlo, "SFMono-Regular", monospace;
+  --x-font-size: 17px;
+  --x-line-height: 1.7;
+  --x-text-color: #4b3621;
+  --x-bg-color: #f4ecd8;
+  --x-accent-color: #a8501a;
+}
+
+/* A wide technical theme: the code font leads the code stack instead of
+   trailing it, and the base size runs larger than `default`, so a fenced
+   code block reads noticeably larger, per section 3.2's suggested
+   direction "a larger code font." */
+[data-x-theme="technical-wide"] {
+  --x-font-family: "Helvetica Neue", -apple-system, BlinkMacSystemFont, "Ubuntu", Arial, sans-serif;
+  --x-font-family-code: "Ubuntu Mono", "DejaVu Sans Mono", "SFMono-Regular", Menlo, "Liberation Mono", monospace;
+  --x-font-size: 17px;
+  --x-line-height: 1.5;
+  --x-text-color: #1a1a1a;
+  --x-bg-color: #ffffff;
+  --x-accent-color: #0b6e4f;
+}
+
+/* A compact, dense theme: a smaller size and a tighter line height than
+   `default`, for reading more of the document on one screen. */
+[data-x-theme="compact-dense"] {
+  --x-font-family: Arial, "Liberation Sans", "Noto Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --x-font-family-code: "DejaVu Sans Mono", "Liberation Mono", Consolas, Menlo, monospace;
+  --x-font-size: 13px;
+  --x-line-height: 1.25;
+  --x-text-color: #1a1a1a;
+  --x-bg-color: #ffffff;
+  --x-accent-color: #6d28d9;
+}
+
+/* A high-legibility theme: a larger size, generous line height, and a
+   soft (not stark) text and background pair, for the most relaxed read
+   of the 8. */
+[data-x-theme="generous-legible"] {
+  --x-font-family: Verdana, "DejaVu Sans", "Noto Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --x-font-family-code: Consolas, "DejaVu Sans Mono", Menlo, "Liberation Mono", monospace;
+  --x-font-size: 18px;
+  --x-line-height: 2;
+  --x-text-color: #242424;
+  --x-bg-color: #fbfbfa;
+  --x-accent-color: #7c3aed;
 }
 
 body {
   margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
-  color: #1a1a1a;
+  font-family: var(--x-font-family);
+  color: var(--x-text-color);
+  background: var(--x-bg-color);
 }
 
 /* Section 2.3 of the brief: a left sidebar sits beside the editor. Both
@@ -67,4 +164,19 @@ body {
   font-family: var(--x-font-family);
   font-size: var(--x-font-size);
   line-height: var(--x-line-height);
+}
+
+/* Section 3.2 of the brief: the accent colour applies to links and to the
+   highlight mark. `color-mix` keeps the mark's background a tint of the
+   accent colour instead of a full block of it, so black text stays
+   readable on every accent colour, including the dark theme's bright
+   yellow. Electron's bundled Chromium is far newer than the
+   `color-mix()` baseline, so this needs no fallback. */
+#editor-root .milkdown a {
+  color: var(--x-accent-color);
+}
+
+#editor-root .milkdown mark {
+  background-color: color-mix(in srgb, var(--x-accent-color) 35%, transparent);
+  color: inherit;
 }
