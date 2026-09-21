@@ -1,7 +1,8 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron"
 import type { DiscoveredHub } from "../main/discovery-packet"
+import type { HubToggleState } from "../main/in-process-hub"
 
-// WHY these three are literal strings, not an import from
+// WHY these six are literal strings, not an import from
 // `../shared/ipc-channels.ts`: a sandboxed preload script (this app sets
 // `sandbox: true`) runs inside Electron's restricted preload environment,
 // whose own `require` loads Electron modules and a small allow-listed
@@ -9,13 +10,18 @@ import type { DiscoveredHub } from "../main/discovery-packet"
 // `require("../shared/ipc-channels")` here threw "module not found" at
 // preload time, silently leaving `window.xEditorHostClipboard` and
 // `window.xEditorHostDiscovery` both `undefined`, with `copy-text.ts`'s
-// tier 1 falling through to tier 2 with no error anywhere. These 3
+// tier 1 falling through to tier 2 with no error anywhere. These 6
 // values must stay byte-for-byte identical to `../shared/ipc-
 // channels.ts`, which the main process (never sandboxed) still imports
-// normally.
+// normally. `import type { HubToggleState }` above is safe here, unlike
+// a value import: TypeScript erases a type-only import completely, so it
+// leaves no runtime `require()` call for the sandboxed preload to fail.
 const IPC_CLIPBOARD_WRITE_TEXT = "clipboard:write-text"
 const IPC_DISCOVERY_LIST_HUBS = "discovery:list-hubs"
 const IPC_DISCOVERY_HUBS_CHANGED = "discovery:hubs-changed"
+const IPC_HUB_GET_STATE = "hub:get-state"
+const IPC_HUB_SET_ENABLED = "hub:set-enabled"
+const IPC_HUB_STATE_CHANGED = "hub:state-changed"
 
 // WHY narrow, named functions only, never `ipcRenderer` itself: exposing
 // `ipcRenderer` directly would let renderer code send or listen on ANY
@@ -38,6 +44,22 @@ contextBridge.exposeInMainWorld("xEditorHostDiscovery", {
     ipcRenderer.on(IPC_DISCOVERY_HUBS_CHANGED, listener)
     return (): void => {
       ipcRenderer.removeListener(IPC_DISCOVERY_HUBS_CHANGED, listener)
+    }
+  },
+})
+
+// Section 2.3 of the brief (round 16): the "Act as hub" toggle, exposed
+// through named functions only, the same rule the bridge above follows.
+// Renderer code can never reach `ipcRenderer` itself, so it can never
+// send or listen on a channel this file does not name explicitly.
+contextBridge.exposeInMainWorld("xEditorHostHub", {
+  getState: (): Promise<HubToggleState> => ipcRenderer.invoke(IPC_HUB_GET_STATE),
+  setEnabled: (enabled: boolean): Promise<HubToggleState> => ipcRenderer.invoke(IPC_HUB_SET_ENABLED, enabled),
+  onStateChanged: (callback: (state: HubToggleState) => void): (() => void) => {
+    const listener = (_event: IpcRendererEvent, state: HubToggleState): void => callback(state)
+    ipcRenderer.on(IPC_HUB_STATE_CHANGED, listener)
+    return (): void => {
+      ipcRenderer.removeListener(IPC_HUB_STATE_CHANGED, listener)
     }
   },
 })

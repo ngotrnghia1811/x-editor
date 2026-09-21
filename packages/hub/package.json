@@ -6,7 +6,9 @@
   "engines": {
     "node": ">=20.19.0"
   },
+  "main": "dist/lib.js",
   "exports": {
+    ".": "./dist/lib.js",
     "./discovery": "./src/discovery.ts"
   },
   "scripts": {
@@ -14,6 +16,7 @@
     "drive-login": "tsx src/drive/drive-login-cli.ts",
     "drive-verify": "tsx src/drive/drive-verify-cli.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build": "tsc -p tsconfig.build.json && cp dist-package.json dist/package.json",
     "test": "vitest run"
   },
   "dependencies": {

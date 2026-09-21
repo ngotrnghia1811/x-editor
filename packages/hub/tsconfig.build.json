@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "CommonJS",
+    "rootDir": "src",
+    "declaration": true
+  },
+  "include": ["src"],
+  "exclude": [
+    "src/index.ts",
+    "src/data-dir.ts",
+    "src/load-env.ts",
+    "src/drive/drive-login-cli.ts",
+    "src/drive/drive-verify-cli.ts"
+  ]
+}

@@ -1,6 +1,7 @@
 import type { ConnectionState, SyncClient } from "@x-editor/sync"
 import { formatDiscoveredHubAddress, resolveManualFieldValue } from "./discovered-hubs"
 import { getHostDiscoveryBridge, type DiscoveredHub } from "./host-discovery-bridge"
+import { getHostHubBridge, type HubToggleAddress, type HubToggleState } from "./host-hub-bridge"
 
 export interface ConnectionPanel {
   element: HTMLElement
@@ -92,6 +93,73 @@ export function createConnectionPanel(client: SyncClient): ConnectionPanel {
     input.value = resolveManualFieldValue(input.value, { type: "hub-clicked", hub: selected })
   })
 
+  // Section 2.4 of the brief (round 16): the "Act as hub" toggle sits
+  // beside the discovered-hub dropdown above. `getHostHubBridge()` is
+  // `undefined` in a plain browser tab, the same way
+  // `getHostDiscoveryBridge()` is above, because a browser cannot open
+  // a server socket at all. Hidden entirely in that case: no checkbox,
+  // no warning text, nothing for a browser user to see.
+  const hubBridge = getHostHubBridge()
+  const hubToggleWrap = document.createElement("span")
+  const hubToggleCheckbox = document.createElement("input")
+  const hubToggleLabelText = document.createElement("span")
+  const hubToggleWarning = document.createElement("span")
+  const hubToggleAddress = document.createElement("span")
+  const hubToggleError = document.createElement("span")
+
+  if (hubBridge) {
+    hubToggleWrap.className = "x-hub-toggle"
+    hubToggleCheckbox.type = "checkbox"
+    hubToggleCheckbox.className = "x-hub-toggle-checkbox"
+    hubToggleCheckbox.setAttribute("aria-label", "Act as hub")
+    hubToggleLabelText.className = "x-hub-toggle-label"
+    hubToggleLabelText.textContent = "Act as hub"
+    // The checkbox's own `aria-label` above already carries the
+    // accessible name. Hiding this visible text copy from assistive
+    // tech avoids announcing "Act as hub" twice for the same control.
+    hubToggleLabelText.setAttribute("aria-hidden", "true")
+    hubToggleWarning.className = "x-hub-toggle-warning"
+    // Section 2.2 of the brief: "Closing the application stops sync for
+    // every other machine... in plain words, whenever the toggle is on.
+    // Do not use a modal dialog." `renderHubState` below shows or hides
+    // this text; it is never a dialog the user must dismiss.
+    hubToggleWarning.textContent = "Closing this application stops sync for every other machine."
+    hubToggleAddress.className = "x-hub-toggle-address"
+    hubToggleError.className = "x-hub-toggle-error"
+    hubToggleWrap.append(hubToggleCheckbox, hubToggleLabelText, hubToggleWarning, hubToggleAddress, hubToggleError)
+  }
+
+  function formatHubAddress(address: HubToggleAddress): string {
+    const hosts = address.lanAddresses.length > 0 ? address.lanAddresses : ["127.0.0.1"]
+    return hosts.map((host) => `ws://${host}:${address.port}`).join(", ")
+  }
+
+  function renderHubState(state: HubToggleState): void {
+    hubToggleCheckbox.checked = state.enabled
+    hubToggleWarning.style.display = state.enabled ? "" : "none"
+    hubToggleAddress.style.display = state.address ? "" : "none"
+    hubToggleAddress.textContent = state.address ? `Other machines connect at: ${formatHubAddress(state.address)}` : ""
+    hubToggleError.style.display = state.error ? "" : "none"
+    hubToggleError.textContent = state.error ?? ""
+  }
+
+  hubToggleCheckbox.addEventListener("change", () => {
+    if (!hubBridge) return
+    // Reads the checkbox's own new value back, rather than trusting it
+    // to stay checked: section 2.3 of the brief requires a failed start
+    // (for example the port is already in use) to leave the toggle off,
+    // and `renderHubState` corrects the checkbox to match whatever the
+    // main process actually reports back.
+    void hubBridge.setEnabled(hubToggleCheckbox.checked).then(renderHubState)
+  })
+
+  let unsubscribeHub: (() => void) | undefined
+  if (hubBridge) {
+    renderHubState({ enabled: false, address: null, error: null })
+    void hubBridge.getState().then(renderHubState)
+    unsubscribeHub = hubBridge.onStateChanged(renderHubState)
+  }
+
   const errorText = document.createElement("span")
   errorText.className = "x-connection-error"
 
@@ -147,6 +215,7 @@ export function createConnectionPanel(client: SyncClient): ConnectionPanel {
   const children: HTMLElement[] = [dot, label, peers]
   if (discoveryBridge) children.push(discoveredHubsSelect)
   children.push(input, connectButton, disconnectButton, errorText)
+  if (hubBridge) children.push(hubToggleWrap)
   root.append(...children)
 
   return {
@@ -155,6 +224,7 @@ export function createConnectionPanel(client: SyncClient): ConnectionPanel {
       unsubscribeState()
       client.awareness.off("change", onAwarenessChange)
       unsubscribeDiscovery?.()
+      unsubscribeHub?.()
     },
   }
 }

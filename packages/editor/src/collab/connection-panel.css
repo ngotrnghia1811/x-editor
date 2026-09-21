@@ -80,3 +80,35 @@
 .x-connection-error {
   color: #e53935;
 }
+
+/* Section 2.4 of the brief (round 16): the "Act as hub" toggle sits
+   beside the discovered-hub dropdown, inside the same connection panel. */
+.x-hub-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding-left: 0.35rem;
+  border-left: 1px solid var(--x-border-color, #d0d0d0);
+}
+
+.x-hub-toggle-checkbox {
+  cursor: pointer;
+}
+
+.x-hub-toggle-label {
+  white-space: nowrap;
+}
+
+/* Section 2.2: the standing warning, shown in the interface, never as a
+   modal, whenever the toggle is on. */
+.x-hub-toggle-warning {
+  color: #a15c00;
+}
+
+.x-hub-toggle-address {
+  color: #666666;
+}
+
+.x-hub-toggle-error {
+  color: #e53935;
+}

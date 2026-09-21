@@ -292,6 +292,28 @@ Clicking a discovered hub fills the manual address field only. It never
 connects on its own and never overwrites what you already typed. The
 manual address always wins. Press Connect after you fill or pick one.
 
+### Act as hub
+
+A checkbox beside the discovered-hub dropdown starts a hub inside this
+application's own process. Only a desktop build shows this checkbox.
+
+Turn it on to make this machine the hub the other machines connect to.
+The checkbox shows the address to paste into their hub address field.
+Turn it off to stop, or leave it off to keep connecting to a hub running
+elsewhere, the same as before this feature existed. Only one of your
+machines can be the hub at a time.
+
+The choice persists across restarts. This application stores it in its
+own `userData` folder, never inside this repository.
+
+Closing this application while the checkbox is on stops sync for every
+other machine. The interface shows this warning next to the checkbox
+whenever the checkbox is on.
+
+If the port this application tries is already busy, for example a
+separate `pnpm hub` process already runs on the same machine, the
+checkbox turns itself back off and the interface shows why.
+
 ### Build an installer
 
 ```sh

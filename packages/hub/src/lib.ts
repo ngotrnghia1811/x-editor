@@ -1,0 +1,21 @@
+// Library entry point for a host application that embeds a hub in its
+// own process, for example `packages/desktop`'s "Act as hub" toggle
+// (round 16 of the brief). `src/index.ts` is the CLI entry point: it
+// runs `main()` as a side effect of import alone (env parsing, starting
+// a hub, wiring SIGINT and SIGTERM), so importing it from a host
+// application would start a second, unwanted hub the moment this module
+// loads. This file re-exports only the side-effect-free pieces a host
+// needs, with nothing that runs on import.
+//
+// This file, not `src/index.ts`, is also what `tsconfig.build.json`
+// compiles to `dist/lib.js`, the compiled CommonJS entry
+// `package.json`'s `exports["."]` points at. See that file's own WHY
+// comment for why a compiled, CommonJS build exists at all: the Electron
+// main process that imports this loads compiled CommonJs, never a `.ts`
+// source file or an ESM module a bare `require()` cannot load.
+export { startHub, cleanupDriveForRoom, type Hub, type HubOptions } from "./server"
+export { buildPortBusyMessage } from "./port-busy-message"
+export { listLanAddresses } from "./banner"
+export { DEFAULT_HUB_PORT } from "./hub-config"
+export { startAnnouncing, type Announcer, type AnnouncePayload } from "./discovery"
+export type { DriveTierCredentials } from "./drive/drive-tier-runtime"
