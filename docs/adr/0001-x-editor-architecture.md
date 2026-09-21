@@ -1,7 +1,7 @@
 # ADR 0001: x-editor Architecture
 
 **Date:** 2026-09-14
-**Status:** Accepted for Decision 1 through Decision 6. Deferred for Decision 7.
+**Status:** Accepted for Decision 1 through Decision 7. Decision 7 accepted 2026-09-21.
 
 ## Context
 
@@ -150,11 +150,12 @@
 
 ## Decision 7: Desktop shell
 
-- **Status:** Deferred
+- **Status:** Accepted
 - **Decision:**
-  - The project does not choose the desktop shell now.
-  - The project decides after the editor prototype runs, against the trigger named below.
-  - This ADR records the efficiency analysis behind the user's question: "What is the most efficient option for ubuntu and macos?"
+  - The project uses Electron as the desktop shell.
+  - The user locked this choice directly on 2026-09-21, quoting exactly: "Pick Electron now and skip the test entirely."
+  - The Ubuntu trigger test named below was skipped by that explicit choice. It was not run.
+  - This ADR keeps the efficiency analysis behind the user's original question intact, "What is the most efficient option for ubuntu and macos?", because the reasons it found still stand.
 - **Reasons:**
   - **Candidates surveyed:**
     - Electron bundles one Chromium engine inside the application. Ubuntu and macOS render the editor through the identical engine.
@@ -191,13 +192,14 @@
   - **Recommendation for defect risk:** avoid Tauri until the trigger test below clears. The 5 documented defects hit `contenteditable`, IME, and clipboard directly, and a Markdown editor needs all 3 every day.
   - **Overall recommendation:** treat Electron and the PWA-plus-daemon path as the safe default, because neither carries a documented list of `contenteditable` defects. Treat Tauri 2 as the higher-reward, higher-risk option. Its memory range beats Electron's by a small margin, and it can cut install size sharply on macOS, but only if the trigger test below shows that the 5 documented WebKitGTK defects do not reproduce on the target Ubuntu release. Do not lock Decision 7 before that test runs.
 - **Rejected alternatives:**
-  - A locked shell choice today, with no prototype evidence: rejected, because the WebKitGTK defect list is specific and recent enough to change the answer, and the memory and install-size margins between Electron and Tauri sit too close to call without a live check.
+  - A locked shell choice on 2026-09-14, with no prototype evidence: rejected at that time, because the WebKitGTK defect list was specific and recent enough to change the answer, and the memory and install-size margins between Electron and Tauri sat too close to call without a live check. The user's direct instruction on 2026-09-21 superseded this, choosing to accept that risk and skip the check.
 - **Consequences:**
-  - The project builds an editor prototype as a plain web page before it commits to a shell.
-  - **Trigger that settles the deferral:** build the editor as a plain web page. Open it in Chrome and in Epiphany on Ubuntu 24.04. Record whether backspace, IME composition, and clipboard copy and paste work in both browsers.
+  - The project ships Electron as the desktop shell, effective 2026-09-21.
+  - **Trigger that was defined to settle the deferral, and was skipped by direct user choice instead of run:** build the editor as a plain web page. Open it in Chrome and in Epiphany on Ubuntu 24.04. Record whether backspace, IME composition, and clipboard copy and paste work in both browsers.
     - If Epiphany, which runs on WebKitGTK, reproduces the delete-character defect, the IME defect, or the clipboard defect, treat this as evidence against Tauri. Choose Electron or the PWA-plus-daemon path in that case.
     - If Epiphany shows none of these 3 defects on the target Ubuntu release, treat this as evidence that Tauri stays viable. Weigh its memory and install-size margins against the other defects in the documented list, for example the shadow-DOM defect and the graphics defects.
-  - The final shell choice can still change later, if a future Ubuntu release ships a different WebKitGTK version than the one tested at trigger time.
+  - The trigger test above never ran. The user's direct instruction on 2026-09-21 settled Decision 7 ahead of it, so this record stays for history, not as an open gate.
+  - This choice can still reopen later, for example if a future Ubuntu release changes the WebKitGTK picture enough to revisit Tauri.
 
 ## Markdown fidelity contract
 
@@ -242,11 +244,10 @@
 - **Decision 4, Drive durable storage:** reopens if Google ships a real-time Drive mechanism that a laptop on a home network can receive with no HTTPS webhook endpoint.
 - **Decision 5, Markdown fidelity contract:** reopens if the required idempotency property test finds a round-trip loss in the locked block or mark set, beyond the known Shift+Enter break defect.
 - **Decision 6, Milkdown Crepe:** reopens if the Vue dependency that `@milkdown/crepe` pulls in becomes unacceptable for the chosen shell. Tiptap v3 is the recorded fallback for that case.
-- **Decision 7, desktop shell:** settles once the trigger test runs. The test builds the editor as a plain web page, opens it in Chrome and in Epiphany on Ubuntu 24.04, and records whether backspace, IME, and clipboard work in both.
+- **Decision 7, desktop shell:** locked to Electron on 2026-09-21 by direct user instruction, with the trigger test recorded above skipped, not run. Reopens only if a future Ubuntu release changes the WebKitGTK picture enough to revisit Tauri.
 
 ## Open questions
 
-- Which desktop shell the project ships: Electron, Tauri 2, or a PWA plus a local daemon. Decision 7 stays deferred until the trigger test runs.
 - Whether the project accepts `remark-highlight-mark` after the required source review, or forks or vendors the package instead, because the package carries a single maintainer.
 - Whether the project schedules the Yjs v14 upgrade as soon as v14 leaves release-candidate status, or waits for a later window.
 - Whether the project revisits Loro once its ProseMirror, TipTap, and CodeMirror bindings leave beta.

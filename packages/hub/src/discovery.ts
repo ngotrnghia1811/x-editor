@@ -18,11 +18,25 @@ export interface Announcer {
   stop(): void
 }
 
+// The one wire-format constant both sides must agree on. A listener
+// checks this field before it trusts the rest of a packet, because
+// nothing about a shared LAN broadcast address guarantees only this
+// project's own hubs ever send to port 21027.
+export const ANNOUNCE_APP_ID = "x-editor"
+
+// Exported so a listener's own test can build a real packet through this
+// exact function, the same one `startAnnouncing` below uses, instead of
+// a hand-rolled duplicate that could silently drift from the real wire
+// format.
+export function encodeAnnouncePayload(payload: AnnouncePayload): Buffer {
+  return Buffer.from(JSON.stringify({ app: ANNOUNCE_APP_ID, ...payload }))
+}
+
 // Sends the hub id, the WebSocket port, and the LAN addresses only. No
 // document content ever travels over this socket.
 export function startAnnouncing(payload: AnnouncePayload): Announcer {
   const socket = dgram.createSocket("udp4")
-  const message = Buffer.from(JSON.stringify({ app: "x-editor", ...payload }))
+  const message = encodeAnnouncePayload(payload)
   let bound = false
 
   socket.on("error", (error: Error) => {

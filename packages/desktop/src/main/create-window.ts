@@ -1,0 +1,125 @@
+import path from "node:path"
+import { app, BrowserWindow, session, shell } from "electron"
+
+const DEV_SERVER_URL = "http://localhost:5173"
+
+// Allows the app's own local bundle plus the LAN WebSocket hub (ADR
+// Decision 3), and nothing else. `ws:` and `wss:` cover both a plain LAN
+// hub and a future TLS-fronted one. No remote script, style, or image
+// source is allowed, so a compromised dependency cannot phone home
+// through the renderer.
+const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data:",
+  "font-src 'self' data:",
+  "connect-src 'self' ws: wss:",
+].join("; ")
+
+function resolveEditorIndexHtml(): string {
+  if (app.isPackaged) {
+    // `package.json`'s `build.extraResources` copies
+    // `packages/editor/dist` into the packaged app's `resources/editor`
+    // folder under this exact name. See that file for the copy rule.
+    return path.join(process.resourcesPath, "editor", "index.html")
+  }
+  // Unpackaged (`pnpm --filter @x-editor/desktop start`): walk up from
+  // the compiled `dist/main/` back to `packages/`, then into the
+  // editor's own build output. `pnpm build` (editor) must run first.
+  return path.join(__dirname, "..", "..", "..", "editor", "dist", "index.html")
+}
+
+function isAllowedNavigationTarget(url: string, appOrigin: string): boolean {
+  if (url.startsWith("file://")) return true
+  return url.startsWith(appOrigin)
+}
+
+export function createMainWindow(): BrowserWindow {
+  const preloadPath = path.join(__dirname, "..", "preload", "index.js")
+
+  const window = new BrowserWindow({
+    width: 1200,
+    height: 800,
+    webPreferences: {
+      preload: preloadPath,
+      // WHY: keeps the renderer's JavaScript world separate from the
+      // preload script's own scope. With this off, a page script could
+      // reach the preload's privileged objects directly, defeating the
+      // whole point of a narrow bridge API below.
+      contextIsolation: true,
+      // WHY: the renderer loads the editor bundle and, in dev mode, a
+      // Vite dev server response. Neither must ever call `require` or
+      // touch a Node global. Every privileged action this app needs
+      // goes through the named preload functions instead.
+      nodeIntegration: false,
+      // WHY: runs the renderer process under Chromium's OS-level
+      // sandbox, the same one a normal Chrome tab runs under. A
+      // renderer exploit stays contained to that sandbox instead of
+      // reaching the file system directly.
+      sandbox: true,
+    },
+  })
+
+  // WHY this listener exists: a sandboxed preload script that throws
+  // during its own load fails SILENTLY from the renderer's point of
+  // view. `window.xEditorHostClipboard` and `window.xEditorHostDiscovery`
+  // simply stay `undefined`, and `copy-text.ts`'s tier 1 falls through to
+  // tier 2 with no error anywhere a normal console check would catch. A
+  // real Electron launch caught exactly this failure once already (see
+  // `../preload/index.ts`'s own WHY comment), so this stays as a
+  // permanent, cheap backstop against a repeat.
+  window.webContents.on("preload-error", (_event, preloadScriptPath, error) => {
+    console.error("[desktop] preload script failed to load", preloadScriptPath, error)
+  })
+
+  const appOrigin = process.env["X_EDITOR_DEV"] === "1" ? DEV_SERVER_URL : "file://"
+
+  session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+    callback({
+      responseHeaders: {
+        ...details.responseHeaders,
+        "Content-Security-Policy": [CONTENT_SECURITY_POLICY],
+      },
+    })
+  })
+
+  // WHY: blocks the renderer from navigating itself to an external site,
+  // for example a link inside a Markdown document rendered as a page
+  // navigation instead of a normal anchor click. Only the app's own
+  // origin (the dev server, or the packaged `file://` bundle) may load
+  // in this window.
+  window.webContents.on("will-navigate", (event, url) => {
+    if (!isAllowedNavigationTarget(url, appOrigin)) {
+      event.preventDefault()
+      void shell.openExternal(url)
+    }
+  })
+
+  // WHY: covers `target="_blank"` links and `window.open()`, the other
+  // way a page can try to open a URL. Every such request is denied
+  // inside Electron and handed to the operating system's own browser
+  // instead, so an external link never gets a privileged BrowserWindow
+  // of its own.
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    void shell.openExternal(url)
+    return { action: "deny" }
+  })
+
+  // WHY this flag exists: `packages/editor/src/diagnostics/diagnostics-
+  // panel.ts` mounts only behind `?diagnostics=1` and exposes a "Test
+  // clipboard" button `scripts/verify-desktop.mjs` drives to read back
+  // the tier `copyText()` used. A normal user launch never sets this, so
+  // the panel stays out of the way during everyday use.
+  const wantsDiagnostics = process.env["X_EDITOR_DIAGNOSTICS"] === "1"
+
+  if (process.env["X_EDITOR_DEV"] === "1") {
+    const url = wantsDiagnostics ? `${DEV_SERVER_URL}/?diagnostics=1` : DEV_SERVER_URL
+    void window.loadURL(url)
+  } else {
+    const query = wantsDiagnostics ? { diagnostics: "1" } : undefined
+    void window.loadFile(resolveEditorIndexHtml(), { query })
+  }
+
+  return window
+}

@@ -4,6 +4,10 @@ dist
 *.log
 .opencode-workspace/
 
+# electron-builder output (packages/desktop). A DMG or AppImage is a
+# multi-hundred-megabyte build artifact, never a source file.
+release
+
 # Hub room persistence. Written by packages/hub/src/persistence.ts. A
 # later round replaces this local snapshot with a Google Drive appDataFolder
 # chunk log, per ADR Decision 4.

@@ -6,6 +6,9 @@
   "engines": {
     "node": ">=20.19.0"
   },
+  "exports": {
+    "./discovery": "./src/discovery.ts"
+  },
   "scripts": {
     "start": "tsx src/index.ts",
     "drive-login": "tsx src/drive/drive-login-cli.ts",

@@ -266,6 +266,44 @@ pnpm drive-verify
 
 Each step prints `PASS` or `FAIL`, and a final line names the total.
 
+## Desktop app
+
+`packages/desktop` wraps the editor in an Electron window. It adds a
+native clipboard bridge and a dropdown of hubs discovered on the LAN.
+Neither is possible in a plain browser tab.
+
+### Run it in development
+
+```sh
+pnpm build
+pnpm --filter @x-editor/desktop start
+```
+
+Set `X_EDITOR_DEV=1` before the second command to load the Vite dev
+server (`pnpm dev`, started separately) instead of the built bundle.
+
+### Discovered hubs
+
+A dropdown above the manual hub address field lists every hub this
+machine heard announce itself on the LAN in the last 90 seconds. Only a
+desktop build shows this dropdown, because a browser has no UDP API.
+
+Clicking a discovered hub fills the manual address field only. It never
+connects on its own and never overwrites what you already typed. The
+manual address always wins. Press Connect after you fill or pick one.
+
+### Build an installer
+
+```sh
+pnpm build
+pnpm --filter @x-editor/desktop build
+pnpm --filter @x-editor/desktop run package
+```
+
+`electron-builder` needs several hundred megabytes of free disk space of
+its own, separate from the editor bundle. No code signing is configured.
+This is a personal project for 3 known machines, not a public release.
+
 ## Run the checks
 
 ```sh
@@ -276,9 +314,6 @@ pnpm build
 
 ## What does not work yet
 
-- There is no desktop application. The editor runs in a browser tab.
-- Automatic hub discovery does not work in a browser. Type the hub
-  address by hand.
 - Chunk encryption is designed but not implemented. Drive holds
   plaintext today.
 

@@ -1,0 +1,46 @@
+{
+  "name": "@x-editor/desktop",
+  "private": true,
+  "version": "0.1.0",
+  "main": "dist/main/index.js",
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "start": "pnpm build && electron .",
+    "package": "electron-builder"
+  },
+  "devDependencies": {
+    "@types/node": "^26.5.1",
+    "@x-editor/hub": "workspace:*",
+    "electron": "^44.4.3",
+    "electron-builder": "^26.15.3",
+    "vitest": "^5.0.0"
+  },
+  "build": {
+    "appId": "com.x-editor.desktop",
+    "productName": "x-editor",
+    "directories": {
+      "output": "release",
+      "buildResources": "build-resources"
+    },
+    "files": ["dist/**/*"],
+    "extraResources": [
+      {
+        "from": "../editor/dist",
+        "to": "editor"
+      }
+    ],
+    "mac": {
+      "target": [{ "target": "dmg", "arch": ["arm64"] }],
+      "identity": null
+    },
+    "linux": {
+      "target": [{ "target": "AppImage", "arch": ["x64"] }],
+      "category": "Office"
+    }
+  }
+}
