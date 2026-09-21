@@ -44,6 +44,20 @@ function getFreePort() {
   })
 }
 
+// Part 4, check 9 of the brief (round 16): "Assert the port is free
+// afterward." A raw bind-then-close is the only way to prove a port
+// really is free, as opposed to merely believing the code that was
+// supposed to release it.
+function isPortFree(port) {
+  return new Promise((resolve) => {
+    const probe = net.createServer()
+    probe.once("error", () => resolve(false))
+    probe.listen(port, "0.0.0.0", () => {
+      probe.close(() => resolve(true))
+    })
+  })
+}
+
 function waitForOutput(child, needle, timeoutMs) {
   return new Promise((resolve, reject) => {
     let buffer = ""
@@ -232,6 +246,138 @@ async function runDiscoveryCheck(rows, page) {
   )
 }
 
+// Part 4, check 8 of the brief (round 16): "The 'Act as hub' toggle
+// turns on, the hub starts in-process, and the connection panel reaches
+// Synced against the in-process hub." Checks the checkbox on, reads the
+// address the toggle itself displays (the same text a real user would
+// read), then reuses the exact "type an address and press Connect" flow
+// `runHubConnectCheck` already drives for the standalone test hub,
+// against this in-process one instead. Returns the hub URL so
+// `runHubToggleOffCheck` can report it, or `null` if the check failed.
+async function runHubToggleOnCheck(rows, page, expectedPort) {
+  const checkbox = page.getByRole("checkbox", { name: "Act as hub" })
+  if ((await checkbox.count()) === 0) {
+    addResult(rows, "Act as hub toggle turns on and reaches Synced", false, 'no checkbox with accessible name "Act as hub" was found')
+    return null
+  }
+
+  await checkbox.check()
+  await page
+    .waitForFunction(() => {
+      const box = document.querySelector(".x-hub-toggle-checkbox")
+      return box instanceof HTMLInputElement && box.checked
+    }, { timeout: 5000 })
+    .catch(() => {})
+
+  const addressText = (await page.locator(".x-hub-toggle-address").first().textContent().catch(() => null)) ?? ""
+  const match = /ws:\/\/[^\s,]+/.exec(addressText)
+  const hubUrl = match?.[0] ?? null
+  const errorText = (await page.locator(".x-hub-toggle-error").first().textContent().catch(() => "")) ?? ""
+
+  if (!hubUrl) {
+    addResult(
+      rows,
+      "Act as hub toggle turns on and reaches Synced",
+      false,
+      `checkbox checked=${await checkbox.isChecked()}, address text="${addressText}", error text="${errorText}"`,
+    )
+    return null
+  }
+
+  const portMatch = /:(\d+)$/.exec(hubUrl)
+  const actualPort = portMatch ? Number.parseInt(portMatch[1], 10) : null
+
+  const input = page.locator(".x-connection-input")
+  await input.fill(hubUrl)
+  await page.getByRole("button", { name: "Connect", exact: true }).click()
+  let reachedSynced = false
+  let finalLabel = "(never reached Synced)"
+  try {
+    await page.waitForFunction(() => document.querySelector(".x-connection-label")?.textContent === "Synced", {
+      timeout: SYNC_TIMEOUT_MS,
+    })
+    reachedSynced = true
+    finalLabel = "Synced"
+  } catch {
+    finalLabel = (await page.locator(".x-connection-label").textContent()) ?? "(no label found)"
+  }
+
+  addResult(
+    rows,
+    "Act as hub toggle turns on and reaches Synced",
+    reachedSynced && actualPort === expectedPort,
+    `hub address from toggle="${hubUrl}" (expected port ${expectedPort}, got ${actualPort}), connection label="${finalLabel}"`,
+  )
+  return hubUrl
+}
+
+// Part 4, check 9 of the brief (round 16): "The toggle turns off and the
+// in-process hub stops. Assert the port is free afterward." Disconnects
+// the client first, matching the order a real user would click in
+// (Disconnect, then flip the toggle off), so the toggle-off request is
+// never racing a socket this same window still holds open.
+async function runHubToggleOffCheck(rows, page, port) {
+  const checkbox = page.getByRole("checkbox", { name: "Act as hub" })
+  if ((await checkbox.count()) === 0) {
+    addResult(rows, "Act as hub toggle turns off and frees the port", false, 'no checkbox with accessible name "Act as hub" was found')
+    return
+  }
+
+  await page
+    .getByRole("button", { name: "Disconnect", exact: true })
+    .click()
+    .catch(() => {})
+  await checkbox.uncheck()
+  await page
+    .waitForFunction(() => {
+      const box = document.querySelector(".x-hub-toggle-checkbox")
+      return !(box instanceof HTMLInputElement) || !box.checked
+    }, { timeout: 5000 })
+    .catch(() => {})
+
+  // `hub.close()` awaits every room flush and every socket release
+  // before it resolves (`packages/hub/src/server.ts`), and the renderer
+  // learns "off" through one more IPC round trip on top of that. This
+  // margin covers that round trip; it does not paper over a real leak,
+  // because `isPortFree` below still does a real bind.
+  await new Promise((resolve) => setTimeout(resolve, 500))
+
+  const free = await isPortFree(port)
+  addResult(rows, "Act as hub toggle turns off and frees the port", free, `bound port ${port} again successfully = ${free}`)
+}
+
+// Part 4, check 10 of the brief (round 16): "Theme switching. Switch to
+// each of the 8 themes and assert the computed font-family changes."
+// Reads the option list from the real toolbar `<select>` instead of
+// hard-coding "8," so this check fails loudly if the dropdown and
+// `THEME_NAMES` (`packages/editor/src/themes.ts`) ever drift apart.
+async function runThemeSwitchCheck(rows, page) {
+  const select = page.locator('.x-toolbar-select[aria-label="Document theme"]')
+  if ((await select.count()) === 0) {
+    addResult(rows, "Theme switching changes the computed font-family across all 8 themes", false, "no theme <select> found")
+    return
+  }
+
+  const optionValues = await select.locator("option").evaluateAll((options) => options.map((option) => option.value))
+  const seenFontFamilies = []
+  for (const value of optionValues) {
+    await select.selectOption(value)
+    const fontFamily = await page
+      .locator("#editor-root .milkdown")
+      .first()
+      .evaluate((element) => getComputedStyle(element).fontFamily)
+    seenFontFamilies.push({ value, fontFamily })
+  }
+
+  const distinctCount = new Set(seenFontFamilies.map((entry) => entry.fontFamily)).size
+  addResult(
+    rows,
+    "Theme switching changes the computed font-family across all 8 themes",
+    optionValues.length === 8 && distinctCount === optionValues.length,
+    `theme count=${optionValues.length}, distinct computed font-family values=${distinctCount}, detail=${JSON.stringify(seenFontFamilies)}`,
+  )
+}
+
 function formatTable(rows) {
   const headers = ["Check", "Result", "Evidence"]
   const widths = headers.map((header, index) => {
@@ -270,11 +416,30 @@ async function main() {
   let hub
   let electronApp
   let electronUserDataDir
+  let inProcessHubDataDir
   const rows = []
+
+  // Part 4, check 11 of the brief (round 16): "The platform is reported
+  // in the output, read from process.platform, so the user's Ubuntu run
+  // is distinguishable from the macOS run in the pasted output." This
+  // row makes that value part of the same PASS/FAIL table the rest of
+  // this script already produces, alongside the plain info line above.
+  addResult(rows, "Platform reported", true, `process.platform="${process.platform}", process.arch="${process.arch}"`)
 
   try {
     hub = await startTestHub()
     print(`Test hub listening at ${hub.hubUrl}, data dir ${hub.dataDir} (X_EDITOR_DRIVE=0)`)
+
+    // A second, free, non-17017 port and a second temporary directory,
+    // both for the IN-PROCESS hub the "Act as hub" toggle starts inside
+    // the very Electron window this script launches below. Separate
+    // from `hub` above (the standalone hub this script spawns as its
+    // own child process) on purpose: checks 8 and 9 must prove the
+    // toggle's OWN hub starts and stops correctly, not reuse the
+    // standalone one. Part 6 of the brief requires this for every hub
+    // this script starts.
+    const inProcessHubPort = await getFreePort()
+    inProcessHubDataDir = await mkdtemp(path.join(os.tmpdir(), "x-editor-verify-desktop-in-process-hub-"))
 
     // A fresh `--user-data-dir` every run, never Electron's default,
     // persistent, per-machine profile folder. Without this, a document
@@ -292,6 +457,13 @@ async function main() {
       env: {
         ...process.env,
         X_EDITOR_DIAGNOSTICS: "1",
+        // Read by `packages/desktop/src/main/index.ts`'s
+        // `resolveHubPort`/`resolveHubDataDir`, the same env var names
+        // `packages/hub`'s own standalone CLI already defines. Neither
+        // is 17017, and X_EDITOR_DRIVE is not set to "1" here, matching
+        // the in-process hub's own `drive: null` default.
+        X_EDITOR_HUB_PORT: String(inProcessHubPort),
+        X_EDITOR_HUB_DATA_DIR: inProcessHubDataDir,
       },
     })
 
@@ -305,6 +477,9 @@ async function main() {
     await runChecks(rows, page, consoleErrors)
     await runHubConnectCheck(rows, page, hub.hubUrl)
     await runDiscoveryCheck(rows, page)
+    await runHubToggleOnCheck(rows, page, inProcessHubPort)
+    await runHubToggleOffCheck(rows, page, inProcessHubPort)
+    await runThemeSwitchCheck(rows, page)
 
     print(formatTable(rows))
     print("")
@@ -329,6 +504,7 @@ async function main() {
     if (electronApp) await electronApp.close().catch(() => {})
     await stopTestHub(hub)
     if (electronUserDataDir) await rm(electronUserDataDir, { recursive: true, force: true })
+    if (inProcessHubDataDir) await rm(inProcessHubDataDir, { recursive: true, force: true })
   }
 }
 
