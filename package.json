@@ -14,9 +14,11 @@
     "drive-login": "pnpm --filter @x-editor/hub run drive-login",
     "drive-verify": "pnpm --filter @x-editor/hub run drive-verify",
     "typecheck": "pnpm -r run typecheck",
-    "test": "pnpm -r run test"
+    "test": "pnpm -r run test",
+    "diagnostics": "node scripts/run-webview-diagnostics.mjs"
   },
   "devDependencies": {
+    "playwright": "1.61.0",
     "typescript": "^7.0.2"
   }
 }

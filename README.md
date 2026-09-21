@@ -348,6 +348,37 @@ that reads a user directory can hit file permission problems. Build a
 daemon variant only if the hub must survive a machine that never logs in
 a user, for example a headless server.
 
+### Diagnostics
+
+ADR Decision 7 names one trigger test for the desktop shell choice: open
+the editor in Chrome and in Epiphany on Ubuntu 24.04, and record whether
+backspace, IME composition, and clipboard work in both.
+`scripts/run-webview-diagnostics.mjs` runs the automatable part of that
+test through Playwright, and prints a result you can paste back with no
+interpretation needed.
+
+```sh
+pnpm diagnostics
+pnpm diagnostics --engine chromium
+pnpm diagnostics --engine webkit
+```
+
+`--engine` takes `chromium`, `webkit`, or `both`. It defaults to `both`.
+The script starts its own dev server on a free port, never 5173 or
+17017, and needs no hub. Epiphany itself is not a Playwright browser.
+`webkit` is Playwright's closest engine to Epiphany's WebKitGTK, and the
+script prints that substitution in its own output.
+
+If a browser is not downloaded on this machine, the script prints the
+exact `pnpm exec playwright install <engine>` command and exits 1. It
+never downloads a browser itself.
+
+The script prints a result table, then a summary line, then a manual
+checklist for real Epiphany, covering the parts a script cannot drive,
+for example a real IME. It also writes the same report to a
+`webview-diagnostics-<engine>-<timestamp>.txt` file in your system
+temporary directory, never into this repository, and prints that path.
+
 ## License
 
 MIT. See LICENSE.
