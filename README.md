@@ -133,6 +133,33 @@ opened as a document.
   document, because overwriting a synced document destroys every other
   machine's copy with no undo.
 
+### Find and replace, word count, and outline
+
+Press Ctrl+F (Cmd+F on macOS) to open the find and replace panel. Press
+Escape to close it.
+
+- The panel shows the match count, for example `3 of 12`.
+- Press Enter to move to the next match. Press Shift+Enter to move to
+  the previous match.
+- Turn on the case-sensitive toggle or the whole-word toggle to narrow
+  the search.
+- Click Replace to replace the current match. Click Replace all to
+  replace every match.
+- The search highlight never enters the document. It never syncs to
+  another machine and never appears in an exported file.
+
+The editor shows a live word count, character count, and reading time
+in its own status area, below the toolbar buttons. The count excludes
+the contents of a fenced code block. Select text to see the count for
+that selection only. Reading time uses 200 words per minute.
+
+The left sidebar shows an outline of the document's headings, below the
+document list. Click a heading to jump to it and place the cursor
+there. The outline highlights the heading nearest the cursor, and it
+collapses with its own button, separate from the document list's own
+collapse button. The outline hides itself when the document has no
+heading.
+
 ## Run the hub, and connect the other machines
 
 One machine runs the hub. The other machines connect to it over the LAN.
@@ -462,6 +489,38 @@ checklist for real Epiphany, covering the parts a script cannot drive,
 for example a real IME. It also writes the same report to a
 `webview-diagnostics-<engine>-<timestamp>.txt` file in your system
 temporary directory, never into this repository, and prints that path.
+
+### Remote verification over SSH
+
+`scripts/verify-remote.mjs` runs on this machine and drives a remote
+machine over SSH, so you run one command here and never sit at the
+remote machine's own keyboard. It checks that the remote machine
+answers SSH, checks its Node.js and pnpm versions, syncs the
+repository, and proves that an edit typed on one machine reaches the
+other through a real hub, in both directions, over a real network.
+
+```sh
+pnpm verify-remote --host <sshHost>
+```
+
+- `--host <sshHost>` names an SSH host already declared in
+  `~/.ssh/config`. It defaults to `my-linux`.
+- `--repo-path <path>` sets the remote clone location. It defaults to
+  `~/projects/x-editor`.
+- The script never installs anything on the remote machine unless you
+  add `--bootstrap`. Without that flag, it reports a missing Node.js or
+  pnpm with the exact install command and exits 1.
+
+```sh
+pnpm verify-remote --host <sshHost> --bootstrap
+```
+
+The script prints a result table in the same shape
+`scripts/verify-desktop.mjs` uses, then a
+`RESULT: N passed, M failed, K skipped` line. A check reads SKIP, not
+FAIL, when it cannot run for a reason that is not a defect, for example
+a headless remote machine with no display for the desktop verification
+step.
 
 ## License
 
