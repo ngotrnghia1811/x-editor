@@ -1,0 +1,92 @@
+/* Section 2.3 of the brief. Lives below `.x-sidebar-list` inside the
+   same `.x-sidebar` root `sidebar.css` already styles. */
+.x-outline-panel {
+  border-top: 1px solid var(--x-border-color, #d0d0d0);
+  overflow-y: auto;
+}
+
+.x-outline-panel[hidden] {
+  display: none;
+}
+
+.x-outline-header {
+  display: flex;
+  align-items: center;
+  padding: 0.4rem 0.5rem;
+}
+
+.x-outline-collapse-button {
+  flex: 1;
+  text-align: left;
+  height: 1.6rem;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #666666;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.x-outline-collapse-button:hover {
+  color: #1a1a1a;
+}
+
+.x-outline-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0.4rem;
+}
+
+/* The outer sidebar's OWN collapse state (`sidebar.css`,
+   `.x-sidebar.is-collapsed`) already hides `.x-outline-panel` entirely,
+   because there is no room left in the 2.8rem collapsed width. This
+   second, independent toggle hides only the list below, while the
+   header (with its own collapse button) stays visible and clickable. */
+.x-outline-panel.is-collapsed .x-outline-list {
+  display: none;
+}
+
+.x-outline-item-button {
+  display: block;
+  width: 100%;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  padding: 0.25rem 0.5rem 0.25rem calc(0.5rem + (var(--level, 1) - 1) * 0.85rem);
+  font-size: 0.78rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.x-outline-item-button:hover {
+  background: rgba(0, 0, 0, 0.06);
+}
+
+.x-outline-item[data-level="1"] .x-outline-item-button {
+  --level: 1;
+  font-weight: 600;
+}
+.x-outline-item[data-level="2"] .x-outline-item-button {
+  --level: 2;
+}
+.x-outline-item[data-level="3"] .x-outline-item-button {
+  --level: 3;
+}
+.x-outline-item[data-level="4"] .x-outline-item-button {
+  --level: 4;
+}
+.x-outline-item[data-level="5"] .x-outline-item-button {
+  --level: 5;
+}
+.x-outline-item[data-level="6"] .x-outline-item-button {
+  --level: 6;
+}
+
+.x-outline-item.is-current .x-outline-item-button {
+  background: rgba(37, 99, 235, 0.1);
+  color: var(--x-accent-color, #1e6fd9);
+}

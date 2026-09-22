@@ -1,0 +1,38 @@
+import { Schema } from "@milkdown/kit/prose/model"
+
+// A minimal schema matching the REAL node type names
+// `@milkdown/preset-commonmark` uses in this project's live editor:
+// `doc`, `paragraph`, `heading` (with a numeric `level` attribute),
+// `code_block`, and `text`, plus a `strong` mark. Confirmed by reading
+// `@milkdown/preset-commonmark`'s own source directly
+// (`node/heading.ts`'s `$nodeSchema('heading', ...)`, `node/code-block.ts`'s
+// `$nodeSchema('code_block', ...)` with `content: 'text*'` and
+// `marks: ''`), not assumed from memory.
+//
+// Built by hand here instead of through a live Milkdown editor, because
+// this project's Vitest config runs the editor package under
+// `environment: "node"`, with no DOM at all
+// (`packages/editor/vite.config.ts`, `test: { environment: "node" }`),
+// so a live Crepe instance or `EditorView` cannot exist inside a test.
+// `find-logic.ts`, `word-count-logic.ts`, and `outline-logic.ts` all
+// operate on a plain `Node`, never on a view, so this schema is enough
+// to exercise the real functions with a real ProseMirror document.
+// This file's name does not match `*.test.ts`, so Vitest never runs it
+// as a test on its own, the same convention
+// `packages/hub/tests/test-helpers.ts` already uses.
+export const testSchema = new Schema({
+  nodes: {
+    doc: { content: "block+" },
+    paragraph: { group: "block", content: "inline*" },
+    heading: {
+      group: "block",
+      content: "inline*",
+      attrs: { level: { default: 1 } },
+    },
+    code_block: { group: "block", content: "text*", marks: "" },
+    text: { group: "inline" },
+  },
+  marks: {
+    strong: {},
+  },
+})

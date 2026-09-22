@@ -1,0 +1,92 @@
+import { describe, expect, it } from "vitest"
+import { extractOutline, findNearestEntryIndex } from "../src/outline/outline-logic"
+import { testSchema } from "./pm-test-schema"
+
+function doc(...blocks: ReturnType<typeof testSchema.node>[]) {
+  return testSchema.node("doc", null, blocks)
+}
+function paragraph(text: string) {
+  return testSchema.node("paragraph", null, text.length > 0 ? [testSchema.text(text)] : [])
+}
+function heading(level: number, text: string) {
+  return testSchema.node("heading", { level }, [testSchema.text(text)])
+}
+
+// Part 3, test 5 of the brief: "Outline extraction. Assert nesting for a
+// document with levels 1, 2, 2, 3, 1."
+describe("extractOutline", () => {
+  it("extracts every heading in document order with its level and text", () => {
+    const document = doc(
+      heading(1, "Intro"),
+      paragraph("some text"),
+      heading(2, "Background"),
+      heading(2, "Motivation"),
+      heading(3, "Details"),
+      paragraph("more text"),
+      heading(1, "Conclusion"),
+    )
+
+    const entries = extractOutline(document)
+
+    expect(entries.map((entry) => entry.level)).toEqual([1, 2, 2, 3, 1])
+    expect(entries.map((entry) => entry.text)).toEqual(["Intro", "Background", "Motivation", "Details", "Conclusion"])
+  })
+
+  it("gives every entry a distinct, valid document position", () => {
+    const document = doc(heading(1, "One"), heading(2, "Two"), heading(1, "Three"))
+    const entries = extractOutline(document)
+    const positions = entries.map((entry) => entry.pos)
+    expect(new Set(positions).size).toBe(positions.length)
+    for (const pos of positions) {
+      expect(pos).toBeGreaterThanOrEqual(0)
+      expect(pos).toBeLessThan(document.content.size)
+    }
+  })
+
+  it("returns an empty list for a document with no heading", () => {
+    const document = doc(paragraph("just a paragraph"))
+    expect(extractOutline(document)).toHaveLength(0)
+  })
+
+  it("does not pick up a paragraph as a heading", () => {
+    const document = doc(paragraph("not a heading"), heading(2, "a real heading"))
+    const entries = extractOutline(document)
+    expect(entries).toHaveLength(1)
+    expect(entries[0]!.text).toBe("a real heading")
+  })
+})
+
+describe("findNearestEntryIndex", () => {
+  // Starts with a plain paragraph, not a heading, so position 0 sits
+  // genuinely BEFORE every heading. A document that opens directly with
+  // a heading (as `extractOutline`'s own tests above do) puts that
+  // heading's own position at 0, which is AT the first heading, not
+  // before it.
+  const document = doc(
+    paragraph("lead-in text"),
+    heading(1, "One"),
+    paragraph("body one"),
+    heading(2, "Two"),
+    paragraph("body two"),
+    heading(1, "Three"),
+  )
+  const entries = extractOutline(document)
+
+  it("returns -1 when the cursor sits before every heading", () => {
+    expect(findNearestEntryIndex(entries, 0)).toBe(-1)
+  })
+
+  it("returns the entry whose heading starts at or before the cursor", () => {
+    const secondHeadingPos = entries[1]!.pos
+    expect(findNearestEntryIndex(entries, secondHeadingPos)).toBe(1)
+    expect(findNearestEntryIndex(entries, secondHeadingPos + 1)).toBe(1)
+  })
+
+  it("returns the last entry once the cursor passes every heading", () => {
+    expect(findNearestEntryIndex(entries, document.content.size)).toBe(entries.length - 1)
+  })
+
+  it("returns -1 for an empty entry list", () => {
+    expect(findNearestEntryIndex([], 50)).toBe(-1)
+  })
+})

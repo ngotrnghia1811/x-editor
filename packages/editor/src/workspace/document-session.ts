@@ -11,15 +11,23 @@ import { deriveTitleFromDoc } from "../documents/derive-title"
 import type { DocumentIndexClient } from "../documents/document-index"
 import { createEditor } from "../editor/create-editor"
 import { createFileTransferControls, type ImportedDocumentSeed } from "../file-transfer/file-transfer-controls"
+import { createFindReplacePanel } from "../find-replace/find-replace-panel"
 import type { FrontmatterExtras } from "../markdown/frontmatter"
+import type { OutlinePanel } from "../outline/outline-panel"
 import { applyThemeToDocument, ThemeState, type ThemeName } from "../themes"
 import { createToolbar } from "../toolbar/toolbar"
+import { createWordCountBar } from "../word-count/word-count-bar"
 
 export interface DocumentSessionOptions {
   room: string
   toolbarRoot: HTMLElement
   editorRoot: HTMLElement
   documentIndex: DocumentIndexClient
+  // Owned by `main.ts` and created once, outside any single session,
+  // because its `element` lives permanently inside `#sidebar-root`,
+  // below the document list. Each session only `attach()`es and
+  // `detach()`es from it; it never creates or destroys the panel itself.
+  outlinePanel: OutlinePanel
   // Set only by `main.ts`'s import handler, for the one document open this
   // session must seed instead of starting empty. Every other open (new
   // document, sidebar click, page load, popstate) leaves this undefined.
@@ -143,6 +151,20 @@ export async function openDocumentSession(options: DocumentSessionOptions): Prom
   const connectionPanel = createConnectionPanel(withMirroredHubUrl(syncClient, documentIndex.syncClient))
   toolbar.element.appendChild(connectionPanel.element)
 
+  // Section 2.2 (word count) and section 2.1 (find and replace): both
+  // panels are appended as SIBLINGS of `.x-toolbar` inside `toolbarRoot`,
+  // never as children of it. Word count must sit in "a status area, not
+  // the toolbar button row" (section 2.2), and neither panel is a
+  // formatting command, so neither belongs inside `.x-toolbar`'s own
+  // `role="toolbar"` roving-tabindex group.
+  const wordCountBar = createWordCountBar({ ctx: crepe.editor.ctx })
+  toolbarRoot.appendChild(wordCountBar.element)
+
+  const findReplacePanel = createFindReplacePanel({ ctx: crepe.editor.ctx })
+  toolbarRoot.appendChild(findReplacePanel.element)
+
+  options.outlinePanel.attach(crepe.editor.ctx)
+
   let destroyed = false
 
   // Section 2.6: title derivation and the `updatedAt` bump both ride the
@@ -160,9 +182,16 @@ export async function openDocumentSession(options: DocumentSessionOptions): Prom
   }
 
   crepe.on((listenerApi) => {
-    listenerApi.selectionUpdated(() => toolbar.refresh())
+    listenerApi.selectionUpdated(() => {
+      toolbar.refresh()
+      wordCountBar.scheduleUpdate()
+      options.outlinePanel.refresh()
+    })
     listenerApi.updated(() => {
       toolbar.refresh()
+      findReplacePanel.refresh()
+      wordCountBar.scheduleUpdate()
+      options.outlinePanel.refresh()
       onBodyChanged()
     })
   })
@@ -183,6 +212,11 @@ export async function openDocumentSession(options: DocumentSessionOptions): Prom
       disconnectCopyButtonWatcher()
       fileTransferControls.destroy()
       connectionPanel.destroy()
+      options.outlinePanel.detach()
+      wordCountBar.destroy()
+      wordCountBar.element.remove()
+      findReplacePanel.destroy()
+      findReplacePanel.element.remove()
       unbindThemeMeta()
       unsubscribeThemeCss()
       unsubscribeThemeToolbar()

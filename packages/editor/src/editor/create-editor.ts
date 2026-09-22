@@ -1,6 +1,7 @@
 import { Crepe } from "@milkdown/crepe"
 import { collab } from "@milkdown/plugin-collab"
 import { codeMirrorFeatureConfig } from "../code-block/code-mirror-config"
+import { findReplacePlugin } from "../find-replace/find-replace-plugin"
 import { highlightMarkPlugins } from "../markdown/highlight-mark"
 import { normalizeTrailingBreakPlugins } from "../markdown/normalize-trailing-break-plugin"
 import { taskListPlugins } from "../markdown/task-list"
@@ -39,6 +40,7 @@ export function createEditor(options: CreateEditorOptions): Crepe {
     .use(normalizeTrailingBreakPlugins)
     .use(taskListPlugins)
     .use(extraShortcutsPlugins)
+    .use(findReplacePlugin)
     .use(collab)
 
   return crepe

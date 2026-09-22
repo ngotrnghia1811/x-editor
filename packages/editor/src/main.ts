@@ -10,12 +10,16 @@ import "./collab/connection-panel.css"
 import "./collab/live-cursors.css"
 import "./sidebar/sidebar.css"
 import "./file-transfer/file-transfer.css"
+import "./find-replace/find-replace.css"
+import "./word-count/word-count.css"
+import "./outline/outline.css"
 
 import { getRoomParamFromUrl, isReservedRoomName, urlWithRoom } from "./collab/room"
 import { isDiagnosticsRequested, mountDiagnosticsPanel } from "./diagnostics/diagnostics-panel"
 import { createDocumentIndexClient } from "./documents/document-index"
 import type { ImportedDocumentSeed } from "./file-transfer/file-transfer-controls"
 import type { FrontmatterExtras } from "./markdown/frontmatter"
+import { createOutlinePanel } from "./outline/outline-panel"
 import { createSidebar } from "./sidebar/sidebar"
 import type { ThemeName } from "./themes"
 import { deleteRoomOnHub } from "./workspace/hub-http"
@@ -66,6 +70,7 @@ async function main(): Promise<void> {
       toolbarRoot,
       editorRoot,
       documentIndex,
+      outlinePanel,
       initialContent,
       onImportFile: importMarkdownFile,
     })
@@ -114,6 +119,17 @@ async function main(): Promise<void> {
     onOpen: (id) => void openDocument(id, true),
     onDelete: (id) => void deleteDocument(id),
   })
+
+  // Section 2.3 (document outline): created once, outside any single
+  // document session, and appended right after the sidebar's own
+  // element, inside the same `#sidebar-root` (both share the literal
+  // `.x-sidebar` root `sidebar.ts` builds, since `createSidebar` adds
+  // its header and list directly onto the `root` element it is given,
+  // which is `sidebarRoot` itself, not a child of it). `document-session.ts`
+  // attaches and detaches this panel to the current session's `ctx` on
+  // every document switch; the panel's own DOM element never moves.
+  const outlinePanel = createOutlinePanel()
+  sidebarRoot.appendChild(outlinePanel.element)
 
   // Section 2.4: "Support the browser Back button through a popstate
   // listener." A reserved or absent room in the new URL is left alone
