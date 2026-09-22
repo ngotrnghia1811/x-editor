@@ -31,6 +31,13 @@ const WINDOW_READY_TIMEOUT_MS = 15000
 const SYNC_TIMEOUT_MS = 10000
 const DISCOVERY_TIMEOUT_MS = 35000
 
+// Round 17 checks 12-14 (find and replace, word count, outline) send
+// `Mod-f` and `Mod-Alt-0` through Playwright's keyboard API, which needs
+// the OS-correct modifier name spelled out: "Meta" is the Mac Command
+// key, and every other `process.platform` here uses "Control", matching
+// the same `Mod` convention Milkdown's own keymaps already use.
+const MOD_KEY = process.platform === "darwin" ? "Meta" : "Control"
+
 function getFreePort() {
   return new Promise((resolve, reject) => {
     const server = net.createServer()
@@ -199,6 +206,185 @@ async function runChecks(rows, page, consoleErrors) {
   addResult(rows, "Code block copy button works", copyButtonText === "Copied", `button text after click="${copyButtonText}" (want "Copied")`)
 
   return { tier, succeeded }
+}
+
+// Round 17 checks 12-14 share one starting move: reach a fresh, plain
+// paragraph to type into. Two real attempts at this, kept in this
+// comment because both failures are informative, ran before this third
+// one:
+//
+// 1. A `Mod-a` (select all) then `Mod-Alt-0` (Milkdown's "TurnIntoText"
+//    shortcut), to normalise wherever the cursor happened to land after
+//    `runChecks`'s own code block check. This failed: `runChecks`
+//    leaves focus inside the code block's CodeMirror 6 node view, which
+//    captures every keystroke itself and never forwards `Mod-Alt-0` to
+//    Milkdown, so `End`/`Enter` typed a newline INSIDE the code block
+//    instead of opening a new paragraph.
+// 2. `page.getByText("he", { exact: true })`, anchoring to the exact
+//    text `runChecks`'s own typing check leaves behind. This ALSO
+//    failed, and a real `innerHTML` dump at the failure site (this
+//    file's own git history carries that debug line and its output)
+//    showed why: the "Fenced code block" toolbar button runs
+//    `setBlockType`, which converts whatever block currently holds the
+//    cursor into a code block. The cursor was still inside the "he"
+//    paragraph at that point, so "he" became the code block's OWN
+//    starting content, and the typed "const answer = 42;" landed right
+//    after it inside the SAME code block. "he" was never a separate
+//    paragraph by the time this function ran; it stopped existing as
+//    plain-paragraph text at all.
+//
+// What real, observed DOM structure both failures pointed to: Milkdown
+// always keeps one trailing, empty `<p>` (`<br
+// class="ProseMirror-trailingBreak">` inside it) after a non-text block
+// like a code block, so the user always has a normal place to keep
+// typing. That paragraph is what this function reaches for, located
+// structurally rather than by text content, which sidesteps both
+// failure modes above at once.
+async function clickTrailingEmptyParagraph(page) {
+  const paragraph = page.locator("#editor-root .milkdown [contenteditable='true'] > p").last()
+  await paragraph.click()
+}
+
+// Once inside a normal paragraph, `End` then `Enter` reliably opens a
+// new one right after it: unlike a code block, a plain paragraph DOES
+// split into two on Enter, the ordinary ProseMirror behaviour. Anchored
+// by text this time is safe here, because every call site below only
+// ever anchors to text ONE of these checks itself just typed into a
+// plain paragraph, never to text that might have been absorbed into a
+// code block the way "he" was.
+async function openFreshParagraphAfter(page, anchorText) {
+  const anchor = page.getByText(anchorText, { exact: true }).first()
+  await anchor.click()
+  await page.keyboard.press("End")
+  await page.keyboard.press("Enter")
+}
+
+// Part 4, check 12 of the brief (round 17): "Find and replace. Open it
+// with Mod-f, search for a word, replace it, and assert the document
+// text changed and the match count read correctly." The marker text is
+// a word unlikely to occur anywhere else in this run's accumulated
+// document, so the "1 of 1" assertion holds regardless of what earlier
+// checks already typed.
+async function runFindReplaceCheck(rows, page) {
+  const editable = page.locator("#editor-root .milkdown [contenteditable='true']").first()
+  await clickTrailingEmptyParagraph(page)
+  await page.keyboard.type("a zebraMarkerXYZ word")
+
+  await page.keyboard.press(`${MOD_KEY}+f`)
+  const panel = page.locator(".x-find-replace")
+  await panel.waitFor({ state: "visible", timeout: 5000 })
+
+  await page.locator('.x-find-replace-input[aria-label="Find"]').fill("zebraMarkerXYZ")
+  await page
+    .waitForFunction(() => document.querySelector(".x-find-replace-count")?.textContent === "1 of 1", { timeout: 5000 })
+    .catch(() => {})
+  const countText = (await page.locator(".x-find-replace-count").textContent()) ?? ""
+
+  await page.locator('.x-find-replace-input[aria-label="Replace with"]').fill("gorillaMarkerXYZ")
+  await page.getByRole("button", { name: "Replace this match" }).click()
+
+  const documentText = (await editable.textContent()) ?? ""
+  const replaced = documentText.includes("gorillaMarkerXYZ") && !documentText.includes("zebraMarkerXYZ")
+
+  addResult(
+    rows,
+    "Find and replace: Mod-f opens the panel, search reads the match count, replace changes the document",
+    countText === "1 of 1" && replaced,
+    `match count read "${countText}" (want "1 of 1"); after Replace, document contains "gorillaMarkerXYZ"=${documentText.includes("gorillaMarkerXYZ")}, still contains "zebraMarkerXYZ"=${documentText.includes("zebraMarkerXYZ")}`,
+  )
+
+  await page.keyboard.press("Escape")
+}
+
+// Part 4, check 13 of the brief (round 17): "Word count. Type a known
+// sentence and assert the displayed word count matches." Selects the
+// freshly typed sentence first, so the assertion reads the
+// selection-scoped count (section 2.2) and is immune to whatever word
+// count the rest of the accumulated document already carries.
+async function runWordCountCheck(rows, page) {
+  // Anchored after the text `runFindReplaceCheck` just left in the
+  // document (the word "zebraMarkerXYZ" was replaced with this one).
+  await openFreshParagraphAfter(page, "a gorillaMarkerXYZ word")
+  const sentence = "The quick brown fox jumps over the lazy dog"
+  await page.keyboard.type(sentence)
+
+  // `Shift+Home`, tried first (kept in this comment because the real
+  // failure it caused is informative), does not stay scoped to "the
+  // start of THIS line" here: a real run's own `window.getSelection()`
+  // dump showed the browser's NATIVE selection extending all the way
+  // back to the very start of the outer contenteditable region,
+  // through the code block's own nested CodeMirror content ("Text",
+  // "1", "heconst answer = 42;", "Copied") and into this paragraph.
+  // ProseMirror's own base keymap does not override plain Home/Shift+Home,
+  // so the browser's default contenteditable handling runs instead, and
+  // that default evidently does not treat a NESTED, separately
+  // `contenteditable="true"` region (the code block's CodeMirror node
+  // view, sitting earlier in the same document) as a normal line
+  // boundary. A triple click is the standard, well-supported browser
+  // gesture for "select the whole paragraph under the pointer" instead,
+  // and it never depends on Home's own line-boundary computation.
+  const sentenceParagraph = page.getByText(sentence, { exact: true }).first()
+  await sentenceParagraph.click({ clickCount: 3 })
+
+  // `WORD_COUNT_DEBOUNCE_MS` in `word-count-bar.ts` debounces the
+  // repaint, so this polls instead of reading immediately.
+  await page
+    .waitForFunction(() => (document.querySelector(".x-word-count-bar")?.textContent ?? "").includes("9 words"), {
+      timeout: 3000,
+    })
+    .catch(() => {})
+  const barText = (await page.locator(".x-word-count-bar").textContent()) ?? ""
+
+  addResult(
+    rows,
+    "Word count: a known typed sentence shows the correct selection-scoped count",
+    barText.includes("9 words") && barText.startsWith("Selection:"),
+    `word count bar reads "${barText}" (want it to start with "Selection:" and include "9 words" for "${sentence}")`,
+  )
+}
+
+// Part 4, check 14 of the brief (round 17): "Outline. Insert two
+// headings and assert both appear in the outline panel." Sets each
+// block's type through the SAME toolbar dropdown a real user clicks
+// (`.x-toolbar-select[aria-label="Paragraph style"]`), not a keyboard
+// shortcut, because heading level has none of its own beyond `Mod-Alt-{1-6}`
+// on the already-selected block, and going through the dropdown once
+// here also exercises that control end to end.
+async function runOutlineCheck(rows, page) {
+  // Anchored after the sentence `runWordCountCheck` just typed.
+  await openFreshParagraphAfter(page, "The quick brown fox jumps over the lazy dog")
+
+  const headingSelect = page.locator('.x-toolbar-select[aria-label="Paragraph style"]')
+  await headingSelect.selectOption("1")
+  await page.keyboard.type("Outline Check Heading One")
+  await page.keyboard.press("End")
+  await page.keyboard.press("Enter")
+  await headingSelect.selectOption("2")
+  await page.keyboard.type("Outline Check Heading Two")
+
+  // The outline panel repaints synchronously on every `updated()` call
+  // (`document-session.ts`), with no debounce of its own, but that
+  // repaint is still a separate listener callback from the keystroke
+  // that triggered it. A real run without this wait caught the panel
+  // one keystroke behind, reading "Outline Check Heading Tw" (missing
+  // the final "o"), so this polls for the complete text before reading
+  // the full list, the same defensive pattern the find-replace and
+  // word-count checks above already use for their own repaints.
+  await page
+    .waitForFunction(
+      () => Array.from(document.querySelectorAll(".x-outline-item-button")).some((el) => el.textContent === "Outline Check Heading Two"),
+      { timeout: 3000 },
+    )
+    .catch(() => {})
+  const itemTexts = await page.locator(".x-outline-item-button").allTextContents()
+
+  const hasBoth = itemTexts.includes("Outline Check Heading One") && itemTexts.includes("Outline Check Heading Two")
+  addResult(
+    rows,
+    "Document outline lists two newly inserted headings",
+    hasBoth,
+    `outline panel items=${JSON.stringify(itemTexts)} (want it to include both "Outline Check Heading One" and "Outline Check Heading Two")`,
+  )
 }
 
 async function runHubConnectCheck(rows, page, hubUrl) {
@@ -475,6 +661,9 @@ async function main() {
     page.on("pageerror", (error) => consoleErrors.push(String(error)))
 
     await runChecks(rows, page, consoleErrors)
+    await runFindReplaceCheck(rows, page)
+    await runWordCountCheck(rows, page)
+    await runOutlineCheck(rows, page)
     await runHubConnectCheck(rows, page, hub.hubUrl)
     await runDiscoveryCheck(rows, page)
     await runHubToggleOnCheck(rows, page, inProcessHubPort)
