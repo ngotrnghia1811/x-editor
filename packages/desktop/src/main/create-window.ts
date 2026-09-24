@@ -149,12 +149,22 @@ export function createMainWindow(): BrowserWindow {
   // the panel stays out of the way during everyday use.
   const wantsDiagnostics = process.env["X_EDITOR_DIAGNOSTICS"] === "1"
 
+  // WHY a rejection handler on each load: `loadURL` and `loadFile` reject
+  // when the page does not load, for example a missing editor build or a
+  // dev server that is not running. With no handler, the rejection had no
+  // message anywhere. The `did-fail-load` handler above still shows the
+  // window, and this line names the reason in the main process log.
   if (process.env["X_EDITOR_DEV"] === "1") {
     const url = wantsDiagnostics ? `${DEV_SERVER_URL}/?diagnostics=1` : DEV_SERVER_URL
-    void window.loadURL(url)
+    window.loadURL(url).catch((error: unknown) => {
+      console.error(`[desktop] the window did not load ${url}: ${describeError(error)}`)
+    })
   } else {
     const query = wantsDiagnostics ? { diagnostics: "1" } : undefined
-    void window.loadFile(resolveEditorIndexHtml(), { query })
+    const indexHtmlPath = resolveEditorIndexHtml()
+    window.loadFile(indexHtmlPath, { query }).catch((error: unknown) => {
+      console.error(`[desktop] the window did not load ${indexHtmlPath}: ${describeError(error)}`)
+    })
   }
 
   return window
