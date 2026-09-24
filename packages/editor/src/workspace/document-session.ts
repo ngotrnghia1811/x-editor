@@ -188,7 +188,16 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
   // rendered font changed on the second context, but its dropdown did not.
   const unsubscribeThemeToolbar = themeState.subscribe(() => toolbar.refresh())
 
-  const connectionPanel = createConnectionPanel(withMirroredHubUrl(syncClient, documentIndex.syncClient))
+  let destroyed = false
+
+  function focusSessionEditor(): void {
+    if (destroyed) return
+    crepe.editor.ctx.get(editorViewCtx).focus()
+  }
+
+  const connectionPanel = createConnectionPanel(withMirroredHubUrl(syncClient, documentIndex.syncClient), {
+    focusEditor: focusSessionEditor,
+  })
   toolbar.element.appendChild(connectionPanel.element)
 
   // Section 2.2 (word count) and section 2.1 (find and replace): both
@@ -210,8 +219,6 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
   toolbarRoot.appendChild(findReplacePanel.element)
 
   options.outlinePanel.attach(crepe.editor.ctx)
-
-  let destroyed = false
 
   // Section 2.6: title derivation and the `updatedAt` bump both ride the
   // same 5-second debounce, because both stem from "the body changed".
@@ -247,10 +254,7 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
   return {
     room,
 
-    focusEditor(): void {
-      if (destroyed) return
-      crepe.editor.ctx.get(editorViewCtx).focus()
-    },
+    focusEditor: focusSessionEditor,
 
     paletteCommands(): PaletteItem[] {
       if (destroyed) return []

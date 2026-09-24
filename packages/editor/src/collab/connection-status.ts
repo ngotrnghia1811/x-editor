@@ -49,6 +49,16 @@ export function formatElapsed(ms: number): string {
   return minutes === 0 ? plural(hours, "hour") : `${plural(hours, "hour")} ${plural(minutes, "minute")}`
 }
 
+// Round 20, C1 item 3: where focus must go when the panel repaints the
+// "Retry now" button. Returns "editor" when the button goes from shown to
+// hidden while it holds focus, and `null` in every other case.
+// WHY: a hidden button cannot keep focus, so the browser moves focus to
+// BODY, and the next keystroke goes nowhere. A user who pressed "Retry
+// now" wants to keep writing once the hub answers.
+export function focusTargetWhenRetryRepaints(wasShown: boolean, isShown: boolean, retryHasFocus: boolean): "editor" | null {
+  return wasShown && !isShown && retryHasFocus ? "editor" : null
+}
+
 // `msInState` is the time since the state last changed.
 export function describeConnectionStatus(state: ConnectionState, msInState: number): ConnectionStatusView {
   const label = STATE_LABELS[state]

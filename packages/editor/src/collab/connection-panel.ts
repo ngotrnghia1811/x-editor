@@ -1,6 +1,6 @@
 import type { ConnectionState, SyncClient } from "@x-editor/sync"
 import { describeError } from "../workspace/describe-error"
-import { describeConnectionStatus } from "./connection-status"
+import { describeConnectionStatus, focusTargetWhenRetryRepaints } from "./connection-status"
 import { describeDiscoveredHub, resolveManualFieldValue } from "./discovered-hubs"
 import { getHostDiscoveryBridge, type DiscoveredHub } from "./host-discovery-bridge"
 import { getHostHubBridge, type HubToggleAddress, type HubToggleState } from "./host-hub-bridge"
@@ -8,6 +8,12 @@ import { getHostHubBridge, type HubToggleAddress, type HubToggleState } from "./
 export interface ConnectionPanel {
   element: HTMLElement
   destroy(): void
+}
+
+export interface ConnectionPanelOptions {
+  // Puts focus into the document editor. The panel calls this when the
+  // focused "Retry now" button hides (round 20, C1 item 3).
+  focusEditor?: () => void
 }
 
 // How often the waiting time repaints while the state stays `connecting`.
@@ -25,7 +31,7 @@ function formatPeerCount(count: number): string {
 // dot plus a word for state, the hub address field, Connect and
 // Disconnect, and the count of other connected users. `main.ts` appends
 // this panel's element into the existing toolbar row, at the right end.
-export function createConnectionPanel(client: SyncClient): ConnectionPanel {
+export function createConnectionPanel(client: SyncClient, options: ConnectionPanelOptions = {}): ConnectionPanel {
   const root = document.createElement("div")
   root.className = "x-connection-panel"
 
@@ -253,7 +259,10 @@ export function createConnectionPanel(client: SyncClient): ConnectionPanel {
     if (detail.textContent !== view.detail) detail.textContent = view.detail
     elapsedElement.textContent = view.elapsed ?? ""
     elapsedElement.hidden = view.elapsed === null
+    const retryWasShown = !retryButton.hidden
+    const retryHadFocus = document.activeElement === retryButton
     retryButton.hidden = !view.showRetry
+    if (focusTargetWhenRetryRepaints(retryWasShown, view.showRetry, retryHadFocus) === "editor") options.focusEditor?.()
   }
 
   function renderState(state: ConnectionState): void {

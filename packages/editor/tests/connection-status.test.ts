@@ -1,6 +1,6 @@
 import type { ConnectionState } from "@x-editor/sync"
 import { describe, expect, it } from "vitest"
-import { describeConnectionStatus, formatElapsed, SHOW_ELAPSED_AFTER_MS } from "../src/collab/connection-status"
+import { describeConnectionStatus, focusTargetWhenRetryRepaints, formatElapsed, SHOW_ELAPSED_AFTER_MS } from "../src/collab/connection-status"
 
 const ALL_STATES: ConnectionState[] = ["offline", "connecting", "connected", "synced", "error"]
 
@@ -62,5 +62,23 @@ describe("formatElapsed", () => {
 
   it("treats a negative duration, for example after a clock change, as zero", () => {
     expect(formatElapsed(-5_000)).toBe("0 seconds")
+  })
+})
+
+// Round 20, C1 item 3: after a successful "Retry now", the button hides
+// while it holds focus. Focus must go to the editor, not to BODY.
+describe("focusTargetWhenRetryRepaints", () => {
+  it("sends focus to the editor when the focused Retry now button hides", () => {
+    expect(focusTargetWhenRetryRepaints(true, false, true)).toBe("editor")
+  })
+
+  it("leaves focus alone when the button hides without focus", () => {
+    expect(focusTargetWhenRetryRepaints(true, false, false)).toBeNull()
+  })
+
+  it("leaves focus alone while the button stays shown or stays hidden", () => {
+    expect(focusTargetWhenRetryRepaints(true, true, true)).toBeNull()
+    expect(focusTargetWhenRetryRepaints(false, false, false)).toBeNull()
+    expect(focusTargetWhenRetryRepaints(false, true, false)).toBeNull()
   })
 })
