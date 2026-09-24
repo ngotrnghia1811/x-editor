@@ -115,3 +115,9 @@
 .x-sidebar.is-collapsed .x-sidebar-list {
   display: none;
 }
+
+/* The outline panel (`outline/outline-panel.ts`) lives in the same
+   `.x-sidebar` root. The 2.8rem collapsed width has no room for it. */
+.x-sidebar.is-collapsed .x-outline-panel {
+  display: none;
+}

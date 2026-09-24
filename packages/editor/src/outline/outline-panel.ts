@@ -48,12 +48,12 @@ export interface OutlinePanel {
 // appends its `element` into `#sidebar-root`, right after
 // `createSidebar(...)`'s own element, so both share the same
 // `.x-sidebar` root `sidebar.ts` already builds. That sharing is
-// deliberate: `.x-sidebar.is-collapsed` (`sidebar.css`) already hides
-// this panel too with no extra JavaScript, whenever the OUTER sidebar
-// itself is collapsed, because there is no room left to show it in the
-// 2.8rem collapsed width. This panel's OWN collapse toggle, below, is a
-// second, independent state, for hiding only the heading list while
-// keeping the rest of the sidebar open.
+// deliberate: the `.x-sidebar.is-collapsed .x-outline-panel` rule in
+// `sidebar.css` hides this panel with no extra JavaScript whenever the
+// OUTER sidebar itself is collapsed, because there is no room left to
+// show it in the 2.8rem collapsed width. This panel's OWN collapse
+// toggle, below, is a second, independent state, for hiding only the
+// heading list while keeping the rest of the sidebar open.
 export function createOutlinePanel(): OutlinePanel {
   const root = document.createElement("section")
   root.className = "x-outline-panel"

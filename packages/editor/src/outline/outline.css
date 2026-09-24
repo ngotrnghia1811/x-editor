@@ -39,11 +39,11 @@
   padding: 0 0 0.4rem;
 }
 
-/* The outer sidebar's OWN collapse state (`sidebar.css`,
-   `.x-sidebar.is-collapsed`) already hides `.x-outline-panel` entirely,
-   because there is no room left in the 2.8rem collapsed width. This
-   second, independent toggle hides only the list below, while the
-   header (with its own collapse button) stays visible and clickable. */
+/* The outer sidebar's OWN collapse state hides `.x-outline-panel`
+   entirely, through the `.x-sidebar.is-collapsed .x-outline-panel` rule in
+   `sidebar.css`, because there is no room left in the 2.8rem collapsed
+   width. This second, independent toggle hides only the list below, while
+   the header (with its own collapse button) stays visible and clickable. */
 .x-outline-panel.is-collapsed .x-outline-list {
   display: none;
 }
