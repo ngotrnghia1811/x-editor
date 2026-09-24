@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import {
   buildPortBusyMessage,
+  describeError,
   listLanAddresses,
   startAnnouncing,
   startHub,
@@ -32,6 +33,14 @@ export interface StartInProcessHubOptions {
   dataDir: string
 }
 
+export interface InProcessHubControllerOptions {
+  // Test-only seam, the same pattern as `driveTierForTests` in
+  // `packages/hub/src/server.ts`. A test wraps the real `startHub` to make
+  // a real hub's `close()` fail. `main/index.ts`, the one production
+  // caller, never sets this.
+  startHubForTests?: typeof startHub
+}
+
 const OFF_STATE: HubToggleState = { enabled: false, address: null, error: null }
 
 function isAddrInUseError(error: unknown): error is NodeJS.ErrnoException {
@@ -54,17 +63,45 @@ export class InProcessHubController {
   #hub: Hub | null = null
   #announcer: Announcer | null = null
   #state: HubToggleState = OFF_STATE
+  readonly #startHub: typeof startHub
+  // WHY one chain for `start` and `stop`: two IPC calls can overlap, for
+  // example a quick off-then-on click. With no chain, a `stop` that
+  // finishes after a newer `start` overwrites the new state with "off"
+  // while the new hub still runs. The chain runs each call after the
+  // previous one settles.
+  #pending: Promise<unknown> = Promise.resolve()
+
+  constructor(options: InProcessHubControllerOptions = {}) {
+    this.#startHub = options.startHubForTests ?? startHub
+  }
 
   getState(): HubToggleState {
     return this.#state
   }
 
-  async start(options: StartInProcessHubOptions): Promise<HubToggleState> {
+  #serialize<T>(task: () => Promise<T>): Promise<T> {
+    const result = this.#pending.then(task)
+    this.#pending = result.then(
+      () => undefined,
+      () => undefined
+    )
+    return result
+  }
+
+  start(options: StartInProcessHubOptions): Promise<HubToggleState> {
+    return this.#serialize(() => this.#startNow(options))
+  }
+
+  stop(): Promise<HubToggleState> {
+    return this.#serialize(() => this.#stopNow())
+  }
+
+  async #startNow(options: StartInProcessHubOptions): Promise<HubToggleState> {
     if (this.#hub) return this.#state
 
     let hub: Hub
     try {
-      hub = await startHub({ host: "0.0.0.0", port: options.port, dataDir: options.dataDir, drive: null })
+      hub = await this.#startHub({ host: "0.0.0.0", port: options.port, dataDir: options.dataDir, drive: null })
     } catch (error) {
       if (!isAddrInUseError(error)) throw error
       // WHY no PID lookup here, unlike the CLI path in
@@ -90,18 +127,47 @@ export class InProcessHubController {
     return this.#state
   }
 
-  async stop(): Promise<HubToggleState> {
-    this.#announcer?.stop()
+  // Audit Major 3 (round 18): this method never throws, and it always
+  // leaves the controller in the "off" state. A step that fails adds its
+  // reason to `error`, so the checkbox shows why, and the caller (the IPC
+  // handler and the `before-quit` handler in `main/index.ts`) always
+  // receives a state it can render and persist.
+  async #stopNow(): Promise<HubToggleState> {
+    const announcer = this.#announcer
+    const hub = this.#hub
+    // WHY both handles are cleared before the first `await`: a failed
+    // close must not leave a handle that makes a later `start()` return
+    // early with a hub that no longer serves anything.
     this.#announcer = null
-    if (this.#hub) {
-      // The round-15 SIGTERM fix (`packages/hub/src/server.ts`'s
-      // `close()`): flush every room, then release every socket and
-      // port handle. Awaited, so the port is verifiably free by the time
-      // this method returns, matching Part 4, check 9 of the brief.
-      await this.#hub.close()
-      this.#hub = null
+    this.#hub = null
+
+    const failures: string[] = []
+    if (announcer) {
+      try {
+        announcer.stop()
+      } catch (error) {
+        failures.push(`The LAN announcement did not stop: ${describeError(error)}.`)
+      }
     }
-    this.#state = OFF_STATE
+    if (hub) {
+      try {
+        // The round-15 SIGTERM fix (`packages/hub/src/server.ts`'s
+        // `close()`): flush every room, then release every socket and
+        // port handle. Awaited, so the port is verifiably free by the time
+        // this method returns, matching Part 4, check 9 of the brief.
+        await hub.close()
+      } catch (error) {
+        failures.push(`The hub did not close cleanly: ${describeError(error)}.`)
+      }
+    }
+
+    if (failures.length === 0) {
+      this.#state = OFF_STATE
+    } else {
+      const error = `The hub is off, but it stopped with an error. ${failures.join(" ")} If the port stays busy, restart the application.`
+      console.error(`[desktop] ${error}`)
+      this.#state = { enabled: false, address: null, error }
+    }
     return this.#state
   }
 }

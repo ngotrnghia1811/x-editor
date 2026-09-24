@@ -17,6 +17,7 @@ import type { OutlinePanel } from "../outline/outline-panel"
 import { applyThemeToDocument, ThemeState, type ThemeName } from "../themes"
 import { createToolbar } from "../toolbar/toolbar"
 import { createWordCountBar } from "../word-count/word-count-bar"
+import { describeError } from "./describe-error"
 
 export interface DocumentSessionOptions {
   room: string
@@ -76,9 +77,27 @@ function withMirroredHubUrl(client: SyncClient, indexClient: SyncClient): SyncCl
 // `Y.Doc`, a ghost awareness cursor, a doubled `WebsocketProvider`, and an
 // `IndexedDB` connection left open past its use.
 export async function openDocumentSession(options: DocumentSessionOptions): Promise<DocumentSession> {
+  const syncClient = createSyncClient({ room: options.room })
+  try {
+    return await buildSession(options, syncClient)
+  } catch (error) {
+    // Round 18 (audit Major 4): a session that fails half-way must not
+    // leave its sync client behind. A live client keeps its WebSocket and
+    // its awareness state, so every other machine keeps showing this user
+    // as a peer in a document that never opened. `main.ts` shows the
+    // original error to the user, so this only logs a second failure.
+    await syncClient.destroy().catch((destroyError: unknown) => {
+      console.error(
+        `[x-editor] could not release the sync client of a session that failed to open: ${describeError(destroyError)}`
+      )
+    })
+    throw error
+  }
+}
+
+async function buildSession(options: DocumentSessionOptions, syncClient: SyncClient): Promise<DocumentSession> {
   const { room, toolbarRoot, editorRoot, documentIndex } = options
 
-  const syncClient = createSyncClient({ room })
   // Offline-first is a hard requirement: wait for the local IndexedDB copy
   // before the first render, so the editor never shows empty content that
   // IndexedDB was about to replace a moment later.

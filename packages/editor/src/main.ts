@@ -22,8 +22,13 @@ import type { FrontmatterExtras } from "./markdown/frontmatter"
 import { createOutlinePanel } from "./outline/outline-panel"
 import { createSidebar } from "./sidebar/sidebar"
 import type { ThemeName } from "./themes"
+import { createAppAlert } from "./workspace/app-alert"
+import { describeError } from "./workspace/describe-error"
 import { deleteRoomOnHub } from "./workspace/hub-http"
 import { openDocumentSession, type DocumentSession } from "./workspace/document-session"
+import { createSwitchQueue } from "./workspace/switch-queue"
+
+type InitialContent = { markdown: string; theme: ThemeName; frontmatterExtras?: FrontmatterExtras }
 
 function requireElement(id: string): HTMLElement {
   const element = document.getElementById(id)
@@ -35,9 +40,16 @@ function requireElement(id: string): HTMLElement {
 
 async function main(): Promise<void> {
   const sidebarRoot = requireElement("sidebar-root")
+  const mainRoot = requireElement("main-root")
   const toolbarRoot = requireElement("toolbar-root")
   const editorRoot = requireElement("editor-root")
   const diagnosticsRoot = requireElement("diagnostics-root")
+
+  // Audit Major 4 (round 18): the one visible place for a failed open,
+  // switch, or delete. It sits before `#toolbar-root`, outside every
+  // element a session owns, so a session teardown never removes it.
+  const appAlert = createAppAlert()
+  mainRoot.insertBefore(appAlert.element, toolbarRoot)
 
   // Section 2.4: "Keep the index connection ALIVE across a switch." This
   // client is built once, here, and never destroyed by anything in this
@@ -47,41 +59,62 @@ async function main(): Promise<void> {
   await documentIndex.whenReady()
 
   let currentSession: DocumentSession | null = null
-  // Counts every call to `openDocument`. A stale call compares its own
-  // token against the current one after each `await` and stops instead of
-  // mounting a second, unreferenced session, which is exactly how a
-  // leaked `WebsocketProvider` happens when two switches overlap (section
-  // 2.4's failure-mode list, and the Part 5 "switch 10 times" check).
-  let switchToken = 0
 
-  async function openDocument(
-    id: string,
-    pushHistory: boolean,
-    initialContent?: { markdown: string; theme: ThemeName; frontmatterExtras?: FrontmatterExtras },
-  ): Promise<void> {
-    const token = ++switchToken
+  // Every change to the mounted session runs through this one queue, one
+  // task at a time. WHY (round 18 audit race): the old design let two
+  // overlapping switches both run `openDocumentSession` at once, so two
+  // sessions could both be mounted in `#editor-root` for a moment. Now a
+  // new switch waits until the previous mount or teardown ends, and a
+  // switch that a newer switch replaced before it started does not run.
+  // Code inside a queued task calls `mountDocument` directly, never
+  // `openDocument`, because a task that waits for a task queued behind
+  // itself never finishes.
+  const switchQueue = createSwitchQueue()
+
+  // Mounts one document. Only a queued task calls this.
+  async function mountDocument(id: string, pushHistory: boolean, initialContent?: InitialContent): Promise<void> {
     const previous = currentSession
     currentSession = null
-    if (previous) await previous.destroy()
-    if (token !== switchToken) return
-
-    const session = await openDocumentSession({
-      room: id,
-      toolbarRoot,
-      editorRoot,
-      documentIndex,
-      outlinePanel,
-      initialContent,
-      onImportFile: importMarkdownFile,
-    })
-    if (token !== switchToken) {
-      await session.destroy()
-      return
+    try {
+      if (previous) await previous.destroy()
+      const session = await openDocumentSession({
+        room: id,
+        toolbarRoot,
+        editorRoot,
+        documentIndex,
+        outlinePanel,
+        initialContent,
+        onImportFile: importMarkdownFile,
+      })
+      currentSession = session
+    } catch (error) {
+      // WHY: a teardown or a mount that failed half-way can leave an
+      // editor or a toolbar behind. Both roots hold only session-owned
+      // elements, so emptying them keeps the rule "one session in
+      // `#editor-root` at a time" true for the next switch.
+      editorRoot.replaceChildren()
+      toolbarRoot.replaceChildren()
+      throw error
     }
-
-    currentSession = session
+    appAlert.clear()
     sidebar.setCurrent(id)
     if (pushHistory) history.pushState(null, "", urlWithRoom(id))
+  }
+
+  // The one entry point for a document switch from outside the queue.
+  // It never rejects: a failure shows in the alert instead. WHY never
+  // reject: every caller (a sidebar click, the Back button, an import, the
+  // first page load) has no better place to show a failure than the alert.
+  async function openDocument(id: string, pushHistory: boolean, initialContent?: InitialContent): Promise<void> {
+    try {
+      // WHY an import switch is not skippable: the imported text exists
+      // only in `initialContent`. A skipped import switch loses that text
+      // for good, while a skipped plain switch loses nothing.
+      await switchQueue.runSwitch(() => mountDocument(id, pushHistory, initialContent), initialContent === undefined)
+    } catch (error) {
+      appAlert.show(`Could not open the document. ${describeError(error)}`)
+      console.error(`[x-editor] could not open document "${id}": ${describeError(error)}`)
+    }
   }
 
   // Section 2.2 of the brief: import always creates a new document instead
@@ -96,21 +129,34 @@ async function main(): Promise<void> {
     })
   }
 
-  async function deleteDocument(id: string): Promise<void> {
-    if (currentSession?.room === id) {
-      const remaining = documentIndex.list().filter((entry) => entry.id !== id)
-      const [nextExisting] = remaining
-      const nextId = nextExisting?.id ?? documentIndex.createDocument()
-      await openDocument(nextId, true)
-    }
+  // Switches away from `removedId` to the newest other document, or to a
+  // new empty one when no other document exists. Only a queued task calls
+  // this, and only while `removedId` is the mounted document.
+  async function mountNextDocumentAfter(removedId: string): Promise<void> {
+    const [nextExisting] = documentIndex.list().filter((entry) => entry.id !== removedId)
+    const nextId = nextExisting?.id ?? documentIndex.createDocument()
+    await mountDocument(nextId, true)
+  }
 
-    documentIndex.deleteDocument(id)
-    // Best-effort: section 2.5 requires the index entry to go first and
-    // the hub call second, and offline-first (part 3) requires that an
-    // unreachable hub never blocks that local removal. See
-    // `workspace/hub-http.ts` for the known gap this leaves when the hub
-    // is offline at the moment of deletion.
-    void deleteRoomOnHub(documentIndex.syncClient.getHubUrl(), id)
+  // Never rejects, for the same reason as `openDocument`: a failure shows
+  // in the alert.
+  async function deleteDocument(id: string): Promise<void> {
+    try {
+      await switchQueue.run(async () => {
+        if (currentSession?.room === id) await mountNextDocumentAfter(id)
+
+        documentIndex.deleteDocument(id)
+        // Best-effort: section 2.5 requires the index entry to go first and
+        // the hub call second, and offline-first (part 3) requires that an
+        // unreachable hub never blocks that local removal. See
+        // `workspace/hub-http.ts` for the known gap this leaves when the hub
+        // is offline at the moment of deletion.
+        void deleteRoomOnHub(documentIndex.syncClient.getHubUrl(), id)
+      })
+    } catch (error) {
+      appAlert.show(`Could not delete the document. ${describeError(error)}`)
+      console.error(`[x-editor] could not delete document "${id}": ${describeError(error)}`)
+    }
   }
 
   const sidebar = createSidebar({
@@ -161,4 +207,10 @@ async function main(): Promise<void> {
   }
 }
 
-void main()
+// WHY this catch: a failure before the first document opens, for example a
+// missing mount element, used to reject with no handler. The page then
+// stays blank with no reason anywhere. This line names the reason in the
+// console, which is the only place left when the page itself did not build.
+main().catch((error: unknown) => {
+  console.error(`[x-editor] the editor could not start: ${describeError(error)}`)
+})

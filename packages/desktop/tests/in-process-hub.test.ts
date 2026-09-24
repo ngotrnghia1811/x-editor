@@ -2,6 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import net from "node:net"
 import os from "node:os"
 import path from "node:path"
+import { startHub, type Hub } from "@x-editor/hub"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { InProcessHubController } from "../src/main/in-process-hub"
 
@@ -114,5 +115,65 @@ describe("InProcessHubController", () => {
     } finally {
       await new Promise<void>((resolve) => occupier.close(() => resolve()))
     }
+  })
+
+  // Audit Major 3 (round 18): `stop()` must never throw, and it must leave
+  // the controller off with the reason. The seam wraps the REAL
+  // `startHub`: the first hub closes for real, then its `close()` reports
+  // a failure, the way a real close that fails half-way does.
+  it("stop() never throws when close() fails, reports the reason, and a later start() works", async () => {
+    let firstHub: Hub | null = null
+    const controller = new InProcessHubController({
+      startHubForTests: async (options) => {
+        const hub = await startHub(options)
+        if (firstHub) return hub
+        firstHub = hub
+        return {
+          port: hub.port,
+          host: hub.host,
+          async close(): Promise<void> {
+            await hub.close()
+            throw new Error("simulated close failure")
+          },
+        }
+      },
+    })
+
+    const started = await controller.start({ port: 0, dataDir: tempDir })
+    expect(started.enabled).toBe(true)
+    const port = started.address?.port as number
+
+    const stopped = await controller.stop()
+    expect(stopped.enabled).toBe(false)
+    expect(stopped.address).toBeNull()
+    expect(stopped.error).toContain("simulated close failure")
+    expect(controller.getState()).toEqual(stopped)
+    expect(await isPortFree(port)).toBe(true)
+
+    const restarted = await controller.start({ port: 0, dataDir: tempDir })
+    expect(restarted.enabled).toBe(true)
+    expect(restarted.error).toBeNull()
+
+    const stoppedAgain = await controller.stop()
+    expect(stoppedAgain).toEqual({ enabled: false, address: null, error: null })
+  })
+
+  it("runs overlapping start and stop calls one at a time, so the last call decides the state", async () => {
+    const controller = new InProcessHubController()
+    const first = controller.start({ port: 0, dataDir: tempDir })
+    const stopped = controller.stop()
+    const second = controller.start({ port: 0, dataDir: tempDir })
+    const [firstState, stoppedState, secondState] = await Promise.all([first, stopped, second])
+
+    expect(firstState.enabled).toBe(true)
+    expect(stoppedState.enabled).toBe(false)
+    expect(secondState.enabled).toBe(true)
+    expect(controller.getState()).toEqual(secondState)
+    // The `stop()` call ran after the first hub existed, so it closed that
+    // hub and released its port. Two overlapping starts with no order
+    // leave the first hub running with no handle.
+    expect(await isPortFree(firstState.address?.port as number)).toBe(true)
+
+    await controller.stop()
   })
 })

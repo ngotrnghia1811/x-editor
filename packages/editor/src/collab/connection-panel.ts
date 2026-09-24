@@ -1,4 +1,5 @@
 import type { ConnectionState, SyncClient } from "@x-editor/sync"
+import { describeError } from "../workspace/describe-error"
 import { formatDiscoveredHubAddress, resolveManualFieldValue } from "./discovered-hubs"
 import { getHostDiscoveryBridge, type DiscoveredHub } from "./host-discovery-bridge"
 import { getHostHubBridge, type HubToggleAddress, type HubToggleState } from "./host-hub-bridge"
@@ -143,6 +144,30 @@ export function createConnectionPanel(client: SyncClient): ConnectionPanel {
     hubToggleError.textContent = state.error ?? ""
   }
 
+  // Audit Major 3 (round 18): a rejected IPC call, for example a main
+  // process handler that throws, used to leave the checkbox in whatever
+  // state the click gave it, with no message. This shows the failure in
+  // the toggle's own error element. When `rereadState` is true, it also
+  // reads the real hub state back, so the checkbox never shows "on" while
+  // the hub is off.
+  function reportHubToggleFailure(message: string, rereadState: boolean): void {
+    console.error(`[x-editor] ${message}`)
+    const shownOff: HubToggleState = { enabled: false, address: null, error: message }
+    // WHY "off" until the real state arrives: the real state is not known
+    // yet. An unchecked box with an error message cannot mislead the user
+    // into leaving the app open for a hub that does not run.
+    renderHubState(shownOff)
+    if (!hubBridge || !rereadState) return
+    hubBridge.getState().then(
+      (state) => renderHubState({ ...state, error: state.error ?? message }),
+      (readError: unknown) => {
+        const readMessage = `${message} The hub state could not be read either. ${describeError(readError)}`
+        console.error(`[x-editor] ${readMessage}`)
+        renderHubState({ ...shownOff, error: readMessage })
+      }
+    )
+  }
+
   hubToggleCheckbox.addEventListener("change", () => {
     if (!hubBridge) return
     // Reads the checkbox's own new value back, rather than trusting it
@@ -150,13 +175,18 @@ export function createConnectionPanel(client: SyncClient): ConnectionPanel {
     // (for example the port is already in use) to leave the toggle off,
     // and `renderHubState` corrects the checkbox to match whatever the
     // main process actually reports back.
-    void hubBridge.setEnabled(hubToggleCheckbox.checked).then(renderHubState)
+    const requested = hubToggleCheckbox.checked
+    hubBridge.setEnabled(requested).then(renderHubState, (error: unknown) => {
+      reportHubToggleFailure(`Could not turn the hub ${requested ? "on" : "off"}. ${describeError(error)}`, true)
+    })
   })
 
   let unsubscribeHub: (() => void) | undefined
   if (hubBridge) {
     renderHubState({ enabled: false, address: null, error: null })
-    void hubBridge.getState().then(renderHubState)
+    hubBridge.getState().then(renderHubState, (error: unknown) => {
+      reportHubToggleFailure(`Could not read the hub state. ${describeError(error)}`, false)
+    })
     unsubscribeHub = hubBridge.onStateChanged(renderHubState)
   }
 
