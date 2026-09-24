@@ -264,7 +264,12 @@ export function createConnectionPanel(client: SyncClient): ConnectionPanel {
   let unsubscribeDiscovery: (() => void) | undefined
   if (discoveryBridge) {
     renderDiscoveredHubs([])
-    void discoveryBridge.listDiscoveredHubs().then(renderDiscoveredHubs)
+    // Round 19, L3: a rejected IPC call used to reach no handler. The
+    // dropdown keeps the empty list rendered just above, and the next
+    // `onDiscoveredHubsChanged` push still fills it.
+    discoveryBridge.listDiscoveredHubs().then(renderDiscoveredHubs, (error: unknown) => {
+      console.error(`[x-editor] reading the discovered hubs failed: ${describeError(error)}`)
+    })
     unsubscribeDiscovery = discoveryBridge.onDiscoveredHubsChanged(renderDiscoveredHubs)
   }
 

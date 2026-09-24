@@ -1,5 +1,5 @@
 import path from "node:path"
-import { DEFAULT_HUB_PORT } from "@x-editor/hub"
+import { DEFAULT_HUB_PORT, describeError } from "@x-editor/hub"
 import { app, BrowserWindow, clipboard, ipcMain } from "electron"
 import { createMainWindow } from "./create-window"
 import type { DiscoveredHub } from "./discovery-packet"
@@ -110,14 +110,24 @@ void app.whenReady().then(() => {
   // so a fresh install never starts a hub nobody asked for.
   const settings = loadHubSettings(app.getPath("userData"))
   if (settings.actAsHub) {
-    void hubController.start({ port: resolveHubPort(), dataDir: resolveHubDataDir() }).then((state) => {
-      // A failed auto-start (for example a separate `pnpm hub` process
-      // already holds this machine's default port) must not keep
-      // retrying silently on every future launch: persist the real
-      // outcome, matching the manual-toggle handler's own rule above.
-      if (!state.enabled) saveHubSettings(app.getPath("userData"), { actAsHub: false })
-      broadcastHubState(state)
-    })
+    hubController.start({ port: resolveHubPort(), dataDir: resolveHubDataDir() }).then(
+      (state) => {
+        // A failed auto-start (for example a separate `pnpm hub` process
+        // already holds this machine's default port) must not keep
+        // retrying silently on every future launch: persist the real
+        // outcome, matching the manual-toggle handler's own rule above.
+        if (!state.enabled) saveHubSettings(app.getPath("userData"), { actAsHub: false })
+        broadcastHubState(state)
+      },
+      (error: unknown) => {
+        // Round 19, L3: `start()` resolves for a busy port, but it rejects
+        // for every other start failure (`in-process-hub.ts`, `#startNow`),
+        // for example `EACCES` on a port below 1024. That rejection had no
+        // handler. `describeError`, never the raw error object, for the
+        // reason in `@x-editor/hub`'s `error-message.ts`.
+        console.error(`[desktop] the hub did not start at launch: ${describeError(error)}`)
+      }
+    )
   }
 })
 
