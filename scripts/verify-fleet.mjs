@@ -458,7 +458,10 @@ async function remoteToolchain(run, host) {
   let assessment = assessToolchain(probe, MINIMUM_NODE_VERSION, run.localPnpmVersion ?? "0")
   const missing = { needNode: assessment.needNode, needPnpm: assessment.needPnpm, pnpmVersion: run.localPnpmVersion ?? "latest" }
 
-  if ((assessment.needNode || assessment.needPnpm) && run.args.bootstrap) {
+  // WHY `run.interrupted`: a probe that the stop cut short printed nothing,
+  // so it looks like a machine with no Node.js and no pnpm. A stopped run
+  // installs nothing, so it announces no install and gives no advice.
+  if ((assessment.needNode || assessment.needPnpm) && run.args.bootstrap && !run.interrupted) {
     say(run, `[${host}] --bootstrap: installing ${[assessment.needNode ? `nvm and Node.js ${BOOTSTRAP_NODE_MAJOR}` : null, assessment.needPnpm ? `pnpm ${run.localPnpmVersion}` : null].filter(Boolean).join(" and ")} in the user's home folder`)
     const result = await runRemote(run, host, "toolchain", "bootstrap install (user scope, no sudo)", buildBootstrapScript(missing), BOOTSTRAP_MS)
     for (const installed of parseInstalledLines(result.stdout)) run.installs.push(`${host}: ${installed}`)
@@ -489,7 +492,7 @@ async function remoteToolchain(run, host) {
       : "pnpm is not on PATH",
     [probeResult],
   )
-  if (!assessment.nodeOk || !assessment.pnpmOk) {
+  if ((!assessment.nodeOk || !assessment.pnpmOk) && !run.interrupted) {
     const guidance = buildInstallGuidance({ needNode: !assessment.nodeOk, needPnpm: !assessment.pnpmOk, pnpmVersion: run.localPnpmVersion ?? "latest" })
     say(run, `[${host}] The toolchain is incomplete. ${run.args.bootstrap ? "The bootstrap did not fix it." : "Run with --bootstrap, or install by hand:"}`)
     say(run, guidance)
