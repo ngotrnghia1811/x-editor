@@ -21,6 +21,6 @@
    hovers over the editor area. `outline` sits inside the element box, so
    it does not shift `#editor-root`'s own layout while it shows. */
 #editor-root.x-file-transfer-drop-active {
-  outline: 2px dashed #2563eb;
+  outline: 2px dashed var(--x-accent-color, #1e6fd9);
   outline-offset: -2px;
 }

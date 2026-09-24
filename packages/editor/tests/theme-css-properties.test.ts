@@ -5,6 +5,47 @@ import { REQUIRED_THEME_CSS_PROPERTIES, THEME_NAMES } from "../src/themes"
 
 const STYLE_CSS_PATH = path.resolve(import.meta.dirname, "../src/style.css")
 
+interface Rgba {
+  r: number
+  g: number
+  b: number
+  a: number
+}
+
+// Reads the two colour forms `style.css` uses for theme values: `#rrggbb`
+// and `rgba(r, g, b, a)`. Any other form fails the test loudly, so a new
+// form cannot slip past the contrast check unread.
+function parseColor(value: string): Rgba {
+  const hex = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(value)
+  if (hex) {
+    return { r: Number.parseInt(hex[1] ?? "", 16), g: Number.parseInt(hex[2] ?? "", 16), b: Number.parseInt(hex[3] ?? "", 16), a: 1 }
+  }
+  const rgba = /^rgba\(\s*(\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\s*\)$/.exec(value)
+  if (rgba) {
+    return { r: Number(rgba[1]), g: Number(rgba[2]), b: Number(rgba[3]), a: Number(rgba[4]) }
+  }
+  throw new Error(`unsupported colour value "${value}"`)
+}
+
+function compositeOver(top: Rgba, bottom: Rgba): Rgba {
+  const mix = (upper: number, lower: number): number => upper * top.a + lower * (1 - top.a)
+  return { r: mix(top.r, bottom.r), g: mix(top.g, bottom.g), b: mix(top.b, bottom.b), a: 1 }
+}
+
+// WCAG 2.2 relative luminance and contrast ratio.
+function relativeLuminance(color: Rgba): number {
+  const channel = (value: number): number => {
+    const srgb = value / 255
+    return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4
+  }
+  return 0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b)
+}
+
+function contrastRatio(first: Rgba, second: Rgba): number {
+  const [lighter, darker] = [relativeLuminance(first), relativeLuminance(second)].sort((a, b) => b - a)
+  return ((lighter ?? 0) + 0.05) / ((darker ?? 0) + 0.05)
+}
+
 // Part 3.3 of the brief (round 16, Unit C): "Add a test that asserts
 // every theme in the list has every required CSS custom property
 // defined... Read the real CSS file to do this, do not hard-code the
@@ -46,6 +87,49 @@ describe("every theme sets every required CSS custom property", () => {
     })
     expect(new Set(primaryFonts).size).toBe(THEME_NAMES.length)
   })
+
+  function readValue(block: string, property: string): string {
+    const match = new RegExp(`(?:^|[\\s;{])${property}:\\s*([^;]+);`).exec(block)
+    expect(match, `no ${property} value`).not.toBeNull()
+    return (match?.[1] ?? "").trim()
+  }
+
+  // Round 19, V1: the chrome text must stay readable on every chrome
+  // background a theme paints: the plain surface, the hover fill, and the
+  // current-row fill. The fills are translucent, so each one is composited
+  // over the surface first, the same way the browser draws it.
+  for (const themeName of THEME_NAMES) {
+    it(`"${themeName}" keeps chrome text at 4.5:1 or better on the surface, the hover fill, and the current-row fill`, () => {
+      const block = readThemeBlock(themeName)
+      const surface = parseColor(readValue(block, "--x-surface-color"))
+      expect(surface.a, `${themeName} --x-surface-color must be opaque`).toBe(1)
+      const backgrounds = {
+        surface,
+        hover: compositeOver(parseColor(readValue(block, "--x-chrome-hover-color")), surface),
+        selected: compositeOver(parseColor(readValue(block, "--x-chrome-selected-color")), surface),
+      }
+      for (const textProperty of ["--x-chrome-text-color", "--x-chrome-muted-color"]) {
+        const text = parseColor(readValue(block, textProperty))
+        for (const [backgroundName, background] of Object.entries(backgrounds)) {
+          const ratio = contrastRatio(text, background)
+          expect(ratio, `${themeName} ${textProperty} on ${backgroundName} is ${ratio.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5)
+        }
+      }
+    })
+  }
+
+  // Round 19, V5: `color-scheme` picks the colours of native widgets
+  // (scroll bars, select menus, text fields). It must match the page, so
+  // this derives the expected value from the theme's own background colour
+  // instead of a second, hand-kept list of dark themes.
+  for (const themeName of THEME_NAMES) {
+    it(`"${themeName}" declares the color-scheme that matches its page background`, () => {
+      const block = readThemeBlock(themeName)
+      const background = parseColor(readValue(block, "--x-bg-color"))
+      const expected = relativeLuminance(background) < 0.2 ? "dark" : "light"
+      expect(readValue(block, "color-scheme")).toBe(expected)
+    })
+  }
 
   it("ends every font stack in a generic family, so a machine with none of the named fonts still renders text", () => {
     const genericFamilies = ["serif", "sans-serif", "monospace"]

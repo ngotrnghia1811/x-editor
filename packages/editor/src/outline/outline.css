@@ -24,13 +24,13 @@
   cursor: pointer;
   font-size: 0.75rem;
   font-weight: 600;
-  color: #666666;
+  color: var(--x-chrome-muted-color, #666666);
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
 
 .x-outline-collapse-button:hover {
-  color: #1a1a1a;
+  color: var(--x-chrome-text-color, #1a1a1a);
 }
 
 .x-outline-list {
@@ -53,6 +53,7 @@
   width: 100%;
   border: none;
   background: transparent;
+  color: inherit;
   cursor: pointer;
   text-align: left;
   padding: 0.25rem 0.5rem 0.25rem calc(0.5rem + (var(--level, 1) - 1) * 0.85rem);
@@ -63,7 +64,7 @@
 }
 
 .x-outline-item-button:hover {
-  background: rgba(0, 0, 0, 0.06);
+  background: var(--x-chrome-hover-color, rgba(0, 0, 0, 0.06));
 }
 
 .x-outline-item[data-level="1"] .x-outline-item-button {
@@ -86,7 +87,11 @@
   --level: 6;
 }
 
+/* WHY the chrome text colour and an accent bar, not accent-coloured text:
+   the accent colour on the current-row fill falls under 4.5:1 contrast in
+   the `default` and `warm-reading` themes. The bar keeps the accent as a
+   marker, and the text keeps its full contrast. */
 .x-outline-item.is-current .x-outline-item-button {
-  background: rgba(37, 99, 235, 0.1);
-  color: var(--x-accent-color, #1e6fd9);
+  background: var(--x-chrome-selected-color, rgba(30, 111, 217, 0.12));
+  box-shadow: inset 3px 0 0 var(--x-accent-color, #1e6fd9);
 }

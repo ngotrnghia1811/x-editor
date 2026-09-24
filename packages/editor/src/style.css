@@ -10,7 +10,18 @@
    `[data-x-theme="default"]` restates `:root`'s own values explicitly,
    rather than relying on `:root` alone, so every theme name in
    `THEME_NAMES` has the same `[data-x-theme="X"]` selector shape for
-   `tests/theme-css-properties.test.ts` to read with no special case. */
+   `tests/theme-css-properties.test.ts` to read with no special case.
+
+   The `--x-chrome-*`, `--x-surface-color`, and `--x-border-color` values
+   colour the application chrome: the toolbar, the sidebar, the status
+   bar, and the panels. They change with the document theme, the same as
+   the page. WHY each theme sets them by hand: a dark page with white
+   chrome looked broken, and a computed colour cannot promise the 4.5:1
+   text contrast that `tests/theme-css-properties.test.ts` checks.
+
+   `color-scheme` tells the browser which native widgets to draw: the
+   scroll bars, the select menus, and the text fields. A dark theme with
+   light native widgets shows bright boxes on a dark page. */
 :root {
   --x-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
   --x-font-family-code: "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
@@ -21,6 +32,11 @@
   --x-accent-color: #1e6fd9;
   --x-border-color: #d0d0d0;
   --x-surface-color: #ffffff;
+  --x-chrome-text-color: #1a1a1a;
+  --x-chrome-muted-color: #666666;
+  --x-chrome-hover-color: rgba(0, 0, 0, 0.06);
+  --x-chrome-selected-color: rgba(30, 111, 217, 0.12);
+  color-scheme: light;
 }
 
 [data-x-theme="default"] {
@@ -31,6 +47,13 @@
   --x-text-color: #1a1a1a;
   --x-bg-color: #ffffff;
   --x-accent-color: #1e6fd9;
+  --x-surface-color: #ffffff;
+  --x-border-color: #d0d0d0;
+  --x-chrome-text-color: #1a1a1a;
+  --x-chrome-muted-color: #666666;
+  --x-chrome-hover-color: rgba(0, 0, 0, 0.06);
+  --x-chrome-selected-color: rgba(30, 111, 217, 0.12);
+  color-scheme: light;
 }
 
 [data-x-theme="serif-large"] {
@@ -41,6 +64,13 @@
   --x-text-color: #1a1a1a;
   --x-bg-color: #ffffff;
   --x-accent-color: #8a5a2b;
+  --x-surface-color: #ffffff;
+  --x-border-color: #d0d0d0;
+  --x-chrome-text-color: #1a1a1a;
+  --x-chrome-muted-color: #666666;
+  --x-chrome-hover-color: rgba(0, 0, 0, 0.06);
+  --x-chrome-selected-color: rgba(138, 90, 43, 0.12);
+  color-scheme: light;
 }
 
 [data-x-theme="mono-compact"] {
@@ -51,10 +81,19 @@
   --x-text-color: #1a1a1a;
   --x-bg-color: #ffffff;
   --x-accent-color: #0f766e;
+  --x-surface-color: #ffffff;
+  --x-border-color: #d0d0d0;
+  --x-chrome-text-color: #1a1a1a;
+  --x-chrome-muted-color: #666666;
+  --x-chrome-hover-color: rgba(0, 0, 0, 0.06);
+  --x-chrome-selected-color: rgba(15, 118, 110, 0.12);
+  color-scheme: light;
 }
 
 /* A high-contrast dark theme: near-white text on a near-black background,
-   with a bright yellow accent that stays readable on both. */
+   with a bright yellow accent that stays readable on both. The chrome is
+   one step lighter than the page, and its border is a mid grey, so the
+   toolbar and the sidebar stay visibly separate from the document. */
 [data-x-theme="high-contrast-dark"] {
   --x-font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, "Noto Sans", Arial, sans-serif;
   --x-font-family-code: Menlo, "SFMono-Regular", "Ubuntu Mono", "DejaVu Sans Mono", monospace;
@@ -63,10 +102,18 @@
   --x-text-color: #f2f2f2;
   --x-bg-color: #0d0d0d;
   --x-accent-color: #ffd60a;
+  --x-surface-color: #141414;
+  --x-border-color: #6b6b6b;
+  --x-chrome-text-color: #f2f2f2;
+  --x-chrome-muted-color: #bdbdbd;
+  --x-chrome-hover-color: rgba(255, 255, 255, 0.1);
+  --x-chrome-selected-color: rgba(255, 214, 10, 0.16);
+  color-scheme: dark;
 }
 
 /* A warm, low-contrast reading theme: a sepia background and a soft brown
-   text colour instead of stark black on white. */
+   text colour instead of stark black on white. The chrome is a slightly
+   deeper sepia than the page, with the same brown text. */
 [data-x-theme="warm-reading"] {
   --x-font-family: "Noto Serif", Georgia, "Liberation Serif", serif;
   --x-font-family-code: "Liberation Mono", Menlo, "SFMono-Regular", monospace;
@@ -75,6 +122,13 @@
   --x-text-color: #4b3621;
   --x-bg-color: #f4ecd8;
   --x-accent-color: #a8501a;
+  --x-surface-color: #efe3c8;
+  --x-border-color: #cdb991;
+  --x-chrome-text-color: #4b3621;
+  --x-chrome-muted-color: #6b5438;
+  --x-chrome-hover-color: rgba(75, 54, 33, 0.08);
+  --x-chrome-selected-color: rgba(168, 80, 26, 0.14);
+  color-scheme: light;
 }
 
 /* A wide technical theme: the code font leads the code stack instead of
@@ -89,6 +143,13 @@
   --x-text-color: #1a1a1a;
   --x-bg-color: #ffffff;
   --x-accent-color: #0b6e4f;
+  --x-surface-color: #ffffff;
+  --x-border-color: #d0d0d0;
+  --x-chrome-text-color: #1a1a1a;
+  --x-chrome-muted-color: #666666;
+  --x-chrome-hover-color: rgba(0, 0, 0, 0.06);
+  --x-chrome-selected-color: rgba(11, 110, 79, 0.12);
+  color-scheme: light;
 }
 
 /* A compact, dense theme: a smaller size and a tighter line height than
@@ -101,6 +162,13 @@
   --x-text-color: #1a1a1a;
   --x-bg-color: #ffffff;
   --x-accent-color: #6d28d9;
+  --x-surface-color: #ffffff;
+  --x-border-color: #d0d0d0;
+  --x-chrome-text-color: #1a1a1a;
+  --x-chrome-muted-color: #666666;
+  --x-chrome-hover-color: rgba(0, 0, 0, 0.06);
+  --x-chrome-selected-color: rgba(109, 40, 217, 0.1);
+  color-scheme: light;
 }
 
 /* A high-legibility theme: a larger size, generous line height, and a
@@ -114,6 +182,13 @@
   --x-text-color: #242424;
   --x-bg-color: #fbfbfa;
   --x-accent-color: #7c3aed;
+  --x-surface-color: #fbfbfa;
+  --x-border-color: #d4d4d0;
+  --x-chrome-text-color: #242424;
+  --x-chrome-muted-color: #5f5f5c;
+  --x-chrome-hover-color: rgba(0, 0, 0, 0.06);
+  --x-chrome-selected-color: rgba(124, 58, 237, 0.1);
+  color-scheme: light;
 }
 
 body {
