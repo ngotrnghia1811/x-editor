@@ -101,7 +101,7 @@
 }
 
 .x-sidebar-item-delete:hover {
-  color: #e53935;
+  color: var(--x-danger-color, #b3261e);
 }
 
 /* Collapsed: only the header's collapse toggle stays visible, per section

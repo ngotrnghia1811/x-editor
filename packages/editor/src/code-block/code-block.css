@@ -33,11 +33,11 @@
 }
 
 .x-code-copy-button.is-copied {
-  border-color: #2e7d32;
-  color: #2e7d32;
+  border-color: var(--x-success-color, #1e6b24);
+  color: var(--x-success-color, #1e6b24);
 }
 
 .x-code-copy-button.is-failed {
-  border-color: #c62828;
-  color: #c62828;
+  border-color: var(--x-danger-color, #b3261e);
+  color: var(--x-danger-color, #b3261e);
 }

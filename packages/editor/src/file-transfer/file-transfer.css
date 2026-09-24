@@ -14,7 +14,7 @@
 }
 
 .x-file-transfer-status.is-error {
-  color: #e53935;
+  color: var(--x-danger-color, #b3261e);
 }
 
 /* Section 2.2 of the brief: a visible drop target highlight while a file

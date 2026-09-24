@@ -39,12 +39,13 @@ export const THEME_LABELS: Record<ThemeName, string> = {
 }
 
 // The CSS custom properties every theme must set. The first 7 come from
-// section 3.2 of the brief and style the document. The last 6 style the
+// section 3.2 of the brief and style the document. The next 6 style the
 // application chrome (the toolbar, the sidebar, and the panels), so a
-// dark theme also gets dark chrome. `style.css` is the single source of
-// truth for the real values. This list only names the properties, so a
-// test can check presence against the real CSS file with no second,
-// hand-kept copy of the theme list itself (see
+// dark theme also gets dark chrome. The last 3 colour the status text in
+// that chrome: an error, a warning, and a success. `style.css` is the
+// single source of truth for the real values. This list only names the
+// properties, so a test can check presence against the real CSS file
+// with no second, hand-kept copy of the theme list itself (see
 // `tests/theme-css-properties.test.ts`).
 export const REQUIRED_THEME_CSS_PROPERTIES: readonly string[] = [
   "--x-font-family",
@@ -60,6 +61,9 @@ export const REQUIRED_THEME_CSS_PROPERTIES: readonly string[] = [
   "--x-chrome-muted-color",
   "--x-chrome-hover-color",
   "--x-chrome-selected-color",
+  "--x-danger-color",
+  "--x-warning-color",
+  "--x-success-color",
 ]
 
 export function isThemeName(value: string): value is ThemeName {

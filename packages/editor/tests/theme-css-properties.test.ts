@@ -131,6 +131,29 @@ describe("every theme sets every required CSS custom property", () => {
     })
   }
 
+  // The status colours colour text in the same chrome, so they get the same
+  // three backgrounds as the check above. The sidebar Delete button shows
+  // the danger colour on the hover fill, and it can sit on the current row.
+  for (const themeName of THEME_NAMES) {
+    it(`"${themeName}" keeps the danger, warning, and success text at 4.5:1 or better on the chrome backgrounds`, () => {
+      const block = readThemeBlock(themeName)
+      const surface = parseColor(readValue(block, "--x-surface-color"))
+      const backgrounds = {
+        surface,
+        hover: compositeOver(parseColor(readValue(block, "--x-chrome-hover-color")), surface),
+        selected: compositeOver(parseColor(readValue(block, "--x-chrome-selected-color")), surface),
+      }
+      for (const statusProperty of ["--x-danger-color", "--x-warning-color", "--x-success-color"]) {
+        const text = parseColor(readValue(block, statusProperty))
+        expect(text.a, `${themeName} ${statusProperty} must be opaque`).toBe(1)
+        for (const [backgroundName, background] of Object.entries(backgrounds)) {
+          const ratio = contrastRatio(text, background)
+          expect(ratio, `${themeName} ${statusProperty} on ${backgroundName} is ${ratio.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5)
+        }
+      }
+    })
+  }
+
   // Round 19, V5: `color-scheme` picks the colours of native widgets
   // (scroll bars, select menus, text fields). It must match the page, so
   // this derives the expected value from the theme's own background colour
