@@ -39,6 +39,18 @@ const DISCOVERY_TIMEOUT_MS = 35000
 // the same `Mod` convention Milkdown's own keymaps already use.
 const MOD_KEY = process.platform === "darwin" ? "Meta" : "Control"
 
+// Round 20, C2: extra Electron command-line arguments for this test run
+// only, read from `X_EDITOR_VERIFY_ELECTRON_ARGS` and split on spaces.
+// `scripts/verify-fleet.mjs` sets `--no-sandbox` on an Ubuntu 24.04 host,
+// where AppArmor blocks the Chromium sandbox of an unpacked Electron build
+// (`apparmor_restrict_unprivileged_userns=1`, and `chrome-sandbox` is not
+// SUID root). WHY only here: the application code never turns the sandbox
+// off. A user launch never reads this variable.
+function readExtraElectronArgs() {
+  const raw = process.env["X_EDITOR_VERIFY_ELECTRON_ARGS"] ?? ""
+  return raw.split(/\s+/).filter((arg) => arg.length > 0)
+}
+
 function getFreePort() {
   return new Promise((resolve, reject) => {
     const server = net.createServer()
@@ -1038,6 +1050,13 @@ async function main() {
 
   const desktopRequire = createRequire(path.join(DESKTOP_DIR, "package.json"))
   const electronExecutablePath = desktopRequire("electron")
+  const extraElectronArgs = readExtraElectronArgs()
+  if (extraElectronArgs.length > 0) {
+    print(`Extra Electron arguments for this test run only: ${extraElectronArgs.join(" ")} (from X_EDITOR_VERIFY_ELECTRON_ARGS).`)
+    if (extraElectronArgs.includes("--no-sandbox")) {
+      print("The Chromium sandbox is OFF for this test run. The application code never sets --no-sandbox.")
+    }
+  }
 
   let hub
   let electronApp
@@ -1050,7 +1069,12 @@ async function main() {
   // is distinguishable from the macOS run in the pasted output." This
   // row makes that value part of the same PASS/FAIL table the rest of
   // this script already produces, alongside the plain info line above.
-  addResult(rows, "Platform reported", true, `process.platform="${process.platform}", process.arch="${process.arch}"`)
+  addResult(
+    rows,
+    "Platform reported",
+    true,
+    `process.platform="${process.platform}", process.arch="${process.arch}", extra Electron args=${JSON.stringify(extraElectronArgs)}`,
+  )
 
   try {
     hub = await startTestHub()
@@ -1078,7 +1102,7 @@ async function main() {
 
     electronApp = await _electron.launch({
       executablePath: electronExecutablePath,
-      args: [".", `--user-data-dir=${electronUserDataDir}`],
+      args: [".", `--user-data-dir=${electronUserDataDir}`, ...extraElectronArgs],
       cwd: DESKTOP_DIR,
       env: {
         ...process.env,
@@ -1137,7 +1161,10 @@ async function main() {
     const passed = rows.filter((row) => row.result === "PASS").length
     const failed = rows.filter((row) => row.result === "FAIL").length + 1
     print(`RESULT: ${passed} passed, ${failed} failed`)
-    await writeReport(outputLines)
+    // Round 20, C2: the path also prints on this path, so
+    // `scripts/verify-fleet.mjs` can copy a failed run's report too.
+    const reportPath = await writeReport(outputLines)
+    print(`Full report written to: ${reportPath}`)
     process.exitCode = 1
   } finally {
     if (electronApp) await electronApp.close().catch(() => {})
