@@ -256,6 +256,31 @@ body {
   color: inherit;
 }
 
+/* Round 19, A4: one focus ring for every interactive chrome control, in
+   the theme accent colour, so a keyboard user sees the same marker in
+   every panel and on every theme. `:focus-visible` shows it for keyboard
+   focus only, not after a mouse click. */
+.x-toolbar-button:focus-visible,
+.x-toolbar-select:focus-visible,
+.x-sidebar-collapse-button:focus-visible,
+.x-sidebar-new-button:focus-visible,
+.x-sidebar-item-title:focus-visible,
+.x-sidebar-item-action:focus-visible,
+.x-outline-collapse-button:focus-visible,
+.x-outline-item-button:focus-visible,
+.x-find-replace-input:focus-visible,
+.x-find-replace-button:focus-visible,
+.x-find-replace-toggle input:focus-visible,
+.x-connection-input:focus-visible,
+.x-connection-button:focus-visible,
+.x-discovered-hubs:focus-visible,
+.x-hub-toggle-checkbox:focus-visible,
+.x-code-copy-button:focus-visible,
+.x-app-alert-dismiss:focus-visible {
+  outline: 2px solid var(--x-accent-color);
+  outline-offset: 2px;
+}
+
 /* Round 18, audit Major 4: the one visible place for a failed document
    open, switch, or delete (`workspace/app-alert.ts`). It sits above the
    sticky toolbar in `#main-root`. The colours do not follow the document
