@@ -110,6 +110,8 @@ export interface VerifyDesktopOutput {
 export declare function parseVerifyDesktopOutput(output: string): VerifyDesktopOutput
 export declare function findGuiAccessError(output: string): string | null
 
+export declare function chooseHubAddress(seenAddress: string | null | undefined, lanAddress: string): string
+
 export interface ChainHop {
   host: string
   writeMarker: string | null

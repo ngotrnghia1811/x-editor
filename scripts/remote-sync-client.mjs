@@ -192,10 +192,20 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  // A failure here means `parseArgs` itself threw, before any client
-  // exists. Part 1.5 requires one JSON line on every exit path, so this
-  // still prints one instead of letting a bare stack trace reach stdout.
-  console.log(formatFailureLine({ error: error instanceof Error ? error.message : String(error), finalConnectionState: null }))
-  process.exitCode = 1
-})
+main()
+  .catch((error) => {
+    // A failure here means `parseArgs` or `createSyncClient` threw, before
+    // any client exists. Part 1.5 requires one JSON line on every exit path,
+    // so this still prints one instead of letting a bare stack trace reach
+    // stdout.
+    console.log(formatFailureLine({ error: error instanceof Error ? error.message : String(error), finalConnectionState: null }))
+    process.exitCode = 1
+  })
+  .finally(() => {
+    // Round 20 (`verify-fleet.mjs`): a client that failed early, for
+    // example on an invalid hub URL, left a timer behind, and the process
+    // never exited until the caller killed it. The JSON line is already
+    // printed, so a forced exit after 2 seconds loses nothing. `unref`
+    // keeps this timer from holding a healthy process open.
+    setTimeout(() => process.exit(), 2000).unref()
+  })

@@ -10,6 +10,7 @@ import {
   buildSummary,
   buildSyncScript,
   checkConvergence,
+  chooseHubAddress,
   createHostTracker,
   DEFAULT_FLEET_HOSTS,
   describeFailure,
@@ -196,9 +197,11 @@ describe("toolchain", () => {
     expect(nodeAndPnpm).toContain(`nvm/${NVM_VERSION}/install.sh`)
     expect(nodeAndPnpm).toContain("nvm install 24")
     expect(nodeAndPnpm).toContain('corepack enable --install-directory "$HOME/.local/bin" pnpm')
+    // A failed corepack attempt removes a corepack folder that it created.
+    expect(nodeAndPnpm).toContain('if [ "$CP_HOME_EXISTED" = no ] && [ -e "$CP_HOME" ]; then rm -rf "$CP_HOME"')
     const pnpmOnly = buildBootstrapScript({ needNode: false, needPnpm: true, pnpmVersion: "12.4.1" })
     expect(pnpmOnly).not.toContain("nvm install")
-    expect(parseInstalledLines("x\nINSTALLED=pnpm-npm /h/.local/bin/pnpm\nINSTALLED=nvm v0.40.8 /h/.nvm\n")).toEqual(["pnpm-npm /h/.local/bin/pnpm", "nvm v0.40.8 /h/.nvm"])
+    expect(parseInstalledLines("x\nINSTALLED=pnpm-npm-link /h/.local/bin/pnpm\nINSTALLED=nvm v0.40.8 /h/.nvm\n")).toEqual(["pnpm-npm-link /h/.local/bin/pnpm", "nvm v0.40.8 /h/.nvm"])
   })
 })
 
@@ -256,6 +259,14 @@ describe("output parsers", () => {
 })
 
 describe("live sync plan", () => {
+  it("uses the IPv4 address a machine sees for this Mac, and the LAN address for anything else", () => {
+    expect(chooseHubAddress("192.0.2.14", "10.0.0.2")).toBe("192.0.2.14")
+    expect(chooseHubAddress("fe80::10e0:1ac:b9df:3161%en1", "192.0.2.14")).toBe("192.0.2.14")
+    expect(chooseHubAddress("127.0.0.1", "192.0.2.14")).toBe("192.0.2.14")
+    expect(chooseHubAddress("300.1.1.1", "192.0.2.14")).toBe("192.0.2.14")
+    expect(chooseHubAddress(null, "192.0.2.14")).toBe("192.0.2.14")
+  })
+
   it("makes every machine wait for the markers before it, then adds a fresh read on this Mac", () => {
     const hops = planSequentialChain([
       { host: "local", marker: "A" },

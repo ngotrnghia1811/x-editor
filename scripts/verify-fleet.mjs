@@ -38,6 +38,7 @@ import {
   buildSummary,
   buildSyncScript,
   checkConvergence,
+  chooseHubAddress,
   createHostTracker,
   describeFailure,
   findGuiAccessError,
@@ -551,6 +552,8 @@ async function remoteSyncAndInstall(run, host, bundleOk) {
     pidFileLine(run, host, "install"),
     `cd ${repoExpr(run)} || exit 13`,
     "export npm_config_confirm_modules_purge=false pnpm_config_confirm_modules_purge=false",
+    'STORE_BEFORE="$(pnpm store path 2>/dev/null | tail -n 1)"',
+    'if [ -n "$STORE_BEFORE" ] && [ -e "$STORE_BEFORE" ]; then echo "STORE_EXISTED=yes"; else echo "STORE_EXISTED=no"; fi',
     "pnpm install --frozen-lockfile || exit 30",
     isLinux
       ? [
@@ -570,6 +573,9 @@ async function remoteSyncAndInstall(run, host, bundleOk) {
   const install = await runRemote(run, host, "install", "pnpm install --frozen-lockfile", installScript, INSTALL_MS)
   const values = parseKeyValueLines(install.stdout)
   run.facts[host].pnpmStore = values["PNPM_STORE"] ?? null
+  if (install.code === 0 && values["STORE_EXISTED"] === "no" && values["PNPM_STORE"]) {
+    run.installs.push(`${host}: created the pnpm package store ${values["PNPM_STORE"]}`)
+  }
   addRow(run, host, "install", installChecks[0], install.code === 0 ? "PASS" : "FAIL", install.code === 0 ? `installed in ${formatSeconds(install.durationMs)}` : processEvidence(install))
   if (isLinux && (install.code === 0 || install.code === 32)) {
     const binding = values["ROLLDOWN_BINDING"]
@@ -749,8 +755,9 @@ async function liveSync(run) {
   // Each machine connects through the address it sees for this Mac, which
   // is the LAN address in a plain home network.
   for (const host of participants) {
-    const address = host === LOCAL_HOST ? run.lanAddress : (run.facts[host].seesThisMacAt ?? run.lanAddress)
+    const address = host === LOCAL_HOST ? run.lanAddress : chooseHubAddress(run.facts[host].seesThisMacAt, run.lanAddress)
     run.hubUrlFor[host] = `ws://${address}:${started.hub.port}`
+    run.facts[host].hubUrl = run.hubUrlFor[host]
   }
   run.facts[LOCAL_HOST].fleetHub = `ws://${run.lanAddress}:${started.hub.port}`
 
@@ -770,13 +777,15 @@ async function liveSync(run) {
     }
     const reader = await runSyncClient(run, LOCAL_HOST, { room: sequentialRoom, text: "", waitFor: written, holdMs: 0, label: "sequential: a fresh client reads every marker" })
     const readerText = reader.parsed?.finalText ?? ""
+    // A machine that could not write already has its own FAIL row, so this
+    // row checks only the markers that were written.
     addRow(
       run,
       LOCAL_HOST,
       "livesync",
-      `Sequential: a fresh client on this Mac reads all ${written.length} marker(s)`,
-      reader.parsed?.ok === true && written.length === participants.length && written.every((marker) => readerText.includes(marker)) ? "PASS" : "FAIL",
-      `${describeClient(reader)}; markers written=${JSON.stringify(written)}`,
+      "Sequential: a fresh client on this Mac reads every written marker",
+      reader.parsed?.ok === true && written.length > 0 && written.every((marker) => readerText.includes(marker)) ? "PASS" : "FAIL",
+      `${describeClient(reader)}; ${written.length} of ${participants.length} machines wrote a marker: ${JSON.stringify(written)}`,
     )
     run.liveSync.hops.push(`sequential fresh read on this Mac: wall ${reader.wallMs} ms`)
 
@@ -803,14 +812,16 @@ async function liveSync(run) {
       addRow(run, host, "livesync", "Concurrent: a fresh client reads the room", outcome.parsed?.ok === true ? "PASS" : "FAIL", describeClient(outcome))
       run.liveSync.hops.push(`concurrent fresh read ${host}: wall ${outcome.wallMs} ms`)
     })
-    const convergence = checkConvergence(finalTexts, Object.values(markers))
+    // The markers of the writers that succeeded, and the texts of the readers
+    // that succeeded. A failed writer or reader has its own FAIL row above.
+    const convergence = checkConvergence(finalTexts, allMarkers)
     addRow(
       run,
       LOCAL_HOST,
       "livesync",
       "Concurrent: every machine ends with the same text, holding every marker",
-      convergence.identical && convergence.allPresent && Object.keys(finalTexts).length === participants.length ? "PASS" : "FAIL",
-      `final texts=${JSON.stringify(finalTexts)}${convergence.missing.length > 0 ? `; missing: ${convergence.missing.join(", ")}` : ""}`,
+      convergence.identical && convergence.allPresent && Object.keys(finalTexts).length >= 2 ? "PASS" : "FAIL",
+      `${Object.keys(finalTexts).length} of ${participants.length} machines read the room; final texts=${JSON.stringify(finalTexts)}${convergence.missing.length > 0 ? `; missing: ${convergence.missing.join(", ")}` : ""}`,
     )
   } finally {
     const stopped = await stopFleetHub(run)
@@ -955,6 +966,21 @@ async function remoteDesktop(run, host) {
   addRow(run, host, "desktop", "pnpm verify-desktop", "SKIP", `unknown platform "${unameS}", not attempted`)
 }
 
+// Names the Electron download cache on a remote machine, so the summary
+// can say where the first-launch download went.
+async function noteElectronCache(run, host) {
+  const result = await runRemote(
+    run,
+    host,
+    "desktop",
+    "find the Electron download cache",
+    'for DIR in "$HOME/Library/Caches/electron" "$HOME/.cache/electron"; do [ -d "$DIR" ] && echo "ELECTRON_CACHE=$DIR $(du -sh "$DIR" 2>/dev/null | cut -f1)"; done; :',
+    QUICK_MS,
+  )
+  const cache = parseKeyValueLines(result.stdout)["ELECTRON_CACHE"]
+  if (cache) run.notes.push(`${host}: the Electron download cache of verify-desktop is ${cache}.`)
+}
+
 async function desktopChecks(run) {
   for (const host of run.hosts) {
     if (run.args.skipDesktop) {
@@ -964,7 +990,10 @@ async function desktopChecks(run) {
     if (skipIfBlocked(run, host, "desktop", ["pnpm verify-desktop"])) continue
     // One machine at a time: the checks start their own hubs and windows.
     if (host === LOCAL_HOST) await localDesktop(run)
-    else await remoteDesktop(run, host)
+    else {
+      await remoteDesktop(run, host)
+      await noteElectronCache(run, host)
+    }
   }
 }
 

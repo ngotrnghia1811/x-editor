@@ -348,14 +348,28 @@ export function buildBootstrapScript({ needNode, needPnpm, pnpmVersion }) {
     lines.push(
       'mkdir -p "$HOME/.local/bin"',
       "export COREPACK_ENABLE_DOWNLOAD_PROMPT=0",
-      `if command -v corepack >/dev/null 2>&1 && corepack enable --install-directory "$HOME/.local/bin" pnpm && corepack prepare pnpm@${pnpmVersion} --activate && "$HOME/.local/bin/pnpm" --version >/dev/null 2>&1; then`,
-      '  echo "INSTALLED=pnpm-corepack-shims $HOME/.local/bin/pnpm $HOME/.local/bin/pnpx"',
-      '  echo "INSTALLED=pnpm-corepack-cache ${COREPACK_HOME:-$HOME/.cache/node/corepack}"',
+      'CP_HOME="${COREPACK_HOME:-$HOME/.cache/node/corepack}"',
+      'if [ -e "$CP_HOME" ]; then CP_HOME_EXISTED=yes; else CP_HOME_EXISTED=no; fi',
+      'COREPACK_ERROR="corepack is not on PATH"',
+      "if command -v corepack >/dev/null 2>&1; then",
+      `  corepack enable --install-directory "$HOME/.local/bin" pnpm && corepack prepare pnpm@${pnpmVersion} --activate`,
+      '  COREPACK_ERROR="$("$HOME/.local/bin/pnpm" --version 2>&1 >/dev/null | grep -m 1 -E "Error|error" || true)"',
+      '  if [ -z "$COREPACK_ERROR" ] && "$HOME/.local/bin/pnpm" --version >/dev/null 2>&1; then COREPACK_OK=yes; else COREPACK_OK=no; fi',
       "else",
-      '  echo "COREPACK_ROUTE=failed, trying npm"',
+      "  COREPACK_OK=no",
+      "fi",
+      'if [ "$COREPACK_OK" = yes ]; then',
+      '  echo "INSTALLED=pnpm-corepack-shims $HOME/.local/bin/pnpm $HOME/.local/bin/pnpx"',
+      '  echo "INSTALLED=pnpm-corepack-cache $CP_HOME"',
+      "else",
+      '  echo "COREPACK_ROUTE=failed: ${COREPACK_ERROR:-no error text}. Trying npm."',
+      // WHY the cleanup: the failed attempt leaves its shims and, on a
+      // machine with no corepack folder before, a download cache.
       '  if command -v corepack >/dev/null 2>&1; then corepack disable --install-directory "$HOME/.local/bin" pnpm >/dev/null 2>&1; fi',
+      '  if [ "$CP_HOME_EXISTED" = no ] && [ -e "$CP_HOME" ]; then rm -rf "$CP_HOME" && echo "COREPACK_ATTEMPT_REMOVED=$CP_HOME"; fi',
       `  npm install -g --prefix "$HOME/.local" pnpm@${pnpmVersion} || exit 45`,
-      '  echo "INSTALLED=pnpm-npm $HOME/.local/lib/node_modules/pnpm $HOME/.local/bin/pnpm $HOME/.local/bin/pnpx"',
+      '  echo "INSTALLED=pnpm-npm-package $HOME/.local/lib/node_modules/pnpm"',
+      '  for BIN in "$HOME/.local/bin/"*; do case "$(readlink "$BIN" 2>/dev/null)" in *node_modules/pnpm/*) echo "INSTALLED=pnpm-npm-link $BIN";; esac; done',
       "fi",
     )
   }
@@ -521,6 +535,17 @@ export function findGuiAccessError(output) {
 // ---------------------------------------------------------------------------
 // Live sync plan
 // ---------------------------------------------------------------------------
+
+// The hub address one remote machine uses. `seenAddress` is the address
+// that machine sees for this Mac (`$SSH_CONNECTION`). WHY only IPv4: the
+// hub listens on 0.0.0.0, which is IPv4 only, and an IPv6 link-local
+// address, for example `fe80::1%en1` over a `.local` name, is not a valid
+// WebSocket URL host. Any other value falls back to the LAN address.
+export function chooseHubAddress(seenAddress, lanAddress) {
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(String(seenAddress ?? "").trim())
+  if (ipv4 && ipv4.slice(1).every((part) => Number(part) <= 255) && !ipv4[1].startsWith("127")) return ipv4[0]
+  return lanAddress
+}
 
 // The sequential chain in one room. `writers` is the ordered list of hosts
 // that take part, with their markers, and the first one is this Mac. Each
