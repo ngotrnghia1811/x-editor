@@ -3,6 +3,7 @@ import { getMarkdown } from "@milkdown/kit/utils"
 import type * as Y from "yjs"
 import { readFrontmatterExtrasFromMeta } from "../collab/frontmatter-sync"
 import type { DocumentIndexClient } from "../documents/document-index"
+import { EXPORT_MARKDOWN_SHORTCUT, IMPORT_MARKDOWN_SHORTCUT } from "../editor/shortcuts"
 import type { FrontmatterExtras } from "../markdown/frontmatter"
 import type { ThemeName, ThemeState } from "../themes"
 import { buildExportContent, downloadMarkdownFile } from "./export-content"
@@ -45,6 +46,10 @@ export interface FileTransferControlsOptions {
 
 export interface FileTransferControls {
   element: HTMLElement
+  // The same actions as the Export button and the Import button. The
+  // command palette (round 19, I1) calls these.
+  exportDocument(): void
+  chooseImportFile(): void
   destroy(): void
 }
 
@@ -87,8 +92,8 @@ export function createFileTransferControls(options: FileTransferControlsOptions)
 
   const statusLine = createStatusLine()
 
-  const exportButton = createActionButton("Export Markdown", "Mod-s", "\u2B07")
-  const importButton = createActionButton("Import Markdown", "Mod-o", "\u2B06")
+  const exportButton = createActionButton("Export Markdown", EXPORT_MARKDOWN_SHORTCUT, "\u2B07")
+  const importButton = createActionButton("Import Markdown", IMPORT_MARKDOWN_SHORTCUT, "\u2B06")
 
   const fileInput = document.createElement("input")
   fileInput.type = "file"
@@ -237,6 +242,12 @@ export function createFileTransferControls(options: FileTransferControlsOptions)
 
   return {
     element: root,
+
+    exportDocument: handleExport,
+
+    chooseImportFile(): void {
+      fileInput.click()
+    },
 
     destroy(): void {
       window.removeEventListener("keydown", onWindowKeydown)

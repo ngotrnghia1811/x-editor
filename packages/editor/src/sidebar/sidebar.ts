@@ -34,6 +34,9 @@ export interface SidebarOptions {
 export interface Sidebar {
   element: HTMLElement
   setCurrent(id: string): void
+  // The same action as the collapse button. The command palette (round
+  // 19, I1) calls this.
+  toggleCollapsed(): void
   destroy(): void
 }
 
@@ -88,11 +91,13 @@ export function createSidebar(options: SidebarOptions): Sidebar {
   let collapsed = readCollapsed()
   applyCollapsed(collapsed)
 
-  collapseButton.addEventListener("click", () => {
+  function toggleCollapsed(): void {
     collapsed = !collapsed
     applyCollapsed(collapsed)
     writeCollapsed(collapsed)
-  })
+  }
+
+  collapseButton.addEventListener("click", toggleCollapsed)
 
   newButton.addEventListener("click", () => {
     const id = documentIndex.createDocument()
@@ -161,6 +166,8 @@ export function createSidebar(options: SidebarOptions): Sidebar {
       currentId = id
       render()
     },
+
+    toggleCollapsed,
 
     destroy(): void {
       unsubscribe()

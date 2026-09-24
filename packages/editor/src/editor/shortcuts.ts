@@ -4,9 +4,9 @@
 // can drift apart, and then the tooltip names a key that does nothing. The
 // keymaps and the toolbar now read the same constant.
 //
-// Only these six are here, because only these six are bound in this
-// package. Milkdown's own presets bind the other toolbar shortcuts, for
-// example `Mod-b`, so `toolbar-items.ts` still spells those out.
+// Only the shortcuts this package binds are here. Milkdown's own presets
+// bind the other toolbar shortcuts, for example `Mod-b`, so
+// `toolbar-items.ts` still spells those out.
 
 // `markdown/task-list.ts`. `Mod-Alt-9` extends the pattern already used by
 // ordered list (`Mod-Alt-7`) and bullet list (`Mod-Alt-8`).
@@ -23,3 +23,20 @@ export const TOGGLE_LINK_SHORTCUT = "Mod-k"
 export const INSERT_IMAGE_SHORTCUT = "Mod-Alt-m"
 export const INSERT_HR_SHORTCUT = "Mod-Alt-r"
 export const INSERT_TABLE_SHORTCUT = "Mod-Alt-t"
+
+// `main.ts`, round 19 (I1 and I2): the command palette and quick open, the
+// same two keys most code editors use. A grep of `packages/editor/src` and
+// of the installed Milkdown, ProseMirror, and CodeMirror packages found no
+// binding for either key. CodeMirror binds `Ctrl-p` on macOS only, which
+// is not `Mod-p` there. In a plain browser, `Mod-p` opens the print
+// dialog, so the listener in `main.ts` calls `preventDefault()`.
+export const OPEN_COMMAND_PALETTE_SHORTCUT = "Mod-Shift-p"
+export const QUICK_OPEN_SHORTCUT = "Mod-p"
+
+// Shown as labels only: in the command palette, and on the Export and
+// Import buttons. `find-replace/find-replace-panel.ts` and
+// `file-transfer/file-transfer-controls.ts` bind these keys with their own
+// window listeners.
+export const OPEN_FIND_REPLACE_SHORTCUT = "Mod-f"
+export const EXPORT_MARKDOWN_SHORTCUT = "Mod-s"
+export const IMPORT_MARKDOWN_SHORTCUT = "Mod-o"

@@ -1,0 +1,99 @@
+/* Round 19, I1 and I2: the command palette and quick open. The dialog
+   uses the theme's chrome colours, so it matches the toolbar and the
+   sidebar in every theme. The backdrop dims the page in every theme. */
+.x-palette-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 12vh;
+  background: rgba(0, 0, 0, 0.3);
+}
+
+.x-palette-backdrop[hidden] {
+  display: none;
+}
+
+.x-palette {
+  display: flex;
+  flex-direction: column;
+  width: min(34rem, calc(100vw - 2rem));
+  max-height: 60vh;
+  overflow: hidden;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 8px;
+  background: var(--x-surface-color, #ffffff);
+  color: var(--x-chrome-text-color, #1a1a1a);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.25);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  font-size: 0.85rem;
+}
+
+.x-palette-title {
+  margin: 0;
+  padding: 0.6rem 0.75rem 0.2rem;
+  color: var(--x-chrome-muted-color, #666666);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.x-palette-input {
+  margin: 0.3rem 0.75rem 0.5rem;
+  height: 2rem;
+  padding: 0 0.5rem;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 4px;
+  background: var(--x-surface-color, #ffffff);
+  color: inherit;
+  font: inherit;
+}
+
+.x-palette-list {
+  margin: 0;
+  padding: 0 0 0.4rem;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.x-palette-option {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+  padding: 0.35rem 0.75rem;
+  cursor: pointer;
+}
+
+/* The active row never takes DOM focus (see `command-palette.ts`), so the
+   shared focus ring in `style.css` never reaches it. The accent bar gives
+   the keyboard position the same marker as the outline's current row. */
+.x-palette-option.is-active {
+  background: var(--x-chrome-selected-color, rgba(30, 111, 217, 0.12));
+  box-shadow: inset 3px 0 0 var(--x-accent-color, #1e6fd9);
+}
+
+.x-palette-option-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.x-palette-option-detail,
+.x-palette-option-shortcut {
+  flex: none;
+  color: var(--x-chrome-muted-color, #666666);
+  font-size: 0.75rem;
+}
+
+.x-palette-empty {
+  margin: 0;
+  padding: 0.25rem 0.75rem 0.75rem;
+  color: var(--x-chrome-muted-color, #666666);
+}
+
+.x-palette-empty[hidden] {
+  display: none;
+}

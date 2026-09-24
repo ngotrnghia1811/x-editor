@@ -10,13 +10,16 @@ import { setYjsUndoRedoBridge } from "../collab/yjs-undo-bridge"
 import { deriveTitleFromDoc } from "../documents/derive-title"
 import type { DocumentIndexClient } from "../documents/document-index"
 import { createEditor } from "../editor/create-editor"
+import { EXPORT_MARKDOWN_SHORTCUT, IMPORT_MARKDOWN_SHORTCUT, OPEN_FIND_REPLACE_SHORTCUT } from "../editor/shortcuts"
 import { createFileTransferControls, type ImportedDocumentSeed } from "../file-transfer/file-transfer-controls"
 import { createFindReplacePanel } from "../find-replace/find-replace-panel"
 import type { FrontmatterExtras } from "../markdown/frontmatter"
 import type { OutlinePanel } from "../outline/outline-panel"
+import { commandsFromToolbarItems, type PaletteItem } from "../palette/palette-commands"
 import { createSaveIndicator } from "../save-indicator/save-indicator"
 import { applyThemeToDocument, ThemeState, type ThemeName } from "../themes"
 import { createToolbar } from "../toolbar/toolbar"
+import { buildToolbarItems, type ToolbarContext } from "../toolbar/toolbar-items"
 import { createWordCountBar } from "../word-count/word-count-bar"
 import { describeError } from "./describe-error"
 
@@ -39,6 +42,14 @@ export interface DocumentSessionOptions {
 
 export interface DocumentSession {
   readonly room: string
+  // Puts keyboard focus back into this session's editor. The command
+  // palette (round 19, I1) calls this when it closes.
+  focusEditor(): void
+  // Round 19, I1: this session's part of the command palette list: every
+  // toolbar command, plus find and replace, export, and import. `main.ts`
+  // adds the commands that are not tied to one document. Built fresh on
+  // every call, so a command that is disabled right now stays out.
+  paletteCommands(): PaletteItem[]
   destroy(): Promise<void>
 }
 
@@ -149,7 +160,8 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
     crepe.editor.action(replaceAll(options.initialContent.markdown))
   }
 
-  const toolbar = createToolbar({ ctx: crepe.editor.ctx, themeState })
+  const toolbarContext: ToolbarContext = { ctx: crepe.editor.ctx, themeState }
+  const toolbar = createToolbar(toolbarContext)
   toolbarRoot.appendChild(toolbar.element)
 
   const fileTransferControls = createFileTransferControls({
@@ -234,6 +246,21 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
 
   return {
     room,
+
+    focusEditor(): void {
+      if (destroyed) return
+      crepe.editor.ctx.get(editorViewCtx).focus()
+    },
+
+    paletteCommands(): PaletteItem[] {
+      if (destroyed) return []
+      return [
+        ...commandsFromToolbarItems(buildToolbarItems(), toolbarContext, () => toolbar.refresh()),
+        { id: "panel:find-replace", label: "Find and replace", shortcut: OPEN_FIND_REPLACE_SHORTCUT, run: () => findReplacePanel.open() },
+        { id: "panel:export", label: "Export Markdown", shortcut: EXPORT_MARKDOWN_SHORTCUT, run: () => fileTransferControls.exportDocument() },
+        { id: "panel:import", label: "Import Markdown", shortcut: IMPORT_MARKDOWN_SHORTCUT, run: () => fileTransferControls.chooseImportFile() },
+      ]
+    },
 
     async destroy(): Promise<void> {
       if (destroyed) return

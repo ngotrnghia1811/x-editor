@@ -12,14 +12,20 @@ import "./file-transfer/file-transfer.css"
 import "./find-replace/find-replace.css"
 import "./word-count/word-count.css"
 import "./outline/outline.css"
+import "./palette/command-palette.css"
 
 import { clearLocalRoomData } from "@x-editor/sync"
 import { getRoomParamFromUrl, isReservedRoomName, urlWithRoom } from "./collab/room"
 import { isDiagnosticsRequested } from "./diagnostics/diagnostics-flag"
 import { createDocumentIndexClient } from "./documents/document-index"
+import { formatRelativeTime } from "./documents/relative-time"
+import { OPEN_COMMAND_PALETTE_SHORTCUT, QUICK_OPEN_SHORTCUT } from "./editor/shortcuts"
 import type { ImportedDocumentSeed } from "./file-transfer/file-transfer-controls"
 import type { FrontmatterExtras } from "./markdown/frontmatter"
 import { createOutlinePanel } from "./outline/outline-panel"
+import { createCommandPalette } from "./palette/command-palette"
+import type { PaletteItem } from "./palette/palette-commands"
+import { isMacPlatform, matchesShortcut } from "./palette/palette-logic"
 import { createSidebar } from "./sidebar/sidebar"
 import type { ThemeName } from "./themes"
 import { createAppAlert } from "./workspace/app-alert"
@@ -210,6 +216,72 @@ async function main(): Promise<void> {
   // every document switch; the panel's own DOM element never moves.
   const outlinePanel = createOutlinePanel()
   sidebarRoot.appendChild(outlinePanel.element)
+
+  // Round 19, I1 and I2: one palette for the whole page, created once like
+  // the outline panel, because quick open must keep working across a
+  // document switch. Closing it puts focus back into the open editor.
+  const isMac = isMacPlatform(navigator.platform)
+  const palette = createCommandPalette({ isMac, onClose: () => currentSession?.focusEditor() })
+  document.body.appendChild(palette.element)
+
+  // Opens a document through `openDocument`, the same path and the same
+  // switch queue a sidebar click uses, then focuses the new editor. A
+  // pick of the document that is already open only focuses it, because a
+  // switch to the same id tears the editor down and builds it again.
+  async function openAndFocus(id: string): Promise<void> {
+    if (currentSession?.room !== id) await openDocument(id, true)
+    currentSession?.focusEditor()
+  }
+
+  function commandPaletteItems(): PaletteItem[] {
+    const appCommands: PaletteItem[] = [
+      {
+        id: "app:new-document",
+        label: "New document",
+        run: () => void openAndFocus(documentIndex.createDocument()),
+      },
+      {
+        id: "app:toggle-sidebar",
+        label: "Collapse or expand the sidebar",
+        run: () => sidebar.toggleCollapsed(),
+      },
+    ]
+    return [...(currentSession?.paletteCommands() ?? []), ...appCommands]
+  }
+
+  function quickOpenItems(): PaletteItem[] {
+    return documentIndex.list().map((summary) => ({
+      id: `document:${summary.id}`,
+      label: summary.title,
+      detail: summary.id === currentSession?.room ? "Open now" : formatRelativeTime(summary.updatedAt),
+      run: () => void openAndFocus(summary.id),
+    }))
+  }
+
+  // A plain `window` listener, the same pattern `Mod-f`, `Mod-s`, and
+  // `Mod-o` use (`find-replace-panel.ts`, `file-transfer-controls.ts`).
+  window.addEventListener("keydown", (event) => {
+    if (matchesShortcut(event, OPEN_COMMAND_PALETTE_SHORTCUT, isMac)) {
+      event.preventDefault()
+      palette.open({
+        title: "Commands",
+        inputLabel: "Search commands",
+        placeholder: "Type a command name",
+        emptyText: "No command matches this text.",
+        items: commandPaletteItems(),
+      })
+    } else if (matchesShortcut(event, QUICK_OPEN_SHORTCUT, isMac)) {
+      // WHY: in a plain browser, `Mod-p` opens the print dialog.
+      event.preventDefault()
+      palette.open({
+        title: "Open a document",
+        inputLabel: "Search documents",
+        placeholder: "Type a document title",
+        emptyText: "No document matches this text.",
+        items: quickOpenItems(),
+      })
+    }
+  })
 
   // Section 2.4: "Support the browser Back button through a popstate
   // listener." A reserved or absent room in the new URL is left alone

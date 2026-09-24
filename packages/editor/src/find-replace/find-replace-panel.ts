@@ -16,6 +16,9 @@ export interface FindReplacePanel {
   // a remote peer's edit updates the match count here too, not only a
   // local one.
   refresh(): void
+  // Opens the panel and focuses the search field, the same as `Mod-f`.
+  // The command palette (round 19, I1) calls this.
+  open(): void
   destroy(): void
 }
 
@@ -234,6 +237,7 @@ export function createFindReplacePanel(options: FindReplacePanelOptions): FindRe
   return {
     element: root,
     refresh: render,
+    open,
     destroy(): void {
       window.removeEventListener("keydown", onWindowKeydown)
     },
