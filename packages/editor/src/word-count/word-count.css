@@ -1,10 +1,24 @@
 /* Section 2.2 of the brief. A status area, not the toolbar button row:
-   appended as a sibling of `.x-toolbar`, never a child of it. */
+   appended as a sibling of `.x-toolbar`, never a child of it. Round 19
+   (E4) adds the local save indicator at the right end of the same row. */
 .x-word-count-bar {
+  display: flex;
+  align-items: baseline;
+  gap: 1rem;
   padding: 0.3rem 0.75rem;
   border-bottom: 1px solid var(--x-border-color, #d0d0d0);
   background: var(--x-surface-color, #ffffff);
   color: var(--x-chrome-muted-color, #666666);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
   font-size: 0.75rem;
+}
+
+.x-word-count-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.x-save-indicator {
+  flex: none;
+  white-space: nowrap;
 }

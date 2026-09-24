@@ -14,6 +14,7 @@ import { createFileTransferControls, type ImportedDocumentSeed } from "../file-t
 import { createFindReplacePanel } from "../find-replace/find-replace-panel"
 import type { FrontmatterExtras } from "../markdown/frontmatter"
 import type { OutlinePanel } from "../outline/outline-panel"
+import { createSaveIndicator } from "../save-indicator/save-indicator"
 import { applyThemeToDocument, ThemeState, type ThemeName } from "../themes"
 import { createToolbar } from "../toolbar/toolbar"
 import { createWordCountBar } from "../word-count/word-count-bar"
@@ -187,6 +188,12 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
   const wordCountBar = createWordCountBar({ ctx: crepe.editor.ctx })
   toolbarRoot.appendChild(wordCountBar.element)
 
+  // Round 19, E4: the local save indicator sits at the right end of the
+  // word count row. It listens to this session's own `Y.Doc`, so
+  // `destroy()` below must remove that listener before the doc goes away.
+  const saveIndicator = createSaveIndicator(syncClient.doc)
+  wordCountBar.element.appendChild(saveIndicator.element)
+
   const findReplacePanel = createFindReplacePanel({ ctx: crepe.editor.ctx })
   toolbarRoot.appendChild(findReplacePanel.element)
 
@@ -240,6 +247,7 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
       fileTransferControls.destroy()
       connectionPanel.destroy()
       options.outlinePanel.detach()
+      saveIndicator.destroy()
       wordCountBar.destroy()
       wordCountBar.element.remove()
       findReplacePanel.destroy()

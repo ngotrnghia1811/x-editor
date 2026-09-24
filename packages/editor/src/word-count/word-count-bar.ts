@@ -50,6 +50,14 @@ export function createWordCountBar(options: WordCountBarOptions): WordCountBar {
   // element with no role is not announced.
   root.setAttribute("aria-live", "off")
 
+  // The count has its own element, because the row also holds the local
+  // save indicator (`save-indicator/save-indicator.ts`), which
+  // `document-session.ts` appends after this element. Writing the row's
+  // own `textContent` would delete that indicator.
+  const countText = document.createElement("span")
+  countText.className = "x-word-count-text"
+  root.appendChild(countText)
+
   let debounceTimer: ReturnType<typeof setTimeout> | undefined
 
   function render(): void {
@@ -58,7 +66,7 @@ export function createWordCountBar(options: WordCountBarOptions): WordCountBar {
     const hasSelection = !selection.empty
     const result = countWords(view.state.doc, hasSelection ? { from: selection.from, to: selection.to } : undefined)
     const prefix = hasSelection ? "Selection: " : ""
-    root.textContent =
+    countText.textContent =
       `${prefix}${result.words} ${pluralize(result.words, "word")}, ` +
       `${result.characters} ${pluralize(result.characters, "character")}, ` +
       formatReadingTime(result.readingTimeMinutes)
