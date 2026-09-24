@@ -184,3 +184,33 @@ describe("every theme sets every required CSS custom property", () => {
     }
   })
 })
+
+// Round 21: the heading spacing of commit fa382e8, chosen by the user on
+// 2026-09-24. There, every heading took the theme's line height and the
+// browser default margins. Crepe's common stylesheet replaces both, so
+// `style.css` must set them again, on a selector that outranks Crepe's.
+describe("headings keep the spacing of commit fa382e8", () => {
+  const css = stripCssComments(readFileSync(STYLE_CSS_PATH, "utf-8"))
+  const prefix = "#editor-root .milkdown .ProseMirror"
+
+  function readRuleBodies(selector: string): string {
+    const matches = [...css.matchAll(new RegExp(`${escapeRegExp(selector)}\\s*\\{([^}]*)\\}`, "g"))]
+    expect(matches.length, `style.css has no ${selector} rule`).toBeGreaterThan(0)
+    return matches.map((match) => match[1] ?? "").join("\n")
+  }
+
+  it("gives every heading level the theme line height", () => {
+    const body = readRuleBodies(`${prefix} :is(h1, h2, h3, h4, h5, h6)`)
+    expect(body).toMatch(/(?:^|[\s;])line-height:\s*var\(--x-line-height\);/)
+  })
+
+  // The margins of the Chromium user agent stylesheet, in `em` of the
+  // heading's own font size.
+  const browserDefaultMargins = { h1: "0.67em", h2: "0.83em", h3: "1em", h4: "1.33em", h5: "1.67em", h6: "2.33em" }
+  for (const [tag, margin] of Object.entries(browserDefaultMargins)) {
+    it(`gives ${tag} the browser default margin of ${margin} above and below`, () => {
+      const body = readRuleBodies(`${prefix} ${tag}`)
+      expect(body).toMatch(new RegExp(`(?:^|[\\s;])margin-block:\\s*${escapeRegExp(margin)};`))
+    })
+  }
+})

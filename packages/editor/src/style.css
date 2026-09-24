@@ -324,28 +324,46 @@ body {
   font-weight: 700;
 }
 
+/* Crepe's common stylesheet also sets a fixed line height on every
+   heading (1.1905 for h1), a top margin in px (32px for h1), and no
+   bottom margin. WHY these rules: they restore the heading spacing of
+   commit fa382e8 too. There, a heading took the theme's line height from
+   `.milkdown` (`normal` under `default`) and the browser default margins
+   above and below: 0.67, 0.83, 1, 1.33, 1.67, and 2.33 times the size of
+   the heading itself. So h1 has 21.44px above and below under `default`
+   (0.67 of 32px). The user chose this spacing on 2026-09-24. */
+#editor-root .milkdown .ProseMirror :is(h1, h2, h3, h4, h5, h6) {
+  line-height: var(--x-line-height);
+}
+
 #editor-root .milkdown .ProseMirror h1 {
   font-size: 2em;
+  margin-block: 0.67em;
 }
 
 #editor-root .milkdown .ProseMirror h2 {
   font-size: 1.5em;
+  margin-block: 0.83em;
 }
 
 #editor-root .milkdown .ProseMirror h3 {
   font-size: 1.17em;
+  margin-block: 1em;
 }
 
 #editor-root .milkdown .ProseMirror h4 {
   font-size: 1em;
+  margin-block: 1.33em;
 }
 
 #editor-root .milkdown .ProseMirror h5 {
   font-size: 0.83em;
+  margin-block: 1.67em;
 }
 
 #editor-root .milkdown .ProseMirror h6 {
   font-size: 0.67em;
+  margin-block: 2.33em;
 }
 
 /* Crepe places the block handle (the add and drag buttons, 66px wide)

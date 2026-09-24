@@ -490,6 +490,71 @@ async function runHeadingStyleCheck(rows, page) {
   )
 }
 
+// Round 21: the heading spacing of commit fa382e8, chosen by the user on
+// 2026-09-24. A heading takes the theme's line height (`normal` under
+// `default`, 1.75 under `serif-large`) and the browser default margins,
+// 0.67em above and below h1 and 0.83em for h2. So h1 is 32px with 21.44px
+// margins under `default`. The gutter of the block handle stays 88px.
+async function runHeadingSpacingCheck(rows, page) {
+  const check = "Headings use the theme line height and the fa382e8 margins (default h1 21.44px), gutter 88px"
+  const select = page.locator('.x-toolbar-select[aria-label="Document theme"]')
+  if ((await select.count()) === 0) {
+    addResult(rows, check, false, "no theme <select> found")
+    return
+  }
+  const read = () =>
+    page.evaluate(() => {
+      const milkdown = document.querySelector("#editor-root .milkdown")
+      const prose = document.querySelector("#editor-root .milkdown .ProseMirror")
+      const byText = (tag, text) => Array.from(prose?.querySelectorAll(tag) ?? []).find((element) => element.textContent === text)
+      const h1 = byText("h1", "Outline Check Heading One")
+      const h2 = byText("h2", "Outline Check Heading Two")
+      if (!milkdown || !prose || !h1 || !h2) return { error: `missing: milkdown=${Boolean(milkdown)}, ProseMirror=${Boolean(prose)}, h1=${Boolean(h1)}, h2=${Boolean(h2)}` }
+      const style = (element) => getComputedStyle(element)
+      const px = (value) => Number.parseFloat(value)
+      return {
+        themeLineHeight: style(milkdown).getPropertyValue("--x-line-height").trim(),
+        h1Size: px(style(h1).fontSize),
+        h1LineHeight: style(h1).lineHeight,
+        h1MarginTop: px(style(h1).marginTop),
+        h1MarginBottom: px(style(h1).marginBottom),
+        h2Size: px(style(h2).fontSize),
+        h2LineHeight: style(h2).lineHeight,
+        h2MarginTop: px(style(h2).marginTop),
+        h2MarginBottom: px(style(h2).marginBottom),
+        gutter: px(style(prose).paddingLeft),
+      }
+    })
+  const measured = {}
+  for (const theme of ["default", "serif-large"]) {
+    await select.selectOption(theme)
+    measured[theme] = await read()
+  }
+  await select.selectOption("default")
+
+  const near = (actual, expected) => Math.abs(actual - expected) < 0.01
+  // `normal` stays the keyword. A number is a factor of the heading size.
+  const lineHeightMatches = (computed, themeValue, size) =>
+    themeValue === "normal" ? computed === "normal" : near(Number.parseFloat(computed), Number(themeValue) * size)
+  const matches = (m) =>
+    m.error === undefined &&
+    lineHeightMatches(m.h1LineHeight, m.themeLineHeight, m.h1Size) &&
+    lineHeightMatches(m.h2LineHeight, m.themeLineHeight, m.h2Size) &&
+    near(m.h1MarginTop, 0.67 * m.h1Size) &&
+    near(m.h1MarginBottom, 0.67 * m.h1Size) &&
+    near(m.h2MarginTop, 0.83 * m.h2Size) &&
+    near(m.h2MarginBottom, 0.83 * m.h2Size) &&
+    near(m.gutter, 88)
+  const d = measured.default
+  const defaultExact = d.error === undefined && near(d.h1Size, 32) && d.h1LineHeight === "normal" && near(d.h1MarginTop, 21.44) && near(d.h1MarginBottom, 21.44)
+  addResult(
+    rows,
+    check,
+    defaultExact && matches(measured.default) && matches(measured["serif-large"]),
+    `default=${JSON.stringify(measured.default)}, serif-large=${JSON.stringify(measured["serif-large"])} (sizes, margins, and gutter in px)`,
+  )
+}
+
 async function runHubConnectCheck(rows, page, hubUrl) {
   const input = page.locator(".x-connection-input")
   await input.fill(hubUrl)
@@ -1179,6 +1244,7 @@ async function main() {
     await runWordCountCheck(rows, page)
     await runOutlineCheck(rows, page)
     await runHeadingStyleCheck(rows, page)
+    await runHeadingSpacingCheck(rows, page)
     await runHubConnectCheck(rows, page, hub.hubUrl)
     await runArrowKeyInHubFieldCheck(rows, page)
     await runOriginProbeCheck(rows, page)
