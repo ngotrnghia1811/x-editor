@@ -38,6 +38,34 @@ describe("remote-sync-result", () => {
     })
   })
 
+  it("adds the round 20 fields only when the caller sets them", () => {
+    const line = formatSuccessLine({
+      room: "r",
+      hubUrl: "ws://x",
+      insertedText: "B",
+      textBeforeInsert: "A",
+      finalConnectionState: "synced",
+      tookMs: 5,
+      finalText: "AB",
+      waitedFor: ["A"],
+      syncMs: 2,
+      waitMs: 1,
+    })
+    expect(parseResultLine(line)).toEqual({
+      ok: true,
+      room: "r",
+      hubUrl: "ws://x",
+      insertedText: "B",
+      textBeforeInsert: "A",
+      finalConnectionState: "synced",
+      tookMs: 5,
+      finalText: "AB",
+      waitedFor: ["A"],
+      syncMs: 2,
+      waitMs: 1,
+    })
+  })
+
   it("formats and parses a failure line", () => {
     const line = formatFailureLine({ error: "Timed out waiting for synced", finalConnectionState: "connecting" })
     const parsed = parseResultLine(line)

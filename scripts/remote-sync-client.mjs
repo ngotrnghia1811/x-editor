@@ -34,7 +34,8 @@ const TEXT_KEY = "body"
 function printUsage() {
   console.error(
     [
-      "Usage: tsx scripts/remote-sync-client.mjs --hub <ws://host:port> --room <name> [--text <text>] [--timeout-ms <ms>]",
+      "Usage: tsx scripts/remote-sync-client.mjs --hub <ws://host:port> --room <name> [--text <text>]",
+      "         [--wait-for <text>]... [--hold-ms <ms>] [--timeout-ms <ms>]",
       "",
       "Connects one headless Yjs client to a running x-editor hub, waits for the",
       'connection to reach "synced", optionally inserts --text into the shared',
@@ -42,12 +43,15 @@ function printUsage() {
       "",
       "--text defaults to the empty string, meaning: connect, observe, print",
       "the text already in the document, and insert nothing.",
+      "--wait-for waits, after synced and before the insert, until the document",
+      "holds that text. Give it more than once to wait for several texts.",
+      "--hold-ms keeps the connection open that long after the insert.",
     ].join("\n"),
   )
 }
 
 function parseArgs(argv) {
-  const args = { hub: null, room: null, text: "", timeoutMs: DEFAULT_TIMEOUT_MS }
+  const args = { hub: null, room: null, text: "", timeoutMs: DEFAULT_TIMEOUT_MS, waitFor: [], holdMs: 0 }
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index]
     if (flag === "--hub") {
@@ -58,6 +62,18 @@ function parseArgs(argv) {
       index += 1
     } else if (flag === "--text") {
       args.text = argv[index + 1] ?? ""
+      index += 1
+    } else if (flag === "--wait-for") {
+      const value = argv[index + 1] ?? ""
+      if (value.length > 0) args.waitFor.push(value)
+      index += 1
+    } else if (flag === "--hold-ms") {
+      const raw = argv[index + 1] ?? ""
+      const parsed = Number.parseInt(raw, 10)
+      if (Number.isNaN(parsed) || parsed < 0) {
+        throw new Error(`--hold-ms must be a number of 0 or more. Got: ${raw}`)
+      }
+      args.holdMs = parsed
       index += 1
     } else if (flag === "--timeout-ms") {
       const raw = argv[index + 1] ?? ""
@@ -112,8 +128,21 @@ async function main() {
 
   try {
     await waitForState(client.connectionState, "synced", args.timeoutMs)
+    const syncMs = Date.now() - startedAt
 
     const text = client.doc.getText(TEXT_KEY)
+    // Round 20 (`verify-fleet.mjs`): each machine in the three-machine
+    // chain waits until the texts of the machines before it arrive. The
+    // wait shares the one `--timeout-ms` budget with the connection.
+    const waitStartedAt = Date.now()
+    if (args.waitFor.length > 0) {
+      const remainingMs = Math.max(1000, args.timeoutMs - syncMs)
+      await waitFor(() => args.waitFor.every((expected) => text.toString().includes(expected)), remainingMs).catch(() => {
+        const missing = args.waitFor.filter((expected) => !text.toString().includes(expected))
+        throw new Error(`Timed out after ${remainingMs}ms waiting for ${JSON.stringify(missing)}. Text so far: ${JSON.stringify(text.toString())}`)
+      })
+    }
+    const waitMs = Date.now() - waitStartedAt
     const textBeforeInsert = text.toString()
 
     if (args.text.length > 0) {
@@ -127,8 +156,14 @@ async function main() {
       await waitFor(() => text.toString().includes(args.text), Math.max(2000, args.timeoutMs / 4))
     }
 
+    // WHY a hold: a writer that exits at once can close its socket before
+    // the hub has the update. Concurrent writers also overlap in time only
+    // while each one stays connected.
+    if (args.holdMs > 0) await new Promise((resolve) => setTimeout(resolve, args.holdMs))
+
     const finalConnectionState = client.connectionState.getState()
     const tookMs = Date.now() - startedAt
+    const extended = args.waitFor.length > 0 || args.holdMs > 0
 
     console.log(
       formatSuccessLine({
@@ -138,6 +173,9 @@ async function main() {
         textBeforeInsert,
         finalConnectionState,
         tookMs,
+        // Only the round 20 options add the new fields, so a plain run
+        // prints the original line shape.
+        ...(extended ? { finalText: text.toString(), waitedFor: args.waitFor, syncMs, waitMs } : {}),
       }),
     )
     process.exitCode = 0

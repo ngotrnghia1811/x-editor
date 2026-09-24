@@ -14,6 +14,10 @@ export interface RemoteSyncSuccess {
   textBeforeInsert: string
   finalConnectionState: string
   tookMs: number
+  finalText?: string
+  waitedFor?: string[]
+  syncMs?: number
+  waitMs?: number
 }
 
 export interface RemoteSyncFailure {

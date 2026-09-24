@@ -20,6 +20,10 @@
  * @property {string} textBeforeInsert
  * @property {string} finalConnectionState
  * @property {number} tookMs
+ * @property {string} [finalText] The document text when the client exits.
+ * @property {string[]} [waitedFor] The texts that `--wait-for` named.
+ * @property {number} [syncMs] The time from start to the "synced" state.
+ * @property {number} [waitMs] The time `--wait-for` waited after "synced".
  */
 
 /**
@@ -34,7 +38,7 @@
  * @returns {string}
  */
 export function formatSuccessLine(result) {
-  return JSON.stringify({
+  const line = {
     ok: true,
     room: result.room,
     hubUrl: result.hubUrl,
@@ -42,7 +46,13 @@ export function formatSuccessLine(result) {
     textBeforeInsert: result.textBeforeInsert,
     finalConnectionState: result.finalConnectionState,
     tookMs: result.tookMs,
-  })
+  }
+  // Round 20 (`verify-fleet.mjs`): optional fields. A field that the caller
+  // did not set stays out of the line, so the original shape is unchanged.
+  for (const key of ["finalText", "waitedFor", "syncMs", "waitMs"]) {
+    if (result[key] !== undefined) line[key] = result[key]
+  }
+  return JSON.stringify(line)
 }
 
 /**
