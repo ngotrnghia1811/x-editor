@@ -151,6 +151,9 @@ function createRun(args) {
     hubUrlFor: {},
     children: new Set(),
     interrupted: false,
+    // The first stop signal, and whether `cleanup` runs. See `onSignal`.
+    stopSignal: null,
+    cleaningUp: false,
     liveSync: { hops: [] },
   }
 }
@@ -196,13 +199,16 @@ async function appendLog(run, host, phase, text) {
 // full log entry: the exact command, the script it read on stdin, the exit
 // code, and all of stdout and stderr. Never rejects. `runState` is one of
 // the process states that `checkRunState` in `lib/fleet-core.mjs` reads.
-function runProcess(run, { host, phase, label, command, args, cwd, env, input, timeoutMs }) {
+// `detached` starts the process in a process group of its own. WHY: Ctrl+C
+// in a terminal sends SIGINT to every process of the foreground group, so a
+// detached cleanup step keeps running after a second Ctrl+C.
+function runProcess(run, { host, phase, label, command, args, cwd, env, input, timeoutMs, detached = false }) {
   const startedAt = new Date()
   if (run.interrupted) {
     return Promise.resolve({ code: null, signal: null, stdout: "", stderr: "not started: the run was interrupted", timedOut: false, durationMs: 0, runState: "not-started" })
   }
   return new Promise((resolve) => {
-    const child = spawn(command, args, { cwd, env: env ?? process.env, stdio: ["pipe", "pipe", "pipe"] })
+    const child = spawn(command, args, { cwd, env: env ?? process.env, stdio: ["pipe", "pipe", "pipe"], detached })
     run.children.add(child)
     let stdout = ""
     let stderr = ""
@@ -270,7 +276,7 @@ function runProcess(run, { host, phase, label, command, args, cwd, env, input, t
 // Runs a script with `bash -s` on a remote machine. WHY stdin: the script
 // needs no second layer of shell quoting, and it runs in bash on both
 // macOS (login shell zsh) and Ubuntu.
-function runRemote(run, host, phase, label, script, timeoutMs) {
+function runRemote(run, host, phase, label, script, timeoutMs, { detached = false } = {}) {
   return runProcess(run, {
     host,
     phase,
@@ -279,6 +285,7 @@ function runRemote(run, host, phase, label, script, timeoutMs) {
     args: [...SSH_OPTIONS, host, "bash -s"],
     input: `${REMOTE_PREAMBLE}\n${script}\n`,
     timeoutMs,
+    detached,
   })
 }
 
@@ -1055,6 +1062,7 @@ async function desktopChecks(run) {
 // ---------------------------------------------------------------------------
 
 async function cleanup(run) {
+  run.cleaningUp = true
   const stopped = await stopFleetHub(run).catch((error) => ({ error: describeFailure(error) }))
   if (stopped?.error) say(run, `[local] stopping the fleet hub failed: ${stopped.error}`)
   for (const child of run.children) child.kill("SIGTERM")
@@ -1069,7 +1077,7 @@ async function cleanup(run) {
       .map(async (host) => {
         const tmp = run.remoteTmp[host]
         const script = buildRemoteCleanupScript({ tmp, runId: run.runId })
-        const result = await runRemote(run, host, "cleanup", "stop this run's remote processes, remove the bundle and the temporary folder", script, QUICK_MS)
+        const result = await runRemote(run, host, "cleanup", "stop this run's remote processes, remove the bundle and the temporary folder", script, QUICK_MS, { detached: true })
         const values = parseKeyValueLines(result.stdout)
         const stopped = [values["STOPPED_CLIENTS"] === "yes" ? "stopped leftover sync clients of this run" : null, result.stdout.includes("STOPPED_GROUP=") ? "stopped leftover step process groups of this run" : null].filter(Boolean)
         addRow(
@@ -1138,8 +1146,16 @@ async function main() {
   for (const host of run.hosts) await mkdir(path.join(run.logDir, host), { recursive: true })
   run.localTmp = await mkdtemp(path.join(os.tmpdir(), "x-editor-fleet-"))
 
+  // WHY `stopSignal` and not `interrupted`: `cleanup` clears `interrupted`
+  // while its own steps run. A second Ctrl+C then read as a first one: it
+  // added a second "Run interrupted" row and stopped the cleanup steps.
+  // Now any later signal, or one during the cleanup, only prints a line.
   const onSignal = (signal) => {
-    if (run.interrupted) return
+    if (run.stopSignal !== null || run.cleaningUp) {
+      say(run, `\n${signal} received. The run is already stopping. The cleanup runs to its end, so no step of this run stays on a remote machine.`)
+      return
+    }
+    run.stopSignal = signal
     run.interrupted = true
     say(run, `\n${signal} received. Stopping the running steps, then cleaning up.`)
     addRow(run, LOCAL_HOST, "preflight", `Run interrupted by ${signal}`, "FAIL", "the run stopped before every phase finished")
