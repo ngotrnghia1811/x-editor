@@ -1,5 +1,6 @@
 import type { Credentials } from "google-auth-library"
 import { google } from "googleapis"
+import { describeError } from "../error-message"
 import { ensureDeviceId } from "./device-id"
 import { DriveRoomStore } from "./drive-room-store"
 import { GoogleDriveApi } from "./google-drive-api"
@@ -46,7 +47,8 @@ export async function createDriveTierRuntime(
     // the next hub start reuses a still-valid access token instead of
     // paying a network round trip before its first Drive call.
     void saveToken(dataDir, { ...token, ...fresh }).catch((error: unknown) => {
-      console.error("[hub] failed to persist a refreshed Google Drive token", error)
+      // `describeError`, never the raw object: see `../error-message.ts`.
+      console.error(`[hub] failed to persist a refreshed Google Drive token: ${describeError(error)}`)
     })
   })
 

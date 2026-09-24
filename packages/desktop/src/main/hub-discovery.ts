@@ -1,4 +1,5 @@
 import dgram from "node:dgram"
+import { describeError } from "@x-editor/hub"
 import { HubDiscoveryCache, type HubDiscoveryCacheOptions } from "./discovery-cache"
 import { parseAnnouncePacket, type DiscoveredHub } from "./discovery-packet"
 
@@ -21,7 +22,7 @@ export function startHubDiscoveryListener(options: HubDiscoveryCacheOptions = {}
   const socket = dgram.createSocket({ type: "udp4", reuseAddr: true })
 
   socket.on("error", (error: Error) => {
-    console.error("[desktop] UDP discovery socket error", error)
+    console.error(`[desktop] UDP discovery socket error: ${describeError(error)}`)
   })
 
   socket.on("message", (message) => {

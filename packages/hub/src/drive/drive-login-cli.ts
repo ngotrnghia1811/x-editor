@@ -1,4 +1,5 @@
 import { resolveDataDir } from "../data-dir"
+import { describeError } from "../error-message"
 import { loadEnvFile } from "../load-env"
 import { runLoopbackConsentFlow } from "./oauth"
 import { saveToken, tokenFilePath } from "./token-store"
@@ -20,4 +21,12 @@ async function main(): Promise<void> {
   console.log("Start the hub with X_EDITOR_DRIVE=1 to use it.")
 }
 
-void main()
+// WHY this catch: with no handler, Node prints a rejected `main()` through
+// `util.inspect`, every field included. A failed token exchange rejects
+// with a `GaxiosError`, and its `config` holds the request body with the
+// client secret and the authorization code. `describeError` prints the
+// message only.
+main().catch((error: unknown) => {
+  console.error(`Drive login failed: ${describeError(error)}`)
+  process.exitCode = 1
+})

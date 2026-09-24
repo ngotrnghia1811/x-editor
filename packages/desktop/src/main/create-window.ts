@@ -1,4 +1,5 @@
 import path from "node:path"
+import { describeError } from "@x-editor/hub"
 import { app, BrowserWindow, session, shell } from "electron"
 
 const DEV_SERVER_URL = "http://localhost:5173"
@@ -70,7 +71,7 @@ export function createMainWindow(): BrowserWindow {
   // `../preload/index.ts`'s own WHY comment), so this stays as a
   // permanent, cheap backstop against a repeat.
   window.webContents.on("preload-error", (_event, preloadScriptPath, error) => {
-    console.error("[desktop] preload script failed to load", preloadScriptPath, error)
+    console.error(`[desktop] preload script failed to load: ${preloadScriptPath}: ${describeError(error)}`)
   })
 
   const appOrigin = process.env["X_EDITOR_DEV"] === "1" ? DEV_SERVER_URL : "file://"

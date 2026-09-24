@@ -2,6 +2,7 @@ import type { Credentials } from "google-auth-library"
 import { google } from "googleapis"
 import * as Y from "yjs"
 import { resolveDataDir } from "../data-dir"
+import { describeError } from "../error-message"
 import { loadEnvFile } from "../load-env"
 import type { DriveApi } from "./drive-api"
 import { DriveRoomStore } from "./drive-room-store"
@@ -31,11 +32,12 @@ async function runStep(name: string, fn: () => Promise<string>): Promise<StepRes
     console.log(`PASS  ${name}: ${reason}`)
     return { name, passed: true, reason }
   } catch (error) {
-    // Only `error.message` is ever printed, never the error object
-    // itself. A `googleapis` failure's full object can carry the
-    // request's `Authorization` header in `error.config`, and printing
-    // that would leak the access token this script must never expose.
-    const reason = error instanceof Error ? error.message : String(error)
+    // Only the message is ever printed, never the error object itself. A
+    // `googleapis` failure's full object can carry the request's
+    // `Authorization` header in `error.config`, and printing that would
+    // leak the access token this script must never expose.
+    // `../error-message.ts` holds that rule for the whole package.
+    const reason = describeError(error)
     console.log(`FAIL  ${name}: ${reason}`)
     return { name, passed: false, reason }
   }
@@ -125,7 +127,7 @@ async function main(): Promise<void> {
     // one hour, and a refresh during this run should not be wasted on
     // the next one.
     void saveToken(dataDir, { ...token, ...fresh }).catch((error: unknown) => {
-      console.error("Failed to persist a refreshed Google Drive token.", error instanceof Error ? error.message : "")
+      console.error(`Failed to persist a refreshed Google Drive token: ${describeError(error)}`)
     })
   })
 
@@ -247,4 +249,11 @@ async function main(): Promise<void> {
   process.exitCode = failed > 0 ? 1 : 0
 }
 
-void main()
+// WHY this catch: `runStep` above catches each step, but a failure outside
+// a step, for example in `runCleanRoom`, rejects `main()` itself. With no
+// handler, Node prints that rejection through `util.inspect`, and a
+// `GaxiosError` then shows its `config.headers.Authorization` value.
+main().catch((error: unknown) => {
+  console.error(`drive-verify failed: ${describeError(error)}`)
+  process.exitCode = 1
+})

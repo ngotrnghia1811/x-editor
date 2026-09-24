@@ -1,3 +1,5 @@
+import { describeError } from "./describe-error"
+
 // Section 2.5 of the brief chose an HTTP endpoint over a control message
 // for hub-side room deletion (`packages/hub/src/server.ts` explains the
 // choice in full). This module derives that endpoint's plain HTTP origin
@@ -32,7 +34,7 @@ export async function deleteRoomOnHub(hubUrl: string | null, room: string): Prom
     const response = await fetch(`${origin}/rooms/${encodeURIComponent(room)}`, { method: "DELETE" })
     return response.ok
   } catch (error) {
-    console.error(`[x-editor] could not delete room "${room}" on the hub`, error)
+    console.error(`[x-editor] could not delete room "${room}" on the hub: ${describeError(error)}`)
     return false
   }
 }

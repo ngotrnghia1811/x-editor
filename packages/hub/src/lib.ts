@@ -21,5 +21,8 @@ export { DEFAULT_HUB_PORT } from "./hub-config"
 // header of the packaged app's `file://` page and checks it against this
 // exact function, not a copy of its rules.
 export { isAllowedOrigin } from "./origin-policy"
+// Exported for `packages/desktop`, so its main process logs a caught error
+// through the same credential-safe rule as the hub.
+export { describeError } from "./error-message"
 export { startAnnouncing, type Announcer, type AnnouncePayload } from "./discovery"
 export type { DriveTierCredentials } from "./drive/drive-tier-runtime"

@@ -1,4 +1,5 @@
 import * as Y from "yjs"
+import { describeError } from "../error-message"
 import { decodeChunk, encodeChunk, type ChunkHeader, type DecodedChunk } from "./chunk-format"
 import type { DriveApi, DriveFile } from "./drive-api"
 import { tryAcquireLease } from "./lease"
@@ -132,7 +133,8 @@ export class DriveRoomStore {
     try {
       await this.compact()
     } catch (error) {
-      console.error(`[hub] drive room "${this.room}" compaction attempt failed`, error)
+      // `describeError`, never the raw object: see `../error-message.ts`.
+      console.error(`[hub] drive room "${this.room}" compaction attempt failed: ${describeError(error)}`)
     }
   }
 

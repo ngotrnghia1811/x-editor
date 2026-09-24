@@ -6,6 +6,7 @@ import * as syncProtocol from "y-protocols/sync"
 import * as awarenessProtocol from "y-protocols/awareness"
 import * as Y from "yjs"
 import { createDriveTierRuntime, type DriveTierCredentials, type DriveTierRuntime } from "./drive/drive-tier-runtime"
+import { describeError } from "./error-message"
 import { readAllowedOrigins } from "./hub-config"
 import { isAllowedOrigin } from "./origin-policy"
 import { createRoomPersistence, deleteRoomFile, type RoomPersistence } from "./persistence"
@@ -120,7 +121,8 @@ export async function cleanupDriveForRoom(driveTier: DriveTierRuntime | null, ro
     // failure never blocks local editing. This applies that same rule to
     // deletion, the caller's local delete always runs first and always
     // succeeds on its own, and a Drive failure here only ever gets logged.
-    console.error(`[hub] drive cleanup failed for room "${room}"`, error)
+    // `describeError`, never the raw object: see `error-message.ts`.
+    console.error(`[hub] drive cleanup failed for room "${room}": ${describeError(error)}`)
   }
 }
 
@@ -361,7 +363,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   let startupSettled = false
   wss.on("error", (error: Error) => {
     if (startupSettled) {
-      console.error("[hub] websocket server error", error)
+      console.error(`[hub] websocket server error: ${describeError(error)}`)
     }
   })
 
@@ -483,7 +485,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       })
 
       socket.on("error", (error: Error) => {
-        console.error(`[hub] socket error in room "${roomName}"`, error)
+        console.error(`[hub] socket error in room "${roomName}": ${describeError(error)}`)
       })
     })
   })

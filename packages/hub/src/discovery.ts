@@ -1,4 +1,5 @@
 import dgram from "node:dgram"
+import { describeError } from "./error-message"
 
 // Syncthing-style LAN announcement, per ADR Decision 3 and section 2.1.5 of
 // the brief. A browser cannot listen for this (there is no browser UDP
@@ -40,7 +41,7 @@ export function startAnnouncing(payload: AnnouncePayload): Announcer {
   let bound = false
 
   socket.on("error", (error: Error) => {
-    console.error("[hub] UDP announce socket error", error)
+    console.error(`[hub] UDP announce socket error: ${describeError(error)}`)
   })
 
   socket.bind(() => {

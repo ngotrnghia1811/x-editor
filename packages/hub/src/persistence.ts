@@ -3,6 +3,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
 import * as Y from "yjs"
 import type { DriveTierRuntime } from "./drive/drive-tier-runtime"
+import { describeError } from "./error-message"
 
 // Debounce window for disk writes. A keystroke fires a Yjs update on every
 // character, and writing a file that often would thrash the disk for no
@@ -86,7 +87,8 @@ export function createRoomPersistence(
       // editing (ADR Decision 4's Consequences). The next debounce cycle
       // computes a fresh delta from the same `driveBaseline`, so the
       // content of this failed attempt is delayed, not lost.
-      console.error(`[hub] drive chunk write failed for room "${room}"`, error)
+      // `describeError`, never the raw object: see `error-message.ts`.
+      console.error(`[hub] drive chunk write failed for room "${room}": ${describeError(error)}`)
     }
   }
 
@@ -101,7 +103,9 @@ export function createRoomPersistence(
         try {
           await driveStore.restoreInto(doc)
         } catch (error) {
-          console.error(`[hub] drive restore failed for room "${room}", continuing with the local copy only`, error)
+          console.error(
+            `[hub] drive restore failed for room "${room}", continuing with the local copy only: ${describeError(error)}`
+          )
         }
         driveBaseline = Y.encodeStateVector(doc)
       }
