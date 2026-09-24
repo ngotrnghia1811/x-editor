@@ -10,6 +10,7 @@
 // will run it." This script is that contract: it drives the real,
 // packaged-shape app through Playwright's Electron support, not a mock.
 import { spawn, spawnSync } from "node:child_process"
+import { existsSync } from "node:fs"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import net from "node:net"
@@ -98,10 +99,8 @@ function runBuildStep(label, command, args, cwd) {
   }
 }
 
-async function startTestHub() {
-  const port = await getFreePort()
-  const dataDir = await mkdtemp(path.join(os.tmpdir(), "x-editor-verify-desktop-hub-"))
-  const child = spawn(TSX_BIN, [HUB_ENTRY], {
+function spawnHubProcess(port, dataDir) {
+  return spawn(TSX_BIN, [HUB_ENTRY], {
     cwd: HUB_DIR,
     env: {
       ...process.env,
@@ -113,21 +112,61 @@ async function startTestHub() {
     },
     stdio: ["ignore", "pipe", "pipe"],
   })
+}
+
+async function startTestHub() {
+  const port = await getFreePort()
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "x-editor-verify-desktop-hub-"))
+  const child = spawnHubProcess(port, dataDir)
   await waitForOutput(child, "x-editor hub is running", HUB_START_TIMEOUT_MS)
   return { child, port, dataDir, hubUrl: `ws://127.0.0.1:${port}` }
 }
 
+async function stopHubProcess(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return
+  child.kill("SIGTERM")
+  await Promise.race([
+    new Promise((resolve) => child.once("exit", resolve)),
+    new Promise((resolve) => setTimeout(resolve, 5000)),
+  ])
+  if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL")
+}
+
+// Round 19: the "Retry now" check stops the hub and starts it again on
+// the same port and the same data directory, the way a sleeping hub
+// machine comes back.
+async function restartTestHub(hub) {
+  await stopHubProcess(hub.child)
+  hub.child = spawnHubProcess(hub.port, hub.dataDir)
+  await waitForOutput(hub.child, "x-editor hub is running", HUB_START_TIMEOUT_MS)
+}
+
 async function stopTestHub(hub) {
   if (!hub) return
-  if (hub.child.exitCode === null) {
-    hub.child.kill("SIGTERM")
-    await Promise.race([
-      new Promise((resolve) => hub.child.once("exit", resolve)),
-      new Promise((resolve) => setTimeout(resolve, 5000)),
-    ])
-    if (hub.child.exitCode === null) hub.child.kill("SIGKILL")
-  }
+  await stopHubProcess(hub.child)
   await rm(hub.dataDir, { recursive: true, force: true })
+}
+
+async function waitForCondition(check, timeoutMs) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (check()) return true
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+  return check()
+}
+
+function currentRoom(page) {
+  return page.evaluate(() => new URL(location.href).searchParams.get("room"))
+}
+
+function waitForConnectionLabel(page, text, timeoutMs) {
+  return page
+    .waitForFunction((want) => document.querySelector(".x-connection-label")?.textContent === want, text, { timeout: timeoutMs })
+    .then(
+      () => true,
+      () => false,
+    )
 }
 
 function addResult(rows, check, passed, evidence) {
@@ -327,13 +366,15 @@ async function runWordCountCheck(rows, page) {
   await sentenceParagraph.click({ clickCount: 3 })
 
   // `WORD_COUNT_DEBOUNCE_MS` in `word-count-bar.ts` debounces the
-  // repaint, so this polls instead of reading immediately.
+  // repaint, so this polls instead of reading immediately. Round 19 reads
+  // `.x-word-count-text`, because the row now also holds the local save
+  // indicator.
   await page
-    .waitForFunction(() => (document.querySelector(".x-word-count-bar")?.textContent ?? "").includes("9 words"), {
+    .waitForFunction(() => (document.querySelector(".x-word-count-text")?.textContent ?? "").includes("9 words"), {
       timeout: 3000,
     })
     .catch(() => {})
-  const barText = (await page.locator(".x-word-count-bar").textContent()) ?? ""
+  const barText = (await page.locator(".x-word-count-text").textContent()) ?? ""
 
   addResult(
     rows,
@@ -655,6 +696,229 @@ async function runThemeSwitchCheck(rows, page) {
   )
 }
 
+// Round 19, A1: the toolbar's roving tabindex used to take ArrowRight
+// inside the hub address field and move focus to Undo. This puts the
+// caret at the start of the field, presses ArrowRight, and reads where
+// focus and the caret are.
+async function runArrowKeyInHubFieldCheck(rows, page) {
+  await page.locator(".x-connection-input").click()
+  await page.evaluate(() => {
+    const field = document.querySelector(".x-connection-input")
+    if (field instanceof HTMLInputElement) field.setSelectionRange(0, 0)
+  })
+  await page.keyboard.press("ArrowRight")
+  const after = await page.evaluate(() => {
+    const field = document.querySelector(".x-connection-input")
+    const active = document.activeElement
+    return {
+      focusStayed: active === field,
+      caret: field instanceof HTMLInputElement ? field.selectionStart : null,
+      focused: active?.getAttribute("aria-label") ?? active?.tagName ?? "(none)",
+    }
+  })
+  addResult(
+    rows,
+    "ArrowRight inside the hub address field keeps focus in the field",
+    after.focusStayed && after.caret === 1,
+    `focus after ArrowRight is on "${after.focused}", caret position=${after.caret} (want the "Hub address" field, caret 1)`,
+  )
+}
+
+// Round 19, L1: a document delete in the desktop window must remove the
+// hub's room file. The renderer's `fetch` could not reach the hub (the
+// window's Content-Security-Policy blocks `http:`), so the delete now runs
+// in the main process. This creates a document, types into it until the
+// hub writes its room file, deletes it through the sidebar, and watches the
+// file on disk.
+async function runDesktopDeleteCheck(rows, page, hub) {
+  const label = "Desktop delete removes the hub room file"
+  const roomBefore = await currentRoom(page)
+  await page.getByRole("button", { name: "New document", exact: true }).click()
+  await page
+    .waitForFunction((previous) => new URL(location.href).searchParams.get("room") !== previous, roomBefore, { timeout: SYNC_TIMEOUT_MS })
+    .catch(() => {})
+  const room = await currentRoom(page)
+  const synced = await waitForConnectionLabel(page, "Synced", SYNC_TIMEOUT_MS)
+  await page.locator("#editor-root .milkdown [contenteditable='true']").first().click()
+  await page.keyboard.type("Desktop delete check body")
+
+  const roomFile = path.join(hub.dataDir, `${encodeURIComponent(room ?? "")}.ybin`)
+  const fileCreated = await waitForCondition(() => existsSync(roomFile), SYNC_TIMEOUT_MS)
+
+  page.once("dialog", (dialog) => void dialog.accept())
+  await page.locator(".x-sidebar-item.is-current .x-sidebar-item-delete").click()
+  const fileRemoved = await waitForCondition(() => !existsSync(roomFile), SYNC_TIMEOUT_MS)
+  const roomAfter = await currentRoom(page)
+
+  addResult(
+    rows,
+    label,
+    room !== roomBefore && synced && fileCreated && fileRemoved,
+    `new room="${room}", synced before delete=${synced}, room file existed=${fileCreated}, room file gone after delete=${fileRemoved}, open room after delete="${roomAfter}"`,
+  )
+}
+
+// Round 19, I1: `Mod-Shift-p` opens the palette, a typed filter narrows
+// it, and Enter runs a formatting command against the editor. The check
+// types a marker after the command and looks for it inside `<strong>`.
+async function runCommandPaletteCheck(rows, page) {
+  await openFreshParagraphAfter(page, "Outline Check Heading Two")
+  await page.keyboard.press(`${MOD_KEY}+Shift+p`)
+  const opened = await page
+    .locator(".x-palette-backdrop:not([hidden])")
+    .waitFor({ timeout: 5000 })
+    .then(
+      () => true,
+      () => false,
+    )
+  await page.keyboard.type("bold")
+  const filteredRows = await page.locator(".x-palette-option-label").allTextContents()
+  await page.keyboard.press("Enter")
+  const closed = await page.locator(".x-palette-backdrop").isHidden()
+  const focusInEditor = await page.evaluate(() => document.activeElement?.classList.contains("ProseMirror") ?? false)
+  await page.keyboard.type("PaletteBoldMarker")
+  const boldTexts = await page.locator("#editor-root .ProseMirror strong").allTextContents()
+
+  addResult(
+    rows,
+    "Command palette: Mod-Shift-p opens it, the filter finds Bold, Enter runs it",
+    opened && filteredRows.length === 1 && filteredRows[0] === "Bold" && closed && focusInEditor && boldTexts.includes("PaletteBoldMarker"),
+    `opened=${opened}, rows for "bold"=${JSON.stringify(filteredRows)}, closed after Enter=${closed}, focus back in editor=${focusInEditor}, <strong> texts=${JSON.stringify(boldTexts)}`,
+  )
+}
+
+function waitForRoomChange(page, previousRoom) {
+  return page
+    .waitForFunction((previous) => new URL(location.href).searchParams.get("room") !== previous, previousRoom, { timeout: SYNC_TIMEOUT_MS })
+    .catch(() => {})
+}
+
+// Round 19, I2: `Mod-p` opens quick open, and Enter switches documents
+// through the same switch queue the sidebar uses. The check needs a
+// document with a unique title. Rename cannot give one here, because it
+// uses `window.prompt`, which Electron does not support. So the check
+// starts a new document with a level-1 heading, which section 2.6 turns
+// into the title after its 5-second debounce. It then opens a second new
+// document and quick-opens the first one by that title.
+async function runQuickOpenCheck(rows, page) {
+  const targetTitle = "Verify Quick Open Target"
+  const startRoom = await currentRoom(page)
+  await page.getByRole("button", { name: "New document", exact: true }).click()
+  await waitForRoomChange(page, startRoom)
+  const targetRoom = await currentRoom(page)
+  await page.locator("#editor-root .milkdown [contenteditable='true']").first().click()
+  await page.locator('.x-toolbar-select[aria-label="Paragraph style"]').selectOption("1")
+  await page.keyboard.type(targetTitle)
+  const titled = await page
+    .waitForFunction((title) => Array.from(document.querySelectorAll(".x-sidebar-item-title")).some((el) => el.textContent === title), targetTitle, {
+      timeout: 15000,
+    })
+    .then(
+      () => true,
+      () => false,
+    )
+
+  await page.getByRole("button", { name: "New document", exact: true }).click()
+  await waitForRoomChange(page, targetRoom)
+  const otherRoom = await currentRoom(page)
+  await page.locator("#editor-root .milkdown").first().waitFor({ timeout: WINDOW_READY_TIMEOUT_MS })
+
+  await page.keyboard.press(`${MOD_KEY}+p`)
+  await page.locator(".x-palette-backdrop:not([hidden])").waitFor({ timeout: 5000 }).catch(() => {})
+  await page.keyboard.type("quick open target")
+  const filteredRows = await page.locator(".x-palette-option-label").allTextContents()
+  await page.keyboard.press("Enter")
+  const switched = await page
+    .waitForFunction((room) => new URL(location.href).searchParams.get("room") === room, targetRoom, { timeout: SYNC_TIMEOUT_MS })
+    .then(
+      () => true,
+      () => false,
+    )
+  // A failed run must not leave the palette open over the page, or every
+  // later check fails on a click the backdrop takes.
+  if (await page.locator(".x-palette-backdrop").isVisible()) await page.keyboard.press("Escape")
+  await page.locator("#editor-root .milkdown").first().waitFor({ timeout: WINDOW_READY_TIMEOUT_MS })
+  const editorText = (await page.locator("#editor-root").textContent()) ?? ""
+
+  addResult(
+    rows,
+    "Quick open: Mod-p finds a document by title, and Enter switches to it",
+    titled && otherRoom !== targetRoom && filteredRows.length === 1 && switched && editorText.includes(targetTitle),
+    `title derived=${titled}, target room="${targetRoom}", other room="${otherRoom}", rows for "quick open target"=${JSON.stringify(filteredRows)}, switched to the target=${switched}, editor shows the target heading=${editorText.includes(targetTitle)}`,
+  )
+}
+
+// Round 19, I4: while the hub is away, the panel explains the state and
+// shows "Retry now". This stops the test hub, reads the panel, starts the
+// hub again on the same port, and presses "Retry now".
+async function runRetryNowCheck(rows, page, hub) {
+  const label = "Retry now: shown while the hub is unreachable, and it reconnects after the hub returns"
+  const syncedBefore = await waitForConnectionLabel(page, "Synced", SYNC_TIMEOUT_MS)
+  await stopHubProcess(hub.child)
+  const retryShown = await page
+    .waitForFunction(
+      () => {
+        const button = document.querySelector(".x-connection-retry")
+        return button instanceof HTMLElement && !button.hidden
+      },
+      null,
+      { timeout: SYNC_TIMEOUT_MS },
+    )
+    .then(
+      () => true,
+      () => false,
+    )
+  const stateLabel = (await page.locator(".x-connection-label").textContent()) ?? ""
+  const detail = (await page.locator(".x-connection-detail").textContent()) ?? ""
+
+  await restartTestHub(hub)
+  await page.getByRole("button", { name: "Retry now", exact: true }).click()
+  const syncedAfter = await waitForConnectionLabel(page, "Synced", SYNC_TIMEOUT_MS)
+  const retryHiddenAfter = await page.locator(".x-connection-retry").isHidden()
+
+  addResult(
+    rows,
+    label,
+    syncedBefore && retryShown && stateLabel === "Connecting" && detail.length > 0 && syncedAfter && retryHiddenAfter,
+    `synced before=${syncedBefore}, "Retry now" shown after the hub stopped=${retryShown}, label="${stateLabel}", explanation="${detail}", synced after restart and click=${syncedAfter}, "Retry now" hidden again=${retryHiddenAfter}`,
+  )
+}
+
+// Round 19, V1: the toolbar and the sidebar take the theme's
+// `--x-surface-color`. A probe element with that background gives the
+// computed colour to compare against.
+async function runChromeThemeCheck(rows, page) {
+  const select = page.locator('.x-toolbar-select[aria-label="Document theme"]')
+  const readChrome = () =>
+    page.evaluate(() => {
+      const probe = document.createElement("div")
+      probe.style.backgroundColor = "var(--x-surface-color)"
+      document.body.appendChild(probe)
+      const surface = getComputedStyle(probe).backgroundColor
+      probe.remove()
+      const toolbar = document.querySelector(".x-toolbar")
+      const sidebar = document.querySelector(".x-sidebar")
+      return {
+        surface,
+        toolbar: toolbar ? getComputedStyle(toolbar).backgroundColor : "(no toolbar)",
+        sidebar: sidebar ? getComputedStyle(sidebar).backgroundColor : "(no sidebar)",
+      }
+    })
+  await select.selectOption("default")
+  const light = await readChrome()
+  await select.selectOption("high-contrast-dark")
+  const dark = await readChrome()
+  await select.selectOption("default")
+
+  const matches = (chrome) => chrome.toolbar === chrome.surface && chrome.sidebar === chrome.surface
+  addResult(
+    rows,
+    "Chrome colours follow the theme: toolbar and sidebar turn dark under high-contrast-dark",
+    matches(light) && matches(dark) && dark.toolbar !== light.toolbar,
+    `default=${JSON.stringify(light)}, high-contrast-dark=${JSON.stringify(dark)}`,
+  )
+}
+
 function formatTable(rows) {
   const headers = ["Check", "Result", "Evidence"]
   const widths = headers.map((header, index) => {
@@ -756,12 +1020,18 @@ async function main() {
     await runWordCountCheck(rows, page)
     await runOutlineCheck(rows, page)
     await runHubConnectCheck(rows, page, hub.hubUrl)
+    await runArrowKeyInHubFieldCheck(rows, page)
     await runOriginProbeCheck(rows, page)
+    await runDesktopDeleteCheck(rows, page, hub)
+    await runCommandPaletteCheck(rows, page)
+    await runQuickOpenCheck(rows, page)
+    await runRetryNowCheck(rows, page, hub)
     await runDiscoveryCheck(rows, page)
     const inProcessHubUrl = await runHubToggleOnCheck(rows, page, inProcessHubPort)
     await runInProcessHubOriginCheck(rows, inProcessHubUrl)
     await runHubToggleOffCheck(rows, page, inProcessHubPort)
     await runThemeSwitchCheck(rows, page)
+    await runChromeThemeCheck(rows, page)
 
     print(formatTable(rows))
     print("")
