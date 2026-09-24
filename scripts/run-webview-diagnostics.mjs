@@ -392,42 +392,51 @@ async function main() {
 
   const allRows = []
 
-  if (!devServerFailed) {
-    for (const engineKey of availableEngines) {
-      const { label, note } = ENGINES[engineKey]
-      const browser = launches[engineKey].browser
-      print(`=== ${label} ===`)
-      print(note)
-      print(`Diagnostics URL: ${baseUrl}/?diagnostics=1`)
+  // Round 20, C1 item 8: WHY `finally`. A check that throws, for example a
+  // page that never renders the editor, used to skip the browser close and
+  // the dev server stop below. The browser and the Vite child process then
+  // kept Node alive, so the script printed its failure and never exited,
+  // and the dev server kept its port.
+  try {
+    if (!devServerFailed) {
+      for (const engineKey of availableEngines) {
+        const { label, note } = ENGINES[engineKey]
+        const browser = launches[engineKey].browser
+        print(`=== ${label} ===`)
+        print(note)
+        print(`Diagnostics URL: ${baseUrl}/?diagnostics=1`)
 
-      const context = await browser.newContext()
-      try {
-        await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: baseUrl })
-      } catch {
-        // Not every engine implements every permission (WebKit's
-        // Playwright support for clipboard permissions is narrower than
-        // Chromium's). The clipboard check below still runs and reports
-        // whatever the app's own copyText() fallback chain produces,
-        // which is itself real evidence for the shell decision.
+        const context = await browser.newContext()
+        try {
+          await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: baseUrl })
+        } catch {
+          // Not every engine implements every permission (WebKit's
+          // Playwright support for clipboard permissions is narrower than
+          // Chromium's). The clipboard check below still runs and reports
+          // whatever the app's own copyText() fallback chain produces,
+          // which is itself real evidence for the shell decision.
+        }
+        const page = await context.newPage()
+        try {
+          const rows = await runChecks(page, baseUrl)
+          resultsByEngine[engineKey] = { unavailable: false, rows }
+          allRows.push(...rows.map((row) => ({ ...row, engine: label })))
+          print(formatTable(rows))
+        } finally {
+          await page.close()
+          await context.close()
+        }
+        print("")
       }
-      const page = await context.newPage()
-      try {
-        const rows = await runChecks(page, baseUrl)
-        resultsByEngine[engineKey] = { unavailable: false, rows }
-        allRows.push(...rows.map((row) => ({ ...row, engine: label })))
-        print(formatTable(rows))
-      } finally {
-        await page.close()
-        await context.close()
-      }
-      print("")
     }
+  } finally {
+    for (const engineKey of availableEngines) {
+      await launches[engineKey].browser.close().catch((error) => {
+        console.error(`Closing the ${ENGINES[engineKey].label} browser failed: ${describeFailure(error)}`)
+      })
+    }
+    await stopDevServer(server.child)
   }
-
-  for (const engineKey of availableEngines) {
-    await launches[engineKey].browser.close()
-  }
-  await stopDevServer(server.child)
 
   const { passed, failed, notTestable } = tallyResults(allRows)
   print(`RESULT: ${passed} passed, ${failed} failed, ${notTestable} not testable`)
@@ -451,7 +460,14 @@ async function writeReport(requestedEngines, outputLines) {
   return reportPath
 }
 
+// One line of text for a caught value, with the stack when there is one.
+// WHY not the raw object: the project rule (audit Major 2, round 18) is
+// that a log line never carries a raw error object.
+function describeFailure(error) {
+  return error instanceof Error ? (error.stack ?? error.message) : String(error)
+}
+
 main().catch((error) => {
-  console.error("Diagnostics script failed:", error)
+  console.error(`Diagnostics script failed: ${describeFailure(error)}`)
   process.exitCode = 1
 })
