@@ -40,6 +40,15 @@ export function createConnectionPanel(client: SyncClient): ConnectionPanel {
   const label = document.createElement("span")
   label.className = "x-connection-label"
 
+  // Round 19, A3: a screen reader announces a change of connection state,
+  // for example "Synced" after "Connecting", with no need to move focus.
+  // The peer count stays outside this live region, because it changes each
+  // time another user joins or leaves, which is noise, not a state change.
+  const stateElement = document.createElement("span")
+  stateElement.className = "x-connection-state"
+  stateElement.setAttribute("role", "status")
+  stateElement.append(label)
+
   const peers = document.createElement("span")
   peers.className = "x-connection-peers"
 
@@ -137,6 +146,10 @@ export function createConnectionPanel(client: SyncClient): ConnectionPanel {
     hubToggleWarning.textContent = "Closing this application stops sync for every other machine."
     hubToggleAddress.className = "x-hub-toggle-address"
     hubToggleError.className = "x-hub-toggle-error"
+    // Round 19, A3: a failed hub start, for example a busy port, must reach
+    // a screen reader user at once. The element exists before any error,
+    // so the text that arrives later is what the screen reader announces.
+    hubToggleError.setAttribute("role", "alert")
     hubToggleWrap.append(hubToggleCheckbox, hubToggleLabelText, hubToggleWarning, hubToggleAddress, hubToggleError)
   }
 
@@ -202,6 +215,9 @@ export function createConnectionPanel(client: SyncClient): ConnectionPanel {
 
   const errorText = document.createElement("span")
   errorText.className = "x-connection-error"
+  // Round 19, A3: the same reason as `hubToggleError` above. An invalid hub
+  // address must reach a screen reader user at once.
+  errorText.setAttribute("role", "alert")
 
   const connectButton = document.createElement("button")
   connectButton.type = "button"
@@ -252,7 +268,7 @@ export function createConnectionPanel(client: SyncClient): ConnectionPanel {
     unsubscribeDiscovery = discoveryBridge.onDiscoveredHubsChanged(renderDiscoveredHubs)
   }
 
-  const children: HTMLElement[] = [dot, label, peers]
+  const children: HTMLElement[] = [dot, stateElement, peers]
   if (discoveryBridge) children.push(discoveredHubsSelect)
   children.push(input, connectButton, disconnectButton, errorText)
   if (hubBridge) children.push(hubToggleWrap)

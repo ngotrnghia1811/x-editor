@@ -42,8 +42,13 @@ export function createWordCountBar(options: WordCountBarOptions): WordCountBar {
 
   const root = document.createElement("div")
   root.className = "x-word-count-bar"
-  root.setAttribute("role", "status")
-  root.setAttribute("aria-label", "Word count")
+  // WHY not a live region (round 19, A3): this bar repaints after every
+  // pause in typing, so a live region made a screen reader read the count
+  // aloud again and again while the user wrote. The count is still in the
+  // page, where a screen reader user can read it on demand. The old
+  // `aria-label` went with the old `role="status"`, because a label on an
+  // element with no role is not announced.
+  root.setAttribute("aria-live", "off")
 
   let debounceTimer: ReturnType<typeof setTimeout> | undefined
 
