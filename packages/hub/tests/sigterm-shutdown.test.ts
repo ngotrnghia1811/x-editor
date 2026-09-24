@@ -9,13 +9,24 @@ import { afterEach, describe, expect, it } from "vitest"
 // in a child process, sends SIGTERM, and asserts the process exits within
 // 5 seconds. A test that only calls close() in-process does not count."
 // This spawns the actual CLI entry point (`../src/index.ts`, the file
-// `pnpm hub` runs) through `tsx`, never `startHub` called directly, so the
-// real `SIGTERM` listener registered in `index.ts` is what this test
+// `pnpm hub` runs), never `startHub` called directly, so the real
+// `SIGTERM` listener registered in `index.ts` is what this test
 // exercises.
+//
+// WHY `node --import tsx` and not the `tsx` command: the command runs the
+// hub in a second Node process and relays each signal to it. The relay in
+// `tsx` 4.23.13 (`node_modules/tsx/dist/cli.mjs`, `relaySignalToChild`)
+// waits 30 ms for the child to confirm the signal, sends it, waits 30 ms
+// more, and then sends SIGKILL and exits 143. Under CPU load that failed
+// this test with exit code 143 before the hub flushed anything. With
+// `--import`, the hub is the one process that receives the signal.
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..", "..", "..")
-const TSX_BIN = path.join(REPO_ROOT, "packages", "hub", "node_modules", ".bin", "tsx")
-const HUB_ENTRY = path.join(REPO_ROOT, "packages", "hub", "src", "index.ts")
+const HUB_DIR = path.join(REPO_ROOT, "packages", "hub")
+const HUB_ENTRY = path.join(HUB_DIR, "src", "index.ts")
+// The same command as the `start` script of `packages/hub/package.json`.
+// `--import tsx` resolves `tsx` from the working directory, `HUB_DIR`.
+const HUB_ARGS = ["--import", "tsx", HUB_ENTRY]
 const ZOMBIE_CLIENT = path.join(import.meta.dirname, "fixtures", "zombie-client.mjs")
 const EXIT_BUDGET_MS = 5000
 
@@ -93,8 +104,8 @@ describe("hub SIGTERM shutdown", () => {
       const port = await findFreePort()
       dataDir = await mkdtemp(path.join(tmpdir(), "x-editor-hub-sigterm-"))
 
-      hub = spawn(TSX_BIN, [HUB_ENTRY], {
-        cwd: path.join(REPO_ROOT, "packages", "hub"),
+      hub = spawn(process.execPath, HUB_ARGS, {
+        cwd: HUB_DIR,
         env: {
           ...process.env,
           X_EDITOR_HUB_PORT: String(port),
@@ -131,8 +142,8 @@ describe("hub SIGTERM shutdown", () => {
       const port = await findFreePort()
       dataDir = await mkdtemp(path.join(tmpdir(), "x-editor-hub-sigterm-zombie-"))
 
-      hub = spawn(TSX_BIN, [HUB_ENTRY], {
-        cwd: path.join(REPO_ROOT, "packages", "hub"),
+      hub = spawn(process.execPath, HUB_ARGS, {
+        cwd: HUB_DIR,
         env: {
           ...process.env,
           X_EDITOR_HUB_PORT: String(port),

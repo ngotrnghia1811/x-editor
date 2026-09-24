@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { formatStartupBanner, listLanAddresses } from "./banner"
 import { resolveDataDir } from "./data-dir"
-import { startAnnouncing } from "./discovery"
+import { startAnnouncing, type Announcer } from "./discovery"
 import type { DriveTierCredentials } from "./drive/drive-tier-runtime"
 import { readHubPort } from "./hub-config"
 import { loadEnvFile } from "./load-env"
@@ -36,6 +36,53 @@ function readDriveCredentials(): DriveTierCredentials | null {
 }
 
 async function main(): Promise<void> {
+  // A held handle this file never anticipated (a future dependency's own
+  // keep-alive agent, for example) must not strand the port the way Part
+  // 1's incident did. This backstop is independent of what `hub.close()`
+  // itself releases, and it names the still-open handle types before it
+  // forces the exit, so the next person sees the cause in the log
+  // instead of only a late `kill -9`.
+  const SHUTDOWN_GUARD_MS = 10000
+
+  let starting: Promise<Hub> | null = null
+  let announcer: Announcer | null = null
+  let shuttingDown = false
+  async function shutdown(signal: NodeJS.Signals): Promise<void> {
+    if (shuttingDown) return
+    shuttingDown = true
+    console.log(`\n[hub] received ${signal}, saving rooms and closing`)
+    announcer?.stop()
+
+    const guard = setTimeout(() => {
+      const stillOpen = process.getActiveResourcesInfo()
+      console.error(
+        `[hub] still alive ${SHUTDOWN_GUARD_MS / 1000}s after ${signal}, forcing exit. Open handles: ${stillOpen.join(", ")}`
+      )
+      process.exit(0)
+    }, SHUTDOWN_GUARD_MS)
+
+    // WHY the wait for `starting`: the signal can arrive while `startHub`
+    // still runs. The shutdown then lets the start finish, and `close()`
+    // flushes the rooms and frees the port. A failed start has nothing to
+    // close, and `main` reports that failure itself.
+    const hub = await starting?.catch(() => null)
+    if (hub) await hub.close()
+    clearTimeout(guard)
+    // WHY `exitCode`: a failed start sets it to 1, and a stop keeps that code.
+    process.exit(process.exitCode ?? 0)
+  }
+
+  // WHY the handlers come before `startHub` and the banner: a caller can
+  // send SIGTERM as soon as it reads the banner, for example a test or
+  // `scripts/verify-fleet.mjs`. With no listener, Node applies the default
+  // action of the signal, and the process ends at once with no flush.
+  // `pnpm hub` runs `node --import tsx src/index.ts`, so the signal reaches
+  // this process directly. The `tsx` command relays it through a second
+  // process that sends SIGKILL when the hub does not confirm the signal
+  // within about 30 ms (`relaySignalToChild` in `tsx/dist/cli.mjs`).
+  process.on("SIGINT", () => void shutdown("SIGINT"))
+  process.on("SIGTERM", () => void shutdown("SIGTERM"))
+
   loadEnvFile()
   const port = readHubPort()
   const host = process.env["X_EDITOR_HUB_HOST"] ?? DEFAULT_HOST
@@ -43,8 +90,9 @@ async function main(): Promise<void> {
   const drive = readDriveCredentials()
 
   let hub: Hub
+  starting = startHub({ host, port, dataDir, drive })
   try {
-    hub = await startHub({ host, port, dataDir, drive })
+    hub = await starting
   } catch (error) {
     if (!isAddrInUseError(error)) throw error
     // WHY this branch exists: a hub started on 2026-09-14 was still bound
@@ -60,45 +108,18 @@ async function main(): Promise<void> {
     return
   }
 
+  // WHY: a signal during the start already runs `shutdown`, and that
+  // closes this hub. The banner must not then say that the hub runs.
+  if (shuttingDown) return
+
   console.log(formatStartupBanner(hub.port, listLanAddresses()))
   console.log(`Data directory: ${dataDir}`)
 
-  const announcer = startAnnouncing({
+  announcer = startAnnouncing({
     hubId: randomUUID(),
     wsPort: hub.port,
     addresses: listLanAddresses(),
   })
-
-  // A held handle this file never anticipated (a future dependency's own
-  // keep-alive agent, for example) must not strand the port the way Part
-  // 1's incident did. This backstop is independent of what `hub.close()`
-  // itself releases, and it names the still-open handle types before it
-  // forces the exit, so the next person sees the cause in the log
-  // instead of only a late `kill -9`.
-  const SHUTDOWN_GUARD_MS = 10000
-
-  let shuttingDown = false
-  async function shutdown(signal: NodeJS.Signals): Promise<void> {
-    if (shuttingDown) return
-    shuttingDown = true
-    console.log(`\n[hub] received ${signal}, saving rooms and closing`)
-    announcer.stop()
-
-    const guard = setTimeout(() => {
-      const stillOpen = process.getActiveResourcesInfo()
-      console.error(
-        `[hub] still alive ${SHUTDOWN_GUARD_MS / 1000}s after ${signal}, forcing exit. Open handles: ${stillOpen.join(", ")}`
-      )
-      process.exit(0)
-    }, SHUTDOWN_GUARD_MS)
-
-    await hub.close()
-    clearTimeout(guard)
-    process.exit(0)
-  }
-
-  process.on("SIGINT", () => void shutdown("SIGINT"))
-  process.on("SIGTERM", () => void shutdown("SIGTERM"))
 }
 
 void main()
