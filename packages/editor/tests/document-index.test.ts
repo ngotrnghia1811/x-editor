@@ -5,6 +5,7 @@ import {
   createDocumentEntry,
   deleteDocumentEntry,
   listDocuments,
+  removedDocumentIds,
   renameDocumentEntry,
   type DocumentsMap,
 } from "../src/documents/document-index"
@@ -154,5 +155,67 @@ describe("body-change debounce scheduler", () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+// Round 18, part 2.5: `main.ts` deletes the local copy of every document
+// that leaves the index. These tests use real `Y.Doc` instances, and the
+// remote case applies a real Yjs update from a second document.
+describe("removedDocumentIds", () => {
+  function recordRemovals(documents: DocumentsMap): string[][] {
+    const calls: string[][] = []
+    documents.observe((event) => {
+      const ids = removedDocumentIds(event)
+      if (ids.length > 0) calls.push(ids)
+    })
+    return calls
+  }
+
+  it("reports a local delete", () => {
+    const documents = freshDocumentsMap()
+    const keep = createDocumentEntry(documents, { title: "Keep" })
+    const gone = createDocumentEntry(documents, { title: "Gone" })
+    const calls = recordRemovals(documents)
+
+    deleteDocumentEntry(documents, gone)
+    expect(calls).toEqual([[gone]])
+    expect(documents.has(keep)).toBe(true)
+  })
+
+  it("reports a delete that arrives from another machine as a Yjs update", () => {
+    const local = new Y.Doc()
+    const remote = new Y.Doc()
+    const localDocuments: DocumentsMap = local.getMap("documents")
+    const remoteDocuments: DocumentsMap = remote.getMap("documents")
+    const id = createDocumentEntry(remoteDocuments, { title: "Shared" })
+    Y.applyUpdate(local, Y.encodeStateAsUpdate(remote))
+    const calls = recordRemovals(localDocuments)
+
+    const before = Y.encodeStateVector(remote)
+    deleteDocumentEntry(remoteDocuments, id)
+    Y.applyUpdate(local, Y.encodeStateAsUpdate(remote, before))
+    expect(calls).toEqual([[id]])
+  })
+
+  it("reports nothing for a rename or an added document", () => {
+    const documents = freshDocumentsMap()
+    const id = createDocumentEntry(documents, { title: "Old" })
+    const calls = recordRemovals(documents)
+
+    renameDocumentEntry(documents, id, "New")
+    createDocumentEntry(documents, { title: "Another" })
+    expect(calls).toEqual([])
+  })
+
+  it("reports nothing for a document added and removed inside one transaction", () => {
+    const doc = new Y.Doc()
+    const documents: DocumentsMap = doc.getMap("documents")
+    const calls = recordRemovals(documents)
+
+    doc.transact(() => {
+      const id = createDocumentEntry(documents, { title: "Short-lived" })
+      deleteDocumentEntry(documents, id)
+    })
+    expect(calls).toEqual([])
   })
 })

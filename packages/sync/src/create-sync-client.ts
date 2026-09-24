@@ -5,6 +5,7 @@ import { Awareness } from "y-protocols/awareness"
 import { getOrCreateLocalUser, type LocalUser } from "./local-user"
 import { isValidHubUrl, readHubUrl, writeHubUrl, clearHubUrl } from "./hub-address"
 import { createConnectionStateStore, type ConnectionStateStore } from "./connection-state"
+import { roomDatabaseName } from "./local-room-data"
 import type { StorageLike } from "./storage"
 
 // Matches whatever `y-websocket` itself accepts, so this package never has
@@ -47,7 +48,7 @@ export function createSyncClient(options: SyncClientOptions): SyncClient {
   const localUser = getOrCreateLocalUser(options.storage)
   awareness.setLocalStateField("user", localUser)
 
-  const indexeddb = new IndexeddbPersistence(`x-editor:${options.room}`, doc)
+  const indexeddb = new IndexeddbPersistence(roomDatabaseName(options.room), doc)
   const whenIndexedDbSynced = indexeddb.whenSynced.then(() => undefined)
 
   const stateStore = createConnectionStateStore("offline")

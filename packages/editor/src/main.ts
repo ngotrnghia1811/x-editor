@@ -14,6 +14,7 @@ import "./find-replace/find-replace.css"
 import "./word-count/word-count.css"
 import "./outline/outline.css"
 
+import { clearLocalRoomData } from "@x-editor/sync"
 import { getRoomParamFromUrl, isReservedRoomName, urlWithRoom } from "./collab/room"
 import { isDiagnosticsRequested, mountDiagnosticsPanel } from "./diagnostics/diagnostics-panel"
 import { createDocumentIndexClient } from "./documents/document-index"
@@ -158,6 +159,40 @@ async function main(): Promise<void> {
       console.error(`[x-editor] could not delete document "${id}": ${describeError(error)}`)
     }
   }
+
+  // Round 18, part 2.5: a deleted document used to keep its IndexedDB
+  // database in this browser forever. This runs for every id that leaves
+  // the index, from a local delete (`deleteDocument` above) or from
+  // another machine through the `__index` sync. It never rejects.
+  async function removeLocalCopy(id: string): Promise<void> {
+    try {
+      // A remote delete of the open document: switch away first, the same
+      // way a local delete does. The teardown closes this room's IndexedDB
+      // connection, which an IndexedDB delete must wait for.
+      await switchQueue.run(async () => {
+        if (currentSession?.room === id) await mountNextDocumentAfter(id)
+      })
+    } catch (error) {
+      appAlert.show(`A document was deleted, and the next document could not open. ${describeError(error)}`)
+      console.error(`[x-editor] could not switch away from deleted document "${id}": ${describeError(error)}`)
+    }
+
+    // WHY outside the queue: a delete request waits while any other tab
+    // still holds this database open. Awaited inside the queue, that wait
+    // blocks every later document switch in this tab.
+    try {
+      await clearLocalRoomData(id)
+    } catch (error) {
+      // A leftover local copy costs disk space only. It never shows up
+      // again, because the document left the index, so a log line is
+      // enough here.
+      console.error(`[x-editor] could not clear the local copy of deleted document "${id}": ${describeError(error)}`)
+    }
+  }
+
+  documentIndex.onDocumentsRemoved((ids) => {
+    for (const id of ids) void removeLocalCopy(id)
+  })
 
   const sidebar = createSidebar({
     root: sidebarRoot,

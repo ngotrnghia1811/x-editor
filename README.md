@@ -105,7 +105,10 @@ The editor keeps every document in a left sidebar.
    replaces any title the editor derived from the document's own first
    heading.
 4. Click **Delete** to remove a document. The editor asks for
-   confirmation first, because deletion is irreversible.
+   confirmation first, because deletion is irreversible. The delete also
+   removes the document's local copy from the browser's IndexedDB
+   storage. Every other machine removes its own local copy when the
+   delete reaches it through sync.
 5. Click the collapse button at the top of the sidebar to hide the list.
    The editor remembers this choice in the browser's own local storage.
 

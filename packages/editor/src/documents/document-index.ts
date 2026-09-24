@@ -111,6 +111,20 @@ export function applyDerivedTitle(documents: DocumentsMap, id: string, derivedTi
   entry.set("title", derivedTitle)
 }
 
+// Returns the ids of the entries that one change to the `documents` map
+// removed. Round 18, part 2.5: `main.ts` deletes the local IndexedDB copy
+// of each removed document, whether this machine or another machine
+// deleted it. Yjs reports `action: "delete"` only for a key that existed
+// before the change. A key added and removed inside one transaction, for
+// example while an old IndexedDB history loads, reports nothing.
+export function removedDocumentIds(event: Y.YMapEvent<DocumentEntry>): string[] {
+  const removed: string[] = []
+  event.changes.keys.forEach((change, key) => {
+    if (change.action === "delete") removed.push(key)
+  })
+  return removed
+}
+
 export interface BodyChangeScheduler {
   // `deriveTitle` runs only once the debounce window actually elapses, not
   // on every keystroke, because reading `view.state.doc` is cheap but
@@ -154,6 +168,9 @@ export interface DocumentIndexClient {
   whenReady(): Promise<void>
   list(): DocumentSummary[]
   subscribe(listener: () => void): () => void
+  // Calls `listener` with the ids of documents that left the index, after
+  // a local delete or a delete synced from another machine.
+  onDocumentsRemoved(listener: (ids: string[]) => void): () => void
   createDocument(title?: string): string
   renameDocument(id: string, title: string): boolean
   deleteDocument(id: string): void
@@ -187,6 +204,17 @@ export function createDocumentIndexClient(): DocumentIndexClient {
       const handler = (): void => listener()
       documents.observeDeep(handler)
       return () => documents.unobserveDeep(handler)
+    },
+
+    // `observe`, not `observeDeep`: an entry leaves the index only through
+    // a key change on the `documents` map itself.
+    onDocumentsRemoved(listener: (ids: string[]) => void): () => void {
+      const handler = (event: Y.YMapEvent<DocumentEntry>): void => {
+        const ids = removedDocumentIds(event)
+        if (ids.length > 0) listener(ids)
+      }
+      documents.observe(handler)
+      return () => documents.unobserve(handler)
     },
 
     createDocument(title): string {

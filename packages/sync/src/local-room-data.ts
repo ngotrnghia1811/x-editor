@@ -1,0 +1,37 @@
+import { clearDocument } from "y-indexeddb"
+
+// The IndexedDB database name of one room's local copy. WHY one exported
+// function: `createSyncClient` opens this database and
+// `clearLocalRoomData` below deletes it. Both call this function, so the
+// two names cannot drift apart.
+export function roomDatabaseName(room: string): string {
+  return `x-editor:${room}`
+}
+
+// The editor reserves every room name that starts with two underscores
+// (`packages/editor/src/collab/room.ts`, `isReservedRoomName`). `__index`
+// is one of them, and it holds the list of every document.
+const RESERVED_ROOM_PREFIX = "__"
+
+// Deletes the local IndexedDB copy of one room, after its document was
+// deleted (round 18, part 2.5). Before this, the browser kept a deleted
+// document's database forever.
+//
+// The caller must destroy the room's `SyncClient` first. An open
+// connection to the same database blocks the delete until that connection
+// closes, and `y-indexeddb` does not close its connection on request.
+//
+// Uses `clearDocument` from the installed `y-indexeddb@9.0.12`
+// (`src/y-indexeddb.js`: `export const clearDocument = name =>
+// idb.deleteDB(name)`), which returns the delete request's own promise.
+// WHY not `IndexeddbPersistence.clearData()`: that method resolves before
+// the delete finishes, because its `then` callback does not return the
+// `idb.deleteDB` promise.
+export async function clearLocalRoomData(room: string): Promise<void> {
+  // WHY a hard refusal: clearing `__index` deletes this machine's list of
+  // every document, not one document.
+  if (room.startsWith(RESERVED_ROOM_PREFIX)) {
+    throw new Error(`"${room}" is a reserved room. Its local data is never cleared.`)
+  }
+  await clearDocument(roomDatabaseName(room))
+}
