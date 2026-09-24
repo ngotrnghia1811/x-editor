@@ -18,6 +18,7 @@
     "diagnostics": "node scripts/run-webview-diagnostics.mjs",
     "verify-desktop": "node scripts/verify-desktop.mjs",
     "verify-fleet": "node scripts/verify-fleet.mjs",
+    "verify-fleet-sigint": "node --test scripts/test/verify-fleet-sigint.test.mjs",
     "build-appimage": "bash scripts/build-appimage.sh"
   },
   "devDependencies": {

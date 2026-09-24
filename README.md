@@ -466,6 +466,28 @@ pnpm verify-fleet --bootstrap
   - The script masks tokens and private keys before it writes any log.
 - First run on `my-mini`: `--bootstrap` installs pnpm into `~/.local`, and the clone
   goes to `~/projects/x-editor`. `summary.txt` lists every item that the run installed.
+- Stop the run with Ctrl+C:
+  - The running steps stop. A check that did not start reads SKIP.
+  - The cleanup then stops the remote steps of this run and removes its temporary folders.
+  - A second Ctrl+C does not stop the cleanup. Wait for the summary.
+
+### Test Ctrl+C with fake machines
+
+This test does not connect to a machine. It puts fake `ssh` and `scp`
+programs at the front of `PATH`, and it uses fake host names.
+
+```sh
+pnpm verify-fleet-sigint
+```
+
+- The test starts `verify-fleet` and presses Ctrl+C two times: once during the
+  toolchain phase, and once during the cleanup.
+- The test makes sure that:
+  - the run stops with exit code 130,
+  - every cleanup step runs to its end,
+  - the table has one row for each check, and the checks that did not start read SKIP,
+  - the output has no install advice and no bootstrap line,
+  - the second Ctrl+C adds no row.
 
 ## What does not work yet
 
