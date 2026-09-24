@@ -17,7 +17,6 @@
     "test": "pnpm -r run test",
     "diagnostics": "node scripts/run-webview-diagnostics.mjs",
     "verify-desktop": "node scripts/verify-desktop.mjs",
-    "verify-remote": "node scripts/verify-remote.mjs",
     "verify-fleet": "node scripts/verify-fleet.mjs",
     "build-appimage": "bash scripts/build-appimage.sh"
   },

@@ -598,35 +598,9 @@ temporary directory, never into this repository, and prints that path.
 
 ### Remote verification over SSH
 
-`scripts/verify-remote.mjs` runs on this machine and drives a remote
-machine over SSH, so you run one command here and never sit at the
-remote machine's own keyboard. It checks that the remote machine
-answers SSH, checks its Node.js and pnpm versions, syncs the
-repository, and proves that an edit typed on one machine reaches the
-other through a real hub, in both directions, over a real network.
-
-```sh
-pnpm verify-remote --host <sshHost>
-```
-
-- `--host <sshHost>` names an SSH host already declared in
-  `~/.ssh/config`. It defaults to `my-linux`.
-- `--repo-path <path>` sets the remote clone location. It defaults to
-  `~/projects/x-editor`.
-- The script never installs anything on the remote machine unless you
-  add `--bootstrap`. Without that flag, it reports a missing Node.js or
-  pnpm with the exact install command and exits 1.
-
-```sh
-pnpm verify-remote --host <sshHost> --bootstrap
-```
-
-The script prints a result table in the same shape
-`scripts/verify-desktop.mjs` uses, then a
-`RESULT: N passed, M failed, K skipped` line. A check reads SKIP, not
-FAIL, when it cannot run for a reason that is not a defect, for example
-a headless remote machine with no display for the desktop verification
-step.
+To test remote machines over SSH, run `pnpm verify-fleet` on this machine.
+[Test all three machines](#test-all-three-machines) lists its options and
+its phases.
 
 ## License
 

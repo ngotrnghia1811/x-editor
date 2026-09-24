@@ -1,5 +1,5 @@
 // Shared JSON-line shape between `remote-sync-client.mjs` (the producer,
-// run locally or over SSH on a remote machine) and `verify-remote.mjs`
+// run locally or over SSH on a remote machine) and `verify-fleet.mjs`
 // (the parser, run on this Mac). One definition in one file, so the
 // orchestrator's parser can never drift from the exact shape the client
 // actually prints.
@@ -9,7 +9,7 @@
 // plain JavaScript with no TypeScript syntax and no bare-specifier
 // imports, because both callers load it by a plain relative path:
 // `remote-sync-client.mjs` runs under `tsx` on whichever machine it
-// targets, and `verify-remote.mjs` runs under plain `node` on this Mac.
+// targets, and `verify-fleet.mjs` runs under plain `node` on this Mac.
 
 /**
  * @typedef {object} RemoteSyncSuccess

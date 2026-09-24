@@ -1,10 +1,9 @@
 #!/usr/bin/env node
-// Part 1.5 of the brief: a small Node client that proves the two-machine
-// sync claim from the OTHER side of the wire. `scripts/verify-remote.mjs`
-// runs this file twice: once as a local child process (the "local" side
-// of the local proof, Part 1.6), and once over SSH on the real remote
-// machine (the actual claim under test). Both runs share this one file,
-// so the local proof and the remote run can never silently drift apart.
+// Part 1.5 of the brief: a small Node client that proves the multi-machine
+// sync claim from the OTHER side of the wire. `scripts/verify-fleet.mjs`
+// runs this file on every machine of the fleet test: as a local child
+// process on this Mac, and over SSH on each remote machine. All runs share
+// this one file, so the local run and the remote runs cannot drift apart.
 //
 // It imports `createSyncClient` and the hub's own test helpers by a
 // plain relative path, not by package name, because this file lives in
