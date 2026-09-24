@@ -67,6 +67,15 @@
   background: var(--x-chrome-hover-color, rgba(0, 0, 0, 0.06));
 }
 
+/* WHY an inset ring for this one control: `.x-outline-panel` scrolls
+   (`overflow-y: auto`), and a scroll box clips whatever is drawn outside
+   it. Each row fills the full panel width, so the shared ring from
+   `style.css` (2px outside the row) lost its left and right sides in a
+   real Chromium screenshot. Inside the row, the whole ring shows. */
+.x-outline-item-button:focus-visible {
+  outline-offset: -2px;
+}
+
 .x-outline-item[data-level="1"] .x-outline-item-button {
   --level: 1;
   font-weight: 600;
