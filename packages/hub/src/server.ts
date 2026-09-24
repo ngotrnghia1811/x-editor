@@ -6,6 +6,8 @@ import * as syncProtocol from "y-protocols/sync"
 import * as awarenessProtocol from "y-protocols/awareness"
 import * as Y from "yjs"
 import { createDriveTierRuntime, type DriveTierCredentials, type DriveTierRuntime } from "./drive/drive-tier-runtime"
+import { readAllowedOrigins } from "./hub-config"
+import { isAllowedOrigin } from "./origin-policy"
 import { createRoomPersistence, deleteRoomFile, type RoomPersistence } from "./persistence"
 import { validateRoomName } from "./room-name"
 
@@ -52,6 +54,13 @@ export interface HubOptions {
   // account involved. `index.ts`, the one production caller, never sets
   // this and always goes through `drive` above.
   driveTierForTests?: DriveTierRuntime | null
+  // Extra origins this hub serves, on top of the fixed rules in
+  // `origin-policy.ts`. When this is omitted, `startHub` reads
+  // `X_EDITOR_ALLOWED_ORIGINS` itself. WHY there: the CLI hub (`index.ts`)
+  // and the Electron in-process hub (`packages/desktop`) both call
+  // `startHub`, so both apply one policy with no second place to forget.
+  // A test passes `[]` to stay independent of the environment.
+  allowedOrigins?: readonly string[]
 }
 
 export interface Hub {
@@ -115,9 +124,21 @@ export async function cleanupDriveForRoom(driveTier: DriveTierRuntime | null, ro
   }
 }
 
+// Logs one line for each refused request, so an operator who serves the
+// editor from a new address can see why it cannot connect and which
+// variable fixes it. `JSON.stringify` quotes the header value, so a control
+// character inside a hostile header cannot start a false second log line.
+function logRefusedOrigin(request: string, origin: string | undefined): void {
+  console.warn(
+    `[hub] refused ${request} from origin ${JSON.stringify(origin)}. ` +
+      "Add the origin to X_EDITOR_ALLOWED_ORIGINS to allow it."
+  )
+}
+
 export async function startHub(options: HubOptions): Promise<Hub> {
   const host = options.host ?? "0.0.0.0"
   const rooms = new Map<string, Room>()
+  const allowedOrigins = options.allowedOrigins ?? readAllowedOrigins()
 
   // WHY this runs once per process, not once per room: every room shares
   // the same Google account and the same OAuth token, so there is exactly
@@ -249,22 +270,40 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   }
 
   const httpServer: HttpServer = createServer((req, res) => {
-    // WHY: the editor page and the hub are two different origins (the
-    // Vite dev server or a static host on one port, this hub on another),
-    // and `DELETE` is not a CORS "simple method", so a browser sends an
-    // `OPTIONS` preflight before the real `DELETE /rooms/:name` request
-    // (`workspace/hub-http.ts`). With no CORS headers at all, the browser
-    // blocks the preflight itself: "Response to preflight request doesn't
-    // pass access control check: No 'Access-Control-Allow-Origin' header
-    // is present". A hub unit test that calls this endpoint with Node's
-    // own `fetch` never catches this, because Node's `fetch` does not
-    // enforce CORS at all. Only a real browser, in a real two-context
-    // Playwright check against a real hub, does. This hub serves one
-    // person's own machines, never a third-party site, so a permissive
-    // `*` origin costs nothing this project needs to guard against.
-    res.setHeader("access-control-allow-origin", "*")
-    res.setHeader("access-control-allow-methods", "GET, DELETE, OPTIONS")
-    res.setHeader("access-control-allow-headers", "content-type")
+    // WHY CORS headers exist at all: the editor page and the hub are two
+    // different origins (the Vite dev server on one port, this hub on
+    // another), and `DELETE` is not a CORS "simple method". A browser
+    // therefore sends an `OPTIONS` preflight before the real
+    // `DELETE /rooms/:name` request (`workspace/hub-http.ts`), and it
+    // blocks that preflight when the response carries no
+    // `Access-Control-Allow-Origin` header. Node's own `fetch` does not
+    // enforce CORS, so only a real browser check catches a missing header.
+    //
+    // WHY the header echoes the request origin instead of `*` (audit
+    // Major 1): `*` let every web page in the user's browser delete a
+    // room. The hub now names only an origin that `origin-policy.ts`
+    // allows, and it refuses a `DELETE` or `OPTIONS` from any other origin
+    // with 403 before any handler runs. A request with no `Origin` header
+    // comes from a non-browser client, which ignores CORS headers, so the
+    // hub sets none for it.
+    const origin = req.headers.origin
+    const originAllowed = isAllowedOrigin(origin, allowedOrigins)
+    // WHY `vary: origin`: the CORS headers of a response now depend on the
+    // request origin. This header stops a cache from serving a response
+    // built for one origin to a request from another origin.
+    res.setHeader("vary", "origin")
+    if (origin !== undefined && originAllowed) {
+      res.setHeader("access-control-allow-origin", origin)
+      res.setHeader("access-control-allow-methods", "GET, DELETE, OPTIONS")
+      res.setHeader("access-control-allow-headers", "content-type")
+    }
+
+    if (!originAllowed && (req.method === "DELETE" || req.method === "OPTIONS")) {
+      logRefusedOrigin(`an HTTP ${req.method} request`, origin)
+      res.writeHead(403, { "content-type": "text/plain" })
+      res.end("Forbidden origin\n")
+      return
+    }
 
     if (req.method === "OPTIONS") {
       res.writeHead(204)
@@ -279,7 +318,30 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     res.end("x-editor hub\n")
   })
 
-  const wss = new WebSocketServer({ server: httpServer })
+  const wss = new WebSocketServer({
+    server: httpServer,
+    // Audit Major 1: refuse a WebSocket from a disallowed origin with HTTP
+    // 403, before the upgrade completes. WHY `verifyClient` and not a
+    // hand-written `upgrade` listener: the installed `ws@8.21.3` source
+    // (`lib/websocket-server.js`, `handleUpgrade`) calls the two-argument
+    // form of `verifyClient` before `completeUpgrade`, and passes the
+    // status code to `abortHandshake`, which writes the HTTP response and
+    // destroys the socket. A hand-written listener needs `noServer: true`,
+    // and that mode removes the `error` re-emit that the `EADDRINUSE`
+    // handling below depends on. The one-argument form always answers 401,
+    // so this code uses the two-argument form to answer 403.
+    verifyClient: (info, callback) => {
+      // `@types/ws` types `origin` as `string`, but `ws` reads the raw
+      // header, which is `undefined` when a client sends none.
+      const origin: string | undefined = info.origin
+      if (isAllowedOrigin(origin, allowedOrigins)) {
+        callback(true)
+        return
+      }
+      logRefusedOrigin("a WebSocket upgrade", origin)
+      callback(false, 403, "Forbidden origin")
+    },
+  })
 
   // WHY this listener exists, and why it is attached to `wss`, not to
   // `httpServer`: `ws`'s own `WebSocketServer`, constructed with

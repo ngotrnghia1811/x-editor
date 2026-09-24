@@ -409,6 +409,97 @@ async function runHubConnectCheck(rows, page, hubUrl) {
   addResult(rows, "Hub connects (connection panel reads Synced)", reachedSynced, `connection label="${finalLabel}", hub URL="${hubUrl}"`)
 }
 
+// Round 18 (audit Major 1): the hub now refuses a browser origin that
+// `packages/hub/src/origin-policy.ts` does not allow. This check records
+// the real `Origin` header that this app's `file://` page sends on a
+// WebSocket upgrade, through a probe server this script owns. It then
+// checks that exact value against the hub's own compiled
+// `isAllowedOrigin`, loaded through the same `@x-editor/hub` entry the
+// Electron main process loads. The "Hub connects" check above already
+// proves that the real hub accepts this page.
+async function runOriginProbeCheck(rows, page) {
+  const desktopRequire = createRequire(path.join(DESKTOP_DIR, "package.json"))
+  const hubRequire = createRequire(path.join(HUB_DIR, "package.json"))
+  const { isAllowedOrigin } = desktopRequire("@x-editor/hub")
+  const { WebSocketServer } = hubRequire("ws")
+
+  const recorded = []
+  const probe = new WebSocketServer({
+    host: "127.0.0.1",
+    port: 0,
+    verifyClient: (info) => {
+      recorded.push(info.req.headers.origin ?? "(no Origin header)")
+      return true
+    },
+  })
+  await new Promise((resolve) => probe.once("listening", resolve))
+  probe.on("connection", (socket) => socket.close(1000, "origin probe done"))
+  const probePort = probe.address().port
+
+  await page.evaluate(
+    (port) =>
+      new Promise((resolve) => {
+        const socket = new WebSocket(`ws://127.0.0.1:${port}/origin-probe`)
+        socket.onclose = () => resolve()
+        socket.onerror = () => resolve()
+        setTimeout(resolve, 3000)
+      }),
+    probePort,
+  )
+  await new Promise((resolve) => probe.close(() => resolve()))
+
+  const origin = recorded[0]
+  const allowed = typeof origin === "string" && isAllowedOrigin(origin, [])
+  addResult(
+    rows,
+    "Origin probe: the file:// page's WebSocket Origin header passes the hub origin policy",
+    recorded.length === 1 && allowed,
+    `recorded Origin header(s)=${JSON.stringify(recorded)}, isAllowedOrigin(recorded, [])=${allowed}`,
+  )
+}
+
+// Round 18 (audit Major 1): the "Act as hub" toggle starts the hub through
+// the same `startHub` the CLI uses, so it must apply the same origin
+// policy. This check opens two raw Node WebSockets against the in-process
+// hub: one that claims an unrelated web origin, and one with no `Origin`
+// header, the way a non-browser client connects.
+async function runInProcessHubOriginCheck(rows, hubUrl) {
+  const label = "In-process hub refuses a WebSocket from http://evil.example and accepts one with no Origin header"
+  if (!hubUrl) {
+    addResult(rows, label, false, "no in-process hub address, because the toggle check above failed")
+    return
+  }
+  const hubRequire = createRequire(path.join(HUB_DIR, "package.json"))
+  const WS = hubRequire("ws")
+  const attempt = (origin) =>
+    new Promise((resolve) => {
+      const url = `${hubUrl}/verify-desktop-origin-check`
+      const socket = origin === undefined ? new WS(url) : new WS(url, { origin })
+      const timer = setTimeout(() => {
+        socket.terminate()
+        resolve("timed out after 5000ms")
+      }, 5000)
+      socket.on("open", () => {
+        clearTimeout(timer)
+        socket.close()
+        resolve("open")
+      })
+      socket.on("error", (error) => {
+        clearTimeout(timer)
+        resolve(error.message)
+      })
+    })
+
+  const evilResult = await attempt("http://evil.example")
+  const noOriginResult = await attempt(undefined)
+  addResult(
+    rows,
+    label,
+    evilResult === "Unexpected server response: 403" && noOriginResult === "open",
+    `Origin http://evil.example result="${evilResult}", no Origin header result="${noOriginResult}", hub URL="${hubUrl}"`,
+  )
+}
+
 async function runDiscoveryCheck(rows, page) {
   let discovered = []
   let sawAtLeastOne = false
@@ -665,8 +756,10 @@ async function main() {
     await runWordCountCheck(rows, page)
     await runOutlineCheck(rows, page)
     await runHubConnectCheck(rows, page, hub.hubUrl)
+    await runOriginProbeCheck(rows, page)
     await runDiscoveryCheck(rows, page)
-    await runHubToggleOnCheck(rows, page, inProcessHubPort)
+    const inProcessHubUrl = await runHubToggleOnCheck(rows, page, inProcessHubPort)
+    await runInProcessHubOriginCheck(rows, inProcessHubUrl)
     await runHubToggleOffCheck(rows, page, inProcessHubPort)
     await runThemeSwitchCheck(rows, page)
 

@@ -19,3 +19,16 @@ export function readHubPort(env: NodeJS.ProcessEnv = process.env): number {
   }
   return parsed
 }
+
+// `X_EDITOR_ALLOWED_ORIGINS` is a comma-separated list of extra origins the
+// hub serves, for example `http://192.0.2.20:5173`. `origin-policy.ts`
+// compares each entry as an exact string. Empty entries are dropped, so a
+// trailing comma or an unset variable adds nothing.
+export function readAllowedOrigins(env: NodeJS.ProcessEnv = process.env): string[] {
+  const raw = env["X_EDITOR_ALLOWED_ORIGINS"]
+  if (!raw) return []
+  return raw
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0)
+}

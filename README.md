@@ -180,6 +180,43 @@ Two machines share one document by opening the same sidebar entry. See
 "Multiple documents" above for the sidebar controls, and for how the
 `?room=` address in the URL now follows the open document automatically.
 
+### Allowed origins
+
+The hub checks the `Origin` header of every WebSocket connection and of
+every `DELETE` and `OPTIONS` request. A browser sends this header, and a
+web page cannot change it. The hub refuses a disallowed origin with HTTP
+403.
+
+The hub allows these origins with no configuration:
+
+- A request with no `Origin` header. Only a non-browser client, for
+  example the hub tests or `scripts/remote-sync-client.mjs`, omits it.
+- `file://`, the origin of the packaged desktop app.
+- `http://localhost`, `http://127.0.0.1`, and `http://[::1]`, with any
+  port. `pnpm dev` serves the editor from one of these.
+
+To allow another origin, for example an editor page served from a LAN
+address, list it in `X_EDITOR_ALLOWED_ORIGINS` before you start the hub.
+Separate two or more origins with commas. The hub compares each entry as
+an exact string.
+
+```sh
+X_EDITOR_ALLOWED_ORIGINS=http://192.0.2.20:5173 pnpm hub
+```
+
+The hub prints one `[hub] refused ...` line for each refused request. The
+line names the origin to add.
+
+The hub refuses the origin `null` by default. Every web page can create a
+sandboxed frame that sends `Origin: null`, so allowing it lets any web
+page reach the hub. Add `null` to `X_EDITOR_ALLOWED_ORIGINS` only if a
+client of your own needs it.
+
+Residual risk: the hub still allows every page that a browser loads from
+loopback on the same machine. A local HTML file that a browser opens from
+disk can also send `Origin: file://`. Do not run an untrusted local web
+server or open an untrusted local HTML file while the hub runs.
+
 ## If the port is busy
 
 A second hub cannot bind a port another hub already holds. It prints the

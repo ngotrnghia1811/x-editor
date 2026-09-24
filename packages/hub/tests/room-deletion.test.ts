@@ -76,16 +76,25 @@ describe("hub room deletion", () => {
   // 'Access-Control-Allow-Origin' header is present", because `DELETE` is
   // not a CORS "simple method" and needs a preflight `OPTIONS` response
   // carrying this same header.
+  //
+  // Round 18 (audit Major 1) changed the expected value. The hub no longer
+  // answers `*`. It echoes the request origin when `origin-policy.ts`
+  // allows it, so this test now sends the dev server's own origin, the
+  // way a real browser does, and expects that exact origin back.
   it("answers a DELETE and an OPTIONS preflight with an Access-Control-Allow-Origin header", async () => {
     const room = randomUUID()
+    const origin = "http://localhost:5173"
 
-    const preflight = await fetch(`http://127.0.0.1:${hub.port}/rooms/${room}`, { method: "OPTIONS" })
+    const preflight = await fetch(`http://127.0.0.1:${hub.port}/rooms/${room}`, {
+      method: "OPTIONS",
+      headers: { origin },
+    })
     expect(preflight.status).toBe(204)
-    expect(preflight.headers.get("access-control-allow-origin")).toBe("*")
+    expect(preflight.headers.get("access-control-allow-origin")).toBe(origin)
     expect(preflight.headers.get("access-control-allow-methods")).toContain("DELETE")
 
-    const response = await fetch(`http://127.0.0.1:${hub.port}/rooms/${room}`, { method: "DELETE" })
+    const response = await fetch(`http://127.0.0.1:${hub.port}/rooms/${room}`, { method: "DELETE", headers: { origin } })
     expect(response.status).toBe(204)
-    expect(response.headers.get("access-control-allow-origin")).toBe("*")
+    expect(response.headers.get("access-control-allow-origin")).toBe(origin)
   })
 })

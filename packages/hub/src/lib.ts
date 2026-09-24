@@ -17,5 +17,9 @@ export { startHub, cleanupDriveForRoom, type Hub, type HubOptions } from "./serv
 export { buildPortBusyMessage } from "./port-busy-message"
 export { listLanAddresses } from "./banner"
 export { DEFAULT_HUB_PORT } from "./hub-config"
+// Exported for `scripts/verify-desktop.mjs`, which reads the real `Origin`
+// header of the packaged app's `file://` page and checks it against this
+// exact function, not a copy of its rules.
+export { isAllowedOrigin } from "./origin-policy"
 export { startAnnouncing, type Announcer, type AnnouncePayload } from "./discovery"
 export type { DriveTierCredentials } from "./drive/drive-tier-runtime"
