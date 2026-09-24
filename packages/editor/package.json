@@ -29,7 +29,9 @@
     "yjs": "^13.6.32"
   },
   "devDependencies": {
+    "@types/mdast": "^4.0.4",
     "@types/node": "^26.5.1",
+    "unified": "^11.0.5",
     "vite": "^8.3.0",
     "vitest": "^5.0.0"
   }
