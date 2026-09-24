@@ -69,21 +69,28 @@ export function createOutlinePanel(): OutlinePanel {
   const collapseButton = document.createElement("button")
   collapseButton.type = "button"
   collapseButton.className = "x-outline-collapse-button"
-  collapseButton.setAttribute("aria-label", "Collapse or expand the document outline")
+  // Round 19, A5: the accessible name starts with the visible word
+  // "Outline", so a speech-input user can say what they see.
+  collapseButton.setAttribute("aria-label", "Outline, collapse or expand")
   collapseButton.textContent = "Outline"
 
   header.appendChild(collapseButton)
 
   const list = document.createElement("ul")
   list.className = "x-outline-list"
+  list.id = "x-outline-heading-list"
   list.setAttribute("aria-label", "Headings")
+
+  // Round 19, A5: a disclosure button, for the same reason as the sidebar
+  // collapse button in `sidebar.ts`.
+  collapseButton.setAttribute("aria-controls", list.id)
 
   root.append(header, list)
 
   let collapsed = readCollapsed()
   function applyCollapsed(): void {
     root.classList.toggle("is-collapsed", collapsed)
-    collapseButton.setAttribute("aria-pressed", String(collapsed))
+    collapseButton.setAttribute("aria-expanded", String(!collapsed))
   }
   applyCollapsed()
 

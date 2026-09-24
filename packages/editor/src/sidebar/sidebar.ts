@@ -66,7 +66,15 @@ export function createSidebar(options: SidebarOptions): Sidebar {
 
   const list = document.createElement("ul")
   list.className = "x-sidebar-list"
+  list.id = "x-sidebar-document-list"
   list.setAttribute("aria-label", "Documents")
+
+  // Round 19, A5: this button shows and hides the list, so it is a
+  // disclosure button. `aria-expanded` tells a screen reader user whether
+  // the list is open now, and `aria-controls` names the list it opens.
+  // `aria-pressed` described a toggle that switches a setting, which this
+  // button is not.
+  collapseButton.setAttribute("aria-controls", list.id)
 
   root.append(header, list)
 
@@ -74,7 +82,7 @@ export function createSidebar(options: SidebarOptions): Sidebar {
 
   function applyCollapsed(collapsed: boolean): void {
     root.classList.toggle("is-collapsed", collapsed)
-    collapseButton.setAttribute("aria-pressed", String(collapsed))
+    collapseButton.setAttribute("aria-expanded", String(!collapsed))
   }
 
   let collapsed = readCollapsed()
