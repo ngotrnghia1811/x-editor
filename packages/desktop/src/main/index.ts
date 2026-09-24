@@ -4,6 +4,7 @@ import { app, BrowserWindow, clipboard, ipcMain } from "electron"
 import { createMainWindow } from "./create-window"
 import type { DiscoveredHub } from "./discovery-packet"
 import { startHubDiscoveryListener, type HubDiscoveryListener } from "./hub-discovery"
+import { resolveHubAutoStart, type HubAutoStartOutcome } from "./hub-auto-start"
 import { deleteRoomFromMain } from "./hub-room-delete"
 import { loadHubSettings, saveHubSettings } from "./hub-settings"
 import { InProcessHubController, type HubToggleState } from "./in-process-hub"
@@ -20,6 +21,11 @@ import {
 let mainWindow: BrowserWindow | null = null
 let discovery: HubDiscoveryListener | null = null
 const hubController = new InProcessHubController()
+// Round 20, C1 item 6: the state of a failed hub start at launch. The
+// panel shows it in place of the controller state until the user uses the
+// toggle. WHY here and not in the controller: the controller state is
+// "off, no error" after a rejected start, and that hid the failure.
+let launchFailureState: HubToggleState | null = null
 
 // WHY this reads from Electron's own `clipboard` module in the MAIN
 // process, not a renderer-side call: section 2.5 of the brief requires
@@ -66,10 +72,12 @@ function broadcastHubState(state: HubToggleState): void {
   mainWindow?.webContents.send(IPC_HUB_STATE_CHANGED, state)
 }
 
-ipcMain.handle(IPC_HUB_GET_STATE, (): HubToggleState => hubController.getState())
+ipcMain.handle(IPC_HUB_GET_STATE, (): HubToggleState => launchFailureState ?? hubController.getState())
 
 ipcMain.handle(IPC_HUB_SET_ENABLED, async (_event, enabled: unknown): Promise<HubToggleState> => {
-  if (typeof enabled !== "boolean") return hubController.getState()
+  if (typeof enabled !== "boolean") return launchFailureState ?? hubController.getState()
+  // A click on the toggle replaces the launch failure with its own result.
+  launchFailureState = null
 
   const state = enabled
     ? await hubController.start({ port: resolveHubPort(), dataDir: resolveHubDataDir() })
@@ -118,23 +126,24 @@ void app.whenReady().then(() => {
   // so a fresh install never starts a hub nobody asked for.
   const settings = loadHubSettings(app.getPath("userData"))
   if (settings.actAsHub) {
-    hubController.start({ port: resolveHubPort(), dataDir: resolveHubDataDir() }).then(
-      (state) => {
-        // A failed auto-start (for example a separate `pnpm hub` process
-        // already holds this machine's default port) must not keep
-        // retrying silently on every future launch: persist the real
-        // outcome, matching the manual-toggle handler's own rule above.
-        if (!state.enabled) saveHubSettings(app.getPath("userData"), { actAsHub: false })
-        broadcastHubState(state)
-      },
-      (error: unknown) => {
-        // Round 19, L3: `start()` resolves for a busy port, but it rejects
-        // for every other start failure (`in-process-hub.ts`, `#startNow`),
-        // for example `EACCES` on a port below 1024. That rejection had no
-        // handler. `describeError`, never the raw error object, for the
-        // reason in `@x-editor/hub`'s `error-message.ts`.
-        console.error(`[desktop] the hub did not start at launch: ${describeError(error)}`)
+    // Round 20, C1 item 6: a failed start at launch keeps the saved
+    // `actAsHub: true` and shows the reason in the toggle error text.
+    // `hub-auto-start.ts` holds the rule and its WHY.
+    const showOutcome = (outcome: HubAutoStartOutcome): void => {
+      const result = resolveHubAutoStart(outcome)
+      if (result.failed) {
+        launchFailureState = result.displayState
+        console.error(`[desktop] ${result.displayState.error ?? "the hub did not start at launch"}`)
       }
+      broadcastHubState(result.displayState)
+    }
+    hubController.start({ port: resolveHubPort(), dataDir: resolveHubDataDir() }).then(
+      (state) => showOutcome({ kind: "resolved", state }),
+      // Round 19, L3: `start()` rejects for every start failure except a
+      // busy port, for example `EACCES` on a port below 1024.
+      // `describeError`, never the raw error object, for the reason in
+      // `@x-editor/hub`'s `error-message.ts`.
+      (error: unknown) => showOutcome({ kind: "rejected", message: describeError(error) })
     )
   }
 })

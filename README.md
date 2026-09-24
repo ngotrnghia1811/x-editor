@@ -411,7 +411,8 @@ whenever the checkbox is on.
 
 If the port this application tries is already busy, for example a
 separate `pnpm hub` process already runs on the same machine, the
-checkbox turns itself back off and the interface shows why.
+checkbox turns itself back off and the interface shows why. A failed
+start at launch keeps your saved choice, so the next launch tries again.
 
 ### Build an installer
 
