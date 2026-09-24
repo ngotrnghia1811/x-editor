@@ -66,9 +66,9 @@ export interface DocumentSession {
 // client's `hubUrl` stays whatever `readHubUrl(storage)` returned the
 // moment `main.ts` built it, once, at startup, before the user ever had a
 // chance to type an address in, and every later document created on one
-// machine would never reach another machine's sidebar. For `connect`, the
+// machine never reaches another machine's sidebar. For `connect`, the
 // index client waits out its own retry backoff (up to 30 seconds) after a
-// hub restart unless "Retry now" also reaches it, so the sidebar would lag
+// hub restart unless "Retry now" also reaches it, so the sidebar lags
 // behind the open document.
 function withMirroredHubUrl(client: SyncClient, indexClient: SyncClient): SyncClient {
   return {

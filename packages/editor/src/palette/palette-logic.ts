@@ -51,7 +51,7 @@ export interface ShortcutKeyEvent {
 
 // `true` when the key press is exactly `shortcut`: the named modifiers are
 // down and no other modifier is. WHY exact: without it, `Mod-Shift-p` also
-// matches `Mod-p`, and on macOS the Control key would also fire `Mod-p`,
+// matches `Mod-p`. On macOS, the Control key then also fires `Mod-p`,
 // although CodeMirror binds `Ctrl-p` there (move up one line in a code
 // block).
 export function matchesShortcut(event: ShortcutKeyEvent, shortcut: string, isMac: boolean): boolean {

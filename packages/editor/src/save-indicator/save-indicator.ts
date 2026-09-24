@@ -13,8 +13,8 @@ export interface SaveIndicator {
 // stores both kinds on this machine.
 //
 // WHY not a live region: the label changes after every pause in typing. A
-// screen reader that read it aloud each time would drown out the text the
-// user writes. It sits inside the word count row, which is `aria-live="off"`.
+// screen reader that reads it aloud each time drowns out the text the user
+// writes. It sits inside the word count row, which is `aria-live="off"`.
 export function createSaveIndicator(doc: Y.Doc): SaveIndicator {
   const element = document.createElement("span")
   element.className = "x-save-indicator"

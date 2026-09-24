@@ -725,7 +725,7 @@ async function runArrowKeyInHubFieldCheck(rows, page) {
 }
 
 // Round 19, L1: a document delete in the desktop window must remove the
-// hub's room file. The renderer's `fetch` could not reach the hub (the
+// hub's room file. The renderer's `fetch` did not reach the hub (the
 // window's Content-Security-Policy blocks `http:`), so the delete now runs
 // in the main process. This creates a document, types into it until the
 // hub writes its room file, deletes it through the sidebar, and watches the

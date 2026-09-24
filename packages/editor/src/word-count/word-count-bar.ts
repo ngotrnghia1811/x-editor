@@ -52,8 +52,8 @@ export function createWordCountBar(options: WordCountBarOptions): WordCountBar {
 
   // The count has its own element, because the row also holds the local
   // save indicator (`save-indicator/save-indicator.ts`), which
-  // `document-session.ts` appends after this element. Writing the row's
-  // own `textContent` would delete that indicator.
+  // `document-session.ts` appends after this element. A write to the row's
+  // own `textContent` deletes that indicator.
   const countText = document.createElement("span")
   countText.className = "x-word-count-text"
   root.appendChild(countText)

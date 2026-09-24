@@ -8,7 +8,7 @@ import { describeError, validateRoomName } from "@x-editor/hub"
 //   `connect-src 'self' ws: wss:`) blocks a renderer `fetch` to the hub's
 //   `http:` address, so a desktop delete never reached the hub.
 // - With `http:` allowed for the probe, the `file://` page sent the
-//   `DELETE` with no `Origin` header and no CORS preflight, and it could
+//   `DELETE` with no `Origin` header and no CORS preflight, and the page
 //   read a response that carried no `Access-Control-Allow-Origin` header.
 //   So `http:` in `connect-src` lets renderer code read any HTTP address
 //   the machine can reach, with no CORS check at all.

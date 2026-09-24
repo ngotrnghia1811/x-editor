@@ -51,7 +51,7 @@ export function createConnectionPanel(client: SyncClient): ConnectionPanel {
   stateElement.append(label, detail)
 
   // Outside the live region on purpose: this text changes every second
-  // while the hub is away, and a live region would read each change aloud.
+  // while the hub is away, and a live region reads each change aloud.
   const elapsedElement = document.createElement("span")
   elapsedElement.className = "x-connection-elapsed"
 

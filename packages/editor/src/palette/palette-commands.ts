@@ -1,7 +1,7 @@
 import type { ToolbarContext, ToolbarItem } from "../toolbar/toolbar-items"
 
 // One row of the command palette or of quick open. `shortcut` uses the raw
-// "Mod-b" form; `command-palette.ts` formats it for this machine.
+// "Mod-b" form. `command-palette.ts` formats it for this machine.
 export interface PaletteItem {
   id: string
   label: string
