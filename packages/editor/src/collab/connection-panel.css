@@ -36,8 +36,31 @@
   --x-connection-dot-color: #e53935;
 }
 
+/* Round 19, I4: the state word, with one plain sentence under it. The
+   width cap wraps the sentence onto two or three short lines, so the
+   panel stays beside the toolbar buttons instead of taking a full row. */
 .x-connection-state {
+  display: flex;
+  flex-direction: column;
   min-width: 5.5rem;
+  max-width: 17rem;
+}
+
+.x-connection-detail {
+  color: var(--x-chrome-muted-color, #666666);
+  font-size: 0.7rem;
+  line-height: 1.25;
+}
+
+.x-connection-elapsed {
+  color: var(--x-chrome-muted-color, #666666);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.x-connection-elapsed[hidden],
+.x-connection-button[hidden] {
+  display: none;
 }
 
 .x-connection-peers {

@@ -45,15 +45,19 @@ export interface DocumentSession {
 // `documentIndex.syncClient` (section 2.2's `__index` room) has no
 // connection panel of its own for the user to type it into. The one panel
 // the user sees is this session's own (`collab/connection-panel.ts`), and
-// it only ever calls two methods on the `SyncClient` it is given:
-// `setHubUrl` and `disconnect`. Wrapping exactly those two calls to also
-// run on `documentIndex.syncClient` keeps the index riding the same hub
-// with no change to `connection-panel.ts` itself, which stays a generic
-// component that knows about exactly one `SyncClient`. Without this, the
-// index client's `hubUrl` stays whatever `readHubUrl(storage)` returned
-// the moment `main.ts` built it, once, at startup, before the user ever
-// had a chance to type an address in, and every later document created on
-// one machine would never reach another machine's sidebar.
+// it only ever calls three methods that change the connection on the
+// `SyncClient` it is given: `setHubUrl`, `disconnect`, and `connect` (the
+// "Retry now" button). Wrapping exactly those three calls to also run on
+// `documentIndex.syncClient` keeps the index riding the same hub with no
+// change to `connection-panel.ts` itself, which stays a generic component
+// that knows about exactly one `SyncClient`. Without this, the index
+// client's `hubUrl` stays whatever `readHubUrl(storage)` returned the
+// moment `main.ts` built it, once, at startup, before the user ever had a
+// chance to type an address in, and every later document created on one
+// machine would never reach another machine's sidebar. For `connect`, the
+// index client waits out its own retry backoff (up to 30 seconds) after a
+// hub restart unless "Retry now" also reaches it, so the sidebar would lag
+// behind the open document.
 function withMirroredHubUrl(client: SyncClient, indexClient: SyncClient): SyncClient {
   return {
     ...client,
@@ -64,6 +68,10 @@ function withMirroredHubUrl(client: SyncClient, indexClient: SyncClient): SyncCl
     disconnect(): void {
       client.disconnect()
       indexClient.disconnect()
+    },
+    connect(): void {
+      client.connect()
+      indexClient.connect()
     },
   }
 }

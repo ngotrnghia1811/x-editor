@@ -1,5 +1,6 @@
 import type { ConnectionState, SyncClient } from "@x-editor/sync"
 import { describeError } from "../workspace/describe-error"
+import { describeConnectionStatus } from "./connection-status"
 import { describeDiscoveredHub, resolveManualFieldValue } from "./discovered-hubs"
 import { getHostDiscoveryBridge, type DiscoveredHub } from "./host-discovery-bridge"
 import { getHostHubBridge, type HubToggleAddress, type HubToggleState } from "./host-hub-bridge"
@@ -9,13 +10,8 @@ export interface ConnectionPanel {
   destroy(): void
 }
 
-const STATE_LABELS: Record<ConnectionState, string> = {
-  offline: "Offline",
-  connecting: "Connecting",
-  connected: "Connected",
-  synced: "Synced",
-  error: "Error",
-}
+// How often the waiting time repaints while the state stays `connecting`.
+const ELAPSED_REPAINT_MS = 1000
 
 function countOtherPeers(client: SyncClient): number {
   return Math.max(0, client.awareness.getStates().size - 1)
@@ -40,6 +36,11 @@ export function createConnectionPanel(client: SyncClient): ConnectionPanel {
   const label = document.createElement("span")
   label.className = "x-connection-label"
 
+  // Round 19, I4: one plain sentence under the state word, so "Connecting"
+  // no longer shows alone for as long as the hub is away.
+  const detail = document.createElement("span")
+  detail.className = "x-connection-detail"
+
   // Round 19, A3: a screen reader announces a change of connection state,
   // for example "Synced" after "Connecting", with no need to move focus.
   // The peer count stays outside this live region, because it changes each
@@ -47,7 +48,17 @@ export function createConnectionPanel(client: SyncClient): ConnectionPanel {
   const stateElement = document.createElement("span")
   stateElement.className = "x-connection-state"
   stateElement.setAttribute("role", "status")
-  stateElement.append(label)
+  stateElement.append(label, detail)
+
+  // Outside the live region on purpose: this text changes every second
+  // while the hub is away, and a live region would read each change aloud.
+  const elapsedElement = document.createElement("span")
+  elapsedElement.className = "x-connection-elapsed"
+
+  const retryButton = document.createElement("button")
+  retryButton.type = "button"
+  retryButton.className = "x-connection-button x-connection-retry"
+  retryButton.textContent = "Retry now"
 
   const peers = document.createElement("span")
   peers.className = "x-connection-peers"
@@ -229,10 +240,48 @@ export function createConnectionPanel(client: SyncClient): ConnectionPanel {
   disconnectButton.className = "x-connection-button"
   disconnectButton.textContent = "Disconnect"
 
-  function renderState(state: ConnectionState): void {
-    dot.setAttribute("data-state", state)
-    label.textContent = STATE_LABELS[state]
+  let currentState: ConnectionState = client.connectionState.getState()
+  let stateSince = Date.now()
+  let elapsedTimer: number | undefined
+
+  function paintStatus(): void {
+    const view = describeConnectionStatus(currentState, Date.now() - stateSince)
+    dot.setAttribute("data-state", currentState)
+    // Each write happens only on a real change, so the live region above
+    // announces a new state or a new sentence, never the same text twice.
+    if (label.textContent !== view.label) label.textContent = view.label
+    if (detail.textContent !== view.detail) detail.textContent = view.detail
+    elapsedElement.textContent = view.elapsed ?? ""
+    elapsedElement.hidden = view.elapsed === null
+    retryButton.hidden = !view.showRetry
   }
+
+  function renderState(state: ConnectionState): void {
+    currentState = state
+    stateSince = Date.now()
+    window.clearInterval(elapsedTimer)
+    elapsedTimer = undefined
+    // Only `connecting` shows a waiting time, so only `connecting` needs a
+    // clock. Every other state paints once per change.
+    if (state === "connecting") elapsedTimer = window.setInterval(paintStatus, ELAPSED_REPAINT_MS)
+    paintStatus()
+  }
+
+  // Round 19, I4. `client.connect()` (`@x-editor/sync`,
+  // `create-sync-client.ts`) calls `WebsocketProvider.connect()`. In the
+  // installed y-websocket 3.1.0 (`src/y-websocket.js`), that method sets
+  // `shouldConnect` and, when no socket exists, opens one at once. So:
+  // - While the provider waits out its retry backoff (up to 30 seconds
+  //   here), this click starts the next attempt now. The pending retry
+  //   timer then finds a socket and does nothing.
+  // - While an attempt is still open, the click does nothing, and that
+  //   attempt decides the state.
+  // - After a permanent close (`error`), the provider stopped retrying,
+  //   and this click starts it again.
+  retryButton.addEventListener("click", () => {
+    errorText.textContent = ""
+    client.connect()
+  })
 
   function renderPeers(): void {
     peers.textContent = formatPeerCount(countOtherPeers(client))
@@ -258,7 +307,7 @@ export function createConnectionPanel(client: SyncClient): ConnectionPanel {
   const onAwarenessChange = (): void => renderPeers()
   client.awareness.on("change", onAwarenessChange)
 
-  renderState(client.connectionState.getState())
+  renderState(currentState)
   renderPeers()
 
   let unsubscribeDiscovery: (() => void) | undefined
@@ -273,7 +322,7 @@ export function createConnectionPanel(client: SyncClient): ConnectionPanel {
     unsubscribeDiscovery = discoveryBridge.onDiscoveredHubsChanged(renderDiscoveredHubs)
   }
 
-  const children: HTMLElement[] = [dot, stateElement, peers]
+  const children: HTMLElement[] = [dot, stateElement, elapsedElement, retryButton, peers]
   if (discoveryBridge) children.push(discoveredHubsSelect)
   children.push(input, connectButton, disconnectButton, errorText)
   if (hubBridge) children.push(hubToggleWrap)
@@ -282,6 +331,7 @@ export function createConnectionPanel(client: SyncClient): ConnectionPanel {
   return {
     element: root,
     destroy(): void {
+      window.clearInterval(elapsedTimer)
       unsubscribeState()
       client.awareness.off("change", onAwarenessChange)
       unsubscribeDiscovery?.()
