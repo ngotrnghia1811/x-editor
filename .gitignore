@@ -18,3 +18,7 @@ release
 .env
 .env.*
 !.env.example
+
+# Three-machine test logs, written by scripts/verify-fleet.mjs. They are
+# per-run output, never a source file.
+.fleet-logs/

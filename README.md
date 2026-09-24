@@ -434,6 +434,39 @@ pnpm test
 pnpm build
 ```
 
+## Test all three machines
+
+Run one command on this Mac. It tests this Mac and the remote machines over
+SSH, and it gathers every log into one local folder.
+
+```sh
+pnpm verify-fleet --bootstrap
+```
+
+- Options:
+  - `--hosts my-mini,my-linux` names the remote machines. These two are the default.
+  - `--bootstrap` allows a user-scope install of Node.js or pnpm, with no `sudo`.
+  - `--repo-path <path>` sets the remote clone. The default is `~/projects/x-editor`.
+  - `--skip-unit`, `--skip-desktop`, and `--out <dir>` skip a phase or move the logs.
+- Phases, in order:
+  1. Preflight: SSH reach, the platform, and the LAN address of this Mac.
+  2. Toolchain: Node.js 20.19.0 or newer, and pnpm, on each remote machine.
+  3. Code sync: a `git bundle` of HEAD over SSH, then `pnpm install --frozen-lockfile`.
+     - The sync does not use GitHub, so unpushed commits reach the remote machines.
+     - A remote clone with uncommitted changes is never reset. That machine stops.
+  4. Unit checks: `pnpm typecheck` and `pnpm test` on all machines at once.
+  5. Live sync: one hub on this Mac, and one headless client on each machine.
+     - A chain in one room proves that each machine reads the edits made before it.
+     - Concurrent writes in a second room prove that every machine ends with the same text.
+  6. Desktop: `pnpm verify-desktop` on each machine, one at a time.
+     - On Ubuntu 24.04, the test run turns the Chromium sandbox off. The app never does.
+- Logs:
+  - `.fleet-logs/<timestamp>/` holds `summary.txt`, `summary.json`, `run.log`, and one folder per machine.
+  - Each machine folder holds one log per phase, with the exact command and its full output.
+  - The script masks tokens and private keys before it writes any log.
+- First run on `my-mini`: `--bootstrap` installs pnpm into `~/.local`, and the clone
+  goes to `~/projects/x-editor`. `summary.txt` lists every item that the run installed.
+
 ## What does not work yet
 
 - Chunk encryption is designed but not implemented. Drive holds
