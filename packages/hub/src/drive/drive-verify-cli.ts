@@ -34,8 +34,8 @@ async function runStep(name: string, fn: () => Promise<string>): Promise<StepRes
   } catch (error) {
     // Only the message is ever printed, never the error object itself. A
     // `googleapis` failure's full object can carry the request's
-    // `Authorization` header in `error.config`, and printing that would
-    // leak the access token this script must never expose.
+    // `Authorization` header in `error.config`, and printing that leaks
+    // the access token this script must never expose.
     // `../error-message.ts` holds that rule for the whole package.
     const reason = describeError(error)
     console.log(`FAIL  ${name}: ${reason}`)

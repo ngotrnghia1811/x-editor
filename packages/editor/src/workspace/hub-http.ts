@@ -34,7 +34,7 @@ export async function deleteRoomOnHub(hubUrl: string | null, room: string): Prom
     const response = await fetch(`${origin}/rooms/${encodeURIComponent(room)}`, { method: "DELETE" })
     return response.ok
   } catch (error) {
-    console.error(`[x-editor] could not delete room "${room}" on the hub: ${describeError(error)}`)
+    console.error(`[x-editor] failed to delete room "${room}" on the hub: ${describeError(error)}`)
     return false
   }
 }

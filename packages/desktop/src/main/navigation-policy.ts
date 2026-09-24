@@ -18,7 +18,7 @@ function parseUrl(url: string): URL | null {
 
 // Returns `true` only for the app's own editor page. Round 18 audit minor
 // fix: the old check accepted every `file://` URL. A link inside a synced
-// document could then load any local HTML file into this window, next to
+// document can then load any local HTML file into this window, next to
 // the privileged preload bridges. The check now compares the resolved
 // file path with the one editor `index.html`. `fileURLToPath` reads the
 // path part of the URL only, so a query string (`?room=`) or a hash does
@@ -44,7 +44,8 @@ export function isAllowedNavigationTarget(url: string, appPage: AppPageLocation)
   return path.resolve(targetPath) === path.resolve(appPage.indexHtmlPath)
 }
 
-// Returns `true` for a URL the operating system may open outside the app.
+// Returns `true` for a URL that the app can hand to the operating system,
+// which opens it outside the app.
 // WHY only these three schemes: `shell.openExternal` hands a `file://` URL
 // or a custom scheme to the operating system, which can start a local
 // program. A link in a synced document comes from another machine, so it

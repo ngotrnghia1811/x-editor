@@ -88,7 +88,7 @@ export async function openDocumentSession(options: DocumentSessionOptions): Prom
     // original error to the user, so this only logs a second failure.
     await syncClient.destroy().catch((destroyError: unknown) => {
       console.error(
-        `[x-editor] could not release the sync client of a session that failed to open: ${describeError(destroyError)}`
+        `[x-editor] failed to release the sync client of a session that did not open: ${describeError(destroyError)}`
       )
     })
     throw error

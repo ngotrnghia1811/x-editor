@@ -3,8 +3,8 @@ import { pathToFileURL } from "node:url"
 import { describe, expect, it } from "vitest"
 import { isAllowedNavigationTarget, isSafeExternalUrl, type AppPageLocation } from "../src/main/navigation-policy"
 
-// Round 18 audit minor fix: only the app's own editor page may load in the
-// app window, and only a web or mail link may leave the app.
+// Round 18 audit minor fix: only the app's own editor page can load in the
+// app window, and only a web or mail link can leave the app.
 describe("isAllowedNavigationTarget, packaged file:// page", () => {
   // A path with a space, the way a macOS bundle path looks.
   const indexHtmlPath = path.join(path.sep, "Applications", "x-editor.app", "Contents", "Resources", "editor", "index.html")

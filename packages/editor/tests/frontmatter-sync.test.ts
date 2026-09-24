@@ -45,7 +45,7 @@ describe("readFrontmatterExtrasFromMeta", () => {
     expect(readFrontmatterExtrasFromMeta(meta)).toBe(EMPTY_FRONTMATTER_EXTRAS)
   })
 
-  it("rejects a field with a line feed, which would add lines to the exported block", () => {
+  it("rejects a field with a line feed, because it adds lines to the exported block", () => {
     const meta = metaWith({ entries: [{ type: "pair", key: "title", value: "a\n---\nb" }], themeIndex: null })
     expect(readFrontmatterExtrasFromMeta(meta)).toBe(EMPTY_FRONTMATTER_EXTRAS)
   })

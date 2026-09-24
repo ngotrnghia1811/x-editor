@@ -41,7 +41,7 @@ function openExternalIfSafe(url: string): void {
     return
   }
   shell.openExternal(url).catch((error: unknown) => {
-    console.error(`[desktop] could not open ${JSON.stringify(url)}: ${describeError(error)}`)
+    console.error(`[desktop] failed to open ${JSON.stringify(url)}: ${describeError(error)}`)
   })
 }
 
@@ -100,7 +100,7 @@ export function createMainWindow(): BrowserWindow {
   // WHY: blocks the renderer from navigating itself to an external site,
   // for example a link inside a Markdown document rendered as a page
   // navigation instead of a normal anchor click. Only the app's own page
-  // (the dev server, or the one editor `index.html` of the bundle) may
+  // (the dev server, or the one editor `index.html` of the bundle) can
   // load in this window. `./navigation-policy.ts` holds the rules.
   window.webContents.on("will-navigate", (event, url) => {
     if (!isAllowedNavigationTarget(url, appPage)) {

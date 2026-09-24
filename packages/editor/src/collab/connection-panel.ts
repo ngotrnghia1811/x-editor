@@ -171,7 +171,7 @@ export function createConnectionPanel(client: SyncClient): ConnectionPanel {
     hubBridge.getState().then(
       (state) => renderHubState({ ...state, error: state.error ?? message }),
       (readError: unknown) => {
-        const readMessage = `${message} The hub state could not be read either. ${describeError(readError)}`
+        const readMessage = `${message} Reading the hub state failed too. ${describeError(readError)}`
         console.error(`[x-editor] ${readMessage}`)
         renderHubState({ ...shownOff, error: readMessage })
       }
@@ -187,7 +187,7 @@ export function createConnectionPanel(client: SyncClient): ConnectionPanel {
     // main process actually reports back.
     const requested = hubToggleCheckbox.checked
     hubBridge.setEnabled(requested).then(renderHubState, (error: unknown) => {
-      reportHubToggleFailure(`Could not turn the hub ${requested ? "on" : "off"}. ${describeError(error)}`, true)
+      reportHubToggleFailure(`The hub did not turn ${requested ? "on" : "off"}. ${describeError(error)}`, true)
     })
   })
 
@@ -195,7 +195,7 @@ export function createConnectionPanel(client: SyncClient): ConnectionPanel {
   if (hubBridge) {
     renderHubState({ enabled: false, address: null, error: null })
     hubBridge.getState().then(renderHubState, (error: unknown) => {
-      reportHubToggleFailure(`Could not read the hub state. ${describeError(error)}`, false)
+      reportHubToggleFailure(`Reading the hub state failed. ${describeError(error)}`, false)
     })
     unsubscribeHub = hubBridge.onStateChanged(renderHubState)
   }

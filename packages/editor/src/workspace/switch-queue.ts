@@ -1,7 +1,7 @@
 // Round 18 audit minor race: before this module, two overlapping document
 // switches both ran `openDocumentSession` at the same time. A token check
 // after each `await` stopped the older one from staying current, but for a
-// short time two sessions could both be mounted in `#editor-root`.
+// short time both sessions were mounted in `#editor-root`.
 //
 // This queue runs one task at a time, in call order. Every change to the
 // mounted session (a switch, a delete, a removal cleanup) goes through it,

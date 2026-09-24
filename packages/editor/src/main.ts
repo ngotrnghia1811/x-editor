@@ -62,8 +62,8 @@ async function main(): Promise<void> {
 
   // Every change to the mounted session runs through this one queue, one
   // task at a time. WHY (round 18 audit race): the old design let two
-  // overlapping switches both run `openDocumentSession` at once, so two
-  // sessions could both be mounted in `#editor-root` for a moment. Now a
+  // overlapping switches both run `openDocumentSession` at once, so for a
+  // moment two sessions were both mounted in `#editor-root`. Now a
   // new switch waits until the previous mount or teardown ends, and a
   // switch that a newer switch replaced before it started does not run.
   // Code inside a queued task calls `mountDocument` directly, never
@@ -112,8 +112,8 @@ async function main(): Promise<void> {
       // for good, while a skipped plain switch loses nothing.
       await switchQueue.runSwitch(() => mountDocument(id, pushHistory, initialContent), initialContent === undefined)
     } catch (error) {
-      appAlert.show(`Could not open the document. ${describeError(error)}`)
-      console.error(`[x-editor] could not open document "${id}": ${describeError(error)}`)
+      appAlert.show(`The document did not open. ${describeError(error)}`)
+      console.error(`[x-editor] failed to open document "${id}": ${describeError(error)}`)
     }
   }
 
@@ -154,8 +154,8 @@ async function main(): Promise<void> {
         void deleteRoomOnHub(documentIndex.syncClient.getHubUrl(), id)
       })
     } catch (error) {
-      appAlert.show(`Could not delete the document. ${describeError(error)}`)
-      console.error(`[x-editor] could not delete document "${id}": ${describeError(error)}`)
+      appAlert.show(`The document delete failed. ${describeError(error)}`)
+      console.error(`[x-editor] failed to delete document "${id}": ${describeError(error)}`)
     }
   }
 
@@ -172,8 +172,8 @@ async function main(): Promise<void> {
         if (currentSession?.room === id) await mountNextDocumentAfter(id)
       })
     } catch (error) {
-      appAlert.show(`A document was deleted, and the next document could not open. ${describeError(error)}`)
-      console.error(`[x-editor] could not switch away from deleted document "${id}": ${describeError(error)}`)
+      appAlert.show(`A document was deleted, and the next document did not open. ${describeError(error)}`)
+      console.error(`[x-editor] failed to switch away from deleted document "${id}": ${describeError(error)}`)
     }
 
     // WHY outside the queue: a delete request waits while any other tab
@@ -185,7 +185,7 @@ async function main(): Promise<void> {
       // A leftover local copy costs disk space only. It never shows up
       // again, because the document left the index, so a log line is
       // enough here.
-      console.error(`[x-editor] could not clear the local copy of deleted document "${id}": ${describeError(error)}`)
+      console.error(`[x-editor] failed to clear the local copy of deleted document "${id}": ${describeError(error)}`)
     }
   }
 
@@ -244,8 +244,8 @@ async function main(): Promise<void> {
       const { mountDiagnosticsPanel } = await import("./diagnostics/diagnostics-panel")
       mountDiagnosticsPanel(diagnosticsRoot)
     } catch (error) {
-      appAlert.show(`Could not load the diagnostics panel. ${describeError(error)}`)
-      console.error(`[x-editor] could not load the diagnostics panel: ${describeError(error)}`)
+      appAlert.show(`The diagnostics panel did not load. ${describeError(error)}`)
+      console.error(`[x-editor] failed to load the diagnostics panel: ${describeError(error)}`)
     }
   }
 }
@@ -255,5 +255,5 @@ async function main(): Promise<void> {
 // stays blank with no reason anywhere. This line names the reason in the
 // console, which is the only place left when the page itself did not build.
 main().catch((error: unknown) => {
-  console.error(`[x-editor] the editor could not start: ${describeError(error)}`)
+  console.error(`[x-editor] the editor failed to start: ${describeError(error)}`)
 })

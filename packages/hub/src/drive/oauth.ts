@@ -41,7 +41,7 @@ function openBrowser(url: string): void {
   const command = process.platform === "darwin" ? "open" : "xdg-open"
   execFile(command, [url], (error) => {
     if (error) {
-      console.log(`Could not open a browser automatically (${describeError(error)}). Open this URL by hand:\n${url}`)
+      console.log(`The browser did not open automatically (${describeError(error)}). Open this URL by hand:\n${url}`)
     }
   })
 }
