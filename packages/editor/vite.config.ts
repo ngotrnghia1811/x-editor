@@ -1,5 +1,61 @@
 import { defineConfig } from "vitest/config"
 
+// Matches a module inside one of the named packages under `node_modules`.
+// `[\\/]` matches both path separators, as the rolldown documentation
+// requires for a Windows build.
+function packages(names: string): RegExp {
+  return new RegExp(`[\\\\/]node_modules[\\\\/](${names})[\\\\/]`)
+}
+
+// Round 18, part 2.7: before this, every statically imported module landed
+// in one entry chunk of 1,644.87 kB (518.24 kB gzip), over Vite's 500 kB
+// warning. These groups split that code into vendor chunks along library
+// lines, and each chunk stays under 500 kB.
+//
+// Limit of this split: the page still loads every vendor chunk before the
+// editor appears, in parallel, through `modulepreload`. The split makes
+// the entry chunk small. It does not make the first load much smaller.
+// Only a dynamic `import()` (the diagnostics panel in `src/main.ts`) takes
+// code out of the first load.
+//
+// WHY `tags: ["$initial"]` on every group: the tag limits a group to
+// modules that the entry imports statically. Without it, a group can pull
+// the lazily loaded CodeMirror language modules
+// (`@codemirror/language-data`) into a chunk that loads at startup.
+//
+// WHY the `priority` order: a group with a higher priority claims its
+// modules first. The low-level libraries claim theirs before Milkdown, so
+// the Milkdown group keeps only Milkdown and its small leftover helpers.
+//
+// WHY `build.rolldownOptions.output.codeSplitting`, not `manualChunks`:
+// the installed Vite 8.3.0 marks `build.rollupOptions` as a deprecated
+// alias of `build.rolldownOptions`, and the installed rolldown 1.2.8 marks
+// `output.manualChunks` as deprecated in favour of `output.codeSplitting`.
+const VENDOR_CHUNK_GROUPS = [
+  // KaTeX is dead weight: the Latex feature is off (`editor/create-editor.ts`),
+  // but `@milkdown/crepe`'s entry file imports `katex` statically. A
+  // separate chunk at least keeps it out of the app chunk.
+  { name: "vendor-katex", test: packages("katex"), priority: 80 },
+  {
+    name: "vendor-codemirror",
+    test: packages("@codemirror|@lezer|@marijn|codemirror|crelt|style-mod|w3c-keyname"),
+    priority: 70,
+  },
+  { name: "vendor-prosemirror", test: packages("prosemirror-[^\\\\/]+|orderedmap|rope-sequence"), priority: 60 },
+  { name: "vendor-yjs", test: packages("yjs|y-[^\\\\/]+|lib0"), priority: 50 },
+  {
+    name: "vendor-markdown",
+    test: packages("micromark[^\\\\/]*|mdast-[^\\\\/]+|remark[^\\\\/]*|unified|unist-[^\\\\/]+|vfile[^\\\\/]*"),
+    priority: 40,
+  },
+  { name: "vendor-vue", test: packages("@vue|vue"), priority: 30 },
+  { name: "vendor-milkdown", test: packages("@milkdown"), priority: 20 },
+  // Catches a future dependency that no group above names. Today it
+  // receives no module, because the Milkdown group takes the leftovers
+  // along with the Milkdown modules that import them.
+  { name: "vendor", test: /[\\/]node_modules[\\/]/, priority: 10 },
+].map((group) => ({ ...group, tags: ["$initial" as const] }))
+
 // The editor package is a plain web page. Vite serves it in dev and builds
 // a static bundle. Vitest reuses this same config for the idempotency test.
 export default defineConfig(({ command }) => ({
@@ -22,6 +78,13 @@ export default defineConfig(({ command }) => ({
     __VUE_OPTIONS_API__: "true",
     __VUE_PROD_DEVTOOLS__: "false",
     __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: "false",
+  },
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: { groups: VENDOR_CHUNK_GROUPS },
+      },
+    },
   },
   test: {
     environment: "node",

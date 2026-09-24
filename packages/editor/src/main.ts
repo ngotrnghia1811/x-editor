@@ -5,7 +5,6 @@ import "@milkdown/crepe/theme/classic.css"
 import "./style.css"
 import "./toolbar/toolbar.css"
 import "./code-block/code-block.css"
-import "./diagnostics/diagnostics-panel.css"
 import "./collab/connection-panel.css"
 import "./collab/live-cursors.css"
 import "./sidebar/sidebar.css"
@@ -16,7 +15,7 @@ import "./outline/outline.css"
 
 import { clearLocalRoomData } from "@x-editor/sync"
 import { getRoomParamFromUrl, isReservedRoomName, urlWithRoom } from "./collab/room"
-import { isDiagnosticsRequested, mountDiagnosticsPanel } from "./diagnostics/diagnostics-panel"
+import { isDiagnosticsRequested } from "./diagnostics/diagnostics-flag"
 import { createDocumentIndexClient } from "./documents/document-index"
 import type { ImportedDocumentSeed } from "./file-transfer/file-transfer-controls"
 import type { FrontmatterExtras } from "./markdown/frontmatter"
@@ -238,7 +237,16 @@ async function main(): Promise<void> {
   history.replaceState(null, "", urlWithRoom(initialRoom))
 
   if (isDiagnosticsRequested()) {
-    mountDiagnosticsPanel(diagnosticsRoot)
+    // Round 18, part 2.7: a dynamic `import()`, because only a diagnostics
+    // run (`?diagnostics=1`) needs this panel. A normal page load never
+    // downloads or parses it.
+    try {
+      const { mountDiagnosticsPanel } = await import("./diagnostics/diagnostics-panel")
+      mountDiagnosticsPanel(diagnosticsRoot)
+    } catch (error) {
+      appAlert.show(`Could not load the diagnostics panel. ${describeError(error)}`)
+      console.error(`[x-editor] could not load the diagnostics panel: ${describeError(error)}`)
+    }
   }
 }
 

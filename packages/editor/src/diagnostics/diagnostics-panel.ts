@@ -1,14 +1,14 @@
+// The panel's own styles load with this lazily loaded module, not with the
+// entry chunk (round 18, part 2.7).
+import "./diagnostics-panel.css"
 import { copyText, getLastCopyTier } from "../clipboard/copy-text"
 
 // The ADR names one trigger test for the deferred desktop-shell decision:
 // open this page in Chrome and in Epiphany on Ubuntu 24.04, and record
 // whether backspace, IME composition, and clipboard work in both. This
 // panel runs that test inside the page so nobody has to run it by hand.
-// It shows only behind `?diagnostics=1` and is the one place in the
-// codebase where `console.log` is allowed.
-export function isDiagnosticsRequested(): boolean {
-  return new URLSearchParams(window.location.search).get("diagnostics") === "1"
-}
+// It shows only behind `?diagnostics=1` (`./diagnostics-flag.ts`) and is
+// the one place in the codebase where `console.log` is allowed.
 
 function row(label: string, initialValue: string): HTMLDivElement {
   const container = document.createElement("div")
