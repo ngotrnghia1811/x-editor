@@ -266,11 +266,9 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
       // 4. The Awareness instance.
       // 5. The Y.Doc.
       // `packages/sync/src/create-sync-client.ts`'s `destroy()` performs
-      // exactly this sequence, in this order, with the WHY comment that
-      // explains why the order matters (a `WebsocketProvider` reads the
-      // still-live `awareness` object while it disconnects, to broadcast
-      // this client's states as removed; destroying `awareness` first
-      // would leave a ghost cursor on every remote peer).
+      // this sequence. Its WHY comment explains what matters there: the
+      // provider must be destroyed, or every remote peer keeps a ghost
+      // cursor. The order of steps 2 to 5 does not change that result.
       await syncClient.destroy()
     },
   }

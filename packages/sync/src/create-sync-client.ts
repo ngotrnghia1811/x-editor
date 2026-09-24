@@ -146,20 +146,22 @@ export function createSyncClient(options: SyncClientOptions): SyncClient {
       stateStore.setState("offline")
     },
 
-    // Order matters here, and it is not arbitrary: `WebsocketProvider.destroy()`
-    // (`detachProvider` below) calls its own `disconnect()`, which reads the
-    // still-live `awareness` object to broadcast this client's states as
-    // removed (`y-websocket/src/y-websocket.js`, `closeWebsocketConnection`,
-    // `awarenessProtocol.removeAwarenessStates(provider.awareness, ...)`).
-    // Destroying `awareness` first would send that broadcast late or not at
-    // all, which is exactly how a remote peer keeps a ghost cursor for a
-    // machine that already left. `indexeddb.destroy()` has no such
-    // dependency on `awareness` (it only ever listens to `doc`), so it can
-    // run before or after `awareness.destroy()` with no functional
-    // difference. `doc.destroy()` stays last: both `IndexeddbPersistence`
-    // and `Awareness` also register their own `doc.on("destroy", ...)`
-    // cleanup, so destroying the doc first would race those listeners
-    // against this function's own explicit calls.
+    // What matters here is that `detachProvider()` runs at all. Without it,
+    // the provider keeps its socket open and keeps renewing this client's
+    // awareness state, so every other peer keeps a ghost cursor.
+    //
+    // The ORDER of the four calls does not matter. Round 18 measured this
+    // on the installed y-websocket 3.1.0 and y-protocols 1.0.7, and
+    // `packages/hub/tests/sync-client-destroy.test.ts` keeps the result:
+    // - `Awareness.destroy()` sets the local state to null. A provider that
+    //   still listens sends that removal to the hub.
+    // - The hub removes every awareness state a socket controlled when that
+    //   socket closes (`packages/hub/src/server.ts`).
+    // So the other peer loses this client's cursor in every order the test
+    // tried. The test fails only when the provider stays alive: the
+    // awareness check fails when neither the provider nor the awareness is
+    // destroyed, and the socket check fails when the provider is not
+    // destroyed.
     async destroy(): Promise<void> {
       detachProvider()
       await indexeddb.destroy()
