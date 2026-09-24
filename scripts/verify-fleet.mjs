@@ -79,6 +79,11 @@ const REPO_ROOT = path.resolve(__dirname, "..")
 const HUB_DIR = path.join(REPO_ROOT, "packages/hub")
 const TSX_BIN = path.join(HUB_DIR, "node_modules/.bin/tsx")
 const HUB_ENTRY = path.join(HUB_DIR, "src/index.ts")
+// The fleet hub runs like `pnpm hub`: `node --import tsx src/index.ts`, one
+// process. WHY not `TSX_BIN`: the `tsx` command relays a signal to a second
+// Node process and sends SIGKILL 30 ms later, which can cut the SIGTERM
+// shutdown of the hub short. `--import tsx` resolves `tsx` from `HUB_DIR`.
+const HUB_ARGS = ["--import", "tsx", HUB_ENTRY]
 const CLIENT_SCRIPT = path.join(REPO_ROOT, "scripts/remote-sync-client.mjs")
 
 // `BatchMode=yes` turns a missing key into a fast failure, not a password
@@ -676,7 +681,7 @@ async function startFleetHub(run) {
   const port = await getFreePort()
   const dataDir = path.join(run.localTmp, "hub-data")
   await mkdir(dataDir, { recursive: true })
-  const child = spawn(TSX_BIN, [HUB_ENTRY], {
+  const child = spawn(process.execPath, HUB_ARGS, {
     cwd: HUB_DIR,
     env: {
       ...process.env,

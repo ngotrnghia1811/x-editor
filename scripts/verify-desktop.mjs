@@ -24,8 +24,13 @@ const REPO_ROOT = path.resolve(__dirname, "..")
 const HUB_DIR = path.join(REPO_ROOT, "packages/hub")
 const DESKTOP_DIR = path.join(REPO_ROOT, "packages/desktop")
 const EDITOR_DIR = path.join(REPO_ROOT, "packages/editor")
-const TSX_BIN = path.join(HUB_DIR, "node_modules/.bin/tsx")
 const HUB_ENTRY = path.join(HUB_DIR, "src/index.ts")
+// The same command as `pnpm hub`: `node --import tsx src/index.ts`. WHY not
+// the `tsx` command: it runs the hub in a second Node process and relays
+// each signal to it, then sends SIGKILL 30 ms later if the hub has not
+// confirmed. Under CPU load that killed the hub before its SIGTERM
+// shutdown finished. `--import tsx` resolves `tsx` from `HUB_DIR`.
+const HUB_ARGS = ["--import", "tsx", HUB_ENTRY]
 
 const HUB_START_TIMEOUT_MS = 10000
 const WINDOW_READY_TIMEOUT_MS = 15000
@@ -112,7 +117,7 @@ function runBuildStep(label, command, args, cwd) {
 }
 
 function spawnHubProcess(port, dataDir) {
-  return spawn(TSX_BIN, [HUB_ENTRY], {
+  return spawn(process.execPath, HUB_ARGS, {
     cwd: HUB_DIR,
     env: {
       ...process.env,
