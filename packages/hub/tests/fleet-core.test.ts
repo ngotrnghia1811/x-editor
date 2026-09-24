@@ -11,6 +11,7 @@ import {
   buildSummary,
   buildSyncScript,
   checkConvergence,
+  checkRunState,
   chooseHubAddress,
   createHostTracker,
   DEFAULT_FLEET_HOSTS,
@@ -22,6 +23,7 @@ import {
   formatVitestSummary,
   isVersionAtLeast,
   LOCAL_PHASE_DEPENDENCIES,
+  NOT_STARTED_EVIDENCE,
   NVM_VERSION,
   parseFleetArgs,
   parseInstalledLines,
@@ -32,10 +34,12 @@ import {
   pickGuiEnvironment,
   planSequentialChain,
   quoteForShell,
+  reasonNotToStart,
   redactSecrets,
   REMOTE_PHASE_DEPENDENCIES,
   REMOTE_PREAMBLE,
   remotePathExpr,
+  resolveCheckRow,
   summarizeRows,
   uncommittedCodePaths,
   type FleetRow,
@@ -325,6 +329,68 @@ describe("host tracker", () => {
   it("refuses an unknown status", () => {
     const tracker = createHostTracker("x", REMOTE_PHASE_DEPENDENCIES)
     expect(() => tracker.record("preflight", "MAYBE" as never)).toThrow(/unknown status/)
+  })
+})
+
+// Round 21: after Ctrl+C, `runProcess` in `scripts/verify-fleet.mjs` refuses
+// every new process. A refused result has no exit code, so every check
+// after the stop used to print FAIL.
+describe("a stopped run", () => {
+  it("reads a check whose processes never started as SKIP, with the not-started evidence", () => {
+    expect(
+      resolveCheckRow({ status: "FAIL", evidence: "exit none in 0.0 s. Last output: not started: the run was interrupted", processStates: ["not-started"] }),
+    ).toEqual({ status: "SKIP", evidence: "not started, the run was stopped" })
+    // A probe that never ran must not give a SKIP with a false reason either.
+    expect(resolveCheckRow({ status: "SKIP", evidence: "no GUI session of this user", processStates: ["not-started", "not-started"] })).toEqual({
+      status: "SKIP",
+      evidence: NOT_STARTED_EVIDENCE,
+    })
+    expect(checkRunState(["not-started", "not-started"])).toBe("not-started")
+  })
+
+  it("keeps a check that the stop cut short as FAIL, with evidence that names the stop", () => {
+    expect(resolveCheckRow({ status: "FAIL", evidence: "exit none (signal SIGTERM) in 12.0 s", processStates: ["interrupted"] })).toEqual({
+      status: "FAIL",
+      evidence: "interrupted, the run was stopped during this check: exit none (signal SIGTERM) in 12.0 s",
+    })
+    // One step of the check ran, and the stop refused the next step.
+    expect(checkRunState(["finished", "not-started"])).toBe("interrupted")
+    expect(resolveCheckRow({ status: "FAIL", evidence: "git failed", processStates: ["finished", "not-started"] })).toEqual({
+      status: "FAIL",
+      evidence: "interrupted, the run was stopped during this check: git failed",
+    })
+  })
+
+  it("leaves a check that the stop did not touch as it is", () => {
+    expect(resolveCheckRow({ status: "FAIL", evidence: "exit 1 in 3.0 s", processStates: ["finished"] })).toEqual({ status: "FAIL", evidence: "exit 1 in 3.0 s" })
+    expect(resolveCheckRow({ status: "PASS", evidence: "exit 0 in 3.0 s", processStates: ["interrupted"] })).toEqual({ status: "PASS", evidence: "exit 0 in 3.0 s" })
+    // No process: the check ran inside the script, for example the LAN address.
+    expect(checkRunState([])).toBe("finished")
+    expect(resolveCheckRow({ status: "FAIL", evidence: "no non-internal IPv4 address", processStates: [] })).toEqual({
+      status: "FAIL",
+      evidence: "no non-internal IPv4 address",
+    })
+  })
+
+  it("names the stop, before a failed dependency, as the reason that a phase does not start", () => {
+    const blocked = "skipped: the sync phase failed on my-mini"
+    expect(reasonNotToStart({ stopped: true, blockedReason: null })).toBe("not started, the run was stopped")
+    expect(reasonNotToStart({ stopped: true, blockedReason: blocked })).toBe(NOT_STARTED_EVIDENCE)
+    expect(reasonNotToStart({ stopped: false, blockedReason: blocked })).toBe(blocked)
+    expect(reasonNotToStart({ stopped: false, blockedReason: null })).toBeNull()
+  })
+
+  it("counts a run stopped during pnpm typecheck as one FAIL and the checks after it as SKIP", () => {
+    const typecheck = resolveCheckRow({ status: "FAIL", evidence: "exit none (signal SIGTERM) in 30.0 s", processStates: ["interrupted"] })
+    const test = resolveCheckRow({ status: "FAIL", evidence: "no Vitest summary line found; exit none in 0.0 s", processStates: ["not-started"] })
+    const rows: FleetRow[] = [
+      { host: "local", phase: "preflight", check: "Local git state", status: "PASS", evidence: "HEAD abc" },
+      { host: "local", phase: "unit", check: "pnpm typecheck", ...typecheck },
+      { host: "local", phase: "unit", check: "pnpm test", ...test },
+      { host: "local", phase: "desktop", check: "pnpm verify-desktop", status: "SKIP", evidence: reasonNotToStart({ stopped: true, blockedReason: null }) ?? "" },
+    ]
+    expect(summarizeRows(rows)).toEqual({ passed: 1, failed: 1, skipped: 2 })
+    expect(rows.filter((row) => row.status === "SKIP").map((row) => row.evidence)).toEqual([NOT_STARTED_EVIDENCE, NOT_STARTED_EVIDENCE])
   })
 })
 

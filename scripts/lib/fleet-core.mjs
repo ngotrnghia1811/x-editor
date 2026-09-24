@@ -629,6 +629,49 @@ export function createHostTracker(host, dependencies) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// A stopped run
+// ---------------------------------------------------------------------------
+
+// The evidence of a check that never started, because the user stopped the
+// run, for example with Ctrl+C.
+export const NOT_STARTED_EVIDENCE = "not started, the run was stopped"
+
+// The state of one process of a check, set by the script that ran it:
+// - "finished": the process ran to its own end.
+// - "interrupted": the process still ran when the run was stopped.
+// - "not-started": the stopped run did not start the process.
+// The state of a check follows from the states of its processes:
+// - No process: the check ran inside the script, so it finished.
+// - Every process "not-started": the check never started.
+// - Otherwise, any process that did not finish: the stop cut the check short.
+export function checkRunState(processStates) {
+  if (processStates.length === 0) return "finished"
+  if (processStates.every((state) => state === "not-started")) return "not-started"
+  if (processStates.some((state) => state !== "finished")) return "interrupted"
+  return "finished"
+}
+
+// The status and the evidence of one check row after a stop:
+// - A check that never started reads SKIP, with `NOT_STARTED_EVIDENCE`.
+//   WHY not FAIL: nothing ran, so nothing failed.
+// - A FAIL of a check that the stop cut short stays FAIL, and the evidence
+//   names the stop.
+// - Every other row stays as it is.
+export function resolveCheckRow({ status, evidence, processStates }) {
+  const state = checkRunState(processStates)
+  if (state === "not-started") return { status: "SKIP", evidence: NOT_STARTED_EVIDENCE }
+  if (state === "interrupted" && status === "FAIL") return { status, evidence: `interrupted, the run was stopped during this check: ${evidence}` }
+  return { status, evidence }
+}
+
+// The reason that a phase does not start on one host, or null when it can
+// start. WHY the stop comes first: a stopped run starts no new check, even
+// on a host where an earlier phase failed.
+export function reasonNotToStart({ stopped, blockedReason }) {
+  return stopped ? NOT_STARTED_EVIDENCE : blockedReason
+}
+
 export function summarizeRows(rows) {
   return {
     passed: rows.filter((row) => row.status === "PASS").length,

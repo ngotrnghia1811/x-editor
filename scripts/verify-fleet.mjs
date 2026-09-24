@@ -51,6 +51,7 @@ import {
   formatVitestSummary,
   LOCAL_HOST,
   LOCAL_PHASE_DEPENDENCIES,
+  NOT_STARTED_EVIDENCE,
   parseFleetArgs,
   parseInstalledLines,
   parseKeyValueLines,
@@ -60,10 +61,12 @@ import {
   parseVitestSummary,
   pickGuiEnvironment,
   quoteForShell,
+  reasonNotToStart,
   redactSecrets,
   REMOTE_PHASE_DEPENDENCIES,
   REMOTE_PREAMBLE,
   remotePathExpr,
+  resolveCheckRow,
   summarizeRows,
   TOOLCHAIN_PROBE_SCRIPT,
   uncommittedCodePaths,
@@ -153,18 +156,22 @@ function say(run, text = "") {
   run.transcript.push(clean)
 }
 
-function addRow(run, host, phase, check, status, evidence) {
-  const row = { host, phase, check, status, evidence: redactSecrets(evidence) }
+// `processes` holds the `runProcess` results that the check read. WHY:
+// after a stop, `resolveCheckRow` turns a check whose processes never
+// started into a SKIP, and names the stop in a check that it cut short.
+function addRow(run, host, phase, check, status, evidence, processes = []) {
+  const resolved = resolveCheckRow({ status, evidence, processStates: processes.map((result) => result.runState) })
+  const row = { host, phase, check, status: resolved.status, evidence: redactSecrets(resolved.evidence) }
   run.rows.push(row)
-  run.trackers[host]?.record(phase, status)
-  say(run, `[${host}] ${status} ${check}: ${row.evidence}`)
+  run.trackers[host]?.record(phase, row.status)
+  say(run, `[${host}] ${row.status} ${check}: ${row.evidence}`)
   return row
 }
 
 // Records SKIP rows for a phase that cannot run, and returns `true` when
-// the phase is blocked.
+// the phase is blocked or the run was stopped.
 function skipIfBlocked(run, host, phase, checks) {
-  const reason = run.trackers[host].blockedReason(phase)
+  const reason = reasonNotToStart({ stopped: run.interrupted, blockedReason: run.trackers[host].blockedReason(phase) })
   if (reason === null) return false
   for (const check of checks) addRow(run, host, phase, check, "SKIP", reason)
   return true
@@ -182,11 +189,12 @@ async function appendLog(run, host, phase, text) {
 
 // Runs one process with a timeout, a progress line every 30 seconds, and a
 // full log entry: the exact command, the script it read on stdin, the exit
-// code, and all of stdout and stderr. Never rejects.
+// code, and all of stdout and stderr. Never rejects. `runState` is one of
+// the process states that `checkRunState` in `lib/fleet-core.mjs` reads.
 function runProcess(run, { host, phase, label, command, args, cwd, env, input, timeoutMs }) {
   const startedAt = new Date()
   if (run.interrupted) {
-    return Promise.resolve({ code: null, signal: null, stdout: "", stderr: "not started: the run was interrupted", timedOut: false, durationMs: 0 })
+    return Promise.resolve({ code: null, signal: null, stdout: "", stderr: "not started: the run was interrupted", timedOut: false, durationMs: 0, runState: "not-started" })
   }
   return new Promise((resolve) => {
     const child = spawn(command, args, { cwd, env: env ?? process.env, stdio: ["pipe", "pipe", "pipe"] })
@@ -218,6 +226,10 @@ function runProcess(run, { host, phase, label, command, args, cwd, env, input, t
       // A spawn failure can emit both `error` and `close`.
       if (finished) return
       finished = true
+      // WHY read the flag when the process ends: the process started before
+      // any stop, so a stop that came before its end cut it short. `cleanup`
+      // clears the flag while its own steps run, so those read "finished".
+      const runState = run.interrupted ? "interrupted" : "finished"
       clearTimeout(timer)
       clearInterval(progress)
       run.children.delete(child)
@@ -243,7 +255,7 @@ function runProcess(run, { host, phase, label, command, args, cwd, env, input, t
       await appendLog(run, host, phase, `${header}\n`).catch((error) => {
         console.error(`[fleet] could not write the ${host} ${phase} log: ${describeFailure(error)}`)
       })
-      resolve({ code, signal, stdout, stderr, timedOut, durationMs })
+      resolve({ code, signal, stdout, stderr, timedOut, durationMs, runState })
     }
     child.once("error", (error) => void finish(null, null, describeFailure(error)))
     child.once("close", (code, signal) => void finish(code, signal, null))
@@ -356,7 +368,7 @@ async function localPreflight(run) {
     evidence += `. WARNING: uncommitted edits under packages/ or scripts/ do not reach the remote machines: ${codeEdits.join(", ")}`
     run.notes.push(`Uncommitted edits under packages/ or scripts/ did not reach the remote machines: ${codeEdits.join(", ")}`)
   }
-  addRow(run, LOCAL_HOST, "preflight", "Local git state", gitOk ? "PASS" : "FAIL", gitOk ? evidence : `git failed: ${processEvidence(head)}`)
+  addRow(run, LOCAL_HOST, "preflight", "Local git state", gitOk ? "PASS" : "FAIL", gitOk ? evidence : `git failed: ${processEvidence(head)}`, [head, branch, origin, status])
 
   const lan = listLanAddresses()
   run.lanAddress = lan[0]?.address ?? null
@@ -386,6 +398,7 @@ async function localPreflight(run) {
     "Local Node.js and pnpm",
     localToolchainOk ? "PASS" : "FAIL",
     localToolchainOk ? `node ${nodeVersion}, pnpm ${run.localPnpmVersion}` : processEvidence(versions),
+    [versions],
   )
 }
 
@@ -419,6 +432,7 @@ async function remotePreflight(run, host) {
     ok
       ? `${values["OS_VERSION"]}, ${values["UNAME_S"]} ${values["UNAME_M"]}, user ${values["REMOTE_USER"]}, sees this Mac at ${values["SEES_CLIENT_AT"]}`
       : `ssh ${SSH_OPTIONS.join(" ")} ${host} failed: ${processEvidence(result)}. Check that the machine is awake, that sshd runs, and that the name resolves.`,
+    [result],
   )
 }
 
@@ -429,7 +443,12 @@ async function remotePreflight(run, host) {
 async function remoteToolchain(run, host) {
   const checks = ["Node.js meets the minimum version", "pnpm is installed"]
   if (skipIfBlocked(run, host, "toolchain", checks)) return
-  const probeOnce = async (label) => parseToolchainProbe((await runRemote(run, host, "toolchain", label, TOOLCHAIN_PROBE_SCRIPT, QUICK_MS)).stdout)
+  // The last probe process, so the two rows below can pass it to `addRow`.
+  let probeResult = null
+  const probeOnce = async (label) => {
+    probeResult = await runRemote(run, host, "toolchain", label, TOOLCHAIN_PROBE_SCRIPT, QUICK_MS)
+    return parseToolchainProbe(probeResult.stdout)
+  }
   let probe = await probeOnce("toolchain probe")
   let assessment = assessToolchain(probe, MINIMUM_NODE_VERSION, run.localPnpmVersion ?? "0")
   const missing = { needNode: assessment.needNode, needPnpm: assessment.needPnpm, pnpmVersion: run.localPnpmVersion ?? "latest" }
@@ -438,7 +457,7 @@ async function remoteToolchain(run, host) {
     say(run, `[${host}] --bootstrap: installing ${[assessment.needNode ? `nvm and Node.js ${BOOTSTRAP_NODE_MAJOR}` : null, assessment.needPnpm ? `pnpm ${run.localPnpmVersion}` : null].filter(Boolean).join(" and ")} in the user's home folder`)
     const result = await runRemote(run, host, "toolchain", "bootstrap install (user scope, no sudo)", buildBootstrapScript(missing), BOOTSTRAP_MS)
     for (const installed of parseInstalledLines(result.stdout)) run.installs.push(`${host}: ${installed}`)
-    addRow(run, host, "toolchain", "Bootstrap install ran", result.code === 0 ? "PASS" : "FAIL", `${processEvidence(result)}. Installed: ${parseInstalledLines(result.stdout).join("; ") || "(nothing reported)"}`)
+    addRow(run, host, "toolchain", "Bootstrap install ran", result.code === 0 ? "PASS" : "FAIL", `${processEvidence(result)}. Installed: ${parseInstalledLines(result.stdout).join("; ") || "(nothing reported)"}`, [result])
     probe = await probeOnce("toolchain probe after bootstrap")
     assessment = assessToolchain(probe, MINIMUM_NODE_VERSION, run.localPnpmVersion ?? "0")
   }
@@ -452,6 +471,7 @@ async function remoteToolchain(run, host) {
     checks[0],
     assessment.nodeOk ? "PASS" : "FAIL",
     probe.nodeVersion ? `node ${probe.nodeVersion} at ${probe.nodePath}, need ${MINIMUM_NODE_VERSION} or newer` : "node is not on PATH, after the nvm, Homebrew, and ~/.local/bin preamble",
+    [probeResult],
   )
   addRow(
     run,
@@ -462,6 +482,7 @@ async function remoteToolchain(run, host) {
     probe.pnpmVersion
       ? `pnpm ${probe.pnpmVersion} at ${probe.pnpmPath}; this Mac has ${run.localPnpmVersion}; same major version=${assessment.pnpmMajorMatches}`
       : "pnpm is not on PATH",
+    [probeResult],
   )
   if (!assessment.nodeOk || !assessment.pnpmOk) {
     const guidance = buildInstallGuidance({ needNode: !assessment.nodeOk, needPnpm: !assessment.pnpmOk, pnpmVersion: run.localPnpmVersion ?? "latest" })
@@ -487,6 +508,7 @@ async function createBundle(run) {
     "Git bundle of HEAD and the branch",
     ok ? "PASS" : "FAIL",
     ok ? `bundle of ${run.branch} at ${run.localHead}, verified` : processEvidence(verify ?? create),
+    verify ? [create, verify] : [create],
   )
   return ok
 }
@@ -511,7 +533,7 @@ async function remoteSyncAndInstall(run, host, bundleOk) {
     args: [...SSH_OPTIONS.slice(0, 4), "-q", run.bundlePath, `${host}:${remoteBundle}`],
     timeoutMs: TRANSFER_MS,
   })
-  addRow(run, host, "sync", syncChecks[0], copy.code === 0 ? "PASS" : "FAIL", copy.code === 0 ? `copied to ${remoteBundle} in ${formatSeconds(copy.durationMs)}` : processEvidence(copy))
+  addRow(run, host, "sync", syncChecks[0], copy.code === 0 ? "PASS" : "FAIL", copy.code === 0 ? `copied to ${remoteBundle} in ${formatSeconds(copy.durationMs)}` : processEvidence(copy), [copy])
   if (copy.code !== 0) {
     skipIfBlocked(run, host, "install", ["pnpm install --frozen-lockfile"])
     return
@@ -531,7 +553,7 @@ async function remoteSyncAndInstall(run, host, bundleOk) {
   } else {
     syncEvidence = processEvidence(result)
   }
-  addRow(run, host, "sync", syncChecks[1], result.code === 0 ? "PASS" : "FAIL", syncEvidence)
+  addRow(run, host, "sync", syncChecks[1], result.code === 0 ? "PASS" : "FAIL", syncEvidence, [result])
   const headMatches = result.code === 0 && sync.remoteHead === run.localHead
   run.facts[host].commit = sync.remoteHead
   addRow(
@@ -541,6 +563,7 @@ async function remoteSyncAndInstall(run, host, bundleOk) {
     syncChecks[2],
     result.code === 0 ? (headMatches ? "PASS" : "FAIL") : "SKIP",
     result.code === 0 ? `remote ${sync.remoteHead}, local ${run.localHead}` : "skipped: the code sync did not finish",
+    [result],
   )
 
   const installChecks = ["pnpm install --frozen-lockfile"]
@@ -577,7 +600,7 @@ async function remoteSyncAndInstall(run, host, bundleOk) {
   if (install.code === 0 && values["STORE_EXISTED"] === "no" && values["PNPM_STORE"]) {
     run.installs.push(`${host}: created the pnpm package store ${values["PNPM_STORE"]}`)
   }
-  addRow(run, host, "install", installChecks[0], install.code === 0 ? "PASS" : "FAIL", install.code === 0 ? `installed in ${formatSeconds(install.durationMs)}` : processEvidence(install))
+  addRow(run, host, "install", installChecks[0], install.code === 0 ? "PASS" : "FAIL", install.code === 0 ? `installed in ${formatSeconds(install.durationMs)}` : processEvidence(install), [install])
   if (isLinux && (install.code === 0 || install.code === 32)) {
     const binding = values["ROLLDOWN_BINDING"]
     addRow(
@@ -587,6 +610,7 @@ async function remoteSyncAndInstall(run, host, bundleOk) {
       "rolldown Linux native binding present",
       binding && binding !== "MISSING" ? "PASS" : "FAIL",
       `${binding ?? "not reported"}${values["ROLLDOWN_FIRST_TRY"] ? ` (first try: ${values["ROLLDOWN_FIRST_TRY"]})` : ""}`,
+      [install],
     )
   }
 }
@@ -607,7 +631,7 @@ async function unitChecks(run, host) {
       ? runLocal(run, "unit", label, "pnpm", [command], { timeoutMs })
       : runRemote(run, host, "unit", label, [pidFileLine(run, host, `unit-${command}`), `cd ${repoExpr(run)} || exit 13`, `pnpm ${command}`].join("\n"), timeoutMs)
   const typecheck = await runStep("pnpm typecheck", "typecheck", TYPECHECK_MS)
-  addRow(run, host, "unit", checks[0], typecheck.code === 0 ? "PASS" : "FAIL", typecheck.code === 0 ? `exit 0 in ${formatSeconds(typecheck.durationMs)}` : processEvidence(typecheck))
+  addRow(run, host, "unit", checks[0], typecheck.code === 0 ? "PASS" : "FAIL", typecheck.code === 0 ? `exit 0 in ${formatSeconds(typecheck.durationMs)}` : processEvidence(typecheck), [typecheck])
   const test = await runStep("pnpm test", "test", TEST_MS)
   const summary = parseVitestSummary(test.stdout)
   run.facts[host].tests = formatVitestSummary(summary)
@@ -618,6 +642,7 @@ async function unitChecks(run, host) {
     checks[1],
     test.code === 0 && summary.totals.failed === 0 && summary.packages.length > 0 ? "PASS" : "FAIL",
     `${formatVitestSummary(summary)}; ${test.code === 0 ? `exit 0 in ${formatSeconds(test.durationMs)}` : processEvidence(test)}`,
+    [test],
   )
 }
 
@@ -672,7 +697,8 @@ async function startFleetHub(run) {
   })
   run.hub = hub
   const banner = await waitForHubBanner(child, HUB_START_MS)
-  return { ...banner, hub }
+  // The same process state as a `runProcess` result, for `addRow`.
+  return { ...banner, hub, runState: run.interrupted ? "interrupted" : "finished" }
 }
 
 async function stopFleetHub(run) {
@@ -732,6 +758,12 @@ function describeClient(outcome) {
 }
 
 async function liveSync(run) {
+  // WHY: a stopped run starts no hub and no client. The hub does not go
+  // through `runProcess`, so nothing else refuses to start it.
+  if (run.interrupted) {
+    addRow(run, LOCAL_HOST, "livesync", "Three-machine live sync test", "SKIP", NOT_STARTED_EVIDENCE)
+    return
+  }
   const participants = run.hosts.filter((host) => run.trackers[host].blockedReason("livesync") === null)
   const blocked = run.hosts.filter((host) => !participants.includes(host))
   for (const host of blocked) addRow(run, host, "livesync", "Takes part in the live sync test", "SKIP", run.trackers[host].blockedReason("livesync"))
@@ -748,6 +780,7 @@ async function liveSync(run) {
     "Fleet hub started on this Mac",
     started.ok ? "PASS" : "FAIL",
     started.ok ? `listening on 0.0.0.0:${started.hub.port}, data in a temporary folder, X_EDITOR_DRIVE=0` : `the hub did not print its ready line within ${formatSeconds(HUB_START_MS)}: ${lastLines(started.output)}`,
+    [started],
   )
   if (!started.ok) {
     await stopFleetHub(run)
@@ -772,7 +805,7 @@ async function liveSync(run) {
       const outcome = await runSyncClient(run, host, { room: sequentialRoom, text: marker, waitFor: [...written], holdMs: 1000, label: `sequential: wait for ${written.length} marker(s), write ${marker}` })
       const finalText = outcome.parsed?.finalText ?? ""
       const ok = outcome.parsed?.ok === true && [...written, marker].every((expected) => finalText.includes(expected))
-      addRow(run, host, "livesync", `Sequential hop: read ${written.length} earlier marker(s), then write its own`, ok ? "PASS" : "FAIL", describeClient(outcome))
+      addRow(run, host, "livesync", `Sequential hop: read ${written.length} earlier marker(s), then write its own`, ok ? "PASS" : "FAIL", describeClient(outcome), [outcome.result])
       run.liveSync.hops.push(`sequential ${host}: wall ${outcome.wallMs} ms, client ${outcome.parsed?.tookMs ?? "?"} ms, waited ${outcome.parsed?.waitMs ?? "?"} ms`)
       if (ok) written.push(marker)
     }
@@ -787,6 +820,7 @@ async function liveSync(run) {
       "Sequential: a fresh client on this Mac reads every written marker",
       reader.parsed?.ok === true && written.length > 0 && written.every((marker) => readerText.includes(marker)) ? "PASS" : "FAIL",
       `${describeClient(reader)}; ${written.length} of ${participants.length} machines wrote a marker: ${JSON.stringify(written)}`,
+      [reader.result],
     )
     run.liveSync.hops.push(`sequential fresh read on this Mac: wall ${reader.wallMs} ms`)
 
@@ -799,7 +833,7 @@ async function liveSync(run) {
     )
     participants.forEach((host, index) => {
       const outcome = writers[index]
-      addRow(run, host, "livesync", "Concurrent write", outcome.parsed?.ok === true ? "PASS" : "FAIL", describeClient(outcome))
+      addRow(run, host, "livesync", "Concurrent write", outcome.parsed?.ok === true ? "PASS" : "FAIL", describeClient(outcome), [outcome.result])
       run.liveSync.hops.push(`concurrent write ${host}: wall ${outcome.wallMs} ms`)
     })
     const allMarkers = participants.filter((_, index) => writers[index].parsed?.ok === true).map((host) => markers[host])
@@ -810,7 +844,7 @@ async function liveSync(run) {
     participants.forEach((host, index) => {
       const outcome = readers[index]
       if (outcome.parsed?.ok === true) finalTexts[host] = outcome.parsed.finalText ?? outcome.parsed.textBeforeInsert
-      addRow(run, host, "livesync", "Concurrent: a fresh client reads the room", outcome.parsed?.ok === true ? "PASS" : "FAIL", describeClient(outcome))
+      addRow(run, host, "livesync", "Concurrent: a fresh client reads the room", outcome.parsed?.ok === true ? "PASS" : "FAIL", describeClient(outcome), [outcome.result])
       run.liveSync.hops.push(`concurrent fresh read ${host}: wall ${outcome.wallMs} ms`)
     })
     // The markers of the writers that succeeded, and the texts of the readers
@@ -823,6 +857,7 @@ async function liveSync(run) {
       "Concurrent: every machine ends with the same text, holding every marker",
       convergence.identical && convergence.allPresent && Object.keys(finalTexts).length >= 2 ? "PASS" : "FAIL",
       `${Object.keys(finalTexts).length} of ${participants.length} machines read the room; final texts=${JSON.stringify(finalTexts)}${convergence.missing.length > 0 ? `; missing: ${convergence.missing.join(", ")}` : ""}`,
+      readers.map((outcome) => outcome.result),
     )
   } finally {
     const stopped = await stopFleetHub(run)
@@ -865,16 +900,16 @@ async function fetchRemoteReport(run, host, reportPath) {
 function desktopRow(run, host, result, parsedOutput, reportTarget, extra) {
   const { passed, failed, resultLine } = parsedOutput
   if (result.code === 0 && failed === 0) {
-    addRow(run, host, "desktop", "pnpm verify-desktop", "PASS", `${resultLine} in ${formatSeconds(result.durationMs)}; report ${reportTarget}${extra}`)
+    addRow(run, host, "desktop", "pnpm verify-desktop", "PASS", `${resultLine} in ${formatSeconds(result.durationMs)}; report ${reportTarget}${extra}`, [result])
     return
   }
   const guiError = findGuiAccessError(`${result.stdout}\n${result.stderr}`)
   if (resultLine === null && guiError !== null) {
     // Part 4.4: a GUI access failure is a SKIP with the exact error.
-    addRow(run, host, "desktop", "pnpm verify-desktop", "SKIP", `the harness could not reach a graphical session: "${guiError}"; report ${reportTarget}${extra}`)
+    addRow(run, host, "desktop", "pnpm verify-desktop", "SKIP", `the harness could not reach a graphical session: "${guiError}"; report ${reportTarget}${extra}`, [result])
     return
   }
-  addRow(run, host, "desktop", "pnpm verify-desktop", "FAIL", `${resultLine ?? "no RESULT line"} (passed ${passed ?? "?"}, failed ${failed ?? "?"}); ${processEvidence(result)}; report ${reportTarget}${extra}`)
+  addRow(run, host, "desktop", "pnpm verify-desktop", "FAIL", `${resultLine ?? "no RESULT line"} (passed ${passed ?? "?"}, failed ${failed ?? "?"}); ${processEvidence(result)}; report ${reportTarget}${extra}`, [result])
 }
 
 async function localDesktop(run) {
@@ -908,11 +943,11 @@ async function remoteDesktop(run, host) {
     const environment = pickGuiEnvironment(probe.stdout)
     const userns = parseKeyValueLines(probe.stdout)["USERNS_RESTRICT"] ?? "unknown"
     if (!graphical || (!environment["DISPLAY"] && !environment["WAYLAND_DISPLAY"])) {
-      addRow(run, host, "desktop", "Graphical login session found", "SKIP", `no active local wayland or x11 session with a display for this user. Sessions: ${sessions.join("; ") || "none"}`)
-      addRow(run, host, "desktop", "pnpm verify-desktop", "SKIP", "skipped: no graphical session to show the window")
+      addRow(run, host, "desktop", "Graphical login session found", "SKIP", `no active local wayland or x11 session with a display for this user. Sessions: ${sessions.join("; ") || "none"}`, [probe])
+      addRow(run, host, "desktop", "pnpm verify-desktop", "SKIP", "skipped: no graphical session to show the window", [probe])
       return
     }
-    addRow(run, host, "desktop", "Graphical login session found", "PASS", `${graphical.slice("SESSION=".length)}; environment ${JSON.stringify(environment)}`)
+    addRow(run, host, "desktop", "Graphical login session found", "PASS", `${graphical.slice("SESSION=".length)}; environment ${JSON.stringify(environment)}`, [probe])
     // Part 4.4: the sandbox goes off for this test harness only.
     const sandboxNote = `The Chromium sandbox is OFF for the verify-desktop run on ${host} only (X_EDITOR_VERIFY_ELECTRON_ARGS=--no-sandbox). Reason: Ubuntu 24.04 restricts unprivileged user namespaces (apparmor_restrict_unprivileged_userns=${userns}), and node_modules/electron/dist/chrome-sandbox is not SUID root. The application code never sets this flag.`
     say(run, `[${host}] ${sandboxNote}`)
@@ -952,11 +987,11 @@ async function remoteDesktop(run, host) {
     const hasGui = values["CONSOLE_USER"] === values["ME"] && values["LOGINWINDOW"] === "yes" && values["DOCK"] === "yes"
     const guiEvidence = `console user=${values["CONSOLE_USER"]}, SSH user=${values["ME"]}, loginwindow=${values["LOGINWINDOW"]}, Dock=${values["DOCK"]}`
     if (!hasGui) {
-      addRow(run, host, "desktop", "GUI session of the SSH user found", "SKIP", `no GUI session of this user: ${guiEvidence}`)
-      addRow(run, host, "desktop", "pnpm verify-desktop", "SKIP", "skipped: a macOS app started over SSH needs a console GUI session of the same user")
+      addRow(run, host, "desktop", "GUI session of the SSH user found", "SKIP", `no GUI session of this user: ${guiEvidence}`, [probe])
+      addRow(run, host, "desktop", "pnpm verify-desktop", "SKIP", "skipped: a macOS app started over SSH needs a console GUI session of the same user", [probe])
       return
     }
-    addRow(run, host, "desktop", "GUI session of the SSH user found", "PASS", guiEvidence)
+    addRow(run, host, "desktop", "GUI session of the SSH user found", "PASS", guiEvidence, [probe])
     const script = [pidFileLine(run, host, "desktop"), `cd ${repoExpr(run)} || exit 13`, "pnpm verify-desktop"].join("\n")
     const result = await runRemote(run, host, "desktop", "pnpm verify-desktop (first run downloads Electron)", script, DESKTOP_MS)
     const parsed = parseVerifyDesktopOutput(result.stdout)

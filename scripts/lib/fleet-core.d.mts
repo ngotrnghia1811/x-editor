@@ -133,6 +133,16 @@ export interface HostTracker {
 }
 export declare function createHostTracker(host: string, dependencies: Record<string, string[]>): HostTracker
 
+export type ProcessRunState = "finished" | "interrupted" | "not-started"
+export declare const NOT_STARTED_EVIDENCE: string
+export declare function checkRunState(processStates: ProcessRunState[]): ProcessRunState
+export declare function resolveCheckRow(row: {
+  status: FleetStatus
+  evidence: string
+  processStates: ProcessRunState[]
+}): { status: FleetStatus; evidence: string }
+export declare function reasonNotToStart(options: { stopped: boolean; blockedReason: string | null }): string | null
+
 export interface FleetRow {
   host: string
   phase: string
