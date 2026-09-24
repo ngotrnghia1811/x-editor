@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
   assertNotReservedRoomName,
-  getRoomFromUrl,
   getRoomParamFromUrl,
   INDEX_ROOM_NAME,
   isReservedRoomName,
@@ -25,16 +24,17 @@ describe("reserved room name guard", () => {
 })
 
 describe("room name resolution from the URL", () => {
-  it("returns null from getRoomParamFromUrl when the query has no room, but default from getRoomFromUrl", () => {
+  // Round 18 removed the dead `getRoomFromUrl` export, and with it the
+  // assertions that tested only that function. The assertions on the live
+  // `getRoomParamFromUrl` stay.
+  it("returns null from getRoomParamFromUrl when the query has no room", () => {
     const location = { search: "?diagnostics=1" }
     expect(getRoomParamFromUrl(location)).toBeNull()
-    expect(getRoomFromUrl(location)).toBe("default")
   })
 
-  it("reads a present room parameter the same way from both functions", () => {
+  it("reads a present room parameter", () => {
     const location = { search: "?room=my-doc-id&diagnostics=1" }
     expect(getRoomParamFromUrl(location)).toBe("my-doc-id")
-    expect(getRoomFromUrl(location)).toBe("my-doc-id")
   })
 
   it("builds a URL with the room parameter set, keeping other parameters", () => {

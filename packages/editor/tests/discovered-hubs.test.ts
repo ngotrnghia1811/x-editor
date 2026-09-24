@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { formatDiscoveredHubAddress, resolveManualFieldValue } from "../src/collab/discovered-hubs"
+import { describeDiscoveredHub, formatDiscoveredHubAddress, resolveManualFieldValue } from "../src/collab/discovered-hubs"
 import type { DiscoveredHub } from "../src/collab/host-discovery-bridge"
 
 // Part 4, test 4 of the brief: "The manual-address-wins rule. Assert a
@@ -33,5 +33,18 @@ describe("manual address wins over a discovered address", () => {
     const manual = "ws://old-address:17017"
     const next = resolveManualFieldValue(manual, { type: "hub-clicked", hub })
     expect(next).toBe("ws://192.0.2.20:17017")
+  })
+})
+
+// Round 18 audit minor fix: one hub with no LAN address must not stop the
+// dropdown from rendering every other hub.
+describe("describeDiscoveredHub, the dropdown row text", () => {
+  it("shows the same ws:// address a click writes into the manual field", () => {
+    const hub: DiscoveredHub = { hubId: "abc", wsPort: 17017, addresses: ["192.0.2.20"] }
+    expect(describeDiscoveredHub(hub)).toBe(formatDiscoveredHubAddress(hub))
+  })
+
+  it("names a hub with no LAN address instead of throwing", () => {
+    expect(describeDiscoveredHub({ hubId: "abc", wsPort: 17017, addresses: [] })).toBe("Hub abc (no LAN address)")
   })
 })

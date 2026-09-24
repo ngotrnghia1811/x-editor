@@ -1,6 +1,6 @@
 import type { ConnectionState, SyncClient } from "@x-editor/sync"
 import { describeError } from "../workspace/describe-error"
-import { formatDiscoveredHubAddress, resolveManualFieldValue } from "./discovered-hubs"
+import { describeDiscoveredHub, resolveManualFieldValue } from "./discovered-hubs"
 import { getHostDiscoveryBridge, type DiscoveredHub } from "./host-discovery-bridge"
 import { getHostHubBridge, type HubToggleAddress, type HubToggleState } from "./host-hub-bridge"
 
@@ -74,7 +74,7 @@ export function createConnectionPanel(client: SyncClient): ConnectionPanel {
     for (const hub of hubs) {
       const option = document.createElement("option")
       option.value = hub.hubId
-      option.textContent = formatDiscoveredHubAddress(hub)
+      option.textContent = describeDiscoveredHub(hub)
       discoveredHubsSelect.appendChild(option)
     }
   }
@@ -91,7 +91,17 @@ export function createConnectionPanel(client: SyncClient): ConnectionPanel {
     // the brief: the manual address always wins, and a discovered
     // address never silently replaces it. The user still presses
     // Connect; this click never calls `client.setHubUrl` on its own.
-    input.value = resolveManualFieldValue(input.value, { type: "hub-clicked", hub: selected })
+    //
+    // Round 18 audit minor fix: `formatDiscoveredHubAddress` throws, on
+    // purpose, for a hub that advertised no LAN address. The throw used to
+    // escape this event handler with no visible sign. The message now
+    // shows in the panel's own error text, and the manual field keeps its
+    // value.
+    try {
+      input.value = resolveManualFieldValue(input.value, { type: "hub-clicked", hub: selected })
+    } catch (caught) {
+      errorText.textContent = describeError(caught)
+    }
   })
 
   // Section 2.4 of the brief (round 16): the "Act as hub" toggle sits

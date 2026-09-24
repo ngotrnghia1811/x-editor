@@ -30,6 +30,14 @@ import { toggleHighlightCommand, highlightSchema } from "../markdown/highlight-m
 import { toggleTaskListCommand } from "../markdown/task-list"
 import { isThemeName, THEME_LABELS, THEME_NAMES, type ThemeState } from "../themes"
 import { insertImageWithPrompt, toggleOrInsertLink } from "../editor/link-image-actions"
+import {
+  INSERT_HR_SHORTCUT,
+  INSERT_IMAGE_SHORTCUT,
+  INSERT_TABLE_SHORTCUT,
+  TOGGLE_HIGHLIGHT_SHORTCUT,
+  TOGGLE_LINK_SHORTCUT,
+  TOGGLE_TASK_LIST_SHORTCUT,
+} from "../editor/shortcuts"
 
 export interface ToolbarContext {
   ctx: Ctx
@@ -206,7 +214,7 @@ export function buildToolbarItems(): ToolbarItem[] {
       id: "highlight",
       label: "Highlight",
       glyph: "\u2591",
-      shortcut: "Mod-Alt-h",
+      shortcut: TOGGLE_HIGHLIGHT_SHORTCUT,
       toggle: () => toggleHighlightCommand.run(),
       markType: (ctx) => highlightSchema.type(ctx),
     }),
@@ -216,7 +224,7 @@ export function buildToolbarItems(): ToolbarItem[] {
       id: "link",
       label: "Link",
       glyph: "\u{1F517}",
-      shortcut: "Mod-k",
+      shortcut: TOGGLE_LINK_SHORTCUT,
       run: (context) => toggleOrInsertLink(context.ctx),
       isActive: (context) => isMarkSelectedCommand.run(linkSchema.type(context.ctx)),
     },
@@ -242,7 +250,7 @@ export function buildToolbarItems(): ToolbarItem[] {
       id: "task-list",
       label: "Task list",
       glyph: "\u2611",
-      shortcut: "Mod-Alt-9",
+      shortcut: TOGGLE_TASK_LIST_SHORTCUT,
       run: () => {
         toggleTaskListCommand.run()
       },
@@ -268,7 +276,7 @@ export function buildToolbarItems(): ToolbarItem[] {
       id: "table",
       label: "Table",
       glyph: "\u2637",
-      shortcut: "Mod-Alt-t",
+      shortcut: INSERT_TABLE_SHORTCUT,
       run: () => insertTableCommand.run({}),
       nodeType: (ctx) => tableSchema.type(ctx),
     }),
@@ -277,7 +285,7 @@ export function buildToolbarItems(): ToolbarItem[] {
       id: "hr",
       label: "Horizontal rule",
       glyph: "\u2015",
-      shortcut: "Mod-Alt-r",
+      shortcut: INSERT_HR_SHORTCUT,
       run: () => {
         insertHrCommand.run()
       },
@@ -287,7 +295,7 @@ export function buildToolbarItems(): ToolbarItem[] {
       id: "image",
       label: "Image",
       glyph: "\u{1F5BC}",
-      shortcut: "Mod-Alt-m",
+      shortcut: INSERT_IMAGE_SHORTCUT,
       run: insertImageWithPrompt,
     },
     { kind: "separator" },

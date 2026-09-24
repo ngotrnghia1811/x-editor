@@ -1,0 +1,25 @@
+// Round 18 audit minor fix: each of these shortcuts was written twice, once
+// in the keymap that binds it and once in `toolbar/toolbar-items.ts`,
+// which shows it in the button's tooltip and accessible label. Two copies
+// can drift apart, and then the tooltip names a key that does nothing. The
+// keymaps and the toolbar now read the same constant.
+//
+// Only these six are here, because only these six are bound in this
+// package. Milkdown's own presets bind the other toolbar shortcuts, for
+// example `Mod-b`, so `toolbar-items.ts` still spells those out.
+
+// `markdown/task-list.ts`. `Mod-Alt-9` extends the pattern already used by
+// ordered list (`Mod-Alt-7`) and bullet list (`Mod-Alt-8`).
+export const TOGGLE_TASK_LIST_SHORTCUT = "Mod-Alt-9"
+
+// `markdown/highlight-mark.ts`. `Mod-Alt-h` follows the `Mod-Alt-<letter>`
+// family Milkdown already uses for strikethrough (`Mod-Alt-x`) and code
+// block (`Mod-Alt-c`).
+export const TOGGLE_HIGHLIGHT_SHORTCUT = "Mod-Alt-h"
+
+// `editor/extra-keymap.ts`. `Mod-k` for link follows the convention most
+// editors use. The other three extend the same `Mod-Alt-<letter>` family.
+export const TOGGLE_LINK_SHORTCUT = "Mod-k"
+export const INSERT_IMAGE_SHORTCUT = "Mod-Alt-m"
+export const INSERT_HR_SHORTCUT = "Mod-Alt-r"
+export const INSERT_TABLE_SHORTCUT = "Mod-Alt-t"

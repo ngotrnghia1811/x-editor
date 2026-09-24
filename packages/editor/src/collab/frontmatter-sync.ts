@@ -1,5 +1,5 @@
 import type * as Y from "yjs"
-import { EMPTY_FRONTMATTER_EXTRAS, type FrontmatterExtras } from "../markdown/frontmatter"
+import { EMPTY_FRONTMATTER_EXTRAS, type FrontmatterEntry, type FrontmatterExtras } from "../markdown/frontmatter"
 
 // Sibling of `theme-sync.ts`'s `THEME_META_KEY`, inside the same `meta`
 // `Y.Map` (`META_MAP_NAME` in `theme-sync.ts`). `theme` keeps its own
@@ -9,17 +9,45 @@ import { EMPTY_FRONTMATTER_EXTRAS, type FrontmatterExtras } from "../markdown/fr
 // key instead, so all three machines agree on the same imported shape.
 export const FRONTMATTER_META_KEY = "frontmatter"
 
+// WHY a line feed is refused inside any field: `applyFrontmatter` writes
+// each entry as exactly one line of the exported frontmatter block. A
+// field with a line feed adds lines that the entry list does not model,
+// for example a second `---` that closes the block early. A lone carriage
+// return stays allowed, because `extractFrontmatter` splits on line feeds
+// only and can keep one from an imported file.
+function isSingleLine(value: unknown): value is string {
+  return typeof value === "string" && !value.includes("\n")
+}
+
+// Round 18 audit minor fix: the old guard checked only that `entries` was
+// an array, so one malformed entry reached `applyFrontmatter` on export.
+// Every entry must now match one of the two shapes
+// `markdown/frontmatter.ts` produces.
+function isFrontmatterEntry(value: unknown): value is FrontmatterEntry {
+  if (typeof value !== "object" || value === null) return false
+  const candidate = value as Record<string, unknown>
+  if (candidate.type === "pair") {
+    return isSingleLine(candidate.key) && candidate.key.trim().length > 0 && isSingleLine(candidate.value)
+  }
+  if (candidate.type === "raw") {
+    return isSingleLine(candidate.text)
+  }
+  return false
+}
+
 // Guards a value that rode in over the wire, for example from an older
 // build that never wrote this key, or a remote peer sending something
 // unexpected. Mirrors the same never-throw contract `readThemeFromMeta`
-// keeps in `theme-sync.ts`.
+// keeps in `theme-sync.ts`. One malformed entry rejects the whole value,
+// because `themeIndex` counts positions in the full list, so a filtered
+// list puts `theme` back in the wrong place.
 function isFrontmatterExtras(value: unknown): value is FrontmatterExtras {
   if (typeof value !== "object" || value === null) return false
   const candidate = value as Record<string, unknown>
-  return (
-    Array.isArray(candidate.entries) &&
-    (typeof candidate.themeIndex === "number" || candidate.themeIndex === null)
-  )
+  const themeIndexValid =
+    candidate.themeIndex === null ||
+    (typeof candidate.themeIndex === "number" && Number.isInteger(candidate.themeIndex) && candidate.themeIndex >= 0)
+  return Array.isArray(candidate.entries) && candidate.entries.every(isFrontmatterEntry) && themeIndexValid
 }
 
 export function readFrontmatterExtrasFromMeta(meta: Y.Map<unknown>): FrontmatterExtras {

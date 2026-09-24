@@ -5,41 +5,41 @@ import path from "node:path"
 import WS from "ws"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { roomFilePath } from "../src/persistence"
-import { isValidRoomName, MAX_ROOM_NAME_LENGTH, validateRoomName } from "../src/room-name"
+import { MAX_ROOM_NAME_LENGTH, validateRoomName } from "../src/room-name"
 import { startHub, type Hub } from "../src/server"
 
 // Part 4, test 5 (hub half): "Assert the hub rejects an empty name, a
 // 200-character name, and a name with a slash."
 describe("room name validation, pure", () => {
   it("rejects an empty name", () => {
-    expect(isValidRoomName("")).toBe(false)
+    expect(validateRoomName("").valid).toBe(false)
     expect(validateRoomName("").reason).toMatch(/empty/)
   })
 
   it("rejects a name longer than 128 characters", () => {
     const longName = "a".repeat(200)
     expect(longName).toHaveLength(200)
-    expect(isValidRoomName(longName)).toBe(false)
+    expect(validateRoomName(longName).valid).toBe(false)
     expect(validateRoomName(longName).reason).toMatch(/128/)
   })
 
   it("accepts the 128 character boundary and rejects one character past it", () => {
-    expect(isValidRoomName("a".repeat(MAX_ROOM_NAME_LENGTH))).toBe(true)
-    expect(isValidRoomName("a".repeat(MAX_ROOM_NAME_LENGTH + 1))).toBe(false)
+    expect(validateRoomName("a".repeat(MAX_ROOM_NAME_LENGTH)).valid).toBe(true)
+    expect(validateRoomName("a".repeat(MAX_ROOM_NAME_LENGTH + 1)).valid).toBe(false)
   })
 
   it("rejects a name with a forward or backward slash", () => {
-    expect(isValidRoomName("a/b")).toBe(false)
-    expect(isValidRoomName("a\\b")).toBe(false)
+    expect(validateRoomName("a/b").valid).toBe(false)
+    expect(validateRoomName("a\\b").valid).toBe(false)
   })
 
   it("accepts a normal document id, and accepts __index (a hub-level guard, not a reserved-name guard)", () => {
-    expect(isValidRoomName(randomUUID())).toBe(true)
+    expect(validateRoomName(randomUUID()).valid).toBe(true)
     // Section 2.5: "The __index room persists exactly like any other
     // room. Do not special case it in persistence." Rejecting `__index`
     // is the CLIENT's job (`packages/editor/src/collab/room.ts`'s
     // `isReservedRoomName`), proven by `packages/editor/tests/room.test.ts`.
-    expect(isValidRoomName("__index")).toBe(true)
+    expect(validateRoomName("__index").valid).toBe(true)
   })
 })
 

@@ -36,7 +36,3 @@ export function validateRoomName(name: string): RoomNameValidation {
   }
   return { valid: true }
 }
-
-export function isValidRoomName(name: string): boolean {
-  return validateRoomName(name).valid
-}

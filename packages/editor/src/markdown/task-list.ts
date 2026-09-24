@@ -3,6 +3,7 @@ import { bulletListSchema, listItemSchema } from "@milkdown/kit/preset/commonmar
 import { findParentNode } from "@milkdown/kit/prose"
 import { wrapIn } from "@milkdown/kit/prose/commands"
 import { $command, $useKeymap } from "@milkdown/kit/utils"
+import { TOGGLE_TASK_LIST_SHORTCUT } from "../editor/shortcuts"
 
 // `@milkdown/preset-gfm` only ships an input rule for `[ ] `/`[x] ` typed at
 // the start of a line. It ships no command, so the toolbar's task list
@@ -34,11 +35,10 @@ export const toggleTaskListCommand = $command("ToggleTaskList", (ctx) => () => (
   })
 })
 
-// `Mod-Alt-9` extends the pattern already used by ordered list (`Mod-Alt-7`)
-// and bullet list (`Mod-Alt-8`).
+// `../editor/shortcuts.ts` holds the key and the reason it was chosen.
 export const taskListKeymap = $useKeymap("taskListKeymap", {
   ToggleTaskList: {
-    shortcuts: "Mod-Alt-9",
+    shortcuts: TOGGLE_TASK_LIST_SHORTCUT,
     command: (ctx) => {
       const commands = ctx.get(commandsCtx)
       return () => commands.call(toggleTaskListCommand.key)

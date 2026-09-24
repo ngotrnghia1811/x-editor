@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { BackoffExhaustedError } from "../../src/drive/backoff"
-import { InMemoryDriveApi, SimulatedDriveError } from "../../src/drive/in-memory-drive-api"
+import { InMemoryDriveApi, SimulatedDriveError } from "./in-memory-drive-api"
 import { withRetryingDriveApi } from "../../src/drive/with-retrying-drive-api"
 
 // Part 5, test 9 and test 10. `sleep` is stubbed to resolve immediately, so

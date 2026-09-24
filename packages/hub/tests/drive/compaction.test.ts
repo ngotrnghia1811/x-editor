@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import * as Y from "yjs"
 import { describe, expect, it } from "vitest"
 import { DriveRoomStore } from "../../src/drive/drive-room-store"
-import { InMemoryDriveApi } from "../../src/drive/in-memory-drive-api"
+import { InMemoryDriveApi } from "./in-memory-drive-api"
 
 // Part 5, test 5: 5 chunks fold into 1 snapshot, the chunks disappear, and
 // the restored text stays unchanged (Part 3.3 of the brief).

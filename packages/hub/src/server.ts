@@ -82,11 +82,11 @@ function toUint8Array(data: WebSocket.RawData): Uint8Array {
   return new Uint8Array(data)
 }
 
-// WHY no "empty name defaults to 'default'" fallback: the client already
-// resolves an empty `?room=` to `"default"` before it ever opens a socket
-// (`packages/editor/src/collab/room.ts`'s `getRoomFromUrl`), so a request
-// that reaches this hub with a genuinely empty room name skipped that
-// step. Section 2.5 of the brief requires the hub to reject an empty name
+// WHY no "empty name defaults to 'default'" fallback: the editor never
+// opens a socket for an empty room name. When `?room=` is empty,
+// `packages/editor/src/main.ts` (`resolveInitialRoom`) opens the newest
+// document or creates a new one, so a request that reaches this hub with a
+// genuinely empty room name did not come from the editor. Section 2.5 of the brief requires the hub to reject an empty name
 // outright, so this function returns whatever the URL actually named,
 // empty string included, and lets `validateRoomName` (`./room-name.ts`)
 // make that call.

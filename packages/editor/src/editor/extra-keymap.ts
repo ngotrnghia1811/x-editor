@@ -3,37 +3,42 @@ import { insertHrCommand } from "@milkdown/kit/preset/commonmark"
 import { insertTableCommand } from "@milkdown/kit/preset/gfm"
 import { $useKeymap } from "@milkdown/kit/utils"
 import { insertImageWithPrompt, toggleOrInsertLink } from "./link-image-actions"
+import {
+  INSERT_HR_SHORTCUT,
+  INSERT_IMAGE_SHORTCUT,
+  INSERT_TABLE_SHORTCUT,
+  TOGGLE_LINK_SHORTCUT,
+} from "./shortcuts"
 
 // `@milkdown/preset-commonmark` and `@milkdown/preset-gfm` ship no keymap
 // for link, image, horizontal rule, or table. Section 5.3 requires every
 // toolbar button to carry a working shortcut, so this module adds the four
-// that are missing. `Mod-k` for link follows the convention most editors
-// use. The other three extend the `Mod-Alt-<letter>` family Milkdown already
-// uses for strikethrough, code block, and the two list types.
+// that are missing. `./shortcuts.ts` holds the keys and the reason each
+// was chosen.
 export const extraShortcutsKeymap = $useKeymap("xEditorExtraKeymap", {
   ToggleLink: {
-    shortcuts: "Mod-k",
+    shortcuts: TOGGLE_LINK_SHORTCUT,
     command: (ctx) => () => {
       toggleOrInsertLink(ctx)
       return true
     },
   },
   InsertImage: {
-    shortcuts: "Mod-Alt-m",
+    shortcuts: INSERT_IMAGE_SHORTCUT,
     command: () => () => {
       insertImageWithPrompt()
       return true
     },
   },
   InsertHr: {
-    shortcuts: "Mod-Alt-r",
+    shortcuts: INSERT_HR_SHORTCUT,
     command: (ctx) => () => {
       const commands = ctx.get(commandsCtx)
       return commands.call(insertHrCommand.key)
     },
   },
   InsertTable: {
-    shortcuts: "Mod-Alt-t",
+    shortcuts: INSERT_TABLE_SHORTCUT,
     command: () => () => insertTableCommand.run({}),
   },
 })

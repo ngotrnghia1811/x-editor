@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { describe, expect, it } from "vitest"
 import { DriveRoomStore } from "../../src/drive/drive-room-store"
-import { InMemoryDriveApi } from "../../src/drive/in-memory-drive-api"
+import { InMemoryDriveApi } from "./in-memory-drive-api"
 
 // Part 5, test 3: two devices writing chunks for the same room at the same
 // time must not clobber each other, even when the low-level `DriveApi`

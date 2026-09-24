@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { describe, expect, it } from "vitest"
-import { InMemoryDriveApi } from "../../src/drive/in-memory-drive-api"
+import { InMemoryDriveApi } from "./in-memory-drive-api"
 import { tryAcquireLease } from "../../src/drive/lease"
 
 // Part 5, test 7 and test 8: the lease is best effort, never a real lock

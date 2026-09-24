@@ -12,6 +12,18 @@ export function formatDiscoveredHubAddress(hub: DiscoveredHub): string {
   return `ws://${address}:${hub.wsPort}`
 }
 
+// The text of one row in the discovered-hub dropdown. WHY this never
+// throws, unlike `formatDiscoveredHubAddress`: the desktop listener
+// (`packages/desktop/src/main/discovery-packet.ts`) accepts a packet with
+// an empty `addresses` list, for example from a hub machine with no LAN
+// address at that moment. One such hub must not stop the whole list from
+// rendering. The row still shows, so a click on it can explain the
+// problem through `formatDiscoveredHubAddress`'s own message.
+export function describeDiscoveredHub(hub: DiscoveredHub): string {
+  const address = hub.addresses[0]
+  return address ? `ws://${address}:${hub.wsPort}` : `Hub ${hub.hubId} (no LAN address)`
+}
+
 // The one rule ADR Decision 3 and section 2.6 of the brief both state: a
 // discovered address must never SILENTLY replace a manual one. This type
 // makes the two cases that can reach the manual field explicit, so

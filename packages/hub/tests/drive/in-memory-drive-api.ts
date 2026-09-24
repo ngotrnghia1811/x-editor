@@ -1,4 +1,4 @@
-import type { DriveApi, DriveFile, DriveFileQuery } from "./drive-api"
+import type { DriveApi, DriveFile, DriveFileQuery } from "../../src/drive/drive-api"
 
 export type DriveApiMethodName = "listFiles" | "uploadFile" | "downloadFile" | "deleteFile"
 

@@ -1,6 +1,7 @@
 import path from "node:path"
 import { describeError } from "@x-editor/hub"
 import { app, BrowserWindow, session, shell } from "electron"
+import { isAllowedNavigationTarget, isSafeExternalUrl, type AppPageLocation } from "./navigation-policy"
 
 const DEV_SERVER_URL = "http://localhost:5173"
 
@@ -31,9 +32,17 @@ function resolveEditorIndexHtml(): string {
   return path.join(__dirname, "..", "..", "..", "editor", "dist", "index.html")
 }
 
-function isAllowedNavigationTarget(url: string, appOrigin: string): boolean {
-  if (url.startsWith("file://")) return true
-  return url.startsWith(appOrigin)
+// Opens a link in the operating system's own handler, but only for a URL
+// that `isSafeExternalUrl` allows. Every other URL is refused with a log
+// line. A failed open is logged too, never dropped.
+function openExternalIfSafe(url: string): void {
+  if (!isSafeExternalUrl(url)) {
+    console.warn(`[desktop] refused to open ${JSON.stringify(url)}. Only http, https, and mailto links open outside the app.`)
+    return
+  }
+  shell.openExternal(url).catch((error: unknown) => {
+    console.error(`[desktop] could not open ${JSON.stringify(url)}: ${describeError(error)}`)
+  })
 }
 
 export function createMainWindow(): BrowserWindow {
@@ -74,7 +83,10 @@ export function createMainWindow(): BrowserWindow {
     console.error(`[desktop] preload script failed to load: ${preloadScriptPath}: ${describeError(error)}`)
   })
 
-  const appOrigin = process.env["X_EDITOR_DEV"] === "1" ? DEV_SERVER_URL : "file://"
+  const appPage: AppPageLocation =
+    process.env["X_EDITOR_DEV"] === "1"
+      ? { kind: "dev-server", origin: DEV_SERVER_URL }
+      : { kind: "file", indexHtmlPath: resolveEditorIndexHtml() }
 
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
     callback({
@@ -87,13 +99,13 @@ export function createMainWindow(): BrowserWindow {
 
   // WHY: blocks the renderer from navigating itself to an external site,
   // for example a link inside a Markdown document rendered as a page
-  // navigation instead of a normal anchor click. Only the app's own
-  // origin (the dev server, or the packaged `file://` bundle) may load
-  // in this window.
+  // navigation instead of a normal anchor click. Only the app's own page
+  // (the dev server, or the one editor `index.html` of the bundle) may
+  // load in this window. `./navigation-policy.ts` holds the rules.
   window.webContents.on("will-navigate", (event, url) => {
-    if (!isAllowedNavigationTarget(url, appOrigin)) {
+    if (!isAllowedNavigationTarget(url, appPage)) {
       event.preventDefault()
-      void shell.openExternal(url)
+      openExternalIfSafe(url)
     }
   })
 
@@ -101,9 +113,11 @@ export function createMainWindow(): BrowserWindow {
   // way a page can try to open a URL. Every such request is denied
   // inside Electron and handed to the operating system's own browser
   // instead, so an external link never gets a privileged BrowserWindow
-  // of its own.
+  // of its own. Round 18: the same `isSafeExternalUrl` filter applies
+  // here as in `will-navigate`, so neither path hands a `file://` URL to
+  // the operating system.
   window.webContents.setWindowOpenHandler(({ url }) => {
-    void shell.openExternal(url)
+    openExternalIfSafe(url)
     return { action: "deny" }
   })
 

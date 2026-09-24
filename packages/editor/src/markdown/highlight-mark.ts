@@ -12,6 +12,7 @@ import {
   $useKeymap,
 } from "@milkdown/kit/utils"
 import { remarkHighlightMark } from "remark-highlight-mark"
+import { TOGGLE_HIGHLIGHT_SHORTCUT } from "../editor/shortcuts"
 
 // The `==text==` token has no CommonMark or GFM equivalent, so Milkdown ships
 // no built-in mark for it. This module adds one, following the exact shape
@@ -52,11 +53,10 @@ export const highlightInputRule = $inputRule((ctx) => {
   return markRule(/(?<!=)==([^=]+)==(?!=)$/, highlightSchema.type(ctx))
 })
 
-// `Mod-Alt-h` follows the `Mod-Alt-<letter>` family Milkdown already uses
-// for strikethrough (`Mod-Alt-x`) and code block (`Mod-Alt-c`).
+// `../editor/shortcuts.ts` holds the key and the reason it was chosen.
 export const highlightKeymap = $useKeymap("highlightKeymap", {
   ToggleHighlight: {
-    shortcuts: "Mod-Alt-h",
+    shortcuts: TOGGLE_HIGHLIGHT_SHORTCUT,
     command: (ctx) => {
       const commands = ctx.get(commandsCtx)
       return () => commands.call(toggleHighlightCommand.key)
