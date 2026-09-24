@@ -17,7 +17,10 @@
   font-family: var(--x-font-family-code);
 }
 
-.x-code-copy-button {
+/* WHY `.milkdown` in these selectors: Crepe's common stylesheet removes
+   the border, the background, and the focus outline of every button
+   inside `.milkdown`, with a more specific selector than one class. */
+.milkdown .x-code-copy-button {
   position: absolute;
   top: 0.5rem;
   right: 0.5rem;
@@ -32,12 +35,18 @@
   cursor: pointer;
 }
 
-.x-code-copy-button.is-copied {
+/* The same focus ring as every other chrome control (`style.css`). */
+.milkdown .x-code-copy-button:focus-visible {
+  outline: 2px solid var(--x-accent-color);
+  outline-offset: 2px;
+}
+
+.milkdown .x-code-copy-button.is-copied {
   border-color: var(--x-success-color, #1e6b24);
   color: var(--x-success-color, #1e6b24);
 }
 
-.x-code-copy-button.is-failed {
+.milkdown .x-code-copy-button.is-failed {
   border-color: var(--x-danger-color, #b3261e);
   color: var(--x-danger-color, #b3261e);
 }

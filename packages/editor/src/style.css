@@ -273,6 +273,52 @@ body {
   line-height: var(--x-line-height);
 }
 
+/* Crepe's common stylesheet (`main.ts`) draws the document text and the
+   floating UI (the block handle, the link tooltip, the slash menu, and the
+   table and image controls) from `--crepe-*` values. `classic.css` sets
+   one fixed warm palette for them. WHY this rule: it points every value at
+   the open document theme, so the floating UI and the text follow all 8
+   themes, the dark one included. The ID selector outranks the `.milkdown`
+   rule of `classic.css`. */
+#editor-root .milkdown {
+  --crepe-color-background: var(--x-bg-color);
+  --crepe-color-on-background: var(--x-text-color);
+  --crepe-color-surface: var(--x-surface-color);
+  --crepe-color-surface-low: var(--x-surface-color);
+  --crepe-color-on-surface: var(--x-chrome-text-color);
+  --crepe-color-on-surface-variant: var(--x-chrome-muted-color);
+  --crepe-color-outline: var(--x-chrome-muted-color);
+  --crepe-color-primary: var(--x-accent-color);
+  --crepe-color-secondary: var(--x-chrome-selected-color);
+  --crepe-color-on-secondary: var(--x-chrome-text-color);
+  --crepe-color-inverse: var(--x-chrome-text-color);
+  --crepe-color-on-inverse: var(--x-surface-color);
+  --crepe-color-inline-code: var(--x-text-color);
+  --crepe-color-error: var(--x-danger-color);
+  --crepe-color-hover: var(--x-chrome-hover-color);
+  --crepe-color-selected: var(--x-chrome-selected-color);
+  --crepe-color-inline-area: var(--x-border-color);
+  --crepe-font-default: var(--x-font-family);
+  --crepe-font-title: var(--x-font-family);
+  --crepe-font-code: var(--x-font-family-code);
+  --crepe-base-font-size: var(--x-font-size);
+}
+
+/* Crepe sets a fixed 1.5 line height on every paragraph. WHY this rule:
+   the line height is part of each theme, for example 2 for
+   `generous-legible` and 1.25 for `compact-dense`. */
+#editor-root .milkdown .ProseMirror p {
+  line-height: var(--x-line-height);
+}
+
+/* Crepe places the block handle (the add and drag buttons, 66px wide)
+   16px left of the block. WHY this padding: the left side keeps a gutter
+   for that handle, and the rest drops Crepe's own 120px side padding,
+   which took 240px from the text column. */
+#editor-root .milkdown .ProseMirror {
+  padding: 0.5rem 1rem 2rem 5.5rem;
+}
+
 /* Section 3.2 of the brief: the accent colour applies to links and to the
    highlight mark. `color-mix` keeps the mark's background a tint of the
    accent colour instead of a full block of it, so black text stays

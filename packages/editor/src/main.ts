@@ -1,6 +1,13 @@
 import "@milkdown/kit/prose/view/style/prosemirror.css"
 import "@milkdown/kit/prose/tables/style/tables.css"
 import "@milkdown/kit/prose/gapcursor/style/gapcursor.css"
+// WHY both Crepe files: `classic.css` holds only the `--crepe-*` colour and
+// font values. The rules that draw the block handle, the link tooltip, the
+// slash menu, and the table and image controls live in the common
+// stylesheet. Without it, that floating UI rendered as plain, always
+// visible elements below the document. `style.css` points the `--crepe-*`
+// values at the open document theme.
+import "@milkdown/crepe/theme/common/style.css"
 import "@milkdown/crepe/theme/classic.css"
 import "./style.css"
 import "./toolbar/toolbar.css"
