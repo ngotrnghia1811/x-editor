@@ -521,6 +521,15 @@ async function createBundle(run) {
   return ok
 }
 
+// The bundle row when the bundle does not start: after a stop (the stop
+// row also fails the local preflight), or after a failed local preflight.
+// WHY a row: every check of the run has one row, so the table shows it.
+function skipBundle(run) {
+  const reason = reasonNotToStart({ stopped: run.interrupted, blockedReason: `skipped: the preflight phase failed on ${LOCAL_HOST}` })
+  addRow(run, LOCAL_HOST, "sync", "Git bundle of HEAD and the branch", "SKIP", reason)
+  return false
+}
+
 async function remoteSyncAndInstall(run, host, bundleOk) {
   const syncChecks = ["Bundle copied over scp", "Code sync from the bundle", "Remote HEAD matches this Mac"]
   if (skipIfBlocked(run, host, "sync", syncChecks)) {
@@ -1152,7 +1161,7 @@ async function main() {
     await Promise.all(run.remoteHosts.map((host) => remoteToolchain(run, host)))
 
     say(run, "== Phase 3: code sync and install ==")
-    const bundleOk = run.trackers[LOCAL_HOST].outcome("preflight") === "PASS" ? await createBundle(run) : false
+    const bundleOk = run.trackers[LOCAL_HOST].outcome("preflight") === "PASS" ? await createBundle(run) : skipBundle(run)
     await Promise.all(run.remoteHosts.map((host) => remoteSyncAndInstall(run, host, bundleOk)))
 
     say(run, "== Phase 4: unit checks on every machine at once ==")
