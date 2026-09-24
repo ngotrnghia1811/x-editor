@@ -163,6 +163,27 @@ collapses with its own button, separate from the document list's own
 collapse button. The outline hides itself when the document has no
 heading.
 
+### Command palette and quick open
+
+Press Ctrl+Shift+P (Cmd+Shift+P on macOS) to open the command palette.
+
+- Type part of a command name to filter the list. The filter ignores case.
+- Press the Up and Down arrow keys to move. Press Enter to run the command.
+- Press Escape to close the palette. Focus returns to the document.
+- The list holds every toolbar command, one command for each theme, find
+  and replace, export, import, new document, and the sidebar toggle.
+
+Press Ctrl+P (Cmd+P on macOS) to open quick open. Type part of a document
+title, then press Enter to open that document. In a browser, this
+shortcut opens quick open instead of the print dialog.
+
+### Save indicator
+
+The right end of the word count row shows `Saving…` while you type. It
+shows `Saved on this machine` when no edit arrived for 600 ms. The label
+covers the copy in this browser's own storage only. The connection panel
+shows whether other machines have the edit.
+
 ## Run the hub, and connect the other machines
 
 One machine runs the hub. The other machines connect to it over the LAN.
@@ -182,6 +203,17 @@ One machine runs the hub. The other machines connect to it over the LAN.
 Two machines share one document by opening the same sidebar entry. See
 "Multiple documents" above for the sidebar controls, and for how the
 `?room=` address in the URL now follows the open document automatically.
+
+### If the hub does not answer
+
+A line under the connection state explains the state in plain words.
+After 10 seconds with no answer from the hub, the panel also shows how
+long it waited. The editor keeps your edits on this machine and sends them
+when the hub returns.
+
+Click **Retry now** to try the hub at once, for example after the hub
+machine wakes up. With no click, the editor tries again on its own, at
+most 30 seconds apart.
 
 ### Allowed origins
 
