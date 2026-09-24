@@ -432,6 +432,24 @@ export function buildSyncScript({ repoPath, bundlePath, branch, originUrl }) {
   ].join("\n")
 }
 
+// The cleanup script for one remote machine. It stops only what this run
+// started, and nothing else:
+// - the process group of each long step that wrote a PID file in the run's
+//   temporary folder (the file goes away when the step ends normally), and
+// - every sync client whose room name holds this run's ID. WHY the room
+//   name: it is unique to the run, and it matches whatever hub address the
+//   client used, IPv4 or not.
+// Then it removes the temporary folder with the bundle in it.
+export function buildRemoteCleanupScript({ tmp, runId }) {
+  return [
+    `TMP=${quoteForShell(tmp)}`,
+    'for PIDFILE in "$TMP"/*.pid; do [ -f "$PIDFILE" ] || continue; PGID="$(cat "$PIDFILE")"; kill -TERM -- "-$PGID" 2>/dev/null && echo "STOPPED_GROUP=$PGID"; done',
+    `pkill -TERM -f ${quoteForShell(`remote-sync-client.mjs .*--room fleet-${runId}-`)} 2>/dev/null && echo "STOPPED_CLIENTS=yes"`,
+    'rm -rf "$TMP" && echo "REMOVED=$TMP"',
+    '[ ! -e "$TMP" ] && echo "TMP_GONE=yes"',
+  ].join("\n")
+}
+
 // Reads the sync script output into one result.
 export function parseSyncOutput(stdout, exitCode) {
   const values = parseKeyValueLines(stdout)

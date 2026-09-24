@@ -84,6 +84,7 @@ export interface SyncOutput {
 }
 export declare function parseSyncOutput(stdout: string, exitCode: number | null): SyncOutput
 export declare function uncommittedCodePaths(porcelain: string): string[]
+export declare function buildRemoteCleanupScript(options: { tmp: string; runId: string }): string
 
 export declare function stripAnsi(text: string): string
 

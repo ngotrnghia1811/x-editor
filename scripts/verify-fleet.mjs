@@ -35,6 +35,7 @@ import {
   buildBootstrapScript,
   buildEnvExports,
   buildInstallGuidance,
+  buildRemoteCleanupScript,
   buildSummary,
   buildSyncScript,
   checkConvergence,
@@ -1015,19 +1016,18 @@ async function cleanup(run) {
       .filter((host) => run.remoteTmp[host])
       .map(async (host) => {
         const tmp = run.remoteTmp[host]
-        const hubPort = run.facts[LOCAL_HOST].fleetHub?.split(":").pop()
-        const script = [
-          `TMP=${quoteForShell(tmp)}`,
-          // Stops the process group of every long remote step this run
-          // started and recorded, and nothing else.
-          'for PIDFILE in "$TMP"/*.pid; do [ -f "$PIDFILE" ] || continue; PGID="$(cat "$PIDFILE")"; kill -TERM -- "-$PGID" 2>/dev/null && echo "STOPPED_GROUP=$PGID"; done',
-          hubPort ? `pkill -f ${quoteForShell(`remote-sync-client.mjs --hub ws://[0-9.]*:${hubPort} `)} 2>/dev/null && echo "STOPPED_CLIENTS=yes"` : ":",
-          'rm -rf "$TMP" && echo "REMOVED=$TMP"',
-          '[ ! -e "$TMP" ] && echo "TMP_GONE=yes"',
-        ].join("\n")
-        const result = await runRemote(run, host, "cleanup", "remove the bundle and the temporary folder", script, QUICK_MS)
+        const script = buildRemoteCleanupScript({ tmp, runId: run.runId })
+        const result = await runRemote(run, host, "cleanup", "stop this run's remote processes, remove the bundle and the temporary folder", script, QUICK_MS)
         const values = parseKeyValueLines(result.stdout)
-        addRow(run, host, "cleanup", "Bundle and temporary folder removed", values["TMP_GONE"] === "yes" ? "PASS" : "FAIL", values["TMP_GONE"] === "yes" ? `removed ${tmp}` : processEvidence(result))
+        const stopped = [values["STOPPED_CLIENTS"] === "yes" ? "stopped leftover sync clients of this run" : null, result.stdout.includes("STOPPED_GROUP=") ? "stopped leftover step process groups of this run" : null].filter(Boolean)
+        addRow(
+          run,
+          host,
+          "cleanup",
+          "Bundle and temporary folder removed",
+          values["TMP_GONE"] === "yes" ? "PASS" : "FAIL",
+          values["TMP_GONE"] === "yes" ? `removed ${tmp}${stopped.length > 0 ? `; ${stopped.join("; ")}` : "; no process of this run was left"}` : processEvidence(result),
+        )
       }),
   )
   run.interrupted = wasInterrupted

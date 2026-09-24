@@ -7,6 +7,7 @@ import {
   buildBootstrapScript,
   buildEnvExports,
   buildInstallGuidance,
+  buildRemoteCleanupScript,
   buildSummary,
   buildSyncScript,
   checkConvergence,
@@ -221,6 +222,14 @@ describe("code sync", () => {
     expect(parsed.dirtyEntries).toEqual([" M README.md", "?? notes.txt"])
     const ok = parseSyncOutput("SYNC_ACTION=reset\nREMOTE_HEAD=abc\nREMOTE_BRANCH=master\nREMOTE_ORIGIN=https://x\n", 0)
     expect(ok).toMatchObject({ action: "reset", remoteHead: "abc", remoteBranch: "master", localOnlyCommits: [] })
+  })
+
+  it("cleans up only this run: its PID files, its room clients, and its temporary folder", () => {
+    const script = buildRemoteCleanupScript({ tmp: "/tmp/x-editor-fleet.ab12", runId: "2026-09-24T20-09-22-40a23tyt" })
+    expect(script).toContain("TMP='/tmp/x-editor-fleet.ab12'")
+    expect(script).toContain("pkill -TERM -f 'remote-sync-client.mjs .*--room fleet-2026-09-24T20-09-22-40a23tyt-'")
+    expect(script).toContain('rm -rf "$TMP"')
+    expect(script).not.toMatch(/pkill -[A-Z]+ -f 'node|killall/)
   })
 
   it("names only the uncommitted paths that a remote machine would miss", () => {
