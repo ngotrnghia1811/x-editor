@@ -53,16 +53,29 @@ function contrastRatio(first: Rgba, second: Rgba): number {
 // `[data-x-theme="X"]` selector block against
 // `REQUIRED_THEME_CSS_PROPERTIES`, the one list `themes.ts` already
 // exports, with no second, hand-kept copy of either list living here.
-describe("every theme sets every required CSS custom property", () => {
-  const css = readFileSync(STYLE_CSS_PATH, "utf-8")
+// WHY the comments go first: the header comment of `style.css` quotes the
+// selector `[data-x-theme="default"]`. A plain text search found that quote
+// first, and the next `{` after it opens the `:root` rule. So the checks for
+// `default` read `:root` and never read the real `default` rule.
+function stripCssComments(text: string): string {
+  return text.replace(/\/\*[\s\S]*?\*\//g, "")
+}
 
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+}
+
+describe("every theme sets every required CSS custom property", () => {
+  const css = stripCssComments(readFileSync(STYLE_CSS_PATH, "utf-8"))
+
+  // Returns the body of the one rule whose selector is exactly
+  // `[data-x-theme="<name>"]`. A second rule with the same selector fails
+  // the test, because then this function cannot know which one wins.
   function readThemeBlock(themeName: string): string {
     const selector = `[data-x-theme="${themeName}"]`
-    const startOfSelector = css.indexOf(selector)
-    expect(startOfSelector, `style.css has no ${selector} selector`).toBeGreaterThanOrEqual(0)
-    const openBrace = css.indexOf("{", startOfSelector)
-    const closeBrace = css.indexOf("}", openBrace)
-    return css.slice(openBrace + 1, closeBrace)
+    const matches = [...css.matchAll(new RegExp(`${escapeRegExp(selector)}\\s*\\{([^}]*)\\}`, "g"))]
+    expect(matches, `style.css must have exactly one ${selector} rule`).toHaveLength(1)
+    return matches[0]?.[1] ?? ""
   }
 
   for (const themeName of THEME_NAMES) {
