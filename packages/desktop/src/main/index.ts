@@ -4,12 +4,14 @@ import { app, BrowserWindow, clipboard, ipcMain } from "electron"
 import { createMainWindow } from "./create-window"
 import type { DiscoveredHub } from "./discovery-packet"
 import { startHubDiscoveryListener, type HubDiscoveryListener } from "./hub-discovery"
+import { deleteRoomFromMain } from "./hub-room-delete"
 import { loadHubSettings, saveHubSettings } from "./hub-settings"
 import { InProcessHubController, type HubToggleState } from "./in-process-hub"
 import {
   IPC_CLIPBOARD_WRITE_TEXT,
   IPC_DISCOVERY_HUBS_CHANGED,
   IPC_DISCOVERY_LIST_HUBS,
+  IPC_HUB_DELETE_ROOM,
   IPC_HUB_GET_STATE,
   IPC_HUB_SET_ENABLED,
   IPC_HUB_STATE_CHANGED,
@@ -33,6 +35,12 @@ ipcMain.handle(IPC_CLIPBOARD_WRITE_TEXT, (_event, text: unknown): boolean => {
 
 ipcMain.handle(IPC_DISCOVERY_LIST_HUBS, (): DiscoveredHub[] => {
   return discovery?.list() ?? []
+})
+
+// Round 19, L1: the renderer's document delete reaches the hub through
+// here. `deleteRoomFromMain` checks both values and never throws.
+ipcMain.handle(IPC_HUB_DELETE_ROOM, (_event, hubUrl: unknown, room: unknown): Promise<boolean> => {
+  return deleteRoomFromMain(hubUrl, room)
 })
 
 // `X_EDITOR_HUB_PORT` and `X_EDITOR_HUB_DATA_DIR` reuse the exact env var

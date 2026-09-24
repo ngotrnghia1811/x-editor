@@ -24,5 +24,9 @@ export { isAllowedOrigin } from "./origin-policy"
 // Exported for `packages/desktop`, so its main process logs a caught error
 // through the same credential-safe rule as the hub.
 export { describeError } from "./error-message"
+// Exported for `packages/desktop` (round 19, L1): its main process checks a
+// room name from the renderer with the hub's own rule before it asks the
+// hub to delete that room.
+export { validateRoomName } from "./room-name"
 export { startAnnouncing, type Announcer, type AnnouncePayload } from "./discovery"
 export type { DriveTierCredentials } from "./drive/drive-tier-runtime"

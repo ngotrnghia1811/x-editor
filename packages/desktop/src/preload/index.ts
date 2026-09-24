@@ -10,7 +10,7 @@ import type { HubToggleState } from "../main/in-process-hub"
 // `require("../shared/ipc-channels")` here threw "module not found" at
 // preload time, silently leaving `window.xEditorHostClipboard` and
 // `window.xEditorHostDiscovery` both `undefined`, with `copy-text.ts`'s
-// tier 1 falling through to tier 2 with no error anywhere. These 6
+// tier 1 falling through to tier 2 with no error anywhere. These 7
 // values must stay byte-for-byte identical to `../shared/ipc-
 // channels.ts`, which the main process (never sandboxed) still imports
 // normally. `import type { HubToggleState }` above is safe here, unlike
@@ -22,6 +22,7 @@ const IPC_DISCOVERY_HUBS_CHANGED = "discovery:hubs-changed"
 const IPC_HUB_GET_STATE = "hub:get-state"
 const IPC_HUB_SET_ENABLED = "hub:set-enabled"
 const IPC_HUB_STATE_CHANGED = "hub:state-changed"
+const IPC_HUB_DELETE_ROOM = "hub:delete-room"
 
 // WHY narrow, named functions only, never `ipcRenderer` itself: exposing
 // `ipcRenderer` directly would let renderer code send or listen on ANY
@@ -62,4 +63,9 @@ contextBridge.exposeInMainWorld("xEditorHostHub", {
       ipcRenderer.removeListener(IPC_HUB_STATE_CHANGED, listener)
     }
   },
+  // Round 19, L1: asks the main process to send `DELETE /rooms/<room>` to
+  // the hub. The main process checks both values first
+  // (`../main/hub-room-delete.ts`), because the window's
+  // Content-Security-Policy blocks a renderer `fetch` to an `http:` address.
+  deleteRoom: (hubUrl: string, room: string): Promise<boolean> => ipcRenderer.invoke(IPC_HUB_DELETE_ROOM, hubUrl, room),
 })

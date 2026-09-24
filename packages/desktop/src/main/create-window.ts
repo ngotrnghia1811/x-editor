@@ -15,7 +15,9 @@ const WINDOW_BACKGROUND_COLOR = "#ffffff"
 // Decision 3), and nothing else. `ws:` and `wss:` cover both a plain LAN
 // hub and a future TLS-fronted one. No remote script, style, or image
 // source is allowed, so a compromised dependency cannot phone home
-// through the renderer.
+// through the renderer. `http:` stays out on purpose: the hub's room
+// delete runs in the main process instead (round 19, L1), and
+// `./hub-room-delete.ts` records why.
 const CONTENT_SECURITY_POLICY = [
   "default-src 'self'",
   "script-src 'self'",

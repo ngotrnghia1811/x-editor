@@ -1,3 +1,4 @@
+import { getHostHubBridge } from "../collab/host-hub-bridge"
 import { describeError } from "./describe-error"
 
 // Section 2.5 of the brief chose an HTTP endpoint over a control message
@@ -27,6 +28,22 @@ function httpOriginFromHubUrl(hubUrl: string): string | null {
 // this as a known gap, not a silent bug.
 export async function deleteRoomOnHub(hubUrl: string | null, room: string): Promise<boolean> {
   if (!hubUrl) return false
+
+  // Round 19, L1: in the desktop app, the window's Content-Security-Policy
+  // blocks a renderer `fetch` to the hub's `http:` address, so the delete
+  // goes through the main process instead. `packages/desktop/src/main/
+  // hub-room-delete.ts` explains why the policy stays narrow. A plain
+  // browser tab has no bridge and uses `fetch` below.
+  const bridge = getHostHubBridge()
+  if (bridge?.deleteRoom) {
+    try {
+      return await bridge.deleteRoom(hubUrl, room)
+    } catch (error) {
+      console.error(`[x-editor] failed to delete room "${room}" on the hub: ${describeError(error)}`)
+      return false
+    }
+  }
+
   const origin = httpOriginFromHubUrl(hubUrl)
   if (!origin) return false
 

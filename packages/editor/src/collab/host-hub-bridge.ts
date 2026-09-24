@@ -30,6 +30,12 @@ export interface HostHubBridge {
   // caller, so `connection-panel.ts`'s `destroy()` can clean this up the
   // same way it cleans up every other subscription.
   onStateChanged: (callback: (state: HubToggleState) => void) => () => void
+  // Round 19, L1: sends `DELETE /rooms/<room>` from the desktop main
+  // process (`packages/desktop/src/main/hub-room-delete.ts`). Resolves to
+  // `true` when the hub answered with a 2xx status. Optional, so an editor
+  // bundle served to a desktop build without this method still falls back
+  // to a plain `fetch` (`workspace/hub-http.ts`).
+  deleteRoom?: (hubUrl: string, room: string) => Promise<boolean>
 }
 
 declare global {

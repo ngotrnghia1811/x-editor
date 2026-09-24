@@ -5,11 +5,13 @@
 // WHY the preload script does not import these constants from here: see
 // `../preload/index.ts`'s own WHY comment. A sandboxed preload's
 // `require` cannot load a local file, so preload keeps its own literal
-// copies of these 3 new channel names too, byte-for-byte identical to
-// the values below.
+// copy of every channel name below, byte-for-byte identical to the values
+// here.
 export const IPC_CLIPBOARD_WRITE_TEXT = "clipboard:write-text"
 export const IPC_DISCOVERY_LIST_HUBS = "discovery:list-hubs"
 export const IPC_DISCOVERY_HUBS_CHANGED = "discovery:hubs-changed"
 export const IPC_HUB_GET_STATE = "hub:get-state"
 export const IPC_HUB_SET_ENABLED = "hub:set-enabled"
 export const IPC_HUB_STATE_CHANGED = "hub:state-changed"
+// Round 19, L1: see `../main/hub-room-delete.ts`.
+export const IPC_HUB_DELETE_ROOM = "hub:delete-room"
