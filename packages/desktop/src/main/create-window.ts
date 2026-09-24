@@ -5,6 +5,12 @@ import { isAllowedNavigationTarget, isSafeExternalUrl, type AppPageLocation } fr
 
 const DEV_SERVER_URL = "http://localhost:5173"
 
+// The page background before any document theme applies: the `:root`
+// value of `--x-bg-color` in `packages/editor/src/style.css`. The window
+// shows this colour only if the page has not painted yet, for example
+// during a resize.
+const WINDOW_BACKGROUND_COLOR = "#ffffff"
+
 // Allows the app's own local bundle plus the LAN WebSocket hub (ADR
 // Decision 3), and nothing else. `ws:` and `wss:` cover both a plain LAN
 // hub and a future TLS-fronted one. No remote script, style, or image
@@ -51,6 +57,11 @@ export function createMainWindow(): BrowserWindow {
   const window = new BrowserWindow({
     width: 1200,
     height: 800,
+    // WHY hidden at first: a window that shows before its page paints
+    // flashes an empty frame. `ready-to-show` below shows it after the
+    // first paint, as the Electron `BrowserWindow` documentation advises.
+    show: false,
+    backgroundColor: WINDOW_BACKGROUND_COLOR,
     webPreferences: {
       preload: preloadPath,
       // WHY: keeps the renderer's JavaScript world separate from the
@@ -81,6 +92,14 @@ export function createMainWindow(): BrowserWindow {
   // permanent, cheap backstop against a repeat.
   window.webContents.on("preload-error", (_event, preloadScriptPath, error) => {
     console.error(`[desktop] preload script failed to load: ${preloadScriptPath}: ${describeError(error)}`)
+  })
+
+  window.once("ready-to-show", () => window.show())
+  // WHY this second path: when the page fails to load, for example a
+  // missing editor build, the window must still appear. A window that
+  // never shows looks like an app that did not start at all.
+  window.webContents.once("did-fail-load", () => {
+    if (!window.isDestroyed() && !window.isVisible()) window.show()
   })
 
   const appPage: AppPageLocation =
