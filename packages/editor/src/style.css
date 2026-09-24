@@ -311,6 +311,43 @@ body {
   line-height: var(--x-line-height);
 }
 
+/* Crepe's common stylesheet sets the headings to weight 400 and to larger
+   sizes of its own, for example 2.625em for h1, which is 42px under
+   `default`. WHY these rules: they restore the headings that the editor
+   showed before that stylesheet, measured in Chromium at commit fa382e8.
+   Those were the browser defaults: bold, and 2, 1.5, 1.17, 1, 0.83, and
+   0.67 times the size of the text around them. So h1 is 32px under
+   `default` and 38px under `serif-large`. The `em` unit keeps every
+   heading tied to the theme's `--x-font-size`. The ID selector outranks
+   Crepe's `.milkdown .ProseMirror h1` rules. */
+#editor-root .milkdown .ProseMirror :is(h1, h2, h3, h4, h5, h6) {
+  font-weight: 700;
+}
+
+#editor-root .milkdown .ProseMirror h1 {
+  font-size: 2em;
+}
+
+#editor-root .milkdown .ProseMirror h2 {
+  font-size: 1.5em;
+}
+
+#editor-root .milkdown .ProseMirror h3 {
+  font-size: 1.17em;
+}
+
+#editor-root .milkdown .ProseMirror h4 {
+  font-size: 1em;
+}
+
+#editor-root .milkdown .ProseMirror h5 {
+  font-size: 0.83em;
+}
+
+#editor-root .milkdown .ProseMirror h6 {
+  font-size: 0.67em;
+}
+
 /* Crepe places the block handle (the add and drag buttons, 66px wide)
    16px left of the block. WHY this padding: the left side keeps a gutter
    for that handle, and the rest drops Crepe's own 120px side padding,

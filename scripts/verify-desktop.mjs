@@ -440,6 +440,56 @@ async function runOutlineCheck(rows, page) {
   )
 }
 
+// Round 21: Crepe's common stylesheet made the headings 42px at weight 400.
+// `packages/editor/src/style.css` restores the headings measured at commit
+// fa382e8: bold, with h1 at 2em and h2 at 1.5em of the theme size. It keeps
+// the 88px left padding of the text column, the gutter where Crepe draws
+// the block handle. This reads the computed values of the two headings
+// that `runOutlineCheck` just typed, under `default` and `serif-large`
+// (19px text), through the real theme dropdown.
+async function runHeadingStyleCheck(rows, page) {
+  const check = "Headings are bold at 2em and 1.5em of the theme size, with the 88px handle gutter"
+  const select = page.locator('.x-toolbar-select[aria-label="Document theme"]')
+  if ((await select.count()) === 0) {
+    addResult(rows, check, false, "no theme <select> found")
+    return
+  }
+  const read = () =>
+    page.evaluate(() => {
+      const milkdown = document.querySelector("#editor-root .milkdown")
+      const prose = document.querySelector("#editor-root .milkdown .ProseMirror")
+      const byText = (tag, text) => Array.from(prose?.querySelectorAll(tag) ?? []).find((element) => element.textContent === text)
+      const h1 = byText("h1", "Outline Check Heading One")
+      const h2 = byText("h2", "Outline Check Heading Two")
+      if (!milkdown || !prose || !h1 || !h2) return { error: `missing: milkdown=${Boolean(milkdown)}, ProseMirror=${Boolean(prose)}, h1=${Boolean(h1)}, h2=${Boolean(h2)}` }
+      const px = (element, property) => Number.parseFloat(getComputedStyle(element)[property])
+      return {
+        text: px(milkdown, "fontSize"),
+        h1Size: px(h1, "fontSize"),
+        h1Weight: Number(getComputedStyle(h1).fontWeight),
+        h2Size: px(h2, "fontSize"),
+        h2Weight: Number(getComputedStyle(h2).fontWeight),
+        gutter: px(prose, "paddingLeft"),
+      }
+    })
+  const measured = {}
+  for (const theme of ["default", "serif-large"]) {
+    await select.selectOption(theme)
+    measured[theme] = await read()
+  }
+  await select.selectOption("default")
+
+  const near = (actual, expected) => Math.abs(actual - expected) < 0.01
+  const matches = (m) =>
+    m.error === undefined && m.h1Weight >= 700 && m.h2Weight >= 700 && near(m.h1Size, 2 * m.text) && near(m.h2Size, 1.5 * m.text) && near(m.gutter, 88)
+  addResult(
+    rows,
+    check,
+    matches(measured.default) && matches(measured["serif-large"]) && measured["serif-large"].text !== measured.default.text,
+    `default=${JSON.stringify(measured.default)}, serif-large=${JSON.stringify(measured["serif-large"])} (sizes and gutter in px)`,
+  )
+}
+
 async function runHubConnectCheck(rows, page, hubUrl) {
   const input = page.locator(".x-connection-input")
   await input.fill(hubUrl)
@@ -1128,6 +1178,7 @@ async function main() {
     await runFindReplaceCheck(rows, page)
     await runWordCountCheck(rows, page)
     await runOutlineCheck(rows, page)
+    await runHeadingStyleCheck(rows, page)
     await runHubConnectCheck(rows, page, hub.hubUrl)
     await runArrowKeyInHubFieldCheck(rows, page)
     await runOriginProbeCheck(rows, page)
