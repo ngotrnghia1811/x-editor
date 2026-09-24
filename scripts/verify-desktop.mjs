@@ -1131,6 +1131,36 @@ async function runChromeThemeCheck(rows, page) {
   )
 }
 
+// Round 21: the collab connect left a second, empty `.milkdown-block-handle`
+// on every editor (see `packages/editor/src/editor/orphan-block-handle.ts`).
+// This runs last, after the checks that open and switch documents, so each
+// new editor had its chance to leave one. The one handle left must hold
+// Crepe's two buttons and must still show when the mouse is over a block.
+async function runBlockHandleCheck(rows, page) {
+  const check = "Exactly one block handle, and it shows over a block"
+  const block = page.locator("#editor-root .ProseMirror > :is(p, h1, h2, h3, h4, h5, h6)").first()
+  if ((await block.count()) === 0) {
+    addResult(rows, check, false, "no paragraph or heading in the editor to hover")
+    return
+  }
+  await block.hover()
+  const shown = await page
+    .waitForFunction(() => document.querySelector('.milkdown-block-handle[data-show="true"]') !== null, null, { timeout: 5000 })
+    .then(
+      () => true,
+      () => false,
+    )
+  const handles = await page.evaluate(() =>
+    Array.from(document.querySelectorAll(".milkdown-block-handle")).map((handle) => ({ children: handle.childElementCount, show: handle.dataset.show })),
+  )
+  addResult(
+    rows,
+    check,
+    handles.length === 1 && handles[0].children === 2 && shown,
+    `handles=${JSON.stringify(handles)}, shown on hover=${shown}`,
+  )
+}
+
 function formatTable(rows) {
   const headers = ["Check", "Result", "Evidence"]
   const widths = headers.map((header, index) => {
@@ -1260,6 +1290,7 @@ async function main() {
     await runHubToggleOffCheck(rows, page, inProcessHubPort)
     await runThemeSwitchCheck(rows, page)
     await runChromeThemeCheck(rows, page)
+    await runBlockHandleCheck(rows, page)
 
     print(formatTable(rows))
     print("")

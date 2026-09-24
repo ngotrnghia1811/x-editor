@@ -4,6 +4,7 @@ import { historyProviderConfig, historyProviderPlugin } from "@milkdown/kit/plug
 import { collabServiceCtx } from "@milkdown/plugin-collab"
 import { redo as yRedo, undo as yUndo } from "y-prosemirror"
 import type { SyncClient } from "@x-editor/sync"
+import { removeOrphanBlockHandles } from "../editor/orphan-block-handle"
 import { setYjsUndoRedoBridge } from "./yjs-undo-bridge"
 
 // WHY: this function closes the undo hazard section 2.4 of the brief
@@ -63,6 +64,11 @@ export async function setupCollab(crepe: Crepe, client: SyncClient): Promise<voi
     collabService.bindDoc(client.doc).setAwareness(client.awareness).connect()
 
     const view = ctx.get(editorViewCtx)
+    // The connect above leaves an empty block handle one frame later (see
+    // `../editor/orphan-block-handle.ts`). Frames run in the order they
+    // were requested, so this one runs after that append.
+    const handleHost = view.dom.parentElement
+    if (handleHost) requestAnimationFrame(() => removeOrphanBlockHandles(handleHost))
     // `y-prosemirror`'s plain `undo`/`redo` (not `undoCommand`/`redoCommand`)
     // take only `state`: they call `undoManager.undo()` directly, and the
     // bound view repaints through `ySyncPlugin`'s own Yjs observer, not
