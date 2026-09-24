@@ -1,4 +1,5 @@
 import { editorViewCtx } from "@milkdown/kit/core"
+import { handleRovingKeydown } from "./roving-keys"
 import type { ToolbarContext, ToolbarItem } from "./toolbar-items"
 import { buildToolbarItems } from "./toolbar-items"
 
@@ -142,29 +143,9 @@ function setupRovingTabindex(root: HTMLElement, controls: FocusableControl[]): R
     }
   })
 
-  const arrowKeys = new Set(["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp", "Home", "End"])
-
   root.addEventListener("keydown", (event) => {
-    if (!arrowKeys.has(event.key)) return
-    const enabled = enabledControls()
-    if (enabled.length === 0) return
-
-    const currentIndex = enabled.findIndex((control) => control.element === document.activeElement)
-    let nextIndex = currentIndex < 0 ? 0 : currentIndex
-
-    if (event.key === "ArrowRight" || event.key === "ArrowDown") {
-      nextIndex = currentIndex < 0 ? 0 : (currentIndex + 1) % enabled.length
-    } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
-      nextIndex = currentIndex < 0 ? enabled.length - 1 : (currentIndex - 1 + enabled.length) % enabled.length
-    } else if (event.key === "Home") {
-      nextIndex = 0
-    } else if (event.key === "End") {
-      nextIndex = enabled.length - 1
-    }
-
-    const next = enabled[nextIndex]
+    const next = handleRovingKeydown(event, controls)
     if (!next) return
-    event.preventDefault()
     setActiveControl(next.element)
     next.element.focus()
   })
