@@ -29,7 +29,7 @@ import { redo as yRedo, undo as yUndo, yUndoPluginKey } from "y-prosemirror"
 import { toggleHighlightCommand, highlightSchema } from "../markdown/highlight-mark"
 import { toggleTaskListCommand } from "../markdown/task-list"
 import { isThemeName, THEME_LABELS, THEME_NAMES, type ThemeState } from "../themes"
-import { insertImageWithPrompt, toggleOrInsertLink } from "../editor/link-image-actions"
+import { insertImageWithForm, toggleOrInsertLink } from "../editor/link-image-actions"
 import {
   INSERT_HR_SHORTCUT,
   INSERT_IMAGE_SHORTCUT,
@@ -296,7 +296,7 @@ export function buildToolbarItems(): ToolbarItem[] {
       label: "Image",
       glyph: "\u{1F5BC}",
       shortcut: INSERT_IMAGE_SHORTCUT,
-      run: insertImageWithPrompt,
+      run: (context) => insertImageWithForm(context.ctx),
     },
     { kind: "separator" },
     {

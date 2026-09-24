@@ -1,0 +1,70 @@
+/* Round 20, C1 item 1: the inline link and image form (`inline-form.ts`).
+   The form sits inside `.milkdown`, so every selector here starts with
+   `.milkdown`. WHY: Crepe's common stylesheet removes the border, the
+   background, the padding, and the focus outline of every field and
+   button inside `.milkdown`, with selectors that outrank one class. */
+.milkdown .x-inline-form {
+  position: absolute;
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.4rem;
+  max-width: 32rem;
+  padding: 0.5rem;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 8px;
+  background: var(--x-surface-color, #ffffff);
+  color: var(--x-chrome-text-color, #1a1a1a);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  font-size: 0.8rem;
+  line-height: 1.3;
+}
+
+.milkdown .x-inline-form-label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.milkdown .x-inline-form-label-text {
+  color: var(--x-chrome-muted-color, #666666);
+}
+
+.milkdown .x-inline-form-input {
+  width: 14rem;
+  height: 1.8rem;
+  padding: 0 0.4rem;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 4px;
+  background: var(--x-surface-color, #ffffff);
+  color: inherit;
+  font: inherit;
+}
+
+.milkdown .x-inline-form-button {
+  height: 1.8rem;
+  padding: 0 0.6rem;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.milkdown .x-inline-form-button:hover {
+  background: var(--x-chrome-hover-color, rgba(0, 0, 0, 0.06));
+}
+
+.milkdown .x-inline-form-submit {
+  border-color: var(--x-accent-color, #1e6fd9);
+}
+
+/* The same focus ring as every other chrome control (`style.css`). */
+.milkdown .x-inline-form-input:focus-visible,
+.milkdown .x-inline-form-button:focus-visible {
+  outline: 2px solid var(--x-accent-color, #1e6fd9);
+  outline-offset: 1px;
+}

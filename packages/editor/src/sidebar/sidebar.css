@@ -79,6 +79,21 @@
   font-size: 0.8rem;
 }
 
+/* Round 20, C1 item 1: the inline rename field (`sidebar.ts`). It takes
+   the place of the row title while a rename is in progress. */
+.x-sidebar-rename-input {
+  flex: 1;
+  min-width: 0;
+  height: 1.5rem;
+  padding: 0 0.3rem;
+  border: 1px solid var(--x-accent-color, #1e6fd9);
+  border-radius: 4px;
+  background: var(--x-surface-color, #ffffff);
+  color: inherit;
+  font: inherit;
+  font-size: 0.8rem;
+}
+
 .x-sidebar-item-time {
   flex: none;
   color: var(--x-chrome-muted-color, #666666);

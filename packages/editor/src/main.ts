@@ -20,6 +20,7 @@ import "./find-replace/find-replace.css"
 import "./word-count/word-count.css"
 import "./outline/outline.css"
 import "./palette/command-palette.css"
+import "./editor/inline-form.css"
 
 import { clearLocalRoomData } from "@x-editor/sync"
 import { getRoomParamFromUrl, isReservedRoomName, urlWithRoom } from "./collab/room"

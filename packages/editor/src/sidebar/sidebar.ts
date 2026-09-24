@@ -1,5 +1,6 @@
 import type { DocumentIndexClient, DocumentSummary } from "../documents/document-index"
 import { formatRelativeTime } from "../documents/relative-time"
+import { createInlineEditSession, inlineEditKeyAction, resolveRenameTitle } from "../editor/inline-edit-logic"
 
 const COLLAPSE_STORAGE_KEY = "x-editor.sidebar-collapsed"
 
@@ -82,6 +83,8 @@ export function createSidebar(options: SidebarOptions): Sidebar {
   root.append(header, list)
 
   let currentId: string | null = null
+  // Round 20, C1 item 1: the row that shows the inline rename field now.
+  let renamingId: string | null = null
 
   function applyCollapsed(collapsed: boolean): void {
     root.classList.toggle("is-collapsed", collapsed)
@@ -104,9 +107,68 @@ export function createSidebar(options: SidebarOptions): Sidebar {
     onOpen(id)
   })
 
+  // Puts focus on the Rename button of one row, after a render built the
+  // row again. Keyboard users stay where the rename started.
+  function focusRenameButton(id: string): void {
+    for (const row of Array.from(list.children)) {
+      if (row instanceof HTMLElement && row.dataset["documentId"] === id) {
+        row.querySelector<HTMLButtonElement>(".x-sidebar-item-rename")?.focus()
+        return
+      }
+    }
+  }
+
+  // Round 20, C1 item 1: the Electron renderer has no `window.prompt`, so
+  // the rename edits the title in place. An input takes the place of the
+  // title button. Enter or a blur saves the new title. Escape, or an empty
+  // title, keeps the old one. `resolveRenameTitle` holds the save rules.
+  function startRename(summary: DocumentSummary, titleButton: HTMLButtonElement): void {
+    const input = document.createElement("input")
+    input.type = "text"
+    input.className = "x-sidebar-rename-input"
+    input.value = summary.title
+    input.setAttribute("aria-label", `New title for ${summary.title}`)
+
+    let focusRowAfter = false
+    const session = createInlineEditSession<string>({
+      onCommit: (draft) => {
+        const title = resolveRenameTitle(summary.title, draft)
+        renamingId = null
+        if (title !== null) documentIndex.renameDocument(summary.id, title)
+        render()
+        if (focusRowAfter) focusRenameButton(summary.id)
+      },
+      onCancel: () => {
+        renamingId = null
+        render()
+        if (focusRowAfter) focusRenameButton(summary.id)
+      },
+    })
+
+    input.addEventListener("keydown", (event) => {
+      const action = inlineEditKeyAction(event.key, event.isComposing)
+      if (action === null) return
+      event.preventDefault()
+      // WHY: an Escape that reaches `window` closes the find panel
+      // (`find-replace-panel.ts`).
+      event.stopPropagation()
+      focusRowAfter = true
+      if (action === "submit") session.commit(input.value)
+      else session.cancel()
+    })
+    // A click elsewhere saves the title, and leaves focus where it went.
+    input.addEventListener("blur", () => session.commit(input.value))
+
+    renamingId = summary.id
+    titleButton.replaceWith(input)
+    input.focus()
+    input.select()
+  }
+
   function renderRow(summary: DocumentSummary): HTMLLIElement {
     const item = document.createElement("li")
     item.className = "x-sidebar-item"
+    item.dataset["documentId"] = summary.id
     if (summary.id === currentId) item.classList.add("is-current")
 
     const titleButton = document.createElement("button")
@@ -122,15 +184,14 @@ export function createSidebar(options: SidebarOptions): Sidebar {
 
     const renameButton = document.createElement("button")
     renameButton.type = "button"
-    renameButton.className = "x-sidebar-item-action"
+    renameButton.className = "x-sidebar-item-action x-sidebar-item-rename"
     renameButton.textContent = "Rename"
     renameButton.setAttribute("aria-label", `Rename ${summary.title}`)
     renameButton.addEventListener("click", (event) => {
       event.stopPropagation()
       // Section 2.3: "Use inline editing or a prompt. Keep it simple."
-      const nextTitle = window.prompt("Rename document", summary.title)
-      if (nextTitle === null) return
-      documentIndex.renameDocument(summary.id, nextTitle)
+      if (renamingId !== null) return
+      startRename(summary, titleButton)
     })
 
     const deleteButton = document.createElement("button")
@@ -152,6 +213,11 @@ export function createSidebar(options: SidebarOptions): Sidebar {
   }
 
   function render(): void {
+    // WHY no render during a rename: a render builds every row again, and
+    // that removes the rename field with the text typed so far. A sync
+    // update from another machine, or the 5-second title update, can
+    // arrive in the middle of a rename. The rename renders once it ends.
+    if (renamingId !== null) return
     const rows = documentIndex.list().map(renderRow)
     list.replaceChildren(...rows)
   }

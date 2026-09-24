@@ -101,9 +101,9 @@ The editor keeps every document in a left sidebar.
 
 1. Click **New document** to create a document and open it.
 2. Click a document's title in the sidebar to open that document.
-3. Click **Rename** next to a document to give it its own title. A rename
-   replaces any title the editor derived from the document's own first
-   heading.
+3. Click **Rename** next to a document, type the new title, and press
+   Enter. Press Escape to keep the old title. A rename replaces any title
+   the editor derived from the document's own first heading.
 4. Click **Delete** to remove a document. The editor asks for
    confirmation first, because deletion is irreversible. The delete also
    removes the document's local copy from the browser's IndexedDB

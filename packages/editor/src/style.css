@@ -344,6 +344,7 @@ body {
 .x-sidebar-new-button:focus-visible,
 .x-sidebar-item-title:focus-visible,
 .x-sidebar-item-action:focus-visible,
+.x-sidebar-rename-input:focus-visible,
 .x-outline-collapse-button:focus-visible,
 .x-outline-item-button:focus-visible,
 .x-find-replace-input:focus-visible,

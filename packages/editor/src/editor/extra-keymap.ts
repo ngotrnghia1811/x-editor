@@ -2,7 +2,7 @@ import { commandsCtx } from "@milkdown/kit/core"
 import { insertHrCommand } from "@milkdown/kit/preset/commonmark"
 import { insertTableCommand } from "@milkdown/kit/preset/gfm"
 import { $useKeymap } from "@milkdown/kit/utils"
-import { insertImageWithPrompt, toggleOrInsertLink } from "./link-image-actions"
+import { insertImageWithForm, toggleOrInsertLink } from "./link-image-actions"
 import {
   INSERT_HR_SHORTCUT,
   INSERT_IMAGE_SHORTCUT,
@@ -25,8 +25,8 @@ export const extraShortcutsKeymap = $useKeymap("xEditorExtraKeymap", {
   },
   InsertImage: {
     shortcuts: INSERT_IMAGE_SHORTCUT,
-    command: () => () => {
-      insertImageWithPrompt()
+    command: (ctx) => () => {
+      insertImageWithForm(ctx)
       return true
     },
   },

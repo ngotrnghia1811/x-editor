@@ -745,7 +745,14 @@ async function runDesktopDeleteCheck(rows, page, hub) {
   const roomFile = path.join(hub.dataDir, `${encodeURIComponent(room ?? "")}.ybin`)
   const fileCreated = await waitForCondition(() => existsSync(roomFile), SYNC_TIMEOUT_MS)
 
-  page.once("dialog", (dialog) => void dialog.accept())
+  // Round 20, C1 item 1: the delete still asks through `window.confirm`.
+  // This records the dialog Electron opens, as the evidence that
+  // `window.confirm` works in this Electron version, unlike `window.prompt`.
+  let confirmDialog = null
+  page.once("dialog", (dialog) => {
+    confirmDialog = { type: dialog.type(), message: dialog.message() }
+    void dialog.accept()
+  })
   await page.locator(".x-sidebar-item.is-current .x-sidebar-item-delete").click()
   const fileRemoved = await waitForCondition(() => !existsSync(roomFile), SYNC_TIMEOUT_MS)
   const roomAfter = await currentRoom(page)
@@ -753,8 +760,8 @@ async function runDesktopDeleteCheck(rows, page, hub) {
   addResult(
     rows,
     label,
-    room !== roomBefore && synced && fileCreated && fileRemoved,
-    `new room="${room}", synced before delete=${synced}, room file existed=${fileCreated}, room file gone after delete=${fileRemoved}, open room after delete="${roomAfter}"`,
+    room !== roomBefore && synced && fileCreated && confirmDialog?.type === "confirm" && fileRemoved,
+    `new room="${room}", synced before delete=${synced}, room file existed=${fileCreated}, dialog=${JSON.stringify(confirmDialog)}, room file gone after delete=${fileRemoved}, open room after delete="${roomAfter}"`,
   )
 }
 
@@ -787,6 +794,85 @@ async function runCommandPaletteCheck(rows, page) {
   )
 }
 
+function describeActiveElement(page) {
+  return page.evaluate(() => {
+    const active = document.activeElement
+    return active ? `${active.tagName.toLowerCase()}.${String(active.className).trim().split(/\s+/).join(".")}` : "(none)"
+  })
+}
+
+// Round 20, C1 item 1: the Electron renderer throws "prompt() is not
+// supported." for `window.prompt`, so rename edits the title in place.
+// This renames the open document through the inline field and Enter, and
+// fails if any native dialog opens on the way.
+async function runInlineRenameCheck(rows, page) {
+  const newTitle = "Verify Desktop Rename"
+  const dialogs = []
+  const onDialog = (dialog) => {
+    dialogs.push(dialog.type())
+    void dialog.dismiss()
+  }
+  page.on("dialog", onDialog)
+  const titleBefore = (await page.locator(".x-sidebar-item.is-current .x-sidebar-item-title").textContent()) ?? ""
+  await page.locator(".x-sidebar-item.is-current .x-sidebar-item-rename").click()
+  const field = page.locator(".x-sidebar-rename-input")
+  const fieldShown = await field.waitFor({ timeout: 5000 }).then(
+    () => true,
+    () => false,
+  )
+  const focusInField = (await describeActiveElement(page)).includes("x-sidebar-rename-input")
+  // The field opens with the old title selected, so typing replaces it.
+  await page.keyboard.type(newTitle)
+  await page.keyboard.press("Enter")
+  const renamed = await page
+    .waitForFunction((title) => document.querySelector(".x-sidebar-item.is-current .x-sidebar-item-title")?.textContent === title, newTitle, {
+      timeout: 5000,
+    })
+    .then(
+      () => true,
+      () => false,
+    )
+  page.off("dialog", onDialog)
+  addResult(
+    rows,
+    "Inline rename: the sidebar field saves a new title on Enter, with no native dialog",
+    fieldShown && focusInField && renamed && dialogs.length === 0,
+    `title before="${titleBefore}", field shown=${fieldShown}, focus in field=${focusInField}, renamed to "${newTitle}"=${renamed}, native dialogs=${JSON.stringify(dialogs)}`,
+  )
+}
+
+// Round 20, C1 item 1: `Mod-k` opens the inline link form in place of
+// `window.prompt`. This selects a typed word, adds a link through the form,
+// and checks that focus returns to the editor.
+async function runInlineLinkCheck(rows, page) {
+  const word = "desktoplinkword"
+  const href = "https://example.com/verify-desktop"
+  await openFreshParagraphAfter(page, "PaletteBoldMarker")
+  await page.keyboard.type(word)
+  for (let index = 0; index < word.length; index += 1) await page.keyboard.press("Shift+ArrowLeft")
+  const selected = await page.evaluate(() => String(window.getSelection()))
+  await page.keyboard.press(`${MOD_KEY}+k`)
+  const formShown = await page
+    .locator(".x-inline-form")
+    .waitFor({ timeout: 5000 })
+    .then(
+      () => true,
+      () => false,
+    )
+  const focusInForm = (await describeActiveElement(page)).includes("x-inline-form-input")
+  await page.keyboard.type(href)
+  await page.keyboard.press("Enter")
+  const linkTexts = await page.locator(`#editor-root .ProseMirror a[href="${href}"]`).allTextContents()
+  const focusAfter = await describeActiveElement(page)
+  const formGone = (await page.locator(".x-inline-form").count()) === 0
+  addResult(
+    rows,
+    "Inline link: Mod-k opens the form, Enter adds the link, focus returns to the editor",
+    selected === word && formShown && focusInForm && linkTexts.join("") === word && formGone && focusAfter.includes("ProseMirror"),
+    `selected="${selected}", form shown=${formShown}, focus in form=${focusInForm}, <a> texts=${JSON.stringify(linkTexts)}, form closed=${formGone}, focus after="${focusAfter}"`,
+  )
+}
+
 function waitForRoomChange(page, previousRoom) {
   return page
     .waitForFunction((previous) => new URL(location.href).searchParams.get("room") !== previous, previousRoom, { timeout: SYNC_TIMEOUT_MS })
@@ -795,11 +881,10 @@ function waitForRoomChange(page, previousRoom) {
 
 // Round 19, I2: `Mod-p` opens quick open, and Enter switches documents
 // through the same switch queue the sidebar uses. The check needs a
-// document with a unique title. Rename cannot give one here, because it
-// uses `window.prompt`, which Electron does not support. So the check
-// starts a new document with a level-1 heading, which section 2.6 turns
-// into the title after its 5-second debounce. It then opens a second new
-// document and quick-opens the first one by that title.
+// document with a unique title. It starts a new document with a level-1
+// heading, which section 2.6 turns into the title after its 5-second
+// debounce, so this check also covers the derived title. It then opens a
+// second new document and quick-opens the first one by that title.
 async function runQuickOpenCheck(rows, page) {
   const targetTitle = "Verify Quick Open Target"
   const startRoom = await currentRoom(page)
@@ -1024,6 +1109,8 @@ async function main() {
     await runOriginProbeCheck(rows, page)
     await runDesktopDeleteCheck(rows, page, hub)
     await runCommandPaletteCheck(rows, page)
+    await runInlineLinkCheck(rows, page)
+    await runInlineRenameCheck(rows, page)
     await runQuickOpenCheck(rows, page)
     await runRetryNowCheck(rows, page, hub)
     await runDiscoveryCheck(rows, page)
