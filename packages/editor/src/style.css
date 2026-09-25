@@ -416,6 +416,8 @@ body {
 .x-hub-toggle-checkbox:focus-visible,
 .x-code-copy-button:focus-visible,
 .x-app-alert-dismiss:focus-visible,
+.x-undo-toast-action:focus-visible,
+.x-undo-toast-dismiss:focus-visible,
 .x-palette-input:focus-visible {
   outline: 2px solid var(--x-accent-color);
   outline-offset: 2px;

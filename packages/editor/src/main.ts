@@ -21,6 +21,7 @@ import "./word-count/word-count.css"
 import "./outline/outline.css"
 import "./palette/command-palette.css"
 import "./editor/inline-form.css"
+import "./undo-toast/undo-toast.css"
 
 import { clearLocalRoomData } from "@x-editor/sync"
 import { getRoomParamFromUrl, isReservedRoomName, urlWithRoom } from "./collab/room"
@@ -36,9 +37,12 @@ import type { PaletteItem } from "./palette/palette-commands"
 import { isMacPlatform, matchesShortcut } from "./palette/palette-logic"
 import { createSidebar } from "./sidebar/sidebar"
 import type { ThemeName } from "./themes"
+import { createUndoToast } from "./undo-toast/undo-toast"
 import { createAppAlert } from "./workspace/app-alert"
 import { describeError } from "./workspace/describe-error"
+import { createDeleteUndo } from "./workspace/delete-undo"
 import { deleteRoomOnHub } from "./workspace/hub-http"
+import { captureRoomState, seedRoomState } from "./workspace/room-state"
 import { openDocumentSession, type DocumentSession } from "./workspace/document-session"
 import { createSwitchQueue } from "./workspace/switch-queue"
 
@@ -152,24 +156,69 @@ async function main(): Promise<void> {
     await mountDocument(nextId, true)
   }
 
+  // Round 22: one undo toast for the whole page. When the toast closes
+  // with the focus inside it, the focus goes back to the open document.
+  const undoToast = createUndoToast(() => currentSession?.focusEditor())
+  document.body.appendChild(undoToast.element)
+  // The ids of the deletes that the keyboard started. Their toast takes the
+  // focus, because the focused row leaves the list.
+  const keyboardDeletes = new Set<string>()
+
+  // Round 22: a delete runs at once and shows a toast with Undo.
+  // `workspace/delete-undo.ts` holds the order of the steps and why.
+  const deleteUndo = createDeleteUndo({
+    snapshot: (id) => documentIndex.snapshotDocument(id),
+    openRoom: () => currentSession?.room ?? null,
+    encodeOpenState: () => currentSession?.encodeState() ?? new Uint8Array(),
+    captureState: (id) => captureRoomState(id),
+    switchAway: (id) => mountNextDocumentAfter(id),
+    removeEntry: (id) => documentIndex.deleteDocument(id),
+    // Best-effort: offline-first (part 3) requires that an unreachable hub
+    // never blocks the local removal. See `workspace/hub-http.ts` for the
+    // known gap this leaves when the hub is offline at the moment of
+    // deletion.
+    deleteOnHub: (id) => void deleteRoomOnHub(documentIndex.syncClient.getHubUrl(), id),
+    newId: () => crypto.randomUUID(),
+    seedState: (id, state) => seedRoomState(id, state),
+    restoreEntry: (snapshot, id) => {
+      documentIndex.restoreDocument(snapshot, id)
+    },
+    runExclusive: (task) => switchQueue.run(task),
+    onDeleted: (snapshot) => {
+      undoToast.show({
+        message: `Deleted ${snapshot.title}`,
+        actionLabel: "Undo",
+        onAction: () => void undoDelete(),
+        onExpire: () => deleteUndo.discard(),
+        focusAction: keyboardDeletes.delete(snapshot.id),
+      })
+    },
+  })
+
   // Never rejects, for the same reason as `openDocument`: a failure shows
   // in the alert.
-  async function deleteDocument(id: string): Promise<void> {
+  async function deleteDocument(id: string, byKeyboard = false): Promise<void> {
     try {
-      await switchQueue.run(async () => {
-        if (currentSession?.room === id) await mountNextDocumentAfter(id)
-
-        documentIndex.deleteDocument(id)
-        // Best-effort: section 2.5 requires the index entry to go first and
-        // the hub call second, and offline-first (part 3) requires that an
-        // unreachable hub never blocks that local removal. See
-        // `workspace/hub-http.ts` for the known gap this leaves when the hub
-        // is offline at the moment of deletion.
-        void deleteRoomOnHub(documentIndex.syncClient.getHubUrl(), id)
-      })
+      if (byKeyboard) keyboardDeletes.add(id)
+      await deleteUndo.deleteDocument(id)
     } catch (error) {
       appAlert.show(`The document delete failed. ${describeError(error)}`)
       console.error(`[x-editor] failed to delete document "${id}": ${describeError(error)}`)
+    } finally {
+      keyboardDeletes.delete(id)
+    }
+  }
+
+  // Never rejects: a failure shows in the alert.
+  async function undoDelete(): Promise<void> {
+    try {
+      const restored = await deleteUndo.undo()
+      if (!restored) return
+      if (restored.wasOpen) await openAndFocus(restored.id)
+      else sidebar.focusDocument(restored.id)
+    } catch (error) {
+      appAlert.show(`The undo of the delete failed. ${describeError(error)}`)
+      console.error(`[x-editor] failed to undo a document delete: ${describeError(error)}`)
     }
   }
 
@@ -211,7 +260,7 @@ async function main(): Promise<void> {
     root: sidebarRoot,
     documentIndex,
     onOpen: (id) => void openDocument(id, true),
-    onDelete: (id) => void deleteDocument(id),
+    onDelete: (id, request) => void deleteDocument(id, request.byKeyboard),
   })
 
   // Section 2.3 (document outline): created once, outside any single

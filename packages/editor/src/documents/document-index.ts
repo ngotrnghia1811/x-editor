@@ -93,6 +93,30 @@ export function deleteDocumentEntry(documents: DocumentsMap, id: string): void {
   documents.delete(id)
 }
 
+// Round 22, delete with undo: the index fields of one entry, read before
+// the delete. `null` when the id is not in the index.
+export function snapshotDocumentEntry(documents: DocumentsMap, id: string): DocumentSummary | null {
+  const entry = documents.get(id)
+  return entry ? readSummary(id, entry) : null
+}
+
+// Round 22, delete with undo: adds the entry of `snapshot` back under a NEW
+// id, with the same title, the same title flag, and the same two times.
+// The sidebar sorts by `updatedAt`, so the entry returns to its old place.
+// WHY a new id: the delete already removed the old room from the hub and
+// from the local copy of every machine, and those removals run on their
+// own. A new room cannot meet a late removal of the old one.
+export function restoreDocumentEntry(documents: DocumentsMap, snapshot: DocumentSummary, id: string = crypto.randomUUID()): string {
+  const entry: DocumentEntry = new Y.Map()
+  entry.set("id", id)
+  entry.set("title", snapshot.title)
+  entry.set("titleIsExplicit", snapshot.titleIsExplicit)
+  entry.set("createdAt", snapshot.createdAt)
+  entry.set("updatedAt", snapshot.updatedAt)
+  documents.set(id, entry)
+  return id
+}
+
 export function touchUpdatedAt(documents: DocumentsMap, id: string): void {
   const entry = documents.get(id)
   if (!entry) return
@@ -174,6 +198,8 @@ export interface DocumentIndexClient {
   createDocument(title?: string): string
   renameDocument(id: string, title: string): boolean
   deleteDocument(id: string): void
+  snapshotDocument(id: string): DocumentSummary | null
+  restoreDocument(snapshot: DocumentSummary, id?: string): string
   scheduleBodyChange(id: string, deriveTitle: () => string): void
   cancelBodyChange(id: string): void
   destroy(): Promise<void>
@@ -228,6 +254,14 @@ export function createDocumentIndexClient(): DocumentIndexClient {
     deleteDocument(id): void {
       scheduler.cancel(id)
       deleteDocumentEntry(documents, id)
+    },
+
+    snapshotDocument(id) {
+      return snapshotDocumentEntry(documents, id)
+    },
+
+    restoreDocument(snapshot, id) {
+      return restoreDocumentEntry(documents, snapshot, id)
     },
 
     scheduleBodyChange(id, deriveTitle): void {

@@ -7,6 +7,8 @@ import {
   listDocuments,
   removedDocumentIds,
   renameDocumentEntry,
+  restoreDocumentEntry,
+  snapshotDocumentEntry,
   type DocumentsMap,
 } from "../src/documents/document-index"
 
@@ -217,5 +219,58 @@ describe("removedDocumentIds", () => {
       deleteDocumentEntry(documents, id)
     })
     expect(calls).toEqual([])
+  })
+})
+
+// Round 22, delete with undo.
+describe("snapshot and restore of an index entry", () => {
+  it("reads the fields of an entry, and null for a missing id", () => {
+    const documents = freshDocumentsMap()
+    const id = createDocumentEntry(documents, { title: "Kept title" })
+    const snapshot = snapshotDocumentEntry(documents, id)
+    expect(snapshot).toMatchObject({ id, title: "Kept title", titleIsExplicit: true })
+    expect(snapshotDocumentEntry(documents, "missing")).toBeNull()
+  })
+
+  it("restores a deleted entry under a new id, with its title, flag, and times", () => {
+    const documents = freshDocumentsMap()
+    const id = createDocumentEntry(documents, { title: "Deleted one" })
+    const snapshot = snapshotDocumentEntry(documents, id)
+    expect(snapshot).not.toBeNull()
+    if (!snapshot) return
+    deleteDocumentEntry(documents, id)
+
+    const restoredId = restoreDocumentEntry(documents, snapshot)
+    expect(restoredId).not.toBe(id)
+    const [restored] = listDocuments(documents)
+    expect(restored).toEqual({ ...snapshot, id: restoredId })
+    expect(documents.get(restoredId)?.get("id")).toBe(restoredId)
+  })
+
+  it("puts the restored entry back in its old sidebar place", () => {
+    const documents = freshDocumentsMap()
+    const ids = ["Oldest", "Middle", "Newest"].map((title, index) => {
+      const id = createDocumentEntry(documents, { title })
+      documents.get(id)?.set("updatedAt", 1000 + index)
+      return id
+    })
+    const middleId = ids[1] ?? ""
+    const snapshot = snapshotDocumentEntry(documents, middleId)
+    if (!snapshot) throw new Error("no snapshot")
+    deleteDocumentEntry(documents, middleId)
+    expect(listDocuments(documents).map((entry) => entry.title)).toEqual(["Newest", "Oldest"])
+
+    restoreDocumentEntry(documents, snapshot)
+    expect(listDocuments(documents).map((entry) => entry.title)).toEqual(["Newest", "Middle", "Oldest"])
+  })
+
+  it("keeps a derived title derived after the restore", () => {
+    const documents = freshDocumentsMap()
+    const id = createDocumentEntry(documents)
+    const snapshot = snapshotDocumentEntry(documents, id)
+    if (!snapshot) throw new Error("no snapshot")
+    deleteDocumentEntry(documents, id)
+    const restoredId = restoreDocumentEntry(documents, snapshot)
+    expect(documents.get(restoredId)?.get("titleIsExplicit")).toBe(false)
   })
 })

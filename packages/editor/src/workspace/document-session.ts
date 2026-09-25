@@ -1,5 +1,6 @@
 import { editorViewCtx } from "@milkdown/kit/core"
 import { replaceAll } from "@milkdown/kit/utils"
+import * as Y from "yjs"
 import { createSyncClient, type SyncClient } from "@x-editor/sync"
 import { enhanceCodeBlockCopyButtons } from "../code-block/copy-button-enhancer"
 import { createConnectionPanel } from "../collab/connection-panel"
@@ -50,6 +51,9 @@ export interface DocumentSession {
   // adds the commands that are not tied to one document. Built fresh on
   // every call, so a command that is disabled right now stays out.
   paletteCommands(): PaletteItem[]
+  // Round 22, delete with undo: the whole Yjs state of this document, for
+  // the undo to restore.
+  encodeState(): Uint8Array
   destroy(): Promise<void>
 }
 
@@ -255,6 +259,10 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
     room,
 
     focusEditor: focusSessionEditor,
+
+    encodeState(): Uint8Array {
+      return Y.encodeStateAsUpdate(syncClient.doc)
+    },
 
     paletteCommands(): PaletteItem[] {
       if (destroyed) return []

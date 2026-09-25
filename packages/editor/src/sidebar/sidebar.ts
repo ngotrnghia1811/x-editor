@@ -25,11 +25,17 @@ function writeCollapsed(collapsed: boolean): void {
   }
 }
 
+export interface SidebarDeleteRequest {
+  // `true` when the keyboard pressed the Delete button. `main.ts` then moves
+  // the focus to the Undo button, because the focused row leaves the list.
+  byKeyboard: boolean
+}
+
 export interface SidebarOptions {
   root: HTMLElement
   documentIndex: DocumentIndexClient
   onOpen: (id: string) => void
-  onDelete: (id: string) => void
+  onDelete: (id: string, request: SidebarDeleteRequest) => void
 }
 
 export interface Sidebar {
@@ -38,6 +44,9 @@ export interface Sidebar {
   // The same action as the collapse button. The command palette (round
   // 19, I1) calls this.
   toggleCollapsed(): void
+  // Round 22: puts focus on the title button of one row, for example after
+  // the undo of a delete restored that row.
+  focusDocument(id: string): void
   destroy(): void
 }
 
@@ -201,11 +210,10 @@ export function createSidebar(options: SidebarOptions): Sidebar {
     deleteButton.setAttribute("aria-label", `Delete ${summary.title}`)
     deleteButton.addEventListener("click", (event) => {
       event.stopPropagation()
-      // Section 2.3: "Ask for confirmation first, because deletion is
-      // irreversible."
-      const confirmed = window.confirm(`Delete "${summary.title}"? This cannot be undone.`)
-      if (!confirmed) return
-      onDelete(summary.id)
+      // Round 22: the delete runs at once, with no confirmation. A toast
+      // offers Undo instead (`main.ts`). WHY `detail === 0`: a click that
+      // the keyboard made (Enter or Space) has no click count.
+      onDelete(summary.id, { byKeyboard: event.detail === 0 })
     })
 
     item.append(titleButton, time, renameButton, deleteButton)
@@ -234,6 +242,16 @@ export function createSidebar(options: SidebarOptions): Sidebar {
     },
 
     toggleCollapsed,
+
+    focusDocument(id: string): void {
+      render()
+      for (const row of Array.from(list.children)) {
+        if (row instanceof HTMLElement && row.dataset["documentId"] === id) {
+          row.querySelector<HTMLButtonElement>(".x-sidebar-item-title")?.focus()
+          return
+        }
+      }
+    },
 
     destroy(): void {
       unsubscribe()

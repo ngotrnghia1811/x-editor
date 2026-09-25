@@ -867,8 +867,11 @@ async function runArrowKeyInHubFieldCheck(rows, page) {
 // in the main process. This creates a document, types into it until the
 // hub writes its room file, deletes it through the sidebar, and watches the
 // file on disk.
+// Round 22: the delete runs at once, with no native dialog, and shows a
+// toast with Undo. The Undo row then restores the document under a new room
+// and checks its text, its title, and its new room file on the hub.
 async function runDesktopDeleteCheck(rows, page, hub) {
-  const label = "Desktop delete removes the hub room file"
+  const label = "Desktop delete: no dialog, a toast, and the hub room file is removed"
   const roomBefore = await currentRoom(page)
   await page.getByRole("button", { name: "New document", exact: true }).click()
   await page
@@ -876,30 +879,85 @@ async function runDesktopDeleteCheck(rows, page, hub) {
     .catch(() => {})
   const room = await currentRoom(page)
   const synced = await waitForConnectionLabel(page, "Synced", SYNC_TIMEOUT_MS)
+  const body = "Desktop delete check body"
   await page.locator("#editor-root .milkdown [contenteditable='true']").first().click()
-  await page.keyboard.type("Desktop delete check body")
+  await page.keyboard.type(body)
 
   const roomFile = path.join(hub.dataDir, `${encodeURIComponent(room ?? "")}.ybin`)
   const fileCreated = await waitForCondition(() => existsSync(roomFile), SYNC_TIMEOUT_MS)
+  const title = (await page.locator(".x-sidebar-item.is-current .x-sidebar-item-title").textContent()) ?? ""
+  const rowCount = await page.locator(".x-sidebar-item").count()
 
-  // Round 20, C1 item 1: the delete still asks through `window.confirm`.
-  // This records the dialog Electron opens, as the evidence that
-  // `window.confirm` works in this Electron version, unlike `window.prompt`.
-  let confirmDialog = null
-  page.once("dialog", (dialog) => {
-    confirmDialog = { type: dialog.type(), message: dialog.message() }
-    void dialog.accept()
-  })
+  const dialogs = []
+  const onDialog = (dialog) => {
+    dialogs.push(dialog.type())
+    void dialog.dismiss()
+  }
+  page.on("dialog", onDialog)
   await page.locator(".x-sidebar-item.is-current .x-sidebar-item-delete").click()
+  const toastShown = await page
+    .locator(".x-undo-toast.is-visible")
+    .waitFor({ timeout: 5000 })
+    .then(
+      () => true,
+      () => false,
+    )
+  const toastText = (await page.locator(".x-undo-toast-text").textContent().catch(() => "")) ?? ""
+  const rowsAfterDelete = await page.locator(".x-sidebar-item").count()
   const fileRemoved = await waitForCondition(() => !existsSync(roomFile), SYNC_TIMEOUT_MS)
   const roomAfter = await currentRoom(page)
+  page.off("dialog", onDialog)
 
   addResult(
     rows,
     label,
-    room !== roomBefore && synced && fileCreated && confirmDialog?.type === "confirm" && fileRemoved,
-    `new room="${room}", synced before delete=${synced}, room file existed=${fileCreated}, dialog=${JSON.stringify(confirmDialog)}, room file gone after delete=${fileRemoved}, open room after delete="${roomAfter}"`,
+    room !== roomBefore && synced && fileCreated && dialogs.length === 0 && toastShown && toastText === `Deleted ${title}` && rowsAfterDelete === rowCount - 1 && fileRemoved,
+    `new room="${room}", synced before delete=${synced}, room file existed=${fileCreated}, native dialogs=${JSON.stringify(dialogs)}, toast="${toastText}", rows ${rowCount} -> ${rowsAfterDelete}, room file gone after delete=${fileRemoved}, open room after delete="${roomAfter}"`,
   )
+
+  // Undo: the toast button restores the open document under a new room.
+  const undoLabel = "Undo delete: the toast restores the text and the title under a new room, and the hub gets its room file"
+  if (!toastShown) {
+    addResult(rows, undoLabel, false, "no toast, so no Undo button")
+    return
+  }
+  await page.locator(".x-undo-toast-action").click()
+  const restoredRoom = await page
+    .waitForFunction((previous) => {
+      const current = new URL(location.href).searchParams.get("room")
+      return current !== previous ? current : null
+    }, roomAfter, { timeout: SYNC_TIMEOUT_MS })
+    .then(
+      (handle) => handle.jsonValue(),
+      () => null,
+    )
+  const textBack = await page
+    .waitForFunction((text) => (document.querySelector("#editor-root")?.textContent ?? "").includes(text), body, { timeout: SYNC_TIMEOUT_MS })
+    .then(
+      () => true,
+      () => false,
+    )
+  const currentTitle = (await page.locator(".x-sidebar-item.is-current .x-sidebar-item-title").textContent().catch(() => "")) ?? ""
+  const rowsAfterUndo = await page.locator(".x-sidebar-item").count()
+  const restoredFile = path.join(hub.dataDir, `${encodeURIComponent(restoredRoom ?? "")}.ybin`)
+  const restoredFileCreated = restoredRoom !== null && (await waitForCondition(() => existsSync(restoredFile), SYNC_TIMEOUT_MS))
+  const toastGone = (await page.locator(".x-undo-toast.is-visible").count()) === 0
+  addResult(
+    rows,
+    undoLabel,
+    restoredRoom !== null && restoredRoom !== room && textBack && currentTitle === title && rowsAfterUndo === rowCount && restoredFileCreated && toastGone,
+    `restored room="${restoredRoom}" (deleted room="${room}"), text back=${textBack}, title="${currentTitle}" (want "${title}"), rows=${rowsAfterUndo} (want ${rowCount}), hub room file of the restored room=${restoredFileCreated}, toast closed=${toastGone}`,
+  )
+
+  // The later checks type after text in the document that the delete
+  // opened, so this opens that document again.
+  if (roomAfter && (await currentRoom(page)) !== roomAfter) {
+    await page.locator(`.x-sidebar-item[data-document-id="${roomAfter}"] .x-sidebar-item-title`).click()
+    await page
+      .waitForFunction((want) => new URL(location.href).searchParams.get("room") === want, roomAfter, { timeout: SYNC_TIMEOUT_MS })
+      .catch(() => {})
+    await page.locator("#editor-root .milkdown").first().waitFor({ timeout: WINDOW_READY_TIMEOUT_MS })
+  }
 }
 
 // Round 19, I1: `Mod-Shift-p` opens the palette, a typed filter narrows
