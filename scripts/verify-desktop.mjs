@@ -1051,6 +1051,128 @@ async function runInlineRenameCheck(rows, page) {
   )
 }
 
+// Round 22, title above the editor. The sidebar rename that
+// `runInlineRenameCheck` just saved must show in the title field. A new
+// title typed in the field and saved with Enter must show in the sidebar and
+// in the window title, and Enter must move the caret into the document.
+async function runTitleFieldCheck(rows, page, electronApp) {
+  const label = "Title field: a sidebar rename shows in the field, and a field edit updates the sidebar and the window title"
+  const field = page.locator(".x-title-input")
+  const fromSidebar = await page
+    .waitForFunction(() => document.querySelector(".x-title-input")?.value === "Verify Desktop Rename", null, { timeout: 5000 })
+    .then(
+      () => true,
+      () => false,
+    )
+  const newTitle = "Verify Desktop Title Field"
+  await field.click()
+  await page.keyboard.press(`${MOD_KEY}+a`)
+  await page.keyboard.type(newTitle)
+  const sidebarBeforeEnter = (await page.locator(".x-sidebar-item.is-current .x-sidebar-item-title").textContent()) ?? ""
+  await page.keyboard.press("Enter")
+  const sidebarUpdated = await page
+    .waitForFunction((title) => document.querySelector(".x-sidebar-item.is-current .x-sidebar-item-title")?.textContent === title, newTitle, {
+      timeout: 5000,
+    })
+    .then(
+      () => true,
+      () => false,
+    )
+  const focusAfter = await describeActiveElement(page)
+  // The first block of this document is the code block of `runChecks`, so
+  // the first line of the document is inside its CodeMirror editor.
+  const focusInDocument = await page.evaluate(() => document.activeElement?.closest("#editor-root") !== null && document.activeElement !== null)
+  const pageTitle = await page.title()
+  const windowTitle = await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.getTitle() ?? "(no window)")
+  addResult(
+    rows,
+    label,
+    fromSidebar && sidebarBeforeEnter !== newTitle && sidebarUpdated && focusInDocument && windowTitle === `${newTitle} - x-editor`,
+    `field showed the sidebar rename=${fromSidebar}, sidebar before Enter="${sidebarBeforeEnter}" (no save per key), sidebar after Enter="${newTitle}"=${sidebarUpdated}, focus after Enter="${focusAfter}", document.title="${pageTitle}", window title="${windowTitle}"`,
+  )
+}
+
+// Round 22, read-only Markdown source pane. `Mod-Shift-e` opens it, it
+// shows the Markdown of the open document, and it follows a new edit after
+// its debounce. The toolbar button shows the state with `aria-pressed`, and
+// a click on it closes the pane.
+async function runSourcePaneCheck(rows, page) {
+  const label = "Markdown source pane: Mod-Shift-e opens it with the document Markdown, it follows an edit, the toolbar button closes it"
+  const button = page.locator('.x-toolbar-button[aria-label^="Toggle Markdown source"]')
+  await page.locator("#editor-root .milkdown [contenteditable='true'] > p").last().click()
+  await page.keyboard.press("End")
+  await page.keyboard.press(`${MOD_KEY}+Shift+e`)
+  const shown = await page
+    .locator("#source-pane-root .x-source-pane-text")
+    .waitFor({ state: "visible", timeout: 5000 })
+    .then(
+      () => true,
+      () => false,
+    )
+  const pressedOpen = await button.getAttribute("aria-pressed")
+  const region = await page.getByRole("region", { name: "Markdown source" }).count()
+  const before = (await page.locator(".x-source-pane-text").textContent()) ?? ""
+  // Markdown syntax that the checks before this one typed: the fenced code
+  // block of `runChecks` and the level-1 heading of `runOutlineCheck`.
+  const hasHeading = before.includes("```\nheconst answer = 42;\n```") && before.includes("\n# Outline Check Heading One\n")
+  await page.keyboard.type(" SourcePaneMarker")
+  const followed = await page
+    .waitForFunction(() => (document.querySelector(".x-source-pane-text")?.textContent ?? "").includes("SourcePaneMarker"), null, { timeout: 5000 })
+    .then(
+      () => true,
+      () => false,
+    )
+  await button.click()
+  const hidden = await page.locator("#source-pane-root").isHidden()
+  const pressedClosed = await button.getAttribute("aria-pressed")
+  addResult(
+    rows,
+    label,
+    shown && pressedOpen === "true" && region === 1 && hasHeading && followed && hidden && pressedClosed === "false",
+    `pane shown=${shown}, aria-pressed open="${pressedOpen}", labelled regions=${region}, Markdown has the code fence and "# Outline Check Heading One"=${hasHeading} (pane start: ${JSON.stringify(before.slice(0, 400))}), pane shows the new edit=${followed}, hidden after the button click=${hidden}, aria-pressed closed="${pressedClosed}"`,
+  )
+}
+
+// Round 22: the connection panel left the toolbar. The connection control
+// in the status row opens a popover with the hub controls, and Escape
+// closes it and puts the focus back on the control.
+async function runConnectionPopoverCheck(rows, page) {
+  const label = "Connection popover: the status row control opens the hub controls, Escape closes it, focus returns; the toolbar has none"
+  const toggle = page.locator(".x-connection-toggle")
+  const inToolbar = await page.locator(".x-toolbar :is(.x-connection-input, .x-connection-button, .x-hub-toggle, .x-connection-toggle)").count()
+  const inStatusRow = await page.locator(".x-word-count-bar .x-connection-toggle").count()
+  if ((await toggle.getAttribute("aria-expanded")) === "true") await page.keyboard.press("Escape")
+  await toggle.click()
+  const expanded = await toggle.getAttribute("aria-expanded")
+  const controls = await toggle.getAttribute("aria-controls")
+  const visible = {
+    popover: await page.locator("#x-connection-popover").isVisible(),
+    address: await page.getByRole("textbox", { name: "Hub address" }).isVisible(),
+    connect: await page.getByRole("button", { name: "Connect", exact: true }).isVisible(),
+    actAsHub: await page.getByRole("checkbox", { name: "Act as hub" }).isVisible(),
+    diagnostics: await page.locator(".x-connection-diagnostics").isVisible(),
+  }
+  await page.getByRole("textbox", { name: "Hub address" }).focus()
+  await page.keyboard.press("Escape")
+  const closed = await page.locator("#x-connection-popover").isHidden()
+  const expandedAfter = await toggle.getAttribute("aria-expanded")
+  const focusAfter = await describeActiveElement(page)
+  addResult(
+    rows,
+    label,
+    inToolbar === 0 &&
+      inStatusRow === 1 &&
+      expanded === "true" &&
+      controls === "x-connection-popover" &&
+      Object.values(visible).every(Boolean) &&
+      closed &&
+      expandedAfter === "false" &&
+      focusAfter.includes("x-connection-toggle"),
+    `connection controls in the toolbar=${inToolbar}, control in the status row=${inStatusRow}, aria-expanded="${expanded}", aria-controls="${controls}", shown=${JSON.stringify(visible)}, hidden after Escape=${closed}, aria-expanded after="${expandedAfter}", focus after="${focusAfter}"`,
+  )
+  await page.locator("#editor-root .milkdown [contenteditable='true']").first().click()
+}
+
 // Round 20, C1 item 1: `Mod-k` opens the inline link form in place of
 // `window.prompt`. This selects a typed word, adds a link through the form,
 // and checks that focus returns to the editor.
@@ -1500,6 +1622,9 @@ async function main() {
     await runCommandPaletteCheck(rows, page)
     await runInlineLinkCheck(rows, page)
     await runInlineRenameCheck(rows, page)
+    await runTitleFieldCheck(rows, page, electronApp)
+    await runSourcePaneCheck(rows, page)
+    await runConnectionPopoverCheck(rows, page)
     await runPastePlainTextCheck(rows, page, electronApp)
     await runQuickOpenCheck(rows, page)
     await runRetryNowCheck(rows, page, hub)
