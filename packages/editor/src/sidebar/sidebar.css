@@ -1,7 +1,8 @@
 .x-sidebar {
   display: flex;
   flex-direction: column;
-  width: 15rem;
+  /* Round 22: `sidebar-resizer.ts` sets the custom property. */
+  width: var(--x-sidebar-width, 15rem);
   height: 100vh;
   overflow-y: auto;
   border-right: 1px solid var(--x-border-color, #d0d0d0);
@@ -135,4 +136,54 @@
    `.x-sidebar` root. The 2.8rem collapsed width has no room for it. */
 .x-sidebar.is-collapsed .x-outline-panel {
   display: none;
+}
+
+/* Round 22, resizable sidebar (`sidebar-resizer.ts`). A thin strip on the
+   right edge of the sidebar. It is wider than it looks, so the pointer
+   finds it easily, and it shows the accent colour on hover, during a drag,
+   and with keyboard focus. */
+.x-sidebar-resizer {
+  flex: none;
+  position: relative;
+  width: 6px;
+  margin-left: -3px;
+  margin-right: -3px;
+  z-index: 5;
+  cursor: col-resize;
+  touch-action: none;
+  background: transparent;
+}
+
+.x-sidebar-resizer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 2px;
+  background: transparent;
+}
+
+.x-sidebar-resizer:hover::after,
+.x-sidebar-resizer.is-dragging::after,
+.x-sidebar-resizer:focus-visible::after {
+  background: var(--x-accent-color, #1e6fd9);
+}
+
+.x-sidebar-resizer:focus-visible {
+  outline: 2px solid var(--x-accent-color, #1e6fd9);
+  outline-offset: 0;
+}
+
+/* A collapsed sidebar has a fixed width, so it has no resize handle. The
+   handle is the next sibling of `#sidebar-root` (`main.ts`). */
+.x-sidebar.is-collapsed + .x-sidebar-resizer {
+  display: none;
+}
+
+/* During a drag, the whole page shows the resize cursor, and no text gets
+   selected. */
+body.x-sidebar-resizing {
+  cursor: col-resize;
+  user-select: none;
 }

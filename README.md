@@ -120,6 +120,13 @@ The editor keeps every document in a left sidebar.
      machines as a new document.
 5. Click the collapse button at the top of the sidebar to hide the list.
    The editor remembers this choice in the browser's own local storage.
+6. Drag the right edge of the sidebar to change its width, from 180 to 480
+   pixels. The editor column always keeps at least 360 pixels.
+   - Press Tab to reach the edge. Press the Left or Right arrow key to
+     change the width by 16 pixels, or by 64 pixels with Shift. Press Home
+     or End for the smallest or the largest width.
+   - Double-click the edge to go back to the default width of 240 pixels.
+   - The editor remembers the width in the browser's own local storage.
 
 The sidebar sorts documents newest first, by the time each one last
 changed. A document with no explicit title shows the text of its own

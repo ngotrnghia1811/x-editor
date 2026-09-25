@@ -36,6 +36,7 @@ import { createCommandPalette } from "./palette/command-palette"
 import type { PaletteItem } from "./palette/palette-commands"
 import { isMacPlatform, matchesShortcut } from "./palette/palette-logic"
 import { createSidebar } from "./sidebar/sidebar"
+import { createSidebarResizer } from "./sidebar/sidebar-resizer"
 import type { ThemeName } from "./themes"
 import { createUndoToast } from "./undo-toast/undo-toast"
 import { createAppAlert } from "./workspace/app-alert"
@@ -274,6 +275,12 @@ async function main(): Promise<void> {
   // every document switch; the panel's own DOM element never moves.
   const outlinePanel = createOutlinePanel()
   sidebarRoot.appendChild(outlinePanel.element)
+
+  // Round 22: the resize handle sits between the sidebar and the editor
+  // column, outside `#sidebar-root`, so the scroll of the document list
+  // never moves it.
+  const sidebarResizer = createSidebarResizer(sidebarRoot)
+  sidebarRoot.after(sidebarResizer.element)
 
   // Round 19, I1 and I2: one palette for the whole page, created once like
   // the outline panel, because quick open must keep working across a
