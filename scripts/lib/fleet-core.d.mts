@@ -135,6 +135,7 @@ export declare function createHostTracker(host: string, dependencies: Record<str
 
 export type ProcessRunState = "finished" | "interrupted" | "not-started"
 export declare const NOT_STARTED_EVIDENCE: string
+export declare const INTERRUPTED_EVIDENCE: string
 export declare function checkRunState(processStates: ProcessRunState[]): ProcessRunState
 export declare function resolveCheckRow(row: {
   status: FleetStatus

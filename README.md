@@ -482,10 +482,13 @@ pnpm verify-fleet-sigint
 
 - The test starts `verify-fleet` and presses Ctrl+C two times: once during the
   toolchain phase, and once during the cleanup.
+- The test does this two times: once with `node scripts/verify-fleet.mjs`, and
+  once with `pnpm verify-fleet`, where pnpm is the parent process.
 - The test makes sure that:
-  - the run stops with exit code 130,
+  - the run stops with exit code 130, and no process of the run stays behind,
   - every cleanup step runs to its end,
   - the table has one row for each check, and the checks that did not start read SKIP,
+  - the toolchain rows only say that the run was stopped during the check,
   - the output has no install advice and no bootstrap line,
   - the second Ctrl+C adds no row.
 

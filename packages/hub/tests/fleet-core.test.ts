@@ -24,6 +24,7 @@ import {
   isVersionAtLeast,
   LOCAL_PHASE_DEPENDENCIES,
   NOT_STARTED_EVIDENCE,
+  INTERRUPTED_EVIDENCE,
   NVM_VERSION,
   parseFleetArgs,
   parseInstalledLines,
@@ -359,6 +360,18 @@ describe("a stopped run", () => {
       status: "FAIL",
       evidence: "interrupted, the run was stopped during this check: git failed",
     })
+  })
+
+  // Round 22: a toolchain probe that the stop cut short printed nothing, so
+  // its parsed evidence ("node is not on PATH") was false. The script now
+  // passes no evidence for such a check, and the row names only the stop.
+  it("names only the stop when a check that the stop cut short has no evidence", () => {
+    expect(resolveCheckRow({ status: "FAIL", evidence: "", processStates: ["interrupted"] })).toEqual({
+      status: "FAIL",
+      evidence: INTERRUPTED_EVIDENCE,
+    })
+    expect(INTERRUPTED_EVIDENCE).toBe("interrupted, the run was stopped during this check")
+    expect(INTERRUPTED_EVIDENCE).not.toMatch(/PATH/)
   })
 
   it("leaves a check that the stop did not touch as it is", () => {

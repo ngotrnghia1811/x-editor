@@ -637,6 +637,10 @@ export function createHostTracker(host, dependencies) {
 // run, for example with Ctrl+C.
 export const NOT_STARTED_EVIDENCE = "not started, the run was stopped"
 
+// The evidence of a check that the stop cut short. `resolveCheckRow` puts it
+// in front of the evidence of the check.
+export const INTERRUPTED_EVIDENCE = "interrupted, the run was stopped during this check"
+
 // The state of one process of a check, set by the script that ran it:
 // - "finished": the process ran to its own end.
 // - "interrupted": the process still ran when the run was stopped.
@@ -656,12 +660,14 @@ export function checkRunState(processStates) {
 // - A check that never started reads SKIP, with `NOT_STARTED_EVIDENCE`.
 //   WHY not FAIL: nothing ran, so nothing failed.
 // - A FAIL of a check that the stop cut short stays FAIL, and the evidence
-//   names the stop.
+//   names the stop. An empty evidence gives `INTERRUPTED_EVIDENCE` alone.
+//   WHY: a script passes no evidence when the stop left nothing true to
+//   say, for example a probe that printed nothing.
 // - Every other row stays as it is.
 export function resolveCheckRow({ status, evidence, processStates }) {
   const state = checkRunState(processStates)
   if (state === "not-started") return { status: "SKIP", evidence: NOT_STARTED_EVIDENCE }
-  if (state === "interrupted" && status === "FAIL") return { status, evidence: `interrupted, the run was stopped during this check: ${evidence}` }
+  if (state === "interrupted" && status === "FAIL") return { status, evidence: evidence ? `${INTERRUPTED_EVIDENCE}: ${evidence}` : INTERRUPTED_EVIDENCE }
   return { status, evidence }
 }
 

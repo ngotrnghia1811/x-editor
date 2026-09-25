@@ -479,13 +479,21 @@ async function remoteToolchain(run, host) {
 
   run.facts[host].node = probe.nodeVersion
   run.facts[host].pnpm = probe.pnpmVersion
+  // WHY: a probe that the stop cut short printed nothing, so "not on PATH"
+  // is not true. The row then gives no evidence of its own, and
+  // `resolveCheckRow` names only the stop.
+  const cutShort = probeResult?.runState === "interrupted"
   addRow(
     run,
     host,
     "toolchain",
     checks[0],
     assessment.nodeOk ? "PASS" : "FAIL",
-    probe.nodeVersion ? `node ${probe.nodeVersion} at ${probe.nodePath}, need ${MINIMUM_NODE_VERSION} or newer` : "node is not on PATH, after the nvm, Homebrew, and ~/.local/bin preamble",
+    probe.nodeVersion
+      ? `node ${probe.nodeVersion} at ${probe.nodePath}, need ${MINIMUM_NODE_VERSION} or newer`
+      : cutShort
+        ? ""
+        : "node is not on PATH, after the nvm, Homebrew, and ~/.local/bin preamble",
     [probeResult],
   )
   addRow(
@@ -496,7 +504,9 @@ async function remoteToolchain(run, host) {
     assessment.pnpmOk ? "PASS" : "FAIL",
     probe.pnpmVersion
       ? `pnpm ${probe.pnpmVersion} at ${probe.pnpmPath}; this Mac has ${run.localPnpmVersion}; same major version=${assessment.pnpmMajorMatches}`
-      : "pnpm is not on PATH",
+      : cutShort
+        ? ""
+        : "pnpm is not on PATH",
     [probeResult],
   )
   if ((!assessment.nodeOk || !assessment.pnpmOk) && !run.interrupted) {

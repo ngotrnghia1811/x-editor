@@ -14,14 +14,16 @@
 // 3. When both cleanup steps run, send SIGINT to the group again.
 // 4. Wait for the exit, then read the console output, `summary.json`, and
 //    the call log of the fake programs.
+// The run happens twice: once as `node scripts/verify-fleet.mjs`, and once
+// as `pnpm verify-fleet`, with pnpm as the parent process.
 import assert from "node:assert/strict"
 import { spawn, spawnSync } from "node:child_process"
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { after, before, test } from "node:test"
+import { after, before, describe, test } from "node:test"
 import { fileURLToPath } from "node:url"
-import { NOT_STARTED_EVIDENCE } from "../lib/fleet-core.mjs"
+import { INTERRUPTED_EVIDENCE, NOT_STARTED_EVIDENCE } from "../lib/fleet-core.mjs"
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..")
 const FLEET_SCRIPT = path.join(REPO_ROOT, "scripts", "verify-fleet.mjs")
@@ -96,15 +98,28 @@ async function waitFor(condition, what) {
   throw new Error(`timed out after ${STEP_TIMEOUT_MS} ms waiting for ${what}`)
 }
 
-const state = { dir: null, output: "", exit: null, calls: [], summary: null }
+// The group of `child` is empty once no process in it is left. WHY: under
+// `pnpm`, the parent can exit before the verify-fleet process under it.
+function groupAlive(pid) {
+  try {
+    process.kill(-pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
 
-before(async () => {
-  state.dir = mkdtempSync(path.join(os.tmpdir(), "x-editor-fleet-sigint-"))
-  const binDir = path.join(state.dir, "bin")
-  const logFile = path.join(state.dir, "calls.jsonl")
-  const outDir = path.join(state.dir, "logs")
+// One run of verify-fleet with the fake programs and two Ctrl+C presses.
+// `command` and `args` start the run: `node scripts/verify-fleet.mjs`, or
+// `pnpm verify-fleet`, which puts pnpm between the terminal and the script.
+async function runStoppedFleet(label, command, commandArgs) {
+  const result = { dir: null, output: "", exit: null, groupGone: false, calls: [], summary: null }
+  result.dir = mkdtempSync(path.join(os.tmpdir(), `x-editor-fleet-sigint-${label}-`))
+  const binDir = path.join(result.dir, "bin")
+  const logFile = path.join(result.dir, "calls.jsonl")
+  const outDir = path.join(result.dir, "logs")
   mkdirSync(binDir)
-  mkdirSync(path.join(state.dir, "remote"))
+  mkdirSync(path.join(result.dir, "remote"))
   // `ssh` and `scp` are small shell wrappers that start `ssh.mjs` and
   // `scp.mjs`, two copies of the same program.
   for (const name of ["ssh", "scp"]) {
@@ -120,7 +135,7 @@ before(async () => {
     PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ""}`,
     X_EDITOR_DRIVE: "0",
     FAKE_REMOTE_LOG: logFile,
-    FAKE_REMOTE_ROOT: path.join(state.dir, "remote"),
+    FAKE_REMOTE_ROOT: path.join(result.dir, "remote"),
     FAKE_PROBE_MS: "120000",
     FAKE_CLEANUP_MS: "2500",
   }
@@ -131,19 +146,21 @@ before(async () => {
     assert.equal(found, path.join(binDir, name), `${name} must resolve to the fake program`)
   }
 
-  const child = spawn(process.execPath, [FLEET_SCRIPT, "--hosts", FAKE_HOSTS.join(","), "--bootstrap", "--out", outDir], {
+  const child = spawn(command, [...commandArgs, "--hosts", FAKE_HOSTS.join(","), "--bootstrap", "--out", outDir], {
     cwd: REPO_ROOT,
     env,
     detached: true,
     stdio: ["ignore", "pipe", "pipe"],
   })
   child.stdout.on("data", (chunk) => {
-    state.output += chunk.toString()
+    result.output += chunk.toString()
   })
   child.stderr.on("data", (chunk) => {
-    state.output += chunk.toString()
+    result.output += chunk.toString()
   })
-  const exited = new Promise((resolve) => child.once("exit", (code, signal) => resolve({ code, signal })))
+  // `close`, not `exit`: `close` waits until every process that shares the
+  // output pipes closed them, the verify-fleet process under pnpm too.
+  const closed = new Promise((resolve) => child.once("close", (code, signal) => resolve({ code, signal })))
   const killGroup = () => {
     try {
       process.kill(-child.pid, "SIGKILL")
@@ -161,90 +178,127 @@ before(async () => {
     const timeout = new Promise((resolve) => {
       timer = setTimeout(() => resolve(null), RUN_TIMEOUT_MS)
     })
-    state.exit = await Promise.race([exited, timeout])
+    result.exit = await Promise.race([closed, timeout])
     clearTimeout(timer)
+    // The detached cleanup steps have process groups of their own, so this
+    // group is empty once verify-fleet and pnpm are gone.
+    const deadline = Date.now() + STEP_TIMEOUT_MS
+    while (groupAlive(child.pid) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50))
+    result.groupGone = !groupAlive(child.pid)
   } finally {
-    if (state.exit === null || state.exit === undefined) killGroup()
+    if (result.exit === null || result.exit === undefined || !result.groupGone) killGroup()
   }
-  state.calls = readCalls(logFile)
+  result.calls = readCalls(logFile)
   const summaryFile = path.join(outDir, "summary.json")
-  state.summary = existsSync(summaryFile) ? JSON.parse(readFileSync(summaryFile, "utf-8")) : null
-})
-
-after(() => {
-  if (state.dir) rmSync(state.dir, { recursive: true, force: true })
-})
-
-function rows() {
-  assert.ok(state.summary, `summary.json must exist. Output:\n${state.output}`)
-  return state.summary.rows
+  result.summary = existsSync(summaryFile) ? JSON.parse(readFileSync(summaryFile, "utf-8")) : null
+  return result
 }
 
-test("the fake programs got only fake host names", () => {
-  assert.ok(state.calls.length > 0, "the fake programs must log calls")
-  assert.deepEqual(
-    state.calls.filter((call) => call.event === "refused"),
-    [],
-  )
-  for (const call of state.calls) assert.ok(FAKE_HOSTS.includes(call.host), `unexpected host ${call.host}`)
-})
+// The same checks run twice:
+// - `node scripts/verify-fleet.mjs`, the script alone in its group.
+// - `pnpm verify-fleet`, with pnpm as the parent process, the way a user
+//   starts the run. A terminal sends Ctrl+C to pnpm and to the script.
+function describeStoppedRun(label, start) {
+  describe(label, () => {
+    let state = { dir: null, output: "", exit: null, groupGone: false, calls: [], summary: null }
 
-test("the process exits with code 130 after two SIGINTs", () => {
-  assert.deepEqual(state.exit, { code: 130, signal: null }, `exit ${JSON.stringify(state.exit)}. Output:\n${state.output}`)
-})
+    before(async () => {
+      state = await start()
+    })
 
-test("every cleanup SSH step ran to its end, and its row passed", () => {
-  for (const host of FAKE_HOSTS) {
-    const ends = state.calls.filter((call) => call.event === "end" && call.kind === "cleanup" && call.host === host)
-    assert.equal(ends.length, 1, `the cleanup step on ${host} must end on its own`)
-    const row = rows().find((candidate) => candidate.host === host && candidate.check === "Bundle and temporary folder removed")
-    assert.equal(row?.status, "PASS", `cleanup row on ${host}: ${JSON.stringify(row)}`)
-  }
-  const local = rows().find((row) => row.host === "local" && row.check === "Local bundle and hub data removed")
-  assert.equal(local?.status, "PASS", JSON.stringify(local))
-})
+    after(() => {
+      if (state.dir) rmSync(state.dir, { recursive: true, force: true })
+    })
 
-test("the table has a SKIP row for the git bundle", () => {
-  const bundle = rows().filter((row) => row.check === "Git bundle of HEAD and the branch")
-  assert.deepEqual(
-    bundle.map((row) => [row.status, row.evidence]),
-    [["SKIP", NOT_STARTED_EVIDENCE]],
-  )
-  assert.match(state.output, /Git bundle of HEAD and the branch/)
-})
+    function rows() {
+      assert.ok(state.summary, `summary.json must exist. Output:\n${state.output}`)
+      return state.summary.rows
+    }
 
-test("the checks that never started read SKIP", () => {
-  const expected = [
-    ["local", "pnpm typecheck"],
-    ["local", "pnpm test"],
-    ["local", "Three-machine live sync test"],
-    ["local", "pnpm verify-desktop"],
-    ...FAKE_HOSTS.flatMap((host) => [
-      [host, "Bundle copied over scp"],
-      [host, "pnpm install --frozen-lockfile"],
-      [host, "pnpm verify-desktop"],
-    ]),
-  ]
-  for (const [host, check] of expected) {
-    const row = rows().find((candidate) => candidate.host === host && candidate.check === check)
-    assert.deepEqual([row?.status, row?.evidence], ["SKIP", NOT_STARTED_EVIDENCE], `${host} / ${check}: ${JSON.stringify(row)}`)
-  }
-  assert.equal(
-    state.calls.filter((call) => call.kind === "scp").length,
-    0,
-    "no scp call after the stop",
-  )
-})
+    test("the fake programs got only fake host names", () => {
+      assert.ok(state.calls.length > 0, "the fake programs must log calls")
+      assert.deepEqual(
+        state.calls.filter((call) => call.event === "refused"),
+        [],
+      )
+      for (const call of state.calls) assert.ok(FAKE_HOSTS.includes(call.host), `unexpected host ${call.host}`)
+    })
 
-test("the console prints no toolchain guidance and no bootstrap install line", () => {
-  assert.doesNotMatch(state.output, /--bootstrap: installing/)
-  assert.doesNotMatch(state.output, /The toolchain is incomplete/)
-  assert.doesNotMatch(state.output, /Install Node\.js with nvm/)
-  assert.doesNotMatch(state.output, /Bootstrap install ran/)
-})
+    test("the process exits with code 130 after two SIGINTs, and no process of its group is left", () => {
+      assert.deepEqual(state.exit, { code: 130, signal: null }, `exit ${JSON.stringify(state.exit)}. Output:\n${state.output}`)
+      assert.equal(state.groupGone, true, "the process group must be empty after the exit")
+    })
 
-test("the second SIGINT adds no row", () => {
-  const interrupted = rows().filter((row) => /^Run interrupted by /.test(row.check))
-  assert.equal(interrupted.length, 1, JSON.stringify(interrupted))
-  assert.equal((state.output.match(/\| Run interrupted by SIGINT /g) ?? []).length, 1)
-})
+    test("every cleanup SSH step ran to its end, and its row passed", () => {
+      for (const host of FAKE_HOSTS) {
+        const ends = state.calls.filter((call) => call.event === "end" && call.kind === "cleanup" && call.host === host)
+        assert.equal(ends.length, 1, `the cleanup step on ${host} must end on its own`)
+        const row = rows().find((candidate) => candidate.host === host && candidate.check === "Bundle and temporary folder removed")
+        assert.equal(row?.status, "PASS", `cleanup row on ${host}: ${JSON.stringify(row)}`)
+      }
+      const local = rows().find((row) => row.host === "local" && row.check === "Local bundle and hub data removed")
+      assert.equal(local?.status, "PASS", JSON.stringify(local))
+    })
+
+    test("the table has a SKIP row for the git bundle", () => {
+      const bundle = rows().filter((row) => row.check === "Git bundle of HEAD and the branch")
+      assert.deepEqual(
+        bundle.map((row) => [row.status, row.evidence]),
+        [["SKIP", NOT_STARTED_EVIDENCE]],
+      )
+      assert.match(state.output, /Git bundle of HEAD and the branch/)
+    })
+
+    test("the checks that never started read SKIP", () => {
+      const expected = [
+        ["local", "pnpm typecheck"],
+        ["local", "pnpm test"],
+        ["local", "Three-machine live sync test"],
+        ["local", "pnpm verify-desktop"],
+        ...FAKE_HOSTS.flatMap((host) => [
+          [host, "Bundle copied over scp"],
+          [host, "pnpm install --frozen-lockfile"],
+          [host, "pnpm verify-desktop"],
+        ]),
+      ]
+      for (const [host, check] of expected) {
+        const row = rows().find((candidate) => candidate.host === host && candidate.check === check)
+        assert.deepEqual([row?.status, row?.evidence], ["SKIP", NOT_STARTED_EVIDENCE], `${host} / ${check}: ${JSON.stringify(row)}`)
+      }
+      assert.equal(
+        state.calls.filter((call) => call.kind === "scp").length,
+        0,
+        "no scp call after the stop",
+      )
+    })
+
+    test("the console prints no toolchain guidance and no bootstrap install line", () => {
+      assert.doesNotMatch(state.output, /--bootstrap: installing/)
+      assert.doesNotMatch(state.output, /The toolchain is incomplete/)
+      assert.doesNotMatch(state.output, /Install Node\.js with nvm/)
+      assert.doesNotMatch(state.output, /Bootstrap install ran/)
+    })
+
+    test("the second SIGINT adds no row", () => {
+      const interrupted = rows().filter((row) => /^Run interrupted by /.test(row.check))
+      assert.equal(interrupted.length, 1, JSON.stringify(interrupted))
+      assert.equal((state.output.match(/\| Run interrupted by SIGINT /g) ?? []).length, 1)
+    })
+
+    // Round 22: the first SIGINT lands while the toolchain probes run, so the
+    // probes print nothing. The two toolchain rows of each host must name only
+    // the stop. They must not claim that node or pnpm is missing.
+    test("the toolchain rows name only the stop", () => {
+      for (const host of FAKE_HOSTS) {
+        for (const check of ["Node.js meets the minimum version", "pnpm is installed"]) {
+          const row = rows().find((candidate) => candidate.host === host && candidate.check === check)
+          assert.deepEqual([row?.status, row?.evidence], ["FAIL", INTERRUPTED_EVIDENCE], `${host} / ${check}: ${JSON.stringify(row)}`)
+        }
+      }
+      assert.doesNotMatch(state.output, /is not on PATH/)
+    })
+  })
+}
+
+describeStoppedRun("node scripts/verify-fleet.mjs", () => runStoppedFleet("node", process.execPath, [FLEET_SCRIPT]))
+describeStoppedRun("pnpm verify-fleet", () => runStoppedFleet("pnpm", "pnpm", ["verify-fleet"]))
