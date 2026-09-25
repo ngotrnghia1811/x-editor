@@ -450,6 +450,23 @@ export function buildRemoteCleanupScript({ tmp, runId }) {
   ].join("\n")
 }
 
+// The remote step that starts one headless sync client. It starts the same
+// way as the local client in `verify-fleet.mjs`: `node --import tsx`, one
+// Node process, with `packages/hub` as the working folder. WHY one process:
+// the `tsx` command runs the script in a second Node process and relays each
+// signal to it, then sends SIGKILL 30 ms later. WHY `packages/hub`:
+// `--import tsx` resolves `tsx` from the working folder, and the repository
+// root has no `tsx` package. `repoExpr` is a shell expression for the clone,
+// from `remotePathExpr`. The script path keeps `remote-sync-client.mjs`, the
+// name that the cleanup script stops.
+export function buildRemoteSyncClientScript({ repoExpr, clientArgs }) {
+  return [
+    `cd ${repoExpr} || exit 13`,
+    "cd packages/hub || exit 13",
+    `exec node --import tsx ../../scripts/remote-sync-client.mjs ${clientArgs.map(quoteForShell).join(" ")}`,
+  ].join("\n")
+}
+
 // Reads the sync script output into one result.
 export function parseSyncOutput(stdout, exitCode) {
   const values = parseKeyValueLines(stdout)

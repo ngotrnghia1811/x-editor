@@ -36,6 +36,7 @@ import {
   buildEnvExports,
   buildInstallGuidance,
   buildRemoteCleanupScript,
+  buildRemoteSyncClientScript,
   buildSummary,
   buildSyncScript,
   checkConvergence,
@@ -774,7 +775,7 @@ async function runSyncClient(run, host, { room, text, waitFor, holdMs, label }) 
           host,
           "livesync",
           label,
-          [`cd ${repoExpr(run)} || exit 13`, `exec packages/hub/node_modules/.bin/tsx scripts/remote-sync-client.mjs ${clientArgs.map(quoteForShell).join(" ")}`].join("\n"),
+          buildRemoteSyncClientScript({ repoExpr: repoExpr(run), clientArgs }),
           CLIENT_PROCESS_MS,
         )
   let parsed = null

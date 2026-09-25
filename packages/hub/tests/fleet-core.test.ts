@@ -8,6 +8,7 @@ import {
   buildEnvExports,
   buildInstallGuidance,
   buildRemoteCleanupScript,
+  buildRemoteSyncClientScript,
   buildSummary,
   buildSyncScript,
   checkConvergence,
@@ -235,6 +236,18 @@ describe("code sync", () => {
     expect(script).toContain("pkill -TERM -f 'remote-sync-client.mjs .*--room fleet-2026-09-24T20-09-22-40a23tyt-'")
     expect(script).toContain('rm -rf "$TMP"')
     expect(script).not.toMatch(/pkill -[A-Z]+ -f 'node|killall/)
+  })
+
+  it("starts a remote sync client with node --import tsx in packages/hub, like the local client", () => {
+    const script = buildRemoteSyncClientScript({ repoExpr: '"$HOME"\'/projects/x-editor\'', clientArgs: ["--hub", "ws://192.0.2.20:4000", "--room", "fleet-r1-chain", "--text", "it's"] })
+    expect(script.split("\n")).toEqual([
+      `cd "$HOME"'/projects/x-editor' || exit 13`,
+      "cd packages/hub || exit 13",
+      `exec node --import tsx ../../scripts/remote-sync-client.mjs '--hub' 'ws://192.0.2.20:4000' '--room' 'fleet-r1-chain' '--text' 'it'\\''s'`,
+    ])
+    expect(script).not.toContain("node_modules/.bin/tsx")
+    // The cleanup script finds the client by this name and the room.
+    expect(script).toMatch(/remote-sync-client\.mjs .*--room' 'fleet-r1-/)
   })
 
   it("names only the uncommitted paths that a remote machine would miss", () => {
