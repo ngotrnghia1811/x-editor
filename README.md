@@ -206,9 +206,10 @@ Press Ctrl+Shift+P (Cmd+Shift+P on macOS) to open the command palette.
 - Type part of a command name to filter the list. The filter ignores case.
 - Press the Up and Down arrow keys to move. Press Enter to run the command.
 - Press Escape to close the palette. Focus returns to the document.
-- The list holds every toolbar command, one command for each theme, find
-  and replace, export, import, paste as plain text, new document, the
-  sidebar toggle, focus mode, and the Markdown source pane.
+- The list holds every toolbar command, one command for each theme,
+  **Choose theme**, **Toggle line numbers**, find and replace, export,
+  import, paste as plain text, new document, the sidebar toggle, focus mode,
+  and the Markdown source pane.
 
 Press Ctrl+P (Cmd+P on macOS) to open quick open. Type part of a document
 title, then press Enter to open that document. In a browser, this
@@ -229,6 +230,52 @@ stay in the middle of the window.
 - The editor remembers focus mode in the browser's own local storage, so a
   reload keeps it.
 
+### Themes
+
+Each document has its own theme. The theme syncs to every machine with the
+document, and the exported file carries it as a `theme:` frontmatter line.
+The editor has 14 themes:
+
+- Default, Serif large, Mono compact, High contrast dark, Warm reading,
+  Technical wide, Compact dense, and Generous legible.
+- Solarized light, Solarized dark, Nord, and Gruvbox dark, with the colours
+  of the published palettes.
+- High contrast: black text on white, for a reader who needs strong
+  contrast.
+- Sepia paper: dark brown text on a pale paper colour, with a book font.
+
+Pick a theme from the theme list in the toolbar, or choose one with a
+preview:
+
+1. Click the **◐** button next to the theme list, or run **Choose theme**
+   from the command palette. A grid of small theme cards opens. Each card
+   shows the theme's background, text, heading, and accent colour.
+2. Point at a card, or move between the cards with the arrow keys, Home,
+   and End. The whole window shows that theme at once, as a preview. The
+   preview does not change the document, and other machines do not see it.
+3. Press Enter or click a card to choose that theme. Press Escape, or click
+   outside the grid, to keep the current theme.
+
+A theme that another machine chooses while the grid is open moves the
+"(current)" mark. Your preview stays until you close the grid.
+
+### Line numbers
+
+Click the **#** button in the toolbar, or run **Toggle line numbers** from
+the command palette, to show or hide the line numbers. They are off by
+default. The editor remembers the choice in the browser's own local
+storage.
+
+- The document gets a number for each block, to the left of the block:
+  one number for a paragraph, a heading, a whole list, a quote, a code
+  block, a table, a divider, or an image.
+- The Markdown source pane gets a number for each line of the Markdown.
+- The numbers follow your edits and the edits from other machines.
+- A copy of the text and an exported file never hold the numbers.
+- Code blocks always show their own line numbers, with the toggle on or
+  off.
+- The toggle has no keyboard shortcut.
+
 ### Markdown source
 
 Press Ctrl+Shift+E (Cmd+Shift+E on macOS), click the **M↓** button at the
@@ -246,6 +293,8 @@ Use the same keys or the same button to close it.
 - The pane goes below the document when the editor area is narrower than
   640 pixels. The document column always keeps at least 360 pixels.
 - Focus mode hides the pane. It comes back when you leave focus mode.
+- With line numbers on, the pane shows a number for each Markdown line.
+  **Copy** and a text selection copy the Markdown with no numbers.
 - The editor remembers whether the pane is open in the browser's own local
   storage.
 
