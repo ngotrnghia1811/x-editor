@@ -1266,6 +1266,89 @@ async function runChromeThemeCheck(rows, page) {
   )
 }
 
+function readSidebarWidth(page) {
+  // The CSS width, not the box width, which adds the 1px right border.
+  return page.evaluate(() => {
+    const sidebar = document.querySelector(".x-sidebar")
+    return sidebar ? Math.round(Number.parseFloat(getComputedStyle(sidebar).width)) : -1
+  })
+}
+
+// Round 22, resizable sidebar. The keyboard and a pointer drag both change
+// the width, and the width stays after a reload. A double click then puts
+// back the default width for the checks that follow.
+async function runSidebarResizeCheck(rows, page) {
+  const label = "Sidebar resize: ArrowRight and a drag change the width, and the width stays after a reload"
+  const handle = page.locator(".x-sidebar-resizer")
+  const start = await readSidebarWidth(page)
+  await handle.focus()
+  await page.keyboard.press("ArrowRight")
+  const afterKey = await readSidebarWidth(page)
+  const box = await handle.boundingBox()
+  let afterDrag = -1
+  if (box) {
+    const x = box.x + box.width / 2
+    const y = box.y + box.height / 2
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + 20, y, { steps: 2 })
+    await page.mouse.move(x + 40, y, { steps: 2 })
+    await page.mouse.up()
+    afterDrag = await readSidebarWidth(page)
+  }
+  const stored = await page.evaluate(() => localStorage.getItem("x-editor.sidebar-width"))
+  await page.reload()
+  await page.locator("#editor-root .milkdown").first().waitFor({ timeout: WINDOW_READY_TIMEOUT_MS })
+  const afterReload = await readSidebarWidth(page)
+  const valueNow = await handle.getAttribute("aria-valuenow")
+  await handle.dblclick()
+  const reset = await readSidebarWidth(page)
+  addResult(
+    rows,
+    label,
+    afterKey === start + 16 && afterDrag === afterKey + 40 && stored === String(afterDrag) && afterReload === afterDrag && valueNow === String(afterDrag) && reset === 240,
+    `width start=${start}, after ArrowRight=${afterKey} (want +16), after a 40px drag=${afterDrag}, stored="${stored}", after reload=${afterReload}, aria-valuenow="${valueNow}", after double click=${reset} (want 240)`,
+  )
+}
+
+// Round 22, focus mode. `Mod-Shift-Enter` hides the sidebar, the toolbar
+// with its status rows, and the open Markdown source pane. The title field
+// stays. Escape in the document leaves focus mode and brings back the
+// chrome and the pane.
+async function runFocusModeCheck(rows, page) {
+  const label = "Focus mode: Mod-Shift-Enter hides the chrome and the source pane, keeps the title, Escape exits"
+  const read = () =>
+    page.evaluate(() => {
+      const shown = (selector) => {
+        const element = document.querySelector(selector)
+        return element instanceof HTMLElement && element.offsetParent !== null
+      }
+      return {
+        focusMode: document.body.classList.contains("x-focus-mode"),
+        sidebar: shown("#sidebar-root"),
+        toolbar: shown("#toolbar-root"),
+        sourcePane: shown("#source-pane-root"),
+        title: shown(".x-title-input"),
+      }
+    })
+  await page.keyboard.press(`${MOD_KEY}+Shift+e`)
+  await page.locator("#editor-root .milkdown [contenteditable='true']").first().click()
+  const before = await read()
+  await page.keyboard.press(`${MOD_KEY}+Shift+Enter`)
+  const during = await read()
+  await page.keyboard.press("Escape")
+  const after = await read()
+  // Closes the pane again for the checks that follow.
+  await page.keyboard.press(`${MOD_KEY}+Shift+e`)
+  const hidden = (state) => !state.sidebar && !state.toolbar && !state.sourcePane
+  addResult(
+    rows,
+    label,
+    before.sourcePane && !before.focusMode && during.focusMode && hidden(during) && during.title && !after.focusMode && after.sidebar && after.toolbar && after.sourcePane && after.title,
+    `before=${JSON.stringify(before)}, in focus mode=${JSON.stringify(during)}, after Escape=${JSON.stringify(after)}`,
+  )
+}
+
 // Round 21: the collab connect left a second, empty `.milkdown-block-handle`
 // on every editor (see `packages/editor/src/editor/orphan-block-handle.ts`).
 // This runs last, after the checks that open and switch documents, so each
@@ -1426,6 +1509,8 @@ async function main() {
     await runHubToggleOffCheck(rows, page, inProcessHubPort)
     await runThemeSwitchCheck(rows, page)
     await runChromeThemeCheck(rows, page)
+    await runSidebarResizeCheck(rows, page)
+    await runFocusModeCheck(rows, page)
     await runBlockHandleCheck(rows, page)
 
     print(formatTable(rows))
