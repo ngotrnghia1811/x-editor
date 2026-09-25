@@ -274,6 +274,43 @@ async function runChecks(rows, page, consoleErrors) {
   return { tier, succeeded }
 }
 
+// Round 22 (Unit 22D): at a window 1280 pixels wide, with the sidebar at
+// its default width, every toolbar control sits on one row, Export and
+// Import too. The check reads the top edge of each visible control. The
+// window goes back to its size from before the check.
+async function runToolbarOneRowCheck(rows, page, electronApp) {
+  const label = "Toolbar: every control, Export and Import too, sits on one row in a window 1280 pixels wide"
+  const setContentSize = (size) =>
+    electronApp.evaluate(({ BrowserWindow }, next) => {
+      const window = BrowserWindow.getAllWindows()[0]
+      const before = window.getContentSize()
+      window.setContentSize(next[0], next[1])
+      return before
+    }, size)
+  const before = await setContentSize([1280, 800])
+  await page.waitForFunction(() => window.innerWidth === 1280, null, { timeout: 5000 }).catch(() => {})
+  await page.waitForTimeout(300)
+  const layout = await page.evaluate(() => {
+    const tops = new Set()
+    for (const control of document.querySelectorAll(".x-toolbar button, .x-toolbar select")) {
+      const box = control.getBoundingClientRect()
+      if (box.width > 0) tops.add(Math.round(box.top))
+    }
+    const top = (name) => {
+      const control = [...document.querySelectorAll(".x-toolbar button")].find((button) => button.getAttribute("aria-label")?.startsWith(name))
+      return control ? Math.round(control.getBoundingClientRect().top) : null
+    }
+    return { viewport: window.innerWidth, rows: tops.size, undo: top("Undo"), exportTop: top("Export Markdown"), importTop: top("Import Markdown") }
+  })
+  await setContentSize(before)
+  addResult(
+    rows,
+    label,
+    layout.viewport === 1280 && layout.rows === 1 && layout.exportTop === layout.undo && layout.importTop === layout.undo,
+    `${JSON.stringify(layout)}, window content size before the check=${JSON.stringify(before)}`,
+  )
+}
+
 // Round 17 checks 12-14 share one starting move: reach a fresh, plain
 // paragraph to type into. Two real attempts at this, kept in this
 // comment because both failures are informative, ran before this third
@@ -1817,6 +1854,7 @@ async function main() {
     page.on("pageerror", (error) => consoleErrors.push(String(error)))
 
     await runChecks(rows, page, consoleErrors)
+    await runToolbarOneRowCheck(rows, page, electronApp)
     await runFindReplaceCheck(rows, page)
     await runWordCountCheck(rows, page)
     await runOutlineCheck(rows, page)

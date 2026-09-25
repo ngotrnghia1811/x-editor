@@ -1,9 +1,14 @@
+/* Round 22 (Unit 22D): every control fits on one row in a window 1280
+   pixels wide with the sidebar at its default width, with room left for a
+   scroll bar. The gaps are small and the separators have no margin for
+   that reason. The buttons keep their 2rem size. A narrower window still
+   wraps the row, so no control is ever cut off. */
 .x-toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.25rem;
-  padding: 0.5rem;
+  gap: 0.125rem;
+  padding: 0.5rem 0.25rem;
   background: var(--x-surface-color, #ffffff);
   border-bottom: 1px solid var(--x-border-color, #d0d0d0);
   color: var(--x-chrome-text-color, #1a1a1a);
@@ -14,7 +19,6 @@
   width: 1px;
   align-self: stretch;
   background: var(--x-border-color, #d0d0d0);
-  margin: 0 0.25rem;
 }
 
 .x-toolbar-button {

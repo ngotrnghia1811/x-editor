@@ -1,7 +1,7 @@
 .x-file-transfer-controls {
   display: flex;
   align-items: center;
-  gap: 0.25rem;
+  gap: 0.125rem;
 }
 
 .x-file-transfer-input {
@@ -11,6 +11,13 @@
 .x-file-transfer-status {
   font-size: 0.8rem;
   padding: 0 0.25rem;
+}
+
+/* An empty status line takes no width, so it does not push the Export and
+   Import buttons onto a second toolbar row. It stays in the page, so a
+   screen reader still announces the message that arrives later. */
+.x-file-transfer-status:empty {
+  padding: 0;
 }
 
 .x-file-transfer-status.is-error {
