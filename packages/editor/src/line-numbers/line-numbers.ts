@@ -12,7 +12,8 @@ export interface LineNumbersToggle {
   subscribe(listener: (on: boolean) => void): () => void
 }
 
-// The class on `<html>` that the CSS of the document gutter reads.
+// The class on `<html>` that the CSS of the document gutter and of the
+// code block numbers reads.
 export const LINE_NUMBERS_CLASS = "x-line-numbers"
 
 // The parts of `localStorage` and of `<html>` this module uses, so

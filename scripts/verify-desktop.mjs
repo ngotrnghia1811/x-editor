@@ -945,7 +945,7 @@ async function runThemePickerCheck(rows, page) {
 
 // Round 22 (Unit 22C): the "Toggle line numbers" button shows a number for
 // each top-level block in the document gutter, and a code block shows its
-// CodeMirror line numbers. A second click hides the gutter again.
+// CodeMirror line numbers. A second click hides both again.
 async function runLineNumbersCheck(rows, page) {
   const label = "Line numbers: the toggle shows a number for each block in the document gutter, and a code block shows line numbers"
   // The checks before this one leave a document with no code block, so this
@@ -1004,6 +1004,53 @@ async function runLineNumbersCheck(rows, page) {
       off.numbers === 0 &&
       off.stored === null,
     `on=${JSON.stringify(on)}, off=${JSON.stringify(off)}`,
+  )
+}
+
+// Round 22 (Unit 22D): the one toggle also controls the CodeMirror line
+// numbers of a code block. Off: no number shows and the gutter column
+// takes no space. On: the numbers show. The block keeps its height, so only
+// the code moves sideways. `runLineNumbersCheck` leaves the toggle off and
+// a code block in the document.
+async function runCodeBlockNumbersCheck(rows, page) {
+  const label = "Line numbers: the toggle shows and hides the code block numbers too, with no empty gutter strip and no change of block height"
+  const read = () =>
+    page.evaluate(() => {
+      const block = document.querySelector("#editor-root .milkdown-code-block")
+      const gutters = block?.querySelector(".cm-gutters")
+      return {
+        numbers: [...(block?.querySelectorAll(".cm-lineNumbers .cm-gutterElement") ?? [])]
+          .filter((element) => element.getBoundingClientRect().height > 0)
+          .map((element) => element.textContent),
+        gutterWidth: Math.round(gutters?.getBoundingClientRect().width ?? 0),
+        // The distance from the left edge of the CodeMirror editor to the
+        // code. The document gutter moves the whole column, so the check
+        // reads the code position inside the editor.
+        codeOffset: Math.round((block?.querySelector(".cm-content")?.getBoundingClientRect().left ?? 0) - (block?.querySelector(".cm-editor")?.getBoundingClientRect().left ?? 0)),
+        blockHeight: Math.round(block?.getBoundingClientRect().height ?? 0),
+      }
+    })
+  const button = page.getByRole("button", { name: "Toggle line numbers" })
+  const off = await read()
+  await button.click()
+  await page.waitForTimeout(300)
+  const on = await read()
+  await button.click()
+  await page.waitForTimeout(300)
+  const offAgain = await read()
+  addResult(
+    rows,
+    label,
+    off.numbers.length === 0 &&
+      off.gutterWidth === 0 &&
+      on.numbers.includes("1") &&
+      on.gutterWidth > 0 &&
+      off.codeOffset === 0 &&
+      Math.abs(on.codeOffset - on.gutterWidth) <= 1 &&
+      Math.abs(on.blockHeight - off.blockHeight) <= 1 &&
+      offAgain.numbers.length === 0 &&
+      offAgain.codeOffset === 0,
+    `off=${JSON.stringify(off)}, on=${JSON.stringify(on)}, off again=${JSON.stringify(offAgain)}`,
   )
 }
 
@@ -1797,6 +1844,7 @@ async function main() {
     await runChromeThemeCheck(rows, page)
     await runThemePickerCheck(rows, page)
     await runLineNumbersCheck(rows, page)
+    await runCodeBlockNumbersCheck(rows, page)
     await runSidebarResizeCheck(rows, page)
     await runFocusModeCheck(rows, page)
     await runBlockHandleCheck(rows, page)

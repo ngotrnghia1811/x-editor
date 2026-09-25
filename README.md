@@ -272,9 +272,14 @@ storage.
 - The Markdown source pane gets a number for each line of the Markdown.
 - The numbers follow your edits and the edits from other machines.
 - A copy of the text and an exported file never hold the numbers.
-- Code blocks always show their own line numbers, with the toggle on or
-  off.
+- Each code block gets a number for each code line, in a column at its
+  left edge.
 - The toggle has no keyboard shortcut.
+
+The toggle controls all of these numbers, the code block numbers too.
+Before this change, code blocks always showed their line numbers. Now a
+code block shows no numbers while the toggle is off, and off is the
+default.
 
 ### Markdown source
 

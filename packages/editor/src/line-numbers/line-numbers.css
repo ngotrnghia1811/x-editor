@@ -69,8 +69,16 @@ html.x-line-numbers #title-root {
 }
 
 /* The line numbers of a code block. CodeMirror's `basicSetup`, which
-   Crepe loads, shows them in every code block. These rules only give them
-   the theme colours. */
+   Crepe loads, draws them in every code block, and no Crepe option removes
+   them. Round 22 (Unit 22D): the one toggle controls them too. While the
+   toggle is off, the whole CodeMirror gutter column is gone, so the code
+   starts at the left edge of the block with no empty strip. The line
+   heights do not change, so only the code moves, to the left. */
+html:not(.x-line-numbers) .milkdown .milkdown-code-block .cm-gutters {
+  display: none;
+}
+
+/* These rules only give the code block numbers the theme colours. */
 .milkdown .milkdown-code-block .cm-gutters {
   color: var(--x-chrome-muted-color, #666666);
 }
