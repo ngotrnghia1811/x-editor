@@ -260,10 +260,12 @@ body {
   z-index: 10;
 }
 
+/* Round 22: the title field (`title/title-field.css`) sits above this
+   element and takes the space at the top of the column. */
 #editor-root {
   max-width: 840px;
   margin: 0 auto;
-  padding: 1.5rem 1rem 4rem;
+  padding: 0.5rem 1rem 4rem;
 }
 
 /* The theme only changes how the document looks, never its text content. */

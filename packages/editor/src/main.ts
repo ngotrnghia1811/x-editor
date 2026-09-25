@@ -23,10 +23,12 @@ import "./palette/command-palette.css"
 import "./editor/inline-form.css"
 import "./undo-toast/undo-toast.css"
 import "./focus-mode/focus-mode.css"
+import "./title/title-field.css"
 
 import { clearLocalRoomData } from "@x-editor/sync"
 import { getRoomParamFromUrl, isReservedRoomName, urlWithRoom } from "./collab/room"
 import { isDiagnosticsRequested } from "./diagnostics/diagnostics-flag"
+import { UNTITLED } from "./documents/derive-title"
 import { createDocumentIndexClient } from "./documents/document-index"
 import { formatRelativeTime } from "./documents/relative-time"
 import { OPEN_COMMAND_PALETTE_SHORTCUT, QUICK_OPEN_SHORTCUT, TOGGLE_FOCUS_MODE_SHORTCUT } from "./editor/shortcuts"
@@ -40,6 +42,8 @@ import { isMacPlatform, matchesShortcut } from "./palette/palette-logic"
 import { createSidebar } from "./sidebar/sidebar"
 import { createSidebarResizer } from "./sidebar/sidebar-resizer"
 import type { ThemeName } from "./themes"
+import { createTitleField } from "./title/title-field"
+import { windowTitleFor } from "./title/title-field-logic"
 import { createUndoToast } from "./undo-toast/undo-toast"
 import { createAppAlert } from "./workspace/app-alert"
 import { describeError } from "./workspace/describe-error"
@@ -63,6 +67,7 @@ async function main(): Promise<void> {
   const sidebarRoot = requireElement("sidebar-root")
   const mainRoot = requireElement("main-root")
   const toolbarRoot = requireElement("toolbar-root")
+  const titleRoot = requireElement("title-root")
   const editorRoot = requireElement("editor-root")
   const diagnosticsRoot = requireElement("diagnostics-root")
 
@@ -81,6 +86,26 @@ async function main(): Promise<void> {
 
   let currentSession: DocumentSession | null = null
 
+  // Round 22, title above the editor. Created once, like the sidebar, and
+  // bound to the open document after each switch. It sits in
+  // `#title-root`, outside `#editor-root`, so a failed mount that empties
+  // `#editor-root` never removes it.
+  const titleField = createTitleField({
+    documentIndex,
+    deriveTitle: () => currentSession?.deriveTitle() ?? UNTITLED,
+    enterBody: () => currentSession?.focusEditorAtStart(),
+  })
+  titleRoot.appendChild(titleField.element)
+
+  // The window title follows the title of the open document. Electron
+  // shows `document.title` as the title of its window.
+  function refreshWindowTitle(): void {
+    const room = currentSession?.room
+    const summary = room ? documentIndex.snapshotDocument(room) : null
+    document.title = windowTitleFor(summary?.title ?? null)
+  }
+  documentIndex.subscribe(refreshWindowTitle)
+
   // Every change to the mounted session runs through this one queue, one
   // task at a time. WHY (round 18 audit race): the old design let two
   // overlapping switches both run `openDocumentSession` at once, so for a
@@ -95,6 +120,9 @@ async function main(): Promise<void> {
   // Mounts one document. Only a queued task calls this.
   async function mountDocument(id: string, pushHistory: boolean, initialContent?: InitialContent): Promise<void> {
     const previous = currentSession
+    // Saves a title that is not saved yet to the old document, while its
+    // session can still derive a title, then locks the field.
+    titleField.setDocument(null)
     currentSession = null
     try {
       if (previous) await previous.destroy()
@@ -120,6 +148,8 @@ async function main(): Promise<void> {
     }
     appAlert.clear()
     sidebar.setCurrent(id)
+    titleField.setDocument(id)
+    refreshWindowTitle()
     if (pushHistory) history.pushState(null, "", urlWithRoom(id))
   }
 

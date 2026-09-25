@@ -1,6 +1,8 @@
 import * as Y from "yjs"
 import { describe, expect, it, vi } from "vitest"
 import {
+  applyDerivedTitle,
+  clearExplicitTitleEntry,
   createBodyChangeScheduler,
   createDocumentEntry,
   deleteDocumentEntry,
@@ -272,5 +274,36 @@ describe("snapshot and restore of an index entry", () => {
     deleteDocumentEntry(documents, id)
     const restoredId = restoreDocumentEntry(documents, snapshot)
     expect(documents.get(restoredId)?.get("titleIsExplicit")).toBe(false)
+  })
+})
+
+// Round 22, title above the editor: an empty title field gives the title
+// back to the document.
+describe("clearExplicitTitleEntry", () => {
+  it("clears the flag and stores the derived title, so later derived titles apply again", () => {
+    const documents = freshDocumentsMap()
+    const id = createDocumentEntry(documents, { title: "Typed title" })
+    expect(clearExplicitTitleEntry(documents, id, "First heading")).toBe(true)
+    expect(snapshotDocumentEntry(documents, id)).toMatchObject({ title: "First heading", titleIsExplicit: false })
+    applyDerivedTitle(documents, id, "Changed heading")
+    expect(snapshotDocumentEntry(documents, id)?.title).toBe("Changed heading")
+  })
+
+  it("stores Untitled for an empty derived title", () => {
+    const documents = freshDocumentsMap()
+    const id = createDocumentEntry(documents, { title: "Typed title" })
+    clearExplicitTitleEntry(documents, id, "  ")
+    expect(snapshotDocumentEntry(documents, id)).toMatchObject({ title: "Untitled", titleIsExplicit: false })
+  })
+
+  it("writes nothing for a derived title or for an unknown id", () => {
+    const documents = freshDocumentsMap()
+    const id = createDocumentEntry(documents)
+    const updates: number[] = []
+    documents.observeDeep(() => updates.push(1))
+    expect(clearExplicitTitleEntry(documents, id, "Heading")).toBe(false)
+    expect(clearExplicitTitleEntry(documents, "missing", "Heading")).toBe(false)
+    expect(updates).toHaveLength(0)
+    expect(snapshotDocumentEntry(documents, id)?.title).toBe("Untitled")
   })
 })

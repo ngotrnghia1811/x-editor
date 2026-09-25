@@ -1,15 +1,12 @@
 /* Round 22, focus mode (`focus-mode.ts`). The class on `<body>` hides the
    chrome. `#editor-root` keeps its 840px `max-width` and auto margins, so
-   the text column sits in the middle of the window. */
+   the text column sits in the middle of the window. The title field stays,
+   and `title/title-field.css` adds the space above it. */
 body.x-focus-mode #sidebar-root,
 body.x-focus-mode .x-sidebar-resizer,
 body.x-focus-mode #toolbar-root,
 body.x-focus-mode #diagnostics-root {
   display: none;
-}
-
-body.x-focus-mode #editor-root {
-  padding-top: 3rem;
 }
 
 /* A quiet button in the top right corner. It shows fully on hover and with

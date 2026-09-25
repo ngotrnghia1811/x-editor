@@ -89,6 +89,22 @@ export function renameDocumentEntry(documents: DocumentsMap, id: string, title: 
   return true
 }
 
+// Round 22, title above the editor: an empty title field gives the title
+// back to the document. The flag goes back to `false`, so section 2.6's
+// derived title applies again, and `derivedTitle` is that title now (the
+// first level-1 heading, or "Untitled"). Returns `false` when the id is not
+// in the index, or when the title already follows the document.
+export function clearExplicitTitleEntry(documents: DocumentsMap, id: string, derivedTitle: string): boolean {
+  const entry = documents.get(id)
+  if (!entry) return false
+  if (entry.get("titleIsExplicit") !== true) return false
+  const trimmed = derivedTitle.trim()
+  entry.set("title", trimmed.length > 0 ? trimmed : UNTITLED)
+  entry.set("titleIsExplicit", false)
+  entry.set("updatedAt", Date.now())
+  return true
+}
+
 export function deleteDocumentEntry(documents: DocumentsMap, id: string): void {
   documents.delete(id)
 }
@@ -197,6 +213,7 @@ export interface DocumentIndexClient {
   onDocumentsRemoved(listener: (ids: string[]) => void): () => void
   createDocument(title?: string): string
   renameDocument(id: string, title: string): boolean
+  clearExplicitTitle(id: string, derivedTitle: string): boolean
   deleteDocument(id: string): void
   snapshotDocument(id: string): DocumentSummary | null
   restoreDocument(snapshot: DocumentSummary, id?: string): string
@@ -249,6 +266,10 @@ export function createDocumentIndexClient(): DocumentIndexClient {
 
     renameDocument(id, title) {
       return renameDocumentEntry(documents, id, title)
+    },
+
+    clearExplicitTitle(id, derivedTitle) {
+      return clearExplicitTitleEntry(documents, id, derivedTitle)
     },
 
     deleteDocument(id): void {

@@ -1,4 +1,5 @@
 import { editorViewCtx } from "@milkdown/kit/core"
+import { Selection } from "@milkdown/kit/prose/state"
 import { replaceAll } from "@milkdown/kit/utils"
 import * as Y from "yjs"
 import { createSyncClient, type SyncClient } from "@x-editor/sync"
@@ -9,7 +10,7 @@ import { writeFrontmatterExtrasToMeta } from "../collab/frontmatter-sync"
 import { bindThemeMeta, getMetaMap, readThemeFromMeta } from "../collab/theme-sync"
 import { disconnectCollab, setupCollab } from "../collab/setup-collab"
 import { setYjsUndoRedoBridge } from "../collab/yjs-undo-bridge"
-import { deriveTitleFromDoc } from "../documents/derive-title"
+import { deriveTitleFromDoc, UNTITLED } from "../documents/derive-title"
 import type { DocumentIndexClient } from "../documents/document-index"
 import { createEditor } from "../editor/create-editor"
 import {
@@ -56,6 +57,13 @@ export interface DocumentSession {
   // Puts keyboard focus back into this session's editor. The command
   // palette (round 19, I1) calls this when it closes.
   focusEditor(): void
+  // Round 22, title above the editor: puts the caret at the start of the
+  // document and focuses it. Enter or ArrowDown in the title field calls
+  // this.
+  focusEditorAtStart(): void
+  // Round 22: the title that this document gives itself now (section 2.6):
+  // its first level-1 heading, or "Untitled".
+  deriveTitle(): string
   // Round 19, I1: this session's part of the command palette list: every
   // toolbar command, plus find and replace, export, and import. `main.ts`
   // adds the commands that are not tied to one document. Built fresh on
@@ -292,6 +300,18 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
     room,
 
     focusEditor: focusSessionEditor,
+
+    focusEditorAtStart(): void {
+      if (destroyed) return
+      const view = crepe.editor.ctx.get(editorViewCtx)
+      view.dispatch(view.state.tr.setSelection(Selection.atStart(view.state.doc)).scrollIntoView())
+      view.focus()
+    },
+
+    deriveTitle(): string {
+      if (destroyed) return UNTITLED
+      return deriveTitleFromDoc(crepe.editor.ctx.get(editorViewCtx).state.doc)
+    },
 
     encodeState(): Uint8Array {
       return Y.encodeStateAsUpdate(syncClient.doc)

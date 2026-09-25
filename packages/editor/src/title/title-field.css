@@ -1,0 +1,45 @@
+/* Round 22, title above the editor (`title-field.ts`). `#title-root` has
+   the same 840px column and side padding as `#editor-root`, and the field
+   has the same 5.5rem (88px) left padding as `.ProseMirror`, so the title
+   starts at the same left edge as the body text. Every colour and font
+   comes from the theme variables in `style.css`. */
+#title-root {
+  max-width: 840px;
+  margin: 0 auto;
+  padding: 1.5rem 1rem 0;
+}
+
+.x-title-input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: 0.25rem 1rem 0.25rem 5.5rem;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--x-text-color, #1a1a1a);
+  font-family: var(--x-font-family);
+  font-size: calc(var(--x-font-size, 16px) * 2);
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.x-title-input::placeholder {
+  color: var(--x-chrome-muted-color, #666666);
+  opacity: 1;
+}
+
+/* The focus marker is the accent line under the text, the same accent
+   colour as the focus ring of the other controls. */
+.x-title-input:focus {
+  outline: none;
+  border-bottom-color: var(--x-accent-color, #1e6fd9);
+}
+
+/* Focus mode (`focus-mode.css`) hides the chrome and keeps the title. The
+   space above the title keeps it clear of the "Exit focus mode" button. */
+body.x-focus-mode #title-root {
+  padding-top: 3rem;
+}

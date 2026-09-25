@@ -132,6 +132,26 @@ The sidebar sorts documents newest first, by the time each one last
 changed. A document with no explicit title shows the text of its own
 first heading instead of "Untitled".
 
+### Title above the editor
+
+A large title field sits above the document text. It shows the same
+title as the sidebar and the window title.
+
+- Click the field and type a new title. Press Enter, or click elsewhere,
+  to save it. The sidebar, the window title, and the other machines then
+  show the new title.
+- Press Enter, or press the Down arrow key at the end of the title, to move
+  the cursor to the first line of the document.
+- Press Escape to put back the saved title before you save.
+- A typed title stays, the same as a sidebar rename. The first heading no
+  longer changes it.
+- Delete all the text and save to give the title back to the document. The
+  title then follows the first heading again, or reads "Untitled". An
+  empty field shows "Untitled" in grey.
+- A rename in the sidebar, or on another machine, shows in the field at
+  once.
+- The field stays visible in focus mode.
+
 Every open document still gets its own `?room=<id>` value in the address
 bar, so a reload and the browser Back button both return to the correct
 document. A room name that starts with two underscores, for example
