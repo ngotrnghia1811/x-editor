@@ -818,12 +818,16 @@ async function runHubToggleOffCheck(rows, page, port) {
 // Part 4, check 10 of the brief (round 16): "Theme switching. Switch to
 // each of the 8 themes and assert the computed font-family changes."
 // Reads the option list from the real toolbar `<select>` instead of
-// hard-coding "8," so this check fails loudly if the dropdown and
-// `THEME_NAMES` (`packages/editor/src/themes.ts`) ever drift apart.
+// hard-coding a count, so this check fails loudly if the dropdown and
+// `THEME_NAMES` (`packages/editor/src/themes.ts`) ever drift apart. Round
+// 22 (Unit 22C) grows the list from 8 to 14.
+const THEME_COUNT = 14
+
 async function runThemeSwitchCheck(rows, page) {
+  const label = `Theme switching changes the computed font-family across all ${THEME_COUNT} themes`
   const select = page.locator('.x-toolbar-select[aria-label="Document theme"]')
   if ((await select.count()) === 0) {
-    addResult(rows, "Theme switching changes the computed font-family across all 8 themes", false, "no theme <select> found")
+    addResult(rows, label, false, "no theme <select> found")
     return
   }
 
@@ -841,9 +845,165 @@ async function runThemeSwitchCheck(rows, page) {
   const distinctCount = new Set(seenFontFamilies.map((entry) => entry.fontFamily)).size
   addResult(
     rows,
-    "Theme switching changes the computed font-family across all 8 themes",
-    optionValues.length === 8 && distinctCount === optionValues.length,
+    label,
+    optionValues.length === THEME_COUNT && distinctCount === optionValues.length,
     `theme count=${optionValues.length}, distinct computed font-family values=${distinctCount}, detail=${JSON.stringify(seenFontFamilies)}`,
+  )
+}
+
+// Round 22 (Unit 22C): each theme, applied through the real dropdown, sets
+// every theme variable on the page and logs no console error. The names
+// are the `REQUIRED_THEME_CSS_PROPERTIES` of `themes.ts`.
+const THEME_VARIABLES = [
+  "--x-font-family",
+  "--x-font-family-code",
+  "--x-font-size",
+  "--x-line-height",
+  "--x-text-color",
+  "--x-bg-color",
+  "--x-accent-color",
+  "--x-surface-color",
+  "--x-border-color",
+  "--x-chrome-text-color",
+  "--x-chrome-muted-color",
+  "--x-chrome-hover-color",
+  "--x-chrome-selected-color",
+  "--x-danger-color",
+  "--x-warning-color",
+  "--x-success-color",
+]
+
+async function runEveryThemeAppliesCheck(rows, page, consoleErrors) {
+  const label = `Every one of the ${THEME_COUNT} themes applies, sets all ${THEME_VARIABLES.length} theme variables, and logs no console error`
+  const select = page.locator('.x-toolbar-select[aria-label="Document theme"]')
+  const errorsBefore = consoleErrors.length
+  const optionValues = await select.locator("option").evaluateAll((options) => options.map((option) => option.value))
+  const problems = []
+  const backgrounds = new Set()
+  for (const value of optionValues) {
+    await select.selectOption(value)
+    const state = await page.evaluate((names) => {
+      const style = getComputedStyle(document.documentElement)
+      return {
+        theme: document.documentElement.dataset.xTheme,
+        missing: names.filter((name) => style.getPropertyValue(name).trim() === ""),
+        background: style.getPropertyValue("--x-bg-color").trim(),
+        colorScheme: style.colorScheme,
+      }
+    }, THEME_VARIABLES)
+    backgrounds.add(`${state.background} ${state.colorScheme}`)
+    if (state.theme !== value || state.missing.length > 0) problems.push({ value, ...state })
+  }
+  await select.selectOption("default")
+  const newErrors = consoleErrors.slice(errorsBefore)
+  addResult(
+    rows,
+    label,
+    optionValues.length === THEME_COUNT && problems.length === 0 && newErrors.length === 0,
+    `themes=${optionValues.length}, problems=${JSON.stringify(problems)}, distinct background and color-scheme pairs=${backgrounds.size}, new console errors=${JSON.stringify(newErrors)}`,
+  )
+}
+
+// Round 22 (Unit 22C): the theme picker previews with no write. ArrowRight
+// moves to the next card and the page shows that theme, while the
+// dropdown (the stored theme) keeps its value. Escape shows the stored
+// theme again and puts the focus back on the "Choose theme" button.
+async function runThemePickerCheck(rows, page) {
+  const label = "Theme picker: ArrowRight previews the next theme with no write, Escape reverts and returns the focus"
+  const select = page.locator('.x-toolbar-select[aria-label="Document theme"]')
+  await select.selectOption("default")
+  const button = page.getByRole("button", { name: "Choose theme" })
+  await button.click()
+  const readState = () =>
+    page.evaluate(() => ({
+      pageTheme: document.documentElement.dataset.xTheme,
+      stored: document.querySelector('.x-toolbar-select[aria-label="Document theme"]')?.value,
+      open: !(document.querySelector(".x-theme-picker-backdrop")?.hidden ?? true),
+      focus: document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName,
+      selected: document.querySelector('.x-theme-card[aria-selected="true"]')?.getAttribute("aria-label"),
+    }))
+  const opened = await readState()
+  await page.keyboard.press("ArrowRight")
+  const previewing = await readState()
+  await page.keyboard.press("Escape")
+  const reverted = await readState()
+  addResult(
+    rows,
+    label,
+    opened.open &&
+      opened.focus === "Default" &&
+      opened.selected === "Default" &&
+      previewing.pageTheme === "serif-large" &&
+      previewing.stored === "default" &&
+      !reverted.open &&
+      reverted.pageTheme === "default" &&
+      reverted.stored === "default" &&
+      reverted.focus === "Choose theme",
+    `opened=${JSON.stringify(opened)}, after ArrowRight=${JSON.stringify(previewing)}, after Escape=${JSON.stringify(reverted)}`,
+  )
+}
+
+// Round 22 (Unit 22C): the "Toggle line numbers" button shows a number for
+// each top-level block in the document gutter, and a code block shows its
+// CodeMirror line numbers. A second click hides the gutter again.
+async function runLineNumbersCheck(rows, page) {
+  const label = "Line numbers: the toggle shows a number for each block in the document gutter, and a code block shows line numbers"
+  // The checks before this one leave a document with no code block, so this
+  // adds one with two lines at the end.
+  if ((await page.locator("#editor-root .milkdown-code-block").count()) === 0) {
+    await page.locator("#editor-root .milkdown [contenteditable='true']").first().click()
+    await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End")
+    await page.keyboard.press("Enter")
+    await page.getByRole("button", { name: "Fenced code block" }).click()
+    await page.locator(".milkdown-code-block .cm-content").first().click()
+    await page.keyboard.type("first code line")
+    await page.keyboard.press("Enter")
+    await page.keyboard.type("second code line")
+  }
+  const button = page.getByRole("button", { name: "Toggle line numbers" })
+  await button.click()
+  await page.waitForTimeout(300)
+  const on = await page.evaluate(() => {
+    const view = document.querySelector("#editor-root .ProseMirror")
+    const blocks = [...(view?.children ?? [])].filter(
+      (child) => !child.matches(".prosemirror-virtual-cursor, .ProseMirror-widget, .ProseMirror-gapcursor"),
+    )
+    const numbers = [...document.querySelectorAll(".x-block-gutter .x-block-number")]
+    const firstBlock = blocks[0]?.getBoundingClientRect()
+    const firstNumber = numbers[0]?.getBoundingClientRect()
+    const codeNumbers = [...document.querySelectorAll(".milkdown-code-block .cm-lineNumbers .cm-gutterElement")].filter(
+      (element) => element.getBoundingClientRect().height > 0,
+    )
+    return {
+      pressed: document.querySelector('.x-toolbar-button[aria-label="Toggle line numbers"]')?.getAttribute("aria-pressed"),
+      stored: localStorage.getItem("x-editor.line-numbers"),
+      blocks: blocks.length,
+      numbers: numbers.length,
+      numberText: numbers.slice(0, 3).map((element) => element.textContent),
+      firstAligned: firstBlock && firstNumber ? Math.abs(firstBlock.top - firstNumber.top) <= 1 : false,
+      gutterHidden: document.querySelector(".x-block-gutter")?.getAttribute("aria-hidden"),
+      codeNumbers: codeNumbers.map((element) => element.textContent),
+    }
+  })
+  await button.click()
+  const off = await page.evaluate(() => ({
+    numbers: document.querySelectorAll(".x-block-gutter .x-block-number").length,
+    stored: localStorage.getItem("x-editor.line-numbers"),
+  }))
+  addResult(
+    rows,
+    label,
+    on.pressed === "true" &&
+      on.stored === "1" &&
+      on.blocks > 0 &&
+      on.numbers === on.blocks &&
+      on.numberText[0] === "1" &&
+      on.firstAligned &&
+      on.gutterHidden === "true" &&
+      on.codeNumbers.includes("1") &&
+      off.numbers === 0 &&
+      off.stored === null,
+    `on=${JSON.stringify(on)}, off=${JSON.stringify(off)}`,
   )
 }
 
@@ -1633,7 +1793,10 @@ async function main() {
     await runInProcessHubOriginCheck(rows, inProcessHubUrl)
     await runHubToggleOffCheck(rows, page, inProcessHubPort)
     await runThemeSwitchCheck(rows, page)
+    await runEveryThemeAppliesCheck(rows, page, consoleErrors)
     await runChromeThemeCheck(rows, page)
+    await runThemePickerCheck(rows, page)
+    await runLineNumbersCheck(rows, page)
     await runSidebarResizeCheck(rows, page)
     await runFocusModeCheck(rows, page)
     await runBlockHandleCheck(rows, page)
