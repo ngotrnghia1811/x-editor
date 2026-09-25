@@ -53,6 +53,14 @@ export interface FileTransferControls {
   destroy(): void
 }
 
+// The whole text of one File export: the frontmatter block, when the
+// document has one, then the Markdown body. Round 22: the read-only source
+// pane (`source-pane/source-pane.ts`) shows this same text, so the pane and
+// the exported file always match.
+export function readExportMarkdown(ctx: Ctx, themeState: ThemeState, meta: Y.Map<unknown>): string {
+  return buildExportContent(themeState.get(), getMarkdown()(ctx), readFrontmatterExtrasFromMeta(meta))
+}
+
 function createActionButton(label: string, shortcut: string, glyph: string): HTMLButtonElement {
   const button = document.createElement("button")
   button.type = "button"
@@ -108,10 +116,7 @@ export function createFileTransferControls(options: FileTransferControlsOptions)
 
   function handleExport(): void {
     try {
-      const body = getMarkdown()(ctx)
-      const theme = themeState.get()
-      const frontmatterExtras = readFrontmatterExtrasFromMeta(meta)
-      const content = buildExportContent(theme, body, frontmatterExtras)
+      const content = readExportMarkdown(ctx, themeState, meta)
       const currentTitle = documentIndex.list().find((entry) => entry.id === room)?.title ?? ""
       const filename = buildExportFilename(currentTitle)
       downloadMarkdownFile(filename, content)

@@ -24,6 +24,7 @@ import "./editor/inline-form.css"
 import "./undo-toast/undo-toast.css"
 import "./focus-mode/focus-mode.css"
 import "./title/title-field.css"
+import "./source-pane/source-pane.css"
 
 import { clearLocalRoomData } from "@x-editor/sync"
 import { getRoomParamFromUrl, isReservedRoomName, urlWithRoom } from "./collab/room"
@@ -31,7 +32,12 @@ import { isDiagnosticsRequested } from "./diagnostics/diagnostics-flag"
 import { UNTITLED } from "./documents/derive-title"
 import { createDocumentIndexClient } from "./documents/document-index"
 import { formatRelativeTime } from "./documents/relative-time"
-import { OPEN_COMMAND_PALETTE_SHORTCUT, QUICK_OPEN_SHORTCUT, TOGGLE_FOCUS_MODE_SHORTCUT } from "./editor/shortcuts"
+import {
+  OPEN_COMMAND_PALETTE_SHORTCUT,
+  QUICK_OPEN_SHORTCUT,
+  TOGGLE_FOCUS_MODE_SHORTCUT,
+  TOGGLE_SOURCE_PANE_SHORTCUT,
+} from "./editor/shortcuts"
 import type { ImportedDocumentSeed } from "./file-transfer/file-transfer-controls"
 import { createFocusMode } from "./focus-mode/focus-mode"
 import type { FrontmatterExtras } from "./markdown/frontmatter"
@@ -41,6 +47,8 @@ import type { PaletteItem } from "./palette/palette-commands"
 import { isMacPlatform, matchesShortcut } from "./palette/palette-logic"
 import { createSidebar } from "./sidebar/sidebar"
 import { createSidebarResizer } from "./sidebar/sidebar-resizer"
+import { createSourcePane } from "./source-pane/source-pane"
+import { sourcePaneLayout } from "./source-pane/source-pane-logic"
 import type { ThemeName } from "./themes"
 import { createTitleField } from "./title/title-field"
 import { windowTitleFor } from "./title/title-field-logic"
@@ -69,6 +77,8 @@ async function main(): Promise<void> {
   const toolbarRoot = requireElement("toolbar-root")
   const titleRoot = requireElement("title-root")
   const editorRoot = requireElement("editor-root")
+  const documentRow = requireElement("document-row")
+  const sourcePaneRoot = requireElement("source-pane-root")
   const diagnosticsRoot = requireElement("diagnostics-root")
 
   // Audit Major 4 (round 18): the one visible place for a failed open,
@@ -132,6 +142,7 @@ async function main(): Promise<void> {
         editorRoot,
         documentIndex,
         outlinePanel,
+        sourcePane,
         initialContent,
         onImportFile: importMarkdownFile,
         onNotice: (message) => appAlert.show(message),
@@ -321,8 +332,30 @@ async function main(): Promise<void> {
   const palette = createCommandPalette({ isMac, onClose: () => currentSession?.focusEditor() })
   document.body.appendChild(palette.element)
 
+  // Round 22: the read-only Markdown source pane, created once for the
+  // whole page, like the outline panel. Each session binds its document to
+  // it. The pane sits right of the editor column. When the window is too
+  // narrow for both, `source-pane.css` puts the pane below the column.
+  const sourcePane = createSourcePane(sourcePaneRoot)
+
+  // The pane sticks below the sticky toolbar while the document scrolls,
+  // so it needs the height of the toolbar rows, which wrap in a narrow
+  // window. In a main column too narrow for the pane and the editor
+  // column side by side, the pane goes below the editor column.
+  const layoutObserver = new ResizeObserver(() => {
+    mainRoot.style.setProperty("--x-toolbar-height", `${toolbarRoot.offsetHeight}px`)
+    documentRow.classList.toggle("is-stacked", sourcePaneLayout(mainRoot.clientWidth) === "below")
+  })
+  layoutObserver.observe(toolbarRoot)
+  layoutObserver.observe(mainRoot)
+
   // Round 22: focus mode, created once for the whole page, like the palette.
-  const focusMode = createFocusMode({ isMac, focusEditor: () => currentSession?.focusEditor() })
+  // The source pane hides in focus mode and keeps its open state.
+  const focusMode = createFocusMode({
+    isMac,
+    focusEditor: () => currentSession?.focusEditor(),
+    onChange: (active) => sourcePane.setSuppressed(active),
+  })
 
   // Opens a document through `openDocument`, the same path and the same
   // switch queue a sidebar click uses, then focuses the new editor. A
@@ -376,6 +409,9 @@ async function main(): Promise<void> {
         emptyText: "No command matches this text.",
         items: commandPaletteItems(),
       })
+    } else if (matchesShortcut(event, TOGGLE_SOURCE_PANE_SHORTCUT, isMac)) {
+      event.preventDefault()
+      sourcePane.toggle()
     } else if (matchesShortcut(event, QUICK_OPEN_SHORTCUT, isMac)) {
       // WHY: in a plain browser, `Mod-p` opens the print dialog.
       event.preventDefault()

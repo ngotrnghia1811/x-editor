@@ -208,7 +208,7 @@ Press Ctrl+Shift+P (Cmd+Shift+P on macOS) to open the command palette.
 - Press Escape to close the palette. Focus returns to the document.
 - The list holds every toolbar command, one command for each theme, find
   and replace, export, import, paste as plain text, new document, the
-  sidebar toggle, and focus mode.
+  sidebar toggle, focus mode, and the Markdown source pane.
 
 Press Ctrl+P (Cmd+P on macOS) to open quick open. Type part of a document
 title, then press Enter to open that document. In a browser, this
@@ -217,8 +217,9 @@ shortcut opens quick open instead of the print dialog.
 ### Focus mode
 
 Press Ctrl+Shift+Enter (Cmd+Shift+Enter on macOS), or run **Enter focus
-mode** from the command palette, to hide the sidebar, the toolbar, and the
-status rows. The text column stays in the middle of the window.
+mode** from the command palette, to hide the sidebar, the toolbar, the
+status rows, and the Markdown source pane. The title and the text column
+stay in the middle of the window.
 
 - Press Escape, press the same keys again, or click **Exit focus mode** in
   the top right corner to leave focus mode.
@@ -227,6 +228,26 @@ status rows. The text column stays in the middle of the window.
 - The command palette still opens in focus mode.
 - The editor remembers focus mode in the browser's own local storage, so a
   reload keeps it.
+
+### Markdown source
+
+Press Ctrl+Shift+E (Cmd+Shift+E on macOS), click the **M↓** button at the
+right end of the toolbar, or run **Toggle Markdown source** from the command
+palette, to show the Markdown of the open document in a pane on the right.
+Use the same keys or the same button to close it.
+
+- The pane shows the same text as **Export**, with the `theme:`
+  frontmatter line when the theme is not `default`.
+- The pane is read only. Type in the document, not in the pane.
+- The pane follows your edits and the edits from other machines, about
+  0.2 seconds after the last change.
+- Click **Copy** in the pane to copy the whole Markdown text.
+- Long lines wrap inside the pane.
+- The pane goes below the document when the editor area is narrower than
+  640 pixels. The document column always keeps at least 360 pixels.
+- Focus mode hides the pane. It comes back when you leave focus mode.
+- The editor remembers whether the pane is open in the browser's own local
+  storage.
 
 ### Paste as plain text
 

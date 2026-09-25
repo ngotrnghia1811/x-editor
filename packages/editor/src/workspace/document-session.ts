@@ -19,13 +19,14 @@ import {
   OPEN_FIND_REPLACE_SHORTCUT,
   PASTE_PLAIN_TEXT_SHORTCUT,
 } from "../editor/shortcuts"
-import { createFileTransferControls, type ImportedDocumentSeed } from "../file-transfer/file-transfer-controls"
+import { createFileTransferControls, readExportMarkdown, type ImportedDocumentSeed } from "../file-transfer/file-transfer-controls"
 import { createFindReplacePanel } from "../find-replace/find-replace-panel"
 import type { FrontmatterExtras } from "../markdown/frontmatter"
 import type { OutlinePanel } from "../outline/outline-panel"
 import { commandsFromToolbarItems, type PaletteItem } from "../palette/palette-commands"
 import { isMacPlatform, matchesShortcut } from "../palette/palette-logic"
 import { createSaveIndicator } from "../save-indicator/save-indicator"
+import type { SourcePane } from "../source-pane/source-pane"
 import { applyThemeToDocument, ThemeState, type ThemeName } from "../themes"
 import { createToolbar } from "../toolbar/toolbar"
 import { buildToolbarItems, type ToolbarContext } from "../toolbar/toolbar-items"
@@ -42,6 +43,10 @@ export interface DocumentSessionOptions {
   // below the document list. Each session only `attach()`es and
   // `detach()`es from it; it never creates or destroys the panel itself.
   outlinePanel: OutlinePanel
+  // Round 22: the read-only Markdown source pane. Owned by `main.ts` for
+  // the same reason as the outline panel. The session binds its export text
+  // to the pane and tells the pane about each change.
+  sourcePane: SourcePane
   // Set only by `main.ts`'s import handler, for the one document open this
   // session must seed instead of starting empty. Every other open (new
   // document, sidebar click, page load, popstate) leaves this undefined.
@@ -182,7 +187,7 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
     crepe.editor.action(replaceAll(options.initialContent.markdown))
   }
 
-  const toolbarContext: ToolbarContext = { ctx: crepe.editor.ctx, themeState }
+  const toolbarContext: ToolbarContext = { ctx: crepe.editor.ctx, themeState, sourcePane: options.sourcePane }
   const toolbar = createToolbar(toolbarContext)
   toolbarRoot.appendChild(toolbar.element)
 
@@ -242,6 +247,19 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
 
   options.outlinePanel.attach(crepe.editor.ctx)
 
+  // Round 22: the source pane shows the File export text of this document.
+  // A remote edit reaches `updated` below too, because `ySyncPlugin`
+  // applies it as a ProseMirror transaction. A theme change and a change
+  // of the other frontmatter keys change the export text with no
+  // transaction, so the `meta` map is watched as well.
+  const { sourcePane } = options
+  sourcePane.attach(() => readExportMarkdown(crepe.editor.ctx, themeState, meta))
+  const onMetaChange = (): void => sourcePane.noteChange()
+  meta.observe(onMetaChange)
+  // The shortcut and the palette open the pane with no toolbar click, so
+  // the toolbar repaints the pressed state of its button here.
+  const unsubscribeSourcePane = sourcePane.subscribe(() => toolbar.refresh())
+
   // Section 2.6: title derivation and the `updatedAt` bump both ride the
   // same 5-second debounce, because both stem from "the body changed".
   // `destroyed` is checked here, not only cancelled in `destroy()` below,
@@ -267,6 +285,7 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
       findReplacePanel.refresh()
       wordCountBar.scheduleUpdate()
       options.outlinePanel.refresh()
+      sourcePane.noteChange()
       onBodyChanged()
     })
   })
@@ -341,6 +360,9 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
       fileTransferControls.destroy()
       connectionPanel.destroy()
       options.outlinePanel.detach()
+      meta.unobserve(onMetaChange)
+      unsubscribeSourcePane()
+      sourcePane.detach()
       saveIndicator.destroy()
       wordCountBar.destroy()
       wordCountBar.element.remove()

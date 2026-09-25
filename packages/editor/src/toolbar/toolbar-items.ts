@@ -36,12 +36,23 @@ import {
   INSERT_TABLE_SHORTCUT,
   TOGGLE_HIGHLIGHT_SHORTCUT,
   TOGGLE_LINK_SHORTCUT,
+  TOGGLE_SOURCE_PANE_SHORTCUT,
   TOGGLE_TASK_LIST_SHORTCUT,
 } from "../editor/shortcuts"
+
+// Round 22: the part of the page-wide Markdown source pane
+// (`source-pane/source-pane.ts`) that the toolbar button needs.
+export interface SourcePaneToggle {
+  isOpen(): boolean
+  toggle(): void
+}
 
 export interface ToolbarContext {
   ctx: Ctx
   themeState: ThemeState
+  // Optional, so a test can build a context with no pane. With no pane,
+  // the toolbar button shows as disabled and the palette leaves it out.
+  sourcePane?: SourcePaneToggle
 }
 
 export interface ToolbarButtonItem {
@@ -310,6 +321,19 @@ export function buildToolbarItems(): ToolbarItem[] {
           context.themeState.set(value)
         }
       },
+    },
+    { kind: "separator" },
+    // Round 22: the toolbar shows this button as pressed while the pane is
+    // open (`aria-pressed`), and the command palette lists it by this label.
+    {
+      kind: "button",
+      id: "source-pane",
+      label: "Toggle Markdown source",
+      glyph: "M\u2193",
+      shortcut: TOGGLE_SOURCE_PANE_SHORTCUT,
+      run: (context) => context.sourcePane?.toggle(),
+      isActive: (context) => context.sourcePane?.isOpen() ?? false,
+      isDisabled: (context) => context.sourcePane === undefined,
     },
   ]
 }

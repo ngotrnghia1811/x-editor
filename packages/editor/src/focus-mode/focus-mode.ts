@@ -38,6 +38,9 @@ export interface FocusModeOptions {
   isMac: boolean
   // Puts focus back in the document after a change, so typing goes on.
   focusEditor: () => void
+  // Round 22: runs after each change, and once at creation with the stored
+  // state. The Markdown source pane hides itself in focus mode.
+  onChange?: (active: boolean) => void
 }
 
 // Round 22, focus mode. The class `x-focus-mode` on `<body>` hides the
@@ -68,6 +71,7 @@ export function createFocusMode(options: FocusModeOptions): FocusMode {
     document.body.classList.toggle("x-focus-mode", active)
     exitButton.hidden = !active
     writeStored(active)
+    options.onChange?.(active)
   }
 
   setActive(readStored())

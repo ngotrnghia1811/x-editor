@@ -1,0 +1,145 @@
+import { copyText } from "../clipboard/copy-text"
+import { createSourcePaneController, parseStoredSourcePane, SOURCE_PANE_STORAGE_KEY } from "./source-pane-logic"
+
+export interface SourcePane {
+  isOpen(): boolean
+  toggle(): void
+  setOpen(open: boolean): void
+  // Focus mode calls this. The pane hides, and its open state stays.
+  setSuppressed(suppressed: boolean): void
+  // The open document session binds itself here after its mount, and
+  // unbinds itself in its teardown.
+  attach(read: () => string): void
+  detach(): void
+  noteChange(): void
+  // Calls `listener` after each change of the open state, for example to
+  // repaint the `aria-pressed` state of the toolbar button.
+  subscribe(listener: () => void): () => void
+  destroy(): void
+}
+
+// A browser in private mode can throw on `localStorage` access. The same
+// rule as the collapsed sidebar: a blocked storage API only means that the
+// pane starts closed, never a crash.
+function readStored(): boolean {
+  try {
+    return parseStoredSourcePane(window.localStorage.getItem(SOURCE_PANE_STORAGE_KEY))
+  } catch {
+    return false
+  }
+}
+
+function writeStored(open: boolean): void {
+  try {
+    if (open) window.localStorage.setItem(SOURCE_PANE_STORAGE_KEY, "1")
+    else window.localStorage.removeItem(SOURCE_PANE_STORAGE_KEY)
+  } catch {
+    // See `readStored` above.
+  }
+}
+
+// How long "Copied" or the failure text stays next to the Copy button.
+const COPY_STATUS_MS = 2000
+
+// Round 22, read-only Markdown source pane. One pane for the whole page,
+// created once in `main.ts` inside `#source-pane-root`, to the right of the
+// editor column. It shows the text that File export writes, so the two
+// always match. The pane never writes to the document.
+// `source-pane-logic.ts` holds the debounce and the rule that a closed
+// pane never serializes.
+export function createSourcePane(root: HTMLElement): SourcePane {
+  const region = document.createElement("section")
+  region.className = "x-source-pane"
+  region.id = "x-source-pane"
+  region.setAttribute("role", "region")
+  region.setAttribute("aria-label", "Markdown source")
+
+  const header = document.createElement("div")
+  header.className = "x-source-pane-header"
+
+  const heading = document.createElement("h2")
+  heading.className = "x-source-pane-title"
+  heading.textContent = "Markdown source"
+
+  // Announces the result of a copy. The element exists before the first
+  // copy, so a screen reader reads the text that arrives later.
+  const status = document.createElement("span")
+  status.className = "x-source-pane-status"
+  status.setAttribute("role", "status")
+
+  const copyButton = document.createElement("button")
+  copyButton.type = "button"
+  copyButton.className = "x-source-pane-copy"
+  copyButton.textContent = "Copy"
+  copyButton.setAttribute("aria-label", "Copy the Markdown source")
+
+  header.append(heading, status, copyButton)
+
+  // `tabindex="0"`: a keyboard user can reach the text and scroll it with
+  // the arrow keys. The element is not editable.
+  const text = document.createElement("pre")
+  text.className = "x-source-pane-text"
+  text.tabIndex = 0
+  text.setAttribute("aria-label", "Markdown of the open document, read only")
+
+  region.append(header, text)
+  root.appendChild(region)
+
+  const listeners = new Set<() => void>()
+  let statusTimer: ReturnType<typeof setTimeout> | undefined
+
+  const controller = createSourcePaneController({
+    render: (markdown) => {
+      text.textContent = markdown ?? ""
+    },
+  })
+
+  function applyOpen(open: boolean): void {
+    controller.setOpen(open)
+    root.hidden = !open
+    writeStored(open)
+    for (const listener of listeners) listener()
+  }
+
+  function showStatus(message: string, failed: boolean): void {
+    clearTimeout(statusTimer)
+    status.textContent = message
+    status.classList.toggle("is-error", failed)
+    statusTimer = setTimeout(() => {
+      status.textContent = ""
+    }, COPY_STATUS_MS)
+  }
+
+  // `copyText` tries the desktop clipboard bridge first, then
+  // `navigator.clipboard`, then `execCommand`.
+  copyButton.addEventListener("click", () => {
+    const markdown = controller.readNow()
+    if (markdown === null) return
+    void copyText(markdown).then((copied) => {
+      if (copied) showStatus("Copied", false)
+      else showStatus("Copy failed. Select the text and copy it with the keyboard.", true)
+    })
+  })
+
+  applyOpen(readStored())
+
+  return {
+    isOpen: () => controller.isOpen(),
+    toggle: () => applyOpen(!controller.isOpen()),
+    setOpen: applyOpen,
+    setSuppressed: (suppressed) => controller.setSuppressed(suppressed),
+    attach: (read) => controller.attach(read),
+    detach: () => controller.detach(),
+    noteChange: () => controller.noteChange(),
+    subscribe(listener: () => void): () => void {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    destroy(): void {
+      clearTimeout(statusTimer)
+      controller.detach()
+      listeners.clear()
+      region.remove()
+    },
+  }
+}

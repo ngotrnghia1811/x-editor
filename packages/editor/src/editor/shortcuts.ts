@@ -54,3 +54,13 @@ export const IMPORT_MARKDOWN_SHORTCUT = "Mod-o"
 // `Alt` key is not safe for a window listener on macOS, because Option
 // changes `event.key` there.
 export const TOGGLE_FOCUS_MODE_SHORTCUT = "Mod-Shift-Enter"
+
+// Round 22, read-only Markdown source pane (`source-pane/source-pane.ts`).
+// `main.ts` binds it with a window listener. WHY this key: a grep of
+// `packages/editor/src` and of the installed Milkdown, ProseMirror, and
+// CodeMirror packages found no binding for it, and neither the Chrome
+// shortcut list nor the default Electron menu uses it. The keys near it are
+// taken: `Mod-e` is inline code (Milkdown), `Mod-Shift-m` switches the Chrome
+// profile, `Mod-Shift-u` starts Unicode input on Ubuntu (IBus), and
+// `Mod-Shift-l` and `Mod-Shift-k` are CodeMirror commands in a code block.
+export const TOGGLE_SOURCE_PANE_SHORTCUT = "Mod-Shift-e"
