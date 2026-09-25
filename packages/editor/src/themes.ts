@@ -3,7 +3,8 @@
 // properties and selected by a `data-x-theme` attribute on `<html>`.
 //
 // Round 16 grows this list from 3 to 8, per the brief "Add more themes
-// instead of per-word controls." ADR Decision 5 still stands: every name
+// instead of per-word controls." Round 22 (Unit 22C) adds six more, so the
+// list has 14. ADR Decision 5 still stands: every name
 // here is a document-level YAML frontmatter value, for example
 // `theme: warm-reading`, never a per-word font, size, or colour control.
 export type ThemeName =
@@ -15,6 +16,12 @@ export type ThemeName =
   | "technical-wide"
   | "compact-dense"
   | "generous-legible"
+  | "solarized-light"
+  | "solarized-dark"
+  | "nord"
+  | "gruvbox-dark"
+  | "high-contrast"
+  | "sepia-paper"
 
 export const THEME_NAMES: readonly ThemeName[] = [
   "default",
@@ -25,6 +32,12 @@ export const THEME_NAMES: readonly ThemeName[] = [
   "technical-wide",
   "compact-dense",
   "generous-legible",
+  "solarized-light",
+  "solarized-dark",
+  "nord",
+  "gruvbox-dark",
+  "high-contrast",
+  "sepia-paper",
 ]
 
 export const THEME_LABELS: Record<ThemeName, string> = {
@@ -36,6 +49,12 @@ export const THEME_LABELS: Record<ThemeName, string> = {
   "technical-wide": "Technical wide",
   "compact-dense": "Compact dense",
   "generous-legible": "Generous legible",
+  "solarized-light": "Solarized light",
+  "solarized-dark": "Solarized dark",
+  nord: "Nord",
+  "gruvbox-dark": "Gruvbox dark",
+  "high-contrast": "High contrast",
+  "sepia-paper": "Sepia paper",
 }
 
 // The CSS custom properties every theme must set. The first 7 come from

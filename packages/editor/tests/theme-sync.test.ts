@@ -52,6 +52,38 @@ describe("theme round trip through Markdown", () => {
 
     doc.destroy()
   })
+
+  // Round 22 (Unit 22C): the 8 old ids still resolve to themselves, so an
+  // old document keeps its theme, and each new id resolves too.
+  it("keeps every old theme id and reads every new one from the meta map", () => {
+    const ids = [
+      "default",
+      "serif-large",
+      "mono-compact",
+      "high-contrast-dark",
+      "warm-reading",
+      "technical-wide",
+      "compact-dense",
+      "generous-legible",
+      "solarized-light",
+      "solarized-dark",
+      "nord",
+      "gruvbox-dark",
+      "high-contrast",
+      "sepia-paper",
+    ]
+    const doc = new Y.Doc()
+    const meta = getMetaMap(doc)
+    for (const id of ids) {
+      meta.set("theme", id)
+      expect(readThemeFromMeta(meta)).toBe(id)
+    }
+    // Near misses of a new id are unknown ids, and fall back to default.
+    for (const unknown of ["gruvbox", "Nord", "solarized", "high-contrast-light", ""]) {
+      expect(resolveThemeName(unknown)).toBe("default")
+    }
+    doc.destroy()
+  })
 })
 
 // Part 4, test 2: two real `Y.Doc` instances, exchanging updates the way a

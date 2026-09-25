@@ -223,6 +223,153 @@
   color-scheme: light;
 }
 
+/* Round 22 (Unit 22C) adds six themes: Solarized light and dark, Nord,
+   Gruvbox dark, High contrast, and Sepia paper. The Solarized, Nord, and
+   Gruvbox values come from the published palettes named above each rule.
+   WHY some values are not palette values: the palette does not reach the
+   4.5:1 text contrast that `tests/theme-css-properties.test.ts` checks for
+   every chrome text and status colour. Each such value is a darker (light
+   theme) or lighter (dark theme) shade of the palette colour with the same
+   hue, and the comment on the line names the palette colour it comes from. */
+
+/* Solarized light. Palette: https://ethanschoonover.com/solarized/
+   The body text is base01, not base00, because base00 on base3 is only
+   4.1:1. */
+[data-x-theme="solarized-light"] {
+  --x-font-family: "Avenir Next", Avenir, "Noto Sans", -apple-system, sans-serif;
+  --x-font-family-code: Menlo, "SFMono-Regular", "DejaVu Sans Mono", monospace;
+  --x-font-size: 16px;
+  --x-line-height: 1.6;
+  --x-text-color: #586e75; /* base01 */
+  --x-bg-color: #fdf6e3; /* base3 */
+  --x-accent-color: #268bd2; /* blue */
+  --x-surface-color: #eee8d5; /* base2 */
+  --x-border-color: #93a1a1; /* base1 */
+  --x-chrome-text-color: #073642; /* base02 */
+  --x-chrome-muted-color: #475b62; /* base01, darker */
+  --x-chrome-hover-color: rgba(7, 54, 66, 0.06);
+  --x-chrome-selected-color: rgba(38, 139, 210, 0.1);
+  --x-danger-color: #a8231f; /* red, darker */
+  --x-warning-color: #7a5c00; /* yellow, darker */
+  --x-success-color: #4f5b00; /* green, darker */
+  color-scheme: light;
+}
+
+/* Solarized dark. Palette: https://ethanschoonover.com/solarized/
+   The body text is base1, the emphasized content colour, because it reads
+   better than base0 at small sizes. */
+[data-x-theme="solarized-dark"] {
+  --x-font-family: "Trebuchet MS", "DejaVu Sans", "Noto Sans", -apple-system, sans-serif;
+  --x-font-family-code: Menlo, "SFMono-Regular", "DejaVu Sans Mono", monospace;
+  --x-font-size: 16px;
+  --x-line-height: 1.6;
+  --x-text-color: #93a1a1; /* base1 */
+  --x-bg-color: #002b36; /* base03 */
+  --x-accent-color: #268bd2; /* blue */
+  --x-surface-color: #073642; /* base02 */
+  --x-border-color: #657b83; /* base00 */
+  --x-chrome-text-color: #eee8d5; /* base2 */
+  --x-chrome-muted-color: #aab4b1; /* base1, lighter */
+  --x-chrome-hover-color: rgba(147, 161, 161, 0.06);
+  --x-chrome-selected-color: rgba(38, 139, 210, 0.1);
+  --x-danger-color: #f7928d; /* red, lighter */
+  --x-warning-color: #e0b12b; /* yellow, lighter */
+  --x-success-color: #a8bd28; /* green, lighter */
+  color-scheme: dark;
+}
+
+/* Nord. Palette: https://www.nordtheme.com/docs/colors-and-palettes
+   Polar Night for the page and the chrome, Snow Storm for the text, and
+   Frost for the accent. */
+[data-x-theme="nord"] {
+  --x-font-family: "Gill Sans", "Gill Sans MT", Cantarell, "Noto Sans", sans-serif;
+  --x-font-family-code: "SFMono-Regular", Menlo, "DejaVu Sans Mono", monospace;
+  --x-font-size: 16px;
+  --x-line-height: 1.6;
+  --x-text-color: #d8dee9; /* nord4 */
+  --x-bg-color: #2e3440; /* nord0 */
+  --x-accent-color: #88c0d0; /* nord8 */
+  --x-surface-color: #3b4252; /* nord1 */
+  --x-border-color: #616e88; /* nord3, lighter */
+  --x-chrome-text-color: #eceff4; /* nord6 */
+  --x-chrome-muted-color: #d8dee9; /* nord4 */
+  --x-chrome-hover-color: rgba(236, 239, 244, 0.06);
+  --x-chrome-selected-color: rgba(136, 192, 208, 0.1);
+  --x-danger-color: #f0b4b9; /* nord11, lighter */
+  --x-warning-color: #ebcb8b; /* nord13 */
+  --x-success-color: #b9d2a4; /* nord14, lighter */
+  color-scheme: dark;
+}
+
+/* Gruvbox dark, medium contrast. Palette: https://github.com/morhetz/gruvbox
+   bg0 for the page, bg0_s for the chrome, and the bright colours for the
+   accent and the status text. */
+[data-x-theme="gruvbox-dark"] {
+  --x-font-family: Optima, Candara, "Noto Sans", -apple-system, sans-serif;
+  --x-font-family-code: Menlo, "SFMono-Regular", "DejaVu Sans Mono", monospace;
+  --x-font-size: 16px;
+  --x-line-height: 1.55;
+  --x-text-color: #ebdbb2; /* fg */
+  --x-bg-color: #282828; /* bg0 */
+  --x-accent-color: #fabd2f; /* bright yellow */
+  --x-surface-color: #32302f; /* bg0_s */
+  --x-border-color: #665c54; /* bg3 */
+  --x-chrome-text-color: #ebdbb2; /* fg */
+  --x-chrome-muted-color: #d5c4a1; /* fg2 */
+  --x-chrome-hover-color: rgba(235, 219, 178, 0.08);
+  --x-chrome-selected-color: rgba(250, 189, 47, 0.1);
+  --x-danger-color: #ff9b85; /* bright red, lighter */
+  --x-warning-color: #fabd2f; /* bright yellow */
+  --x-success-color: #b8bb26; /* bright green */
+  color-scheme: dark;
+}
+
+/* High contrast, light. Black text on white is 21:1, above the WCAG AAA
+   7:1. The accent (the focus ring and the links) and the borders stay
+   above 3:1 on the page and on the chrome, the WCAG rule for the edges of
+   controls. A larger text size helps a reader who needs this theme. */
+[data-x-theme="high-contrast"] {
+  --x-font-family: Tahoma, "DejaVu Sans", "Noto Sans", -apple-system, sans-serif;
+  --x-font-family-code: Menlo, "SFMono-Regular", "DejaVu Sans Mono", monospace;
+  --x-font-size: 18px;
+  --x-line-height: 1.6;
+  --x-text-color: #000000;
+  --x-bg-color: #ffffff;
+  --x-accent-color: #0030b8;
+  --x-surface-color: #ffffff;
+  --x-border-color: #3d3d3d;
+  --x-chrome-text-color: #000000;
+  --x-chrome-muted-color: #333333;
+  --x-chrome-hover-color: rgba(0, 0, 0, 0.1);
+  --x-chrome-selected-color: rgba(0, 48, 184, 0.14);
+  --x-danger-color: #a4000f;
+  --x-warning-color: #6a3b00;
+  --x-success-color: #0a5a1e;
+  color-scheme: light;
+}
+
+/* Sepia paper: a pale paper colour and dark brown ink, with a serif book
+   face. It is lighter and higher in contrast than `warm-reading`. */
+[data-x-theme="sepia-paper"] {
+  --x-font-family: Palatino, "Palatino Linotype", "Book Antiqua", P052, "Noto Serif", serif;
+  --x-font-family-code: Menlo, "SFMono-Regular", "DejaVu Sans Mono", monospace;
+  --x-font-size: 18px;
+  --x-line-height: 1.75;
+  --x-text-color: #3e2f1c;
+  --x-bg-color: #f8f1e3;
+  --x-accent-color: #9c4a1a;
+  --x-surface-color: #f0e5cd;
+  --x-border-color: #cbb792;
+  --x-chrome-text-color: #3e2f1c;
+  --x-chrome-muted-color: #6a5537;
+  --x-chrome-hover-color: rgba(62, 47, 28, 0.08);
+  --x-chrome-selected-color: rgba(156, 74, 26, 0.14);
+  --x-danger-color: #8f1f16;
+  --x-warning-color: #6e3f00;
+  --x-success-color: #2f5a26;
+  color-scheme: light;
+}
+
 body {
   margin: 0;
   font-family: var(--x-font-family);
@@ -279,8 +426,8 @@ body {
    floating UI (the block handle, the link tooltip, the slash menu, and the
    table and image controls) from `--crepe-*` values. `classic.css` sets
    one fixed warm palette for them. WHY this rule: it points every value at
-   the open document theme, so the floating UI and the text follow all 8
-   themes, the dark one included. The ID selector outranks the `.milkdown`
+   the open document theme, so the floating UI and the text follow every
+   theme, the dark ones included. The ID selector outranks the `.milkdown`
    rule of `classic.css`. */
 #editor-root .milkdown {
   --crepe-color-background: var(--x-bg-color);

@@ -87,8 +87,9 @@ describe("every theme sets every required CSS custom property", () => {
     })
   }
 
-  it("names 8 themes, matching the brief's grown list", () => {
-    expect(THEME_NAMES).toHaveLength(8)
+  // Round 22 (Unit 22C) adds six themes to the 8 of round 16.
+  it("names 14 themes, matching the brief's grown list", () => {
+    expect(THEME_NAMES).toHaveLength(14)
   })
 
   it("gives every theme's body font stack a distinct primary font, so switching themes changes the computed style", () => {
@@ -166,6 +167,46 @@ describe("every theme sets every required CSS custom property", () => {
       expect(readValue(block, "color-scheme")).toBe(expected)
     })
   }
+
+  // Round 22 (Unit 22C): the document text itself. WCAG AA asks for 4.5:1
+  // for body text. The two high-contrast themes promise more: WCAG AAA
+  // (7:1) for the text, and 3:1 for the focus ring (the accent colour,
+  // `style.css`) and for the borders, on the page and on the chrome.
+  const HIGH_CONTRAST_THEMES: readonly string[] = ["high-contrast", "high-contrast-dark"]
+
+  for (const themeName of THEME_NAMES) {
+    const minimum = HIGH_CONTRAST_THEMES.includes(themeName) ? 7 : 4.5
+    it(`"${themeName}" keeps the body text at ${minimum}:1 or better on the page background`, () => {
+      const block = readThemeBlock(themeName)
+      const background = parseColor(readValue(block, "--x-bg-color"))
+      const text = parseColor(readValue(block, "--x-text-color"))
+      expect(background.a, `${themeName} --x-bg-color must be opaque`).toBe(1)
+      expect(text.a, `${themeName} --x-text-color must be opaque`).toBe(1)
+      const ratio = contrastRatio(text, background)
+      expect(ratio, `${themeName} body text is ${ratio.toFixed(2)}:1`).toBeGreaterThanOrEqual(minimum)
+    })
+  }
+
+  for (const themeName of HIGH_CONTRAST_THEMES) {
+    it(`"${themeName}" keeps the focus ring and the borders at 3:1 or better on the page and the chrome`, () => {
+      const block = readThemeBlock(themeName)
+      const backgrounds = {
+        page: parseColor(readValue(block, "--x-bg-color")),
+        surface: parseColor(readValue(block, "--x-surface-color")),
+      }
+      for (const property of ["--x-accent-color", "--x-border-color"]) {
+        const color = parseColor(readValue(block, property))
+        for (const [backgroundName, background] of Object.entries(backgrounds)) {
+          const ratio = contrastRatio(color, background)
+          expect(ratio, `${themeName} ${property} on ${backgroundName} is ${ratio.toFixed(2)}:1`).toBeGreaterThanOrEqual(3)
+        }
+      }
+    })
+  }
+
+  it("names both high-contrast themes in THEME_NAMES", () => {
+    for (const themeName of HIGH_CONTRAST_THEMES) expect(THEME_NAMES).toContain(themeName)
+  })
 
   it("ends every font stack in a generic family, so a machine with none of the named fonts still renders text", () => {
     const genericFamilies = ["serif", "sans-serif", "monospace"]
