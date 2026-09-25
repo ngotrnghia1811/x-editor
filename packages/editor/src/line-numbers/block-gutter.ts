@@ -1,6 +1,13 @@
 import type { Node as ProseNode } from "@milkdown/kit/prose/model"
 import type { EditorView } from "@milkdown/kit/prose/view"
-import { numberTopLevelBlocks, planGutter, type GutterRow } from "./line-numbers-logic"
+import {
+  firstLineOffset,
+  firstLineSelectors,
+  numberTopLevelBlocks,
+  planGutter,
+  type BlockKind,
+  type GutterRow,
+} from "./line-numbers-logic"
 
 // The name of the User Timing measure of each gutter update. The browser
 // check reads it to report the cost per keystroke.
@@ -60,8 +67,31 @@ export function createBlockGutter(view: EditorView): BlockGutter {
     return found
   }
 
-  // The top edge of each block, relative to `host`. `fresh` skips the
-  // cache.
+  // Round 22 (Unit 22D): the row of one block. `top` is the top edge of
+  // the block, relative to `host`. Only a code block, a table, and a
+  // divider need an extra read. WHY: a paragraph costs no extra read, so a
+  // keystroke in a document of 2000 paragraphs costs the same as before.
+  function rowFor(kind: BlockKind, blockElement: HTMLElement, top: number): GutterRow {
+    if (kind === "divider") return { top, kind, height: blockElement.offsetHeight }
+    for (const selector of firstLineSelectors(kind)) {
+      const line = blockElement.querySelector(selector)
+      if (!(line instanceof HTMLElement)) continue
+      const style = getComputedStyle(line)
+      const offset = firstLineOffset(
+        blockElement.getBoundingClientRect().top,
+        line.getBoundingClientRect().top,
+        Number.parseFloat(style.paddingTop) || 0,
+        Number.parseFloat(style.borderTopWidth) || 0
+      )
+      // No font weight: a bold table header must not make the number bold.
+      // The weight does not move the baseline.
+      return { top: top + offset, kind, font: `${style.fontSize}/${style.lineHeight} ${style.fontFamily}` }
+    }
+    return { top, kind }
+  }
+
+  // The row of each block, relative to `host`: the top edge of the block,
+  // or its first text line. `fresh` skips the cache.
   function readRows(fresh: boolean): GutterRow[] | null {
     const doc = view.state.doc
     const blocks = numberTopLevelBlocks(doc)
@@ -79,7 +109,7 @@ export function createBlockGutter(view: EditorView): BlockGutter {
       // example after ProseMirror reused the element of an equal block.
       if (top < previousTop) return null
       previousTop = top
-      next.push({ top, kind: block.kind })
+      next.push(rowFor(block.kind, blockElement, top))
     }
     return next
   }
@@ -107,6 +137,8 @@ export function createBlockGutter(view: EditorView): BlockGutter {
       if (!row || !target) continue
       row.style.top = `${target.top}px`
       row.dataset.kind = target.kind
+      row.style.font = target.font ?? ""
+      row.style.height = target.height === undefined ? "" : `${target.height}px`
     }
     painted = [...next]
   }

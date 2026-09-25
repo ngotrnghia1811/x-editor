@@ -11,11 +11,16 @@ export function parseStoredLineNumbers(raw: string | null): boolean {
   return raw === "1"
 }
 
-// The kind of a numbered block decides the font size of its number row, so
-// the number sits on the same text baseline as the first line of the
-// block. A heading uses the size of its own level. Every other block uses
-// the body text size.
-export type BlockKind = "text" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
+// The kind of a numbered block decides where its number goes, so the
+// number sits on the same text baseline as the first line of the block.
+// - A heading uses the size of its own level.
+// - Round 22 (Unit 22D): a code block and a table have their first text
+//   line below their top edge (the code block header, the cell padding).
+//   Their number goes on that line, with the font of that line.
+// - Round 22 (Unit 22D): a divider has no text. Its number goes on the
+//   middle of the rule.
+// - Every other block uses the body text size at its top edge.
+export type BlockKind = "text" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "code" | "table" | "divider"
 
 // The part of a ProseMirror node this module reads. A structural type, so
 // a test can pass a node of any schema.
@@ -38,7 +43,17 @@ export interface NumberedBlock<N extends BlockNodeLike = BlockNodeLike> {
   readonly node: N
 }
 
+// The node type names of `@milkdown/preset-commonmark` and
+// `@milkdown/preset-gfm` for the kinds with their own rule.
+const KIND_OF_TYPE: Readonly<Record<string, BlockKind>> = {
+  code_block: "code",
+  table: "table",
+  hr: "divider",
+}
+
 export function blockKind(node: BlockNodeLike): BlockKind {
+  const named = KIND_OF_TYPE[node.type.name]
+  if (named) return named
   if (node.type.name !== "heading") return "text"
   const level = Number(node.attrs.level)
   if (level >= 1 && level <= 6 && Number.isInteger(level)) return `h${level}` as BlockKind
@@ -57,11 +72,44 @@ export function numberTopLevelBlocks<N extends BlockNodeLike>(doc: DocLike<N>): 
   return blocks
 }
 
+// Round 22 (Unit 22D): the selectors of the element that holds the first
+// text line of a block of this kind, to try in order. An empty list means
+// that the first line is at the top edge of the block.
+// - A code block shows CodeMirror (`.cm-line`), or Crepe's plain
+//   placeholder while it is off screen.
+// - A table cell holds a paragraph. WHY two selectors: one selector with
+//   both would match the first cell before the paragraph inside it.
+const CODE_FIRST_LINE: readonly string[] = [".cm-content > .cm-line", ".milkdown-code-block-placeholder"]
+const TABLE_FIRST_LINE: readonly string[] = ["th > p, td > p", "th, td"]
+const AT_TOP_EDGE: readonly string[] = []
+
+export function firstLineSelectors(kind: BlockKind): readonly string[] {
+  if (kind === "code") return CODE_FIRST_LINE
+  if (kind === "table") return TABLE_FIRST_LINE
+  return AT_TOP_EDGE
+}
+
 // One row of the gutter: where its number goes, and how big the text of
 // the block's first line is.
 export interface GutterRow {
   readonly top: number
   readonly kind: BlockKind
+  // A code block and a table: the CSS `font` of the first text line, so the
+  // row has the same line box and the same baseline.
+  readonly font?: string
+  // A divider: the height of the rule's box. The number goes on its middle.
+  readonly height?: number
+}
+
+// The top of the first text line of a block, from the top edge of the
+// block: the distance to the line's element plus its top padding and
+// border, because the text starts inside those.
+export function firstLineOffset(blockTop: number, lineTop: number, paddingTop: number, borderTop: number): number {
+  return lineTop - blockTop + paddingTop + borderTop
+}
+
+function sameRow(before: GutterRow, after: GutterRow): boolean {
+  return before.top === after.top && before.kind === after.kind && before.font === after.font && before.height === after.height
 }
 
 export interface GutterPlan {
@@ -84,7 +132,7 @@ export function planGutter(previous: readonly GutterRow[], next: readonly Gutter
     const before = previous[index]
     const after = next[index]
     if (!after) continue
-    if (!before || before.top !== after.top || before.kind !== after.kind) changed.push(index)
+    if (!before || !sameRow(before, after)) changed.push(index)
   }
   return { countChange: next.length - previous.length, changed }
 }

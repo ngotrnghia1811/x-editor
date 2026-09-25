@@ -2,6 +2,8 @@ import { Schema } from "@milkdown/kit/prose/model"
 import { describe, expect, it } from "vitest"
 import {
   blockKind,
+  firstLineOffset,
+  firstLineSelectors,
   numberTopLevelBlocks,
   parseStoredLineNumbers,
   planGutter,
@@ -57,7 +59,7 @@ describe("block numbers", () => {
     ])
     const blocks = numberTopLevelBlocks(doc)
     expect(blocks.map((block) => block.number)).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
-    expect(blocks.map((block) => block.kind)).toEqual(["h1", "text", "text", "text", "text", "text", "h3", "text"])
+    expect(blocks.map((block) => block.kind)).toEqual(["h1", "text", "text", "text", "code", "divider", "h3", "text"])
     // Each position is the start of that block in the document.
     blocks.forEach((block, index) => {
       expect(doc.resolve(block.pos).index(0)).toBe(index)
@@ -70,6 +72,13 @@ describe("block numbers", () => {
     for (let level = 1; level <= 6; level += 1) expect(blockKind(h(level, "x"))).toBe(`h${level}`)
     expect(blockKind({ type: { name: "heading" }, attrs: { level: 9 }, nodeSize: 2 })).toBe("text")
     expect(blockKind(p("x"))).toBe("text")
+    expect(blockKind({ type: { name: "blockquote" }, attrs: {}, nodeSize: 4 })).toBe("text")
+  })
+
+  it("gives a code block, a table, and a divider their own kind", () => {
+    expect(blockKind(schema.node("code_block", null, [schema.text("x")]))).toBe("code")
+    expect(blockKind({ type: { name: "table" }, attrs: {}, nodeSize: 10 })).toBe("table")
+    expect(blockKind(schema.node("hr"))).toBe("divider")
   })
 
   it("renumbers the blocks after a block is inserted before them", () => {
@@ -97,9 +106,41 @@ describe("gutter plan", () => {
     expect(planGutter(rows(0, 30, 60), rows(0, 30))).toEqual({ countChange: -1, changed: [] })
   })
 
+  it("rewrites a row whose first line font or divider height changed with no move", () => {
+    const before: GutterRow[] = [{ top: 40, kind: "code", font: "400 16px/22.4px monospace" }, { top: 90, kind: "divider", height: 13 }]
+    expect(planGutter(before, [{ top: 40, kind: "code", font: "400 14px/19.6px monospace" }, { top: 90, kind: "divider", height: 13 }])).toEqual({
+      countChange: 0,
+      changed: [0],
+    })
+    expect(planGutter(before, [{ top: 40, kind: "code", font: "400 16px/22.4px monospace" }, { top: 90, kind: "divider", height: 17 }])).toEqual({
+      countChange: 0,
+      changed: [1],
+    })
+    expect(planGutter(before, [...before])).toEqual({ countChange: 0, changed: [] })
+  })
+
   it("rewrites a row whose block changed kind with no move", () => {
     const next: GutterRow[] = [{ top: 0, kind: "h2" }, { top: 30, kind: "text" }]
     expect(planGutter(rows(0, 30), next)).toEqual({ countChange: 0, changed: [0] })
+  })
+})
+
+describe("first text line of a block", () => {
+  it("reads the first code line, or the placeholder of a code block that is off screen", () => {
+    expect(firstLineSelectors("code")).toEqual([".cm-content > .cm-line", ".milkdown-code-block-placeholder"])
+  })
+
+  it("reads the paragraph of the first table cell first, then the cell", () => {
+    expect(firstLineSelectors("table")).toEqual(["th > p, td > p", "th, td"])
+  })
+
+  it("reads nothing more for a block whose first line is at its top edge", () => {
+    for (const kind of ["text", "h1", "h6", "divider"] as const) expect(firstLineSelectors(kind)).toEqual([])
+  })
+
+  it("adds the top padding and the top border of the line element to its distance from the block top", () => {
+    expect(firstLineOffset(200, 242, 0, 0)).toBe(42)
+    expect(firstLineOffset(357, 362.5, 4, 1)).toBe(10.5)
   })
 })
 
