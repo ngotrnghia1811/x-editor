@@ -12,8 +12,12 @@ export interface TitleFieldOptions {
 
 export interface TitleField {
   element: HTMLElement
-  // Binds the field to one document, or to none while a switch runs. A
-  // text that is not saved yet goes to the old document first.
+  // Round 22 (Unit 22D): a document switch starts. A text that is not saved
+  // yet goes to the old document first. Then the field keeps its text and
+  // takes no edit until `setDocument` binds the next document.
+  beginSwitch(): void
+  // Binds the field to one document, or to none after a switch that
+  // failed. A text that is not saved yet goes to the old document first.
   setDocument(id: string | null): void
   destroy(): void
 }
@@ -40,7 +44,11 @@ export function createTitleField(options: TitleFieldOptions): TitleField {
   input.setAttribute("aria-label", "Document title")
   input.autocomplete = "off"
   input.spellcheck = true
-  input.disabled = true
+  // WHY `readOnly` and not `disabled`: a disabled field turns grey and
+  // loses the focus. The field was disabled for a moment on each document
+  // switch, and that showed as a flash. A read-only field looks the same
+  // and keeps the focus, and it still takes no typed text and no paste.
+  input.readOnly = true
   root.appendChild(input)
 
   let currentId: string | null = null
@@ -97,18 +105,27 @@ export function createTitleField(options: TitleFieldOptions): TitleField {
   // WHY no repaint while the field holds text that is not saved: the
   // repaint replaces the text that the user typed so far. A rename from
   // the sidebar or from another machine shows after the save or the Escape.
+  // WHY no repaint during a switch: with no document bound, the repaint
+  // empties the field, and that shows as a flash too.
   const unsubscribe = documentIndex.subscribe(() => {
-    if (!dirty) paint()
+    if (!dirty && currentId !== null) paint()
   })
 
   return {
     element: root,
 
+    beginSwitch(): void {
+      commit()
+      currentId = null
+      dirty = false
+      input.readOnly = true
+    },
+
     setDocument(id: string | null): void {
       commit()
       currentId = id
       dirty = false
-      input.disabled = id === null
+      input.readOnly = id === null
       paint()
     },
 

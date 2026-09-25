@@ -139,8 +139,10 @@ async function main(): Promise<void> {
     // it shows that document's committed theme until the next one paints.
     themePicker.close()
     // Saves a title that is not saved yet to the old document, while its
-    // session can still derive a title, then locks the field.
-    titleField.setDocument(null)
+    // session can still derive a title. Then the field keeps the old text
+    // and takes no edit until the next document is bound, so an edit
+    // during the switch cannot reach the wrong document.
+    titleField.beginSwitch()
     currentSession = null
     try {
       if (previous) await previous.destroy()
@@ -166,6 +168,8 @@ async function main(): Promise<void> {
       // `#editor-root` at a time" true for the next switch.
       editorRoot.replaceChildren()
       toolbarRoot.replaceChildren()
+      // No document is open, so the field shows no title.
+      titleField.setDocument(null)
       throw error
     }
     appAlert.clear()
