@@ -331,9 +331,14 @@ body {
    `.milkdown` (`normal` under `default`) and the browser default margins
    above and below: 0.67, 0.83, 1, 1.33, 1.67, and 2.33 times the size of
    the heading itself. So h1 has 21.44px above and below under `default`
-   (0.67 of 32px). The user chose this spacing on 2026-09-24. */
+   (0.67 of 32px). The user chose this spacing on 2026-09-24.
+
+   Crepe also adds `padding: 2px 0` to every heading. Commit fa382e8 had
+   no heading padding, and the user chose padding 0 on 2026-09-24. This
+   rule applies under every theme. */
 #editor-root .milkdown .ProseMirror :is(h1, h2, h3, h4, h5, h6) {
   line-height: var(--x-line-height);
+  padding: 0;
 }
 
 #editor-root .milkdown .ProseMirror h1 {

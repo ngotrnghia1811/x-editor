@@ -500,8 +500,9 @@ async function runHeadingStyleCheck(rows, page) {
 // `default`, 1.75 under `serif-large`) and the browser default margins,
 // 0.67em above and below h1 and 0.83em for h2. So h1 is 32px with 21.44px
 // margins under `default`. The gutter of the block handle stays 88px.
+// Round 22: the headings also have padding 0, not the Crepe `2px 0`.
 async function runHeadingSpacingCheck(rows, page) {
-  const check = "Headings use the theme line height and the fa382e8 margins (default h1 21.44px), gutter 88px"
+  const check = "Headings use the theme line height, the fa382e8 margins (default h1 21.44px), and padding 0, gutter 88px"
   const select = page.locator('.x-toolbar-select[aria-label="Document theme"]')
   if ((await select.count()) === 0) {
     addResult(rows, check, false, "no theme <select> found")
@@ -527,6 +528,8 @@ async function runHeadingSpacingCheck(rows, page) {
         h2LineHeight: style(h2).lineHeight,
         h2MarginTop: px(style(h2).marginTop),
         h2MarginBottom: px(style(h2).marginBottom),
+        h1Padding: ["Top", "Right", "Bottom", "Left"].map((side) => px(style(h1)[`padding${side}`])),
+        h2Padding: ["Top", "Right", "Bottom", "Left"].map((side) => px(style(h2)[`padding${side}`])),
         gutter: px(style(prose).paddingLeft),
       }
     })
@@ -549,6 +552,8 @@ async function runHeadingSpacingCheck(rows, page) {
     near(m.h1MarginBottom, 0.67 * m.h1Size) &&
     near(m.h2MarginTop, 0.83 * m.h2Size) &&
     near(m.h2MarginBottom, 0.83 * m.h2Size) &&
+    m.h1Padding.every((value) => value === 0) &&
+    m.h2Padding.every((value) => value === 0) &&
     near(m.gutter, 88)
   const d = measured.default
   const defaultExact = d.error === undefined && near(d.h1Size, 32) && d.h1LineHeight === "normal" && near(d.h1MarginTop, 21.44) && near(d.h1MarginBottom, 21.44)
@@ -556,7 +561,7 @@ async function runHeadingSpacingCheck(rows, page) {
     rows,
     check,
     defaultExact && matches(measured.default) && matches(measured["serif-large"]),
-    `default=${JSON.stringify(measured.default)}, serif-large=${JSON.stringify(measured["serif-large"])} (sizes, margins, and gutter in px)`,
+    `default=${JSON.stringify(measured.default)}, serif-large=${JSON.stringify(measured["serif-large"])} (sizes, margins, padding, and gutter in px)`,
   )
 }
 

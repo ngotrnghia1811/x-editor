@@ -204,6 +204,23 @@ describe("headings keep the spacing of commit fa382e8", () => {
     expect(body).toMatch(/(?:^|[\s;])line-height:\s*var\(--x-line-height\);/)
   })
 
+  // Round 22: Crepe adds `padding: 2px 0` to every heading. Commit fa382e8
+  // had none, and the user chose padding 0 on 2026-09-24.
+  it("gives every heading level padding 0, not the Crepe 2px", () => {
+    const body = readRuleBodies(`${prefix} :is(h1, h2, h3, h4, h5, h6)`)
+    expect(body).toMatch(/(?:^|[\s;])padding:\s*0;/)
+  })
+
+  // No theme rule and no single heading rule may set the padding again.
+  it("sets heading padding in no other rule", () => {
+    for (const tag of ["h1", "h2", "h3", "h4", "h5", "h6"]) {
+      expect(readRuleBodies(`${prefix} ${tag}`)).not.toMatch(/(?:^|[\s;])padding(?:-[a-z]+)?:/)
+    }
+    for (const theme of THEME_NAMES) {
+      expect(readRuleBodies(`[data-x-theme="${theme}"]`)).not.toMatch(/(?:^|[\s;])padding(?:-[a-z]+)?:/)
+    }
+  })
+
   // The margins of the Chromium user agent stylesheet, in `em` of the
   // heading's own font size.
   const browserDefaultMargins = { h1: "0.67em", h2: "0.83em", h3: "1em", h4: "1.33em", h5: "1.67em", h6: "2.33em" }
