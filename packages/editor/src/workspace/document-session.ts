@@ -256,14 +256,17 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
   options.outlinePanel.attach(crepe.editor.ctx)
 
   // Round 22: the source pane shows the File export text of this document.
-  // A remote edit reaches `updated` below too, because `ySyncPlugin`
-  // applies it as a ProseMirror transaction. A theme change and a change
-  // of the other frontmatter keys change the export text with no
-  // transaction, so the `meta` map is watched as well.
+  // WHY the `Y.Doc` update event and not `updated` below: Milkdown's
+  // listener plugin skips a transaction with `addToHistory: false`, and
+  // `ySyncPlugin` applies every remote edit that way. A real two-context
+  // browser check caught a pane that missed the edits of the other machine.
+  // The event fires for a local edit, a remote edit, and a change of the
+  // theme or the other frontmatter keys in `meta`, which live in the same
+  // `Y.Doc`.
   const { sourcePane } = options
   sourcePane.attach(() => readExportMarkdown(crepe.editor.ctx, themeState, meta))
-  const onMetaChange = (): void => sourcePane.noteChange()
-  meta.observe(onMetaChange)
+  const onDocUpdate = (): void => sourcePane.noteChange()
+  syncClient.doc.on("update", onDocUpdate)
   // The shortcut and the palette open the pane with no toolbar click, so
   // the toolbar repaints the pressed state of its button here.
   const unsubscribeSourcePane = sourcePane.subscribe(() => toolbar.refresh())
@@ -293,7 +296,6 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
       findReplacePanel.refresh()
       wordCountBar.scheduleUpdate()
       options.outlinePanel.refresh()
-      sourcePane.noteChange()
       onBodyChanged()
     })
   })
@@ -368,7 +370,7 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
       fileTransferControls.destroy()
       connectionPanel.destroy()
       options.outlinePanel.detach()
-      meta.unobserve(onMetaChange)
+      syncClient.doc.off("update", onDocUpdate)
       unsubscribeSourcePane()
       sourcePane.detach()
       saveIndicator.destroy()
