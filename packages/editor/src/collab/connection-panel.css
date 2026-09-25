@@ -1,11 +1,89 @@
-.x-connection-panel {
+/* Round 22 (V3 and A2): the connection control at the right end of the
+   status row (`connection-panel.ts`). A disclosure button shows the dot and
+   the state word, and opens the popover below it. */
+.x-connection-status {
+  position: relative;
+  flex: none;
+  align-self: center;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+}
+
+.x-connection-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  height: 1.4rem;
+  padding: 0 0.5rem;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--x-chrome-text-color, #1a1a1a);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.75rem;
+}
+
+.x-connection-toggle:hover,
+.x-connection-status.is-open .x-connection-toggle {
+  background: var(--x-chrome-hover-color, rgba(0, 0, 0, 0.06));
+}
+
+/* Text for a screen reader only. It keeps its place in the page, so a
+   live region inside it still announces. */
+.x-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* The popover opens below the button, aligned to its right edge, above
+   the document. */
+.x-connection-popover {
+  position: absolute;
+  top: calc(100% + 0.35rem);
+  right: 0;
+  z-index: 30;
+  box-sizing: border-box;
+  width: 30rem;
+  max-width: calc(100vw - 2rem);
   display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 6px;
+  background: var(--x-surface-color, #ffffff);
+  color: var(--x-chrome-text-color, #1a1a1a);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+  font-size: 0.8rem;
+}
+
+.x-connection-popover[hidden] {
+  display: none;
+}
+
+.x-connection-popover-detail {
+  margin: 0;
+  color: var(--x-chrome-muted-color, #666666);
+  line-height: 1.35;
+}
+
+.x-connection-row {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.4rem;
-  margin-left: auto;
-  padding: 0 0.25rem;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
-  font-size: 0.8rem;
+}
+
+.x-connection-diagnostics {
+  align-self: flex-start;
+  color: var(--x-accent-color, #1e6fd9);
 }
 
 .x-connection-dot {
@@ -38,22 +116,6 @@
   --x-connection-dot-color: #e53935;
 }
 
-/* Round 19, I4: the state word, with one plain sentence under it. The
-   width cap wraps the sentence onto two or three short lines, so the
-   panel stays beside the toolbar buttons instead of taking a full row. */
-.x-connection-state {
-  display: flex;
-  flex-direction: column;
-  min-width: 5.5rem;
-  max-width: 17rem;
-}
-
-.x-connection-detail {
-  color: var(--x-chrome-muted-color, #666666);
-  font-size: 0.7rem;
-  line-height: 1.25;
-}
-
 .x-connection-elapsed {
   color: var(--x-chrome-muted-color, #666666);
   font-size: 0.75rem;
@@ -81,7 +143,8 @@
 }
 
 .x-connection-input {
-  width: 13rem;
+  flex: 1;
+  min-width: 10rem;
   height: 1.7rem;
   border: 1px solid var(--x-border-color, #d0d0d0);
   border-radius: 4px;
@@ -110,14 +173,21 @@
   color: var(--x-danger-color, #b3261e);
 }
 
-/* Section 2.4 of the brief (round 16): the "Act as hub" toggle sits
-   beside the discovered-hub dropdown, inside the same connection panel. */
+/* No empty line in the popover while there is no error. */
+.x-connection-error:empty {
+  display: none;
+}
+
+/* Section 2.4 of the brief (round 16): the "Act as hub" toggle, inside
+   the same connection panel. Round 22: its own row in the popover, below
+   the hub address. */
 .x-hub-toggle {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.3rem;
-  padding-left: 0.35rem;
-  border-left: 1px solid var(--x-border-color, #d0d0d0);
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--x-border-color, #d0d0d0);
 }
 
 .x-hub-toggle-checkbox {

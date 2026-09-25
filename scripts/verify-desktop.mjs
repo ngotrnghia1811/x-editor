@@ -186,6 +186,16 @@ function waitForConnectionLabel(page, text, timeoutMs) {
     )
 }
 
+// Round 22: the connection panel moved from the toolbar into a popover
+// that the connection control in the status row opens. The checks that
+// type a hub address, press Connect, Retry now, or Disconnect, or use the
+// "Act as hub" checkbox open the popover first, the way a user does.
+async function openConnectionPopover(page) {
+  const toggle = page.locator(".x-connection-toggle")
+  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click()
+  await page.locator("#x-connection-popover").waitFor({ state: "visible", timeout: 5000 })
+}
+
 function addResult(rows, check, passed, evidence) {
   rows.push({ check, result: passed ? "PASS" : "FAIL", evidence })
 }
@@ -566,6 +576,7 @@ async function runHeadingSpacingCheck(rows, page) {
 }
 
 async function runHubConnectCheck(rows, page, hubUrl) {
+  await openConnectionPopover(page)
   const input = page.locator(".x-connection-input")
   await input.fill(hubUrl)
   // `exact: true` matters here: "Disconnect" contains "Connect" as a
@@ -716,6 +727,7 @@ async function runHubToggleOnCheck(rows, page, expectedPort) {
     return null
   }
 
+  await openConnectionPopover(page)
   await checkbox.check()
   await page
     .waitForFunction(() => {
@@ -742,6 +754,7 @@ async function runHubToggleOnCheck(rows, page, expectedPort) {
   const portMatch = /:(\d+)$/.exec(hubUrl)
   const actualPort = portMatch ? Number.parseInt(portMatch[1], 10) : null
 
+  await openConnectionPopover(page)
   const input = page.locator(".x-connection-input")
   await input.fill(hubUrl)
   await page.getByRole("button", { name: "Connect", exact: true }).click()
@@ -778,6 +791,7 @@ async function runHubToggleOffCheck(rows, page, port) {
     return
   }
 
+  await openConnectionPopover(page)
   await page
     .getByRole("button", { name: "Disconnect", exact: true })
     .click()
@@ -838,6 +852,7 @@ async function runThemeSwitchCheck(rows, page) {
 // caret at the start of the field, presses ArrowRight, and reads where
 // focus and the caret are.
 async function runArrowKeyInHubFieldCheck(rows, page) {
+  await openConnectionPopover(page)
   await page.locator(".x-connection-input").click()
   await page.evaluate(() => {
     const field = document.querySelector(".x-connection-input")
@@ -1203,6 +1218,7 @@ async function runRetryNowCheck(rows, page, hub) {
   const detail = (await page.locator(".x-connection-detail").textContent()) ?? ""
 
   await restartTestHub(hub)
+  await openConnectionPopover(page)
   await page.getByRole("button", { name: "Retry now", exact: true }).click()
   const syncedAfter = await waitForConnectionLabel(page, "Synced", SYNC_TIMEOUT_MS)
   const retryHiddenAfter = await page.locator(".x-connection-retry").isHidden()

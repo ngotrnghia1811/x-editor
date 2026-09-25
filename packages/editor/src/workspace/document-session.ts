@@ -222,10 +222,6 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
     crepe.editor.ctx.get(editorViewCtx).focus()
   }
 
-  const connectionPanel = createConnectionPanel(withMirroredHubUrl(syncClient, documentIndex.syncClient), {
-    focusEditor: focusSessionEditor,
-  })
-  toolbar.element.appendChild(connectionPanel.element)
 
   // Section 2.2 (word count) and section 2.1 (find and replace): both
   // panels are appended as SIBLINGS of `.x-toolbar` inside `toolbarRoot`,
@@ -241,6 +237,18 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
   // `destroy()` below must remove that listener before the doc goes away.
   const saveIndicator = createSaveIndicator(syncClient.doc)
   wordCountBar.element.appendChild(saveIndicator.element)
+
+  // Round 22 (V3 and A2): the connection control sits at the right end of
+  // the same status row, after the save indicator, and opens a popover with
+  // the full connection panel. The toolbar keeps only editing and document
+  // controls. WHY the status row and not the sidebar footer: the row
+  // already reports the state of this document (the count and the local
+  // save), and it stays in view with the sticky toolbar. A collapsed
+  // sidebar hides its footer.
+  const connectionPanel = createConnectionPanel(withMirroredHubUrl(syncClient, documentIndex.syncClient), {
+    focusEditor: focusSessionEditor,
+  })
+  wordCountBar.element.appendChild(connectionPanel.element)
 
   const findReplacePanel = createFindReplacePanel({ ctx: crepe.editor.ctx })
   toolbarRoot.appendChild(findReplacePanel.element)

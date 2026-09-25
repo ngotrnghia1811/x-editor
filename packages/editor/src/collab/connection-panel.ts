@@ -1,5 +1,7 @@
 import type { ConnectionState, SyncClient } from "@x-editor/sync"
+import { hasDiagnosticsFlag, withDiagnosticsFlag } from "../diagnostics/diagnostics-flag"
 import { describeError } from "../workspace/describe-error"
+import { closesOnFocusOut, closesOnKey, closesOnPointerDown, createDisclosure } from "./connection-popover-logic"
 import { describeConnectionStatus, focusTargetWhenRetryRepaints } from "./connection-status"
 import { describeDiscoveredHub, resolveManualFieldValue } from "./discovered-hubs"
 import { getHostDiscoveryBridge, type DiscoveredHub } from "./host-discovery-bridge"
@@ -27,17 +29,44 @@ function formatPeerCount(count: number): string {
   return count === 1 ? "1 other" : `${count} others`
 }
 
+// The id of the popover. Only one session, so only one panel, is mounted
+// at a time (`main.ts`), so the id stays unique in the page.
+const POPOVER_ID = "x-connection-popover"
+
 // The small connection panel section 2.3 of the brief requires: a coloured
 // dot plus a word for state, the hub address field, Connect and
-// Disconnect, and the count of other connected users. `main.ts` appends
-// this panel's element into the existing toolbar row, at the right end.
+// Disconnect, and the count of other connected users.
+//
+// Round 22 (V3 and A2): the panel left the toolbar, which now holds only
+// editing and document controls. `element` is a compact control for the
+// status row (`document-session.ts` appends it to the word count row): the
+// coloured dot and the state word on a disclosure button. The button opens
+// a popover with the full panel. `connection-popover-logic.ts` holds the
+// open and close rules.
 export function createConnectionPanel(client: SyncClient, options: ConnectionPanelOptions = {}): ConnectionPanel {
   const root = document.createElement("div")
-  root.className = "x-connection-panel"
+  root.className = "x-connection-status"
 
   const dot = document.createElement("span")
   dot.className = "x-connection-dot"
   dot.setAttribute("aria-hidden", "true")
+
+  // The visible state word on the button. The dot is never the only sign
+  // of the state.
+  const summary = document.createElement("span")
+  summary.className = "x-connection-summary"
+
+  const togglePrefix = document.createElement("span")
+  togglePrefix.className = "x-visually-hidden"
+  togglePrefix.textContent = "Connection: "
+
+  const toggleButton = document.createElement("button")
+  toggleButton.type = "button"
+  toggleButton.className = "x-connection-toggle"
+  toggleButton.setAttribute("aria-expanded", "false")
+  toggleButton.setAttribute("aria-controls", POPOVER_ID)
+  toggleButton.title = "Connection and hub settings"
+  toggleButton.append(dot, togglePrefix, summary)
 
   const label = document.createElement("span")
   label.className = "x-connection-label"
@@ -51,10 +80,22 @@ export function createConnectionPanel(client: SyncClient, options: ConnectionPan
   // for example "Synced" after "Connecting", with no need to move focus.
   // The peer count stays outside this live region, because it changes each
   // time another user joins or leaves, which is noise, not a state change.
+  // Round 22: the region sits beside the button, not in the popover. WHY: a
+  // closed popover is `hidden`, and a hidden live region announces nothing.
+  // WHY not inside the button: a button shows its content to a screen
+  // reader as its name only, so a live region there can stay silent. The
+  // region is visually hidden, because the button and the popover show
+  // the same words.
   const stateElement = document.createElement("span")
-  stateElement.className = "x-connection-state"
+  stateElement.className = "x-connection-state x-visually-hidden"
   stateElement.setAttribute("role", "status")
-  stateElement.append(label, detail)
+  stateElement.append(label, " ", detail)
+
+  // The visible copy of the sentence, at the top of the popover. Hidden
+  // from a screen reader, which reads the live region above.
+  const detailCopy = document.createElement("p")
+  detailCopy.className = "x-connection-popover-detail"
+  detailCopy.setAttribute("aria-hidden", "true")
 
   // Outside the live region on purpose: this text changes every second
   // while the hub is away, and a live region reads each change aloud.
@@ -257,6 +298,8 @@ export function createConnectionPanel(client: SyncClient, options: ConnectionPan
     // announces a new state or a new sentence, never the same text twice.
     if (label.textContent !== view.label) label.textContent = view.label
     if (detail.textContent !== view.detail) detail.textContent = view.detail
+    summary.textContent = view.label
+    detailCopy.textContent = view.detail
     elapsedElement.textContent = view.elapsed ?? ""
     elapsedElement.hidden = view.elapsed === null
     const retryWasShown = !retryButton.hidden
@@ -331,15 +374,82 @@ export function createConnectionPanel(client: SyncClient, options: ConnectionPan
     unsubscribeDiscovery = discoveryBridge.onDiscoveredHubsChanged(renderDiscoveredHubs)
   }
 
-  const children: HTMLElement[] = [dot, stateElement, elapsedElement, retryButton, peers]
-  if (discoveryBridge) children.push(discoveredHubsSelect)
-  children.push(input, connectButton, disconnectButton, errorText)
-  if (hubBridge) children.push(hubToggleWrap)
-  root.append(...children)
+  // Round 22: the diagnostics link. It loads the same page again, with the
+  // same document, and with the diagnostics panel on or off.
+  const diagnosticsLink = document.createElement("a")
+  diagnosticsLink.className = "x-connection-diagnostics"
+  function refreshDiagnosticsLink(): void {
+    const on = hasDiagnosticsFlag(window.location.href)
+    diagnosticsLink.textContent = on ? "Hide diagnostics" : "Show diagnostics"
+    diagnosticsLink.href = withDiagnosticsFlag(window.location.href, !on)
+  }
+
+  const popover = document.createElement("div")
+  popover.className = "x-connection-popover"
+  popover.id = POPOVER_ID
+  popover.setAttribute("role", "group")
+  popover.setAttribute("aria-label", "Connection")
+  popover.hidden = true
+
+  const stateRow = document.createElement("div")
+  stateRow.className = "x-connection-row"
+  stateRow.append(elapsedElement, retryButton, peers)
+
+  const addressRow = document.createElement("div")
+  addressRow.className = "x-connection-row"
+  if (discoveryBridge) addressRow.append(discoveredHubsSelect)
+  addressRow.append(input, connectButton, disconnectButton)
+
+  popover.append(detailCopy, stateRow, addressRow, errorText)
+  if (hubBridge) popover.append(hubToggleWrap)
+  popover.append(diagnosticsLink)
+  root.append(toggleButton, stateElement, popover)
+
+  // The open and close wiring. The popover opens below the button and
+  // stays in the page order right after it, so Tab moves from the button
+  // into the popover and then on to the rest of the page.
+  function onPointerDownOutside(event: PointerEvent): void {
+    const inside = event.target instanceof Node && root.contains(event.target)
+    if (closesOnPointerDown(disclosure.isOpen(), inside)) disclosure.close("outside-pointer")
+  }
+
+  const disclosure = createDisclosure((open) => {
+    popover.hidden = !open
+    toggleButton.setAttribute("aria-expanded", String(open))
+    root.classList.toggle("is-open", open)
+    if (open) {
+      refreshDiagnosticsLink()
+      document.addEventListener("pointerdown", onPointerDownOutside, true)
+    } else {
+      document.removeEventListener("pointerdown", onPointerDownOutside, true)
+    }
+  })
+
+  function closeAndFocus(reason: "escape" | "outside-pointer" | "focus-left"): void {
+    if (disclosure.close(reason) === "toggle") toggleButton.focus()
+  }
+
+  toggleButton.addEventListener("click", () => disclosure.toggle())
+
+  root.addEventListener("keydown", (event) => {
+    if (!closesOnKey(event, disclosure.isOpen())) return
+    event.preventDefault()
+    // WHY: an Escape that reaches `window` also closes the find panel.
+    // This Escape only closed the popover.
+    event.stopPropagation()
+    closeAndFocus("escape")
+  })
+
+  root.addEventListener("focusout", (event) => {
+    const next = event.relatedTarget
+    const nextFocus = next === null ? "none" : next instanceof Node && root.contains(next) ? "inside" : "outside"
+    if (closesOnFocusOut(disclosure.isOpen(), nextFocus)) closeAndFocus("focus-left")
+  })
 
   return {
     element: root,
     destroy(): void {
+      document.removeEventListener("pointerdown", onPointerDownOutside, true)
       window.clearInterval(elapsedTimer)
       unsubscribeState()
       client.awareness.off("change", onAwarenessChange)

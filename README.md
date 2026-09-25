@@ -266,10 +266,29 @@ from the command palette, to paste the clipboard text with no formatting.
 
 ### Save indicator
 
-The right end of the word count row shows `Saving…` while you type. It
-shows `Saved on this machine` when no edit arrived for 600 ms. The label
-covers the copy in this browser's own storage only. The connection panel
-shows whether other machines have the edit.
+The word count row shows `Saving…` while you type. It shows `Saved on
+this machine` when no edit arrived for 600 ms. The label covers the copy in
+this browser's own storage only. The connection control next to it shows
+whether other machines have the edit.
+
+### Connection control
+
+The right end of the word count row shows the connection state: a coloured
+dot and a word, for example `Synced` or `Offline`.
+
+- Click the control, or press Enter or Space on it, to open the connection
+  panel below it.
+- The panel holds the full explanation of the state, **Retry now**, the
+  count of other machines, the hub address field with **Connect** and
+  **Disconnect**, and a **Show diagnostics** link.
+- The desktop app also shows the discovered hubs and the **Act as hub**
+  checkbox in the panel.
+- Press Escape to close the panel. The focus goes back to the control.
+- A click outside the panel, or a Tab past its last control, also closes
+  it.
+- **Show diagnostics** loads the page again with the diagnostics panel at
+  the bottom. **Hide diagnostics** removes it.
+- The toolbar holds only the editing and document controls.
 
 ## Run the hub, and connect the other machines
 
@@ -283,9 +302,9 @@ One machine runs the hub. The other machines connect to it over the LAN.
 
 2. Copy one `Network:` line that the hub prints, for example
    `ws://192.0.2.20:17017`.
-3. On each other machine, open the editor and paste that address into the
-   hub address field.
-4. Press Connect.
+3. On each other machine, open the editor, and click the connection
+   control at the right end of the word count row.
+4. Paste that address into the hub address field, and press Connect.
 
 Two machines share one document by opening the same sidebar entry. See
 "Multiple documents" above for the sidebar controls, and for how the
@@ -293,9 +312,9 @@ Two machines share one document by opening the same sidebar entry. See
 
 ### If the hub does not answer
 
-A line under the connection state explains the state in plain words.
-After 10 seconds with no answer from the hub, the panel also shows how
-long it waited. The editor keeps your edits on this machine and sends them
+The connection panel explains the state in plain words. After 10
+seconds with no answer from the hub, the panel also shows how long it
+waited. The editor keeps your edits on this machine and sends them
 when the hub returns.
 
 Click **Retry now** to try the hub at once, for example after the hub
@@ -470,9 +489,10 @@ server (`pnpm dev`, started separately) instead of the built bundle.
 
 ### Discovered hubs
 
-A dropdown above the manual hub address field lists every hub this
-machine heard announce itself on the LAN in the last 90 seconds. Only a
-desktop build shows this dropdown, because a browser has no UDP API.
+A dropdown in the connection panel, before the manual hub address field,
+lists every hub this machine heard announce itself on the LAN in the last
+90 seconds. Only a desktop build shows this dropdown, because a browser has
+no UDP API.
 
 Clicking a discovered hub fills the manual address field only. It never
 connects on its own and never overwrites what you already typed. The
@@ -480,8 +500,9 @@ manual address always wins. Press Connect after you fill or pick one.
 
 ### Act as hub
 
-A checkbox beside the discovered-hub dropdown starts a hub inside this
-application's own process. Only a desktop build shows this checkbox.
+A checkbox in the connection panel, below the hub address field, starts a
+hub inside this application's own process. Only a desktop build shows this
+checkbox.
 
 Turn it on to make this machine the hub the other machines connect to.
 The checkbox shows the address to paste into their hub address field.
