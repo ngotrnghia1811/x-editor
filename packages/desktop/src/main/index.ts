@@ -1,6 +1,7 @@
 import path from "node:path"
 import { DEFAULT_HUB_PORT, describeError } from "@x-editor/hub"
 import { app, BrowserWindow, clipboard, ipcMain } from "electron"
+import { writeClipboardText } from "./clipboard-write"
 import { createMainWindow } from "./create-window"
 import type { DiscoveredHub } from "./discovery-packet"
 import { startHubDiscoveryListener, type HubDiscoveryListener } from "./hub-discovery"
@@ -34,10 +35,10 @@ let launchFailureState: HubToggleState | null = null
 // tiers), a different path from `navigator.clipboard` (tier 2, already
 // shipping) that stays correct even where tier 2 is unavailable or
 // silently fails.
-ipcMain.handle(IPC_CLIPBOARD_WRITE_TEXT, (_event, text: unknown): boolean => {
-  if (typeof text !== "string") return false
-  clipboard.writeText(text)
-  return true
+// `writeClipboardText` waits for the write, because Electron 44 returns a
+// Promise from `clipboard.writeText`, and it answers `false` for a failure.
+ipcMain.handle(IPC_CLIPBOARD_WRITE_TEXT, (_event, text: unknown): Promise<boolean> => {
+  return writeClipboardText(text, (value) => clipboard.writeText(value))
 })
 
 // Round 22, paste as plain text. WHY the main process: a browser asks for
