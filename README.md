@@ -142,6 +142,12 @@ title as the sidebar and the window title.
   show the new title.
 - Press Enter, or press the Down arrow key at the end of the title, to move
   the cursor to the first line of the document.
+  - If the document starts with a paragraph or a heading, the cursor goes
+    to the start of it. The document does not change.
+  - If the document starts with any other block, for example a code block,
+    a table, or a divider, the editor adds an empty paragraph before that
+    block. The cursor goes into the new paragraph. Other machines see the
+    new paragraph too.
 - Press Escape to put back the saved title before you save.
 - A typed title stays, the same as a sidebar rename. The first heading no
   longer changes it.

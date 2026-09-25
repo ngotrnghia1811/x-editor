@@ -65,6 +65,7 @@ export type TitleKeyAction = "commit-and-enter-body" | "revert" | null
 
 // - Enter saves the title and moves the caret into the first line of the
 //   document. ArrowDown does the same when the caret is at the end.
+//   `body-entry.ts` decides where that first line is.
 // - Escape puts the saved title back. With nothing to put back, Escape is
 //   left alone, so focus mode can still use it.
 // - A key with a modifier, or a key that an input method editor (IME) uses

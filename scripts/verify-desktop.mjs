@@ -1309,6 +1309,15 @@ async function runTitleFieldCheck(rows, page, electronApp) {
       () => false,
     )
   const newTitle = "Verify Desktop Title Field"
+  // Round 22 (Unit 22D): the top-level blocks of the document, to see what
+  // Enter in the title adds.
+  const readBlocks = () =>
+    page.evaluate(() =>
+      [...(document.querySelector("#editor-root .ProseMirror")?.children ?? [])]
+        .filter((child) => !child.matches(".prosemirror-virtual-cursor, .ProseMirror-widget, .ProseMirror-gapcursor"))
+        .map((child) => (child.matches(".milkdown-code-block") ? "code" : `${child.tagName.toLowerCase()}${child.textContent === "" ? ":empty" : ""}`)),
+    )
+  const blocksBefore = await readBlocks()
   await field.click()
   await page.keyboard.press(`${MOD_KEY}+a`)
   await page.keyboard.type(newTitle)
@@ -1323,9 +1332,39 @@ async function runTitleFieldCheck(rows, page, electronApp) {
       () => false,
     )
   const focusAfter = await describeActiveElement(page)
-  // The first block of this document is the code block of `runChecks`, so
-  // the first line of the document is inside its CodeMirror editor.
+  // The first block of this document is the code block of `runChecks`.
+  // Round 22 (Unit 22D): Enter adds an empty paragraph before it and puts
+  // the caret there, not into the CodeMirror editor of the code block.
   const focusInDocument = await page.evaluate(() => document.activeElement?.closest("#editor-root") !== null && document.activeElement !== null)
+  const caret = await page.evaluate(() => {
+    const selection = window.getSelection()
+    const anchor = selection?.anchorNode instanceof Element ? selection.anchorNode : selection?.anchorNode?.parentElement
+    const view = document.querySelector("#editor-root .ProseMirror")
+    return {
+      focusIsDocument: document.activeElement === view,
+      inCodeBlock: document.activeElement?.closest(".milkdown-code-block") !== null,
+      caretInFirstBlock: anchor !== null && anchor !== undefined && view?.firstElementChild !== null && (anchor.closest("#editor-root .ProseMirror > *") === [...view.children].find((child) => !child.matches(".prosemirror-virtual-cursor, .ProseMirror-widget, .ProseMirror-gapcursor"))),
+    }
+  })
+  const blocksAfter = await readBlocks()
+  // A second Enter in the title adds nothing, because the document now
+  // starts with a paragraph.
+  await field.click()
+  await page.keyboard.press("Enter")
+  const blocksAfterSecond = await readBlocks()
+  addResult(
+    rows,
+    "Title field: Enter with a leading code block puts the caret in one new empty paragraph before the code block, and a second Enter adds nothing",
+    blocksBefore[0] === "code" &&
+      blocksAfter.length === blocksBefore.length + 1 &&
+      blocksAfter[0] === "p:empty" &&
+      blocksAfter[1] === "code" &&
+      caret.focusIsDocument &&
+      !caret.inCodeBlock &&
+      caret.caretInFirstBlock &&
+      blocksAfterSecond.length === blocksAfter.length,
+    `blocks before=${JSON.stringify(blocksBefore.slice(0, 4))} (${blocksBefore.length}), after Enter=${JSON.stringify(blocksAfter.slice(0, 4))} (${blocksAfter.length}), after a second Enter=${blocksAfterSecond.length}, caret=${JSON.stringify(caret)}`,
+  )
   const pageTitle = await page.title()
   const windowTitle = await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.getTitle() ?? "(no window)")
   addResult(

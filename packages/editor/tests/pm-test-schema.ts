@@ -32,6 +32,9 @@ export const testSchema = new Schema({
     // `code: true` matches the real `code_block` schema of
     // `@milkdown/preset-commonmark`. Round 22 (paste as plain text) reads it.
     code_block: { group: "block", content: "text*", marks: "", code: true },
+    // Round 22 (Unit 22D): a leaf block with the real divider name, for the
+    // title Enter rule (`title/body-entry.ts`).
+    hr: { group: "block" },
     text: { group: "inline" },
   },
   marks: {

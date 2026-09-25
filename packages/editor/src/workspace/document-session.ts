@@ -1,5 +1,4 @@
 import { editorViewCtx } from "@milkdown/kit/core"
-import { Selection } from "@milkdown/kit/prose/state"
 import { replaceAll } from "@milkdown/kit/utils"
 import * as Y from "yjs"
 import { createSyncClient, type SyncClient } from "@x-editor/sync"
@@ -33,6 +32,7 @@ import type { SourcePane } from "../source-pane/source-pane"
 import type { ThemePicker } from "../theme-picker/theme-picker"
 import type { ThemeDisplay } from "../theme-picker/theme-picker-logic"
 import { ThemeState, type ThemeName } from "../themes"
+import { bodyEntryTransaction } from "../title/body-entry"
 import { createToolbar } from "../toolbar/toolbar"
 import { buildToolbarItems, type ToolbarContext } from "../toolbar/toolbar-items"
 import { createWordCountBar } from "../word-count/word-count-bar"
@@ -77,7 +77,8 @@ export interface DocumentSession {
   focusEditor(): void
   // Round 22, title above the editor: puts the caret at the start of the
   // document and focuses it. Enter or ArrowDown in the title field calls
-  // this.
+  // this. A document with no paragraph or heading at the start gets an
+  // empty paragraph there first (`title/body-entry.ts`).
   focusEditorAtStart(): void
   // Round 22: the title that this document gives itself now (section 2.6):
   // its first level-1 heading, or "Untitled".
@@ -385,10 +386,13 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
 
     focusEditor: focusSessionEditor,
 
+    // Round 22 (Unit 22D): a document that starts with a code block, a
+    // table, or a divider gets an empty paragraph first. The rule and the
+    // reason are in `title/body-entry.ts`.
     focusEditorAtStart(): void {
       if (destroyed) return
       const view = crepe.editor.ctx.get(editorViewCtx)
-      view.dispatch(view.state.tr.setSelection(Selection.atStart(view.state.doc)).scrollIntoView())
+      view.dispatch(bodyEntryTransaction(view.state))
       view.focus()
     },
 
