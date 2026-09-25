@@ -77,14 +77,19 @@ import { findAndParseResultLine } from "./remote-sync-result.mjs"
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, "..")
 const HUB_DIR = path.join(REPO_ROOT, "packages/hub")
-const TSX_BIN = path.join(HUB_DIR, "node_modules/.bin/tsx")
 const HUB_ENTRY = path.join(HUB_DIR, "src/index.ts")
 // The fleet hub runs like `pnpm hub`: `node --import tsx src/index.ts`, one
-// process. WHY not `TSX_BIN`: the `tsx` command relays a signal to a second
-// Node process and sends SIGKILL 30 ms later, which can cut the SIGTERM
-// shutdown of the hub short. `--import tsx` resolves `tsx` from `HUB_DIR`.
+// process. WHY not the `tsx` command: it relays a signal to a second Node
+// process and sends SIGKILL 30 ms later, which can cut the SIGTERM shutdown
+// of the hub short. `--import tsx` resolves `tsx` from the working folder,
+// so every process that uses it starts in `HUB_DIR`. The repository root
+// has no `tsx` package.
 const HUB_ARGS = ["--import", "tsx", HUB_ENTRY]
 const CLIENT_SCRIPT = path.join(REPO_ROOT, "scripts/remote-sync-client.mjs")
+// The local sync client starts the same way, in one Node process, for the
+// same reason. The script finds its own imports from its own path, so the
+// working folder `HUB_DIR` changes nothing else.
+const CLIENT_ARGS = ["--import", "tsx", CLIENT_SCRIPT]
 
 // `BatchMode=yes` turns a missing key into a fast failure, not a password
 // prompt that nobody can answer. The keep-alive options notice a machine
@@ -763,7 +768,7 @@ async function runSyncClient(run, host, { room, text, waitFor, holdMs, label }) 
   if (holdMs > 0) clientArgs.push("--hold-ms", String(holdMs))
   const result =
     host === LOCAL_HOST
-      ? await runProcess(run, { host, phase: "livesync", label, command: TSX_BIN, args: [CLIENT_SCRIPT, ...clientArgs], cwd: REPO_ROOT, timeoutMs: CLIENT_PROCESS_MS })
+      ? await runProcess(run, { host, phase: "livesync", label, command: process.execPath, args: [...CLIENT_ARGS, ...clientArgs], cwd: HUB_DIR, timeoutMs: CLIENT_PROCESS_MS })
       : await runRemote(
           run,
           host,
