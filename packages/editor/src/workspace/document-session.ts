@@ -27,7 +27,9 @@ import { commandsFromToolbarItems, type PaletteItem } from "../palette/palette-c
 import { isMacPlatform, matchesShortcut } from "../palette/palette-logic"
 import { createSaveIndicator } from "../save-indicator/save-indicator"
 import type { SourcePane } from "../source-pane/source-pane"
-import { applyThemeToDocument, ThemeState, type ThemeName } from "../themes"
+import type { ThemePicker } from "../theme-picker/theme-picker"
+import type { ThemeDisplay } from "../theme-picker/theme-picker-logic"
+import { ThemeState, type ThemeName } from "../themes"
 import { createToolbar } from "../toolbar/toolbar"
 import { buildToolbarItems, type ToolbarContext } from "../toolbar/toolbar-items"
 import { createWordCountBar } from "../word-count/word-count-bar"
@@ -47,6 +49,11 @@ export interface DocumentSessionOptions {
   // the same reason as the outline panel. The session binds its export text
   // to the pane and tells the pane about each change.
   sourcePane: SourcePane
+  // Round 22 (Unit 22C): the page-wide theme display and theme picker,
+  // owned by `main.ts`. The session gives its committed theme to the
+  // display, and binds the picker to its `ThemeState`.
+  themeDisplay: ThemeDisplay
+  themePicker: ThemePicker
   // Set only by `main.ts`'s import handler, for the one document open this
   // session must seed instead of starting empty. Every other open (new
   // document, sidebar click, page load, popstate) leaves this undefined.
@@ -152,8 +159,12 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
 
   const meta = getMetaMap(syncClient.doc)
   const themeState = new ThemeState(readThemeFromMeta(meta))
-  applyThemeToDocument(themeState.get())
-  const unsubscribeThemeCss = themeState.subscribe(applyThemeToDocument)
+  // WHY through the display and not straight to the page: while the theme
+  // picker previews a theme, a committed theme from a remote machine must
+  // not replace the preview on screen (`theme-picker/theme-picker-logic.ts`).
+  const { themeDisplay } = options
+  themeDisplay.setCommitted(themeState.get())
+  const unsubscribeThemeCss = themeState.subscribe((theme) => themeDisplay.setCommitted(theme))
   const unbindThemeMeta = bindThemeMeta(themeState, meta)
 
   // An imported file's theme must win over the fresh room's own empty
@@ -187,7 +198,12 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
     crepe.editor.action(replaceAll(options.initialContent.markdown))
   }
 
-  const toolbarContext: ToolbarContext = { ctx: crepe.editor.ctx, themeState, sourcePane: options.sourcePane }
+  const toolbarContext: ToolbarContext = {
+    ctx: crepe.editor.ctx,
+    themeState,
+    sourcePane: options.sourcePane,
+    themePicker: { open: () => options.themePicker.open(themeState) },
+  }
   const toolbar = createToolbar(toolbarContext)
   toolbarRoot.appendChild(toolbar.element)
 

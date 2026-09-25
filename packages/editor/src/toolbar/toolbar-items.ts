@@ -47,12 +47,21 @@ export interface SourcePaneToggle {
   toggle(): void
 }
 
+// Round 22 (Unit 22C): the part of the page-wide theme picker
+// (`theme-picker/theme-picker.ts`) that the toolbar button needs, bound to
+// the theme of the open document.
+export interface ThemePickerOpener {
+  open(): void
+}
+
 export interface ToolbarContext {
   ctx: Ctx
   themeState: ThemeState
   // Optional, so a test can build a context with no pane. With no pane,
   // the toolbar button shows as disabled and the palette leaves it out.
   sourcePane?: SourcePaneToggle
+  // Optional for the same reason as `sourcePane`.
+  themePicker?: ThemePickerOpener
 }
 
 export interface ToolbarButtonItem {
@@ -64,6 +73,10 @@ export interface ToolbarButtonItem {
   run: (context: ToolbarContext) => void
   isActive?: (context: ToolbarContext) => boolean
   isDisabled?: (context: ToolbarContext) => boolean
+  // `true` for a button that opens a panel and moves the focus into it.
+  // The toolbar then does not put the focus back into the editor after
+  // the click.
+  keepsFocus?: boolean
 }
 
 export interface ToolbarDropdownItem {
@@ -321,6 +334,19 @@ export function buildToolbarItems(): ToolbarItem[] {
           context.themeState.set(value)
         }
       },
+    },
+    // Round 22 (Unit 22C): the theme dropdown above stays, so every theme
+    // stays one keyboard step away and the palette keeps its
+    // "Document theme: <name>" entries. This button opens the picker with
+    // a live preview of each theme. The palette lists it as "Choose theme".
+    {
+      kind: "button",
+      id: "theme-picker",
+      label: "Choose theme",
+      glyph: "\u25D0",
+      run: (context) => context.themePicker?.open(),
+      isDisabled: (context) => context.themePicker === undefined,
+      keepsFocus: true,
     },
     { kind: "separator" },
     // Round 22: the toolbar shows this button as pressed while the pane is

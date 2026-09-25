@@ -62,7 +62,7 @@ export function createToolbar(context: ToolbarContext): Toolbar {
       button.tabIndex = -1
       button.addEventListener("click", () => {
         item.run(context)
-        focusEditor(context)
+        if (!item.keepsFocus) focusEditor(context)
         refresh()
       })
       root.appendChild(button)

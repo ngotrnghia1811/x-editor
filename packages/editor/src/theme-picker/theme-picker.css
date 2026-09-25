@@ -1,0 +1,138 @@
+/* Round 22 (Unit 22C), theme preview picker (`theme-picker.ts`).
+   WHY no dim on the backdrop, unlike the command palette: the page behind
+   the picker shows the live preview, so it must keep its real colours. The
+   backdrop only catches a click outside the picker, which closes it. The
+   picker sits at the top right, so most of the document stays in view. */
+.x-theme-picker-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  justify-content: flex-end;
+  align-items: flex-start;
+  padding: 4.5rem 1.5rem 1rem;
+  background: transparent;
+}
+
+.x-theme-picker-backdrop[hidden] {
+  display: none;
+}
+
+.x-theme-picker {
+  display: flex;
+  flex-direction: column;
+  width: min(31rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 6rem);
+  overflow: hidden;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 8px;
+  background: var(--x-surface-color, #ffffff);
+  color: var(--x-chrome-text-color, #1a1a1a);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.25);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  font-size: 0.85rem;
+}
+
+.x-theme-picker-title {
+  margin: 0;
+  padding: 0.6rem 0.75rem 0.1rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.x-theme-picker-hint {
+  margin: 0;
+  padding: 0 0.75rem 0.5rem;
+  color: var(--x-chrome-muted-color, #666666);
+  font-size: 0.75rem;
+}
+
+/* Three cards in one row at the full picker width. The grid scrolls when
+   the window is too short for all 14 cards. */
+.x-theme-picker-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0.25rem 0.75rem 0.75rem;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.x-theme-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.3rem;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.x-theme-card:hover {
+  background: var(--x-chrome-hover-color, rgba(0, 0, 0, 0.06));
+}
+
+/* The committed theme. */
+.x-theme-card[aria-selected="true"] {
+  border-color: var(--x-accent-color, #1e6fd9);
+  background: var(--x-chrome-selected-color, rgba(30, 111, 217, 0.12));
+}
+
+/* The same focus ring as every other chrome control (`style.css`). The
+   card itself carries no `data-x-theme`, so the ring takes the accent of
+   the theme on the page, not the accent of the card. */
+.x-theme-card:focus-visible {
+  outline: 2px solid var(--x-accent-color, #1e6fd9);
+  outline-offset: 2px;
+}
+
+/* The preview box carries `data-x-theme`, so these values are the card's
+   own theme values. */
+.x-theme-card-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  height: 3.6rem;
+  box-sizing: border-box;
+  padding: 0.35rem 0.5rem;
+  overflow: hidden;
+  border: 1px solid var(--x-border-color);
+  border-radius: 4px;
+  background: var(--x-bg-color);
+  color: var(--x-text-color);
+  font-family: var(--x-font-family);
+}
+
+.x-theme-card-heading {
+  font-size: 0.95rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.x-theme-card-body {
+  font-size: 0.75rem;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.x-theme-card-accent {
+  width: 2.5rem;
+  height: 0.3rem;
+  margin-top: auto;
+  border-radius: 2px;
+  background: var(--x-accent-color);
+}
+
+.x-theme-card-name {
+  padding: 0 0.15rem;
+  font-size: 0.75rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.x-theme-card[aria-selected="true"] .x-theme-card-name::after {
+  content: " (current)";
+  color: var(--x-chrome-muted-color, #666666);
+}

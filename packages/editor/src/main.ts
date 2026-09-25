@@ -25,6 +25,7 @@ import "./undo-toast/undo-toast.css"
 import "./focus-mode/focus-mode.css"
 import "./title/title-field.css"
 import "./source-pane/source-pane.css"
+import "./theme-picker/theme-picker.css"
 
 import { clearLocalRoomData } from "@x-editor/sync"
 import { getRoomParamFromUrl, isReservedRoomName, urlWithRoom } from "./collab/room"
@@ -49,7 +50,9 @@ import { createSidebar } from "./sidebar/sidebar"
 import { createSidebarResizer } from "./sidebar/sidebar-resizer"
 import { createSourcePane } from "./source-pane/source-pane"
 import { sourcePaneLayout } from "./source-pane/source-pane-logic"
-import type { ThemeName } from "./themes"
+import { createThemePicker } from "./theme-picker/theme-picker"
+import { createThemeDisplay } from "./theme-picker/theme-picker-logic"
+import { applyThemeToDocument, type ThemeName } from "./themes"
 import { createTitleField } from "./title/title-field"
 import { windowTitleFor } from "./title/title-field-logic"
 import { createUndoToast } from "./undo-toast/undo-toast"
@@ -130,6 +133,9 @@ async function main(): Promise<void> {
   // Mounts one document. Only a queued task calls this.
   async function mountDocument(id: string, pushHistory: boolean, initialContent?: InitialContent): Promise<void> {
     const previous = currentSession
+    // An open theme picker belongs to the document that is closing. Closing
+    // it shows that document's committed theme until the next one paints.
+    themePicker.close()
     // Saves a title that is not saved yet to the old document, while its
     // session can still derive a title, then locks the field.
     titleField.setDocument(null)
@@ -143,6 +149,8 @@ async function main(): Promise<void> {
         documentIndex,
         outlinePanel,
         sourcePane,
+        themeDisplay,
+        themePicker,
         initialContent,
         onImportFile: importMarkdownFile,
         onNotice: (message) => appAlert.show(message),
@@ -337,6 +345,13 @@ async function main(): Promise<void> {
   // it. The pane sits right of the editor column. When the window is too
   // narrow for both, `source-pane.css` puts the pane below the column.
   const sourcePane = createSourcePane(sourcePaneRoot)
+
+  // Round 22 (Unit 22C): the theme on the page, and the theme picker with
+  // its live preview. Both are created once for the whole page, like the
+  // palette. Each session gives its committed theme to the display.
+  const themeDisplay = createThemeDisplay(applyThemeToDocument)
+  const themePicker = createThemePicker(themeDisplay)
+  document.body.appendChild(themePicker.element)
 
   // The pane sticks below the sticky toolbar while the document scrolls,
   // so it needs the height of the toolbar rows, which wrap in a narrow
