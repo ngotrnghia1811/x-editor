@@ -1117,6 +1117,8 @@ async function runCodeCopyButtonCheck(rows, page, electronApp) {
   await block.hover()
   await page.waitForTimeout(400)
   const onHover = await opacity()
+  // Crepe's own copy button, which skips the native bridge, stays hidden.
+  const crepeCopyShown = await block.evaluate((element) => [...element.querySelectorAll(".copy-button")].filter((button) => button.getBoundingClientRect().width > 0).length)
   await electronApp.evaluate(({ clipboard }) => clipboard.writeText(""))
   const code = await block.evaluate((element) => [...element.querySelectorAll(".cm-content > .cm-line")].map((line) => line.textContent).join("\n"))
   await button.click()
@@ -1133,13 +1135,14 @@ async function runCodeCopyButtonCheck(rows, page, electronApp) {
       focused === "Copy code" &&
       onFocus === 1 &&
       onHover === 1 &&
+      crepeCopyShown === 0 &&
       code.length > 0 &&
       copied === code &&
       !/^\s*\d/.test(copied) &&
       shown.text === "Copied" &&
       shown.live === "Copied" &&
       reset === "Copy",
-    `opacity at rest=${atRest}, focus after Escape and Tab="${focused}", opacity on focus=${onFocus}, on hover=${onHover}, code=${JSON.stringify(code)}, native clipboard=${JSON.stringify(copied)}, after the click=${JSON.stringify(shown)}, after 1.6 s="${reset}"`,
+    `opacity at rest=${atRest}, focus after Escape and Tab="${focused}", opacity on focus=${onFocus}, on hover=${onHover}, Crepe copy buttons shown on hover=${crepeCopyShown}, code=${JSON.stringify(code)}, native clipboard=${JSON.stringify(copied)}, after the click=${JSON.stringify(shown)}, after 1.6 s="${reset}"`,
   )
 }
 

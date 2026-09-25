@@ -1,7 +1,11 @@
 /* Crepe's own copy button calls navigator.clipboard directly. It stays
    hidden here because section 6.3 requires every copy site in the app to
-   call the one shared `copyText` helper instead. */
-.milkdown-code-block .copy-button {
+   call the one shared `copyText` helper instead.
+   Round 22 (Unit 22D): WHY this long selector: Crepe's rule
+   `.milkdown .milkdown-code-block .tools .tools-button-group button` sets
+   `display: flex` with a higher specificity, so a short selector lost, and
+   Crepe's button showed on hover behind the Copy code button. */
+.milkdown .milkdown-code-block .tools .tools-button-group button.copy-button {
   display: none;
 }
 
