@@ -1076,7 +1076,12 @@ async function runInlineLinkCheck(rows, page) {
 // page has.
 async function runPastePlainTextCheck(rows, page, electronApp) {
   const label = "Paste as plain text: Mod-Shift-v drops the formatting through the native bridge, Mod-v keeps it"
-  const writeClipboard = (html, text) => electronApp.evaluate(({ clipboard }, value) => clipboard.write(value), { html, text })
+  // Electron 44 `clipboard.write` takes an array of `ClipboardItem`.
+  const writeClipboard = (html, text) =>
+    electronApp.evaluate(
+      ({ clipboard, ClipboardItem }, value) => clipboard.write([new ClipboardItem({ "text/html": value.html, "text/plain": value.text })]),
+      { html, text },
+    )
   const startRoom = await currentRoom(page)
   await page.getByRole("button", { name: "New document", exact: true }).click()
   await waitForRoomChange(page, startRoom)
