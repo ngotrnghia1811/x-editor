@@ -1,0 +1,128 @@
+import { Schema } from "@milkdown/kit/prose/model"
+import { describe, expect, it } from "vitest"
+import {
+  blockKind,
+  numberTopLevelBlocks,
+  parseStoredLineNumbers,
+  planGutter,
+  splitSourceLines,
+  type GutterRow,
+} from "../src/line-numbers/line-numbers-logic"
+
+// The real node type names of `@milkdown/preset-commonmark` for the block
+// kinds this test needs: lists, quotes, and the divider, beside the ones
+// that `pm-test-schema.ts` already has.
+const schema = new Schema({
+  nodes: {
+    doc: { content: "block+" },
+    paragraph: { group: "block", content: "inline*" },
+    heading: { group: "block", content: "inline*", attrs: { level: { default: 1 } } },
+    blockquote: { group: "block", content: "block+" },
+    bullet_list: { group: "block", content: "list_item+" },
+    list_item: { content: "paragraph block*" },
+    code_block: { group: "block", content: "text*", marks: "", code: true },
+    hr: { group: "block" },
+    text: { group: "inline" },
+  },
+})
+
+const p = (text: string) => schema.node("paragraph", null, text ? [schema.text(text)] : [])
+const h = (level: number, text: string) => schema.node("heading", { level }, [schema.text(text)])
+
+describe("line number toggle storage", () => {
+  it("is on only for the stored value 1, so the default is off", () => {
+    expect(parseStoredLineNumbers("1")).toBe(true)
+    expect(parseStoredLineNumbers(null)).toBe(false)
+    expect(parseStoredLineNumbers("0")).toBe(false)
+    expect(parseStoredLineNumbers("true")).toBe(false)
+    expect(parseStoredLineNumbers("")).toBe(false)
+  })
+})
+
+describe("block numbers", () => {
+  it("numbers each top-level block once, and a whole list or quote counts as one block", () => {
+    const doc = schema.node("doc", null, [
+      h(1, "Title"),
+      p("First paragraph"),
+      schema.node("bullet_list", null, [
+        schema.node("list_item", null, [p("one")]),
+        schema.node("list_item", null, [p("two")]),
+        schema.node("list_item", null, [p("three")]),
+      ]),
+      schema.node("blockquote", null, [p("quoted"), p("still quoted")]),
+      schema.node("code_block", null, [schema.text("const a = 1\nconst b = 2")]),
+      schema.node("hr"),
+      h(3, "Small heading"),
+      p(""),
+    ])
+    const blocks = numberTopLevelBlocks(doc)
+    expect(blocks.map((block) => block.number)).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
+    expect(blocks.map((block) => block.kind)).toEqual(["h1", "text", "text", "text", "text", "text", "h3", "text"])
+    // Each position is the start of that block in the document.
+    blocks.forEach((block, index) => {
+      expect(doc.resolve(block.pos).index(0)).toBe(index)
+      expect(block.node).toBe(doc.child(index))
+      expect(doc.nodeAt(block.pos)).toBe(doc.child(index))
+    })
+  })
+
+  it("gives a heading of every level its own kind, and anything else the text kind", () => {
+    for (let level = 1; level <= 6; level += 1) expect(blockKind(h(level, "x"))).toBe(`h${level}`)
+    expect(blockKind({ type: { name: "heading" }, attrs: { level: 9 }, nodeSize: 2 })).toBe("text")
+    expect(blockKind(p("x"))).toBe("text")
+  })
+
+  it("renumbers the blocks after a block is inserted before them", () => {
+    const before = numberTopLevelBlocks(schema.node("doc", null, [p("a"), p("b")]))
+    const after = numberTopLevelBlocks(schema.node("doc", null, [p("new"), p("a"), p("b")]))
+    expect(before.map((block) => block.pos)).toEqual([0, 3])
+    expect(after.map((block) => block.pos)).toEqual([0, 5, 8])
+    expect(after.map((block) => block.number)).toEqual([1, 2, 3])
+  })
+})
+
+describe("gutter plan", () => {
+  const rows = (...tops: number[]): GutterRow[] => tops.map((top) => ({ top, kind: "text" }))
+
+  it("changes nothing when no block moved", () => {
+    expect(planGutter(rows(0, 30, 60), rows(0, 30, 60))).toEqual({ countChange: 0, changed: [] })
+  })
+
+  it("moves only the rows below a block that grew", () => {
+    expect(planGutter(rows(0, 30, 60, 90), rows(0, 55, 85, 115))).toEqual({ countChange: 0, changed: [1, 2, 3] })
+  })
+
+  it("adds rows at the end for new blocks and removes rows for deleted ones", () => {
+    expect(planGutter(rows(0, 30), rows(0, 30, 60))).toEqual({ countChange: 1, changed: [2] })
+    expect(planGutter(rows(0, 30, 60), rows(0, 30))).toEqual({ countChange: -1, changed: [] })
+  })
+
+  it("rewrites a row whose block changed kind with no move", () => {
+    const next: GutterRow[] = [{ top: 0, kind: "h2" }, { top: 30, kind: "text" }]
+    expect(planGutter(rows(0, 30), next)).toEqual({ countChange: 0, changed: [0] })
+  })
+})
+
+describe("source pane lines", () => {
+  it("numbers each line and gives back the exact text when joined", () => {
+    const markdown = "---\ntheme: nord\n---\n\n# Title\n\nText\n"
+    const lines = splitSourceLines(markdown)
+    expect(lines.map((line) => line.number)).toEqual([1, 2, 3, 4, 5, 6, 7])
+    expect(lines.map((line) => line.text).join("")).toBe(markdown)
+    expect(lines[3]?.text).toBe("\n")
+    expect(lines[6]?.text).toBe("Text\n")
+  })
+
+  it("counts a last line with no line break", () => {
+    const lines = splitSourceLines("a\nb")
+    expect(lines).toEqual([
+      { number: 1, text: "a\n" },
+      { number: 2, text: "b" },
+    ])
+  })
+
+  it("has no line for an empty text", () => {
+    expect(splitSourceLines("")).toEqual([])
+    expect(splitSourceLines("\n")).toEqual([{ number: 1, text: "\n" }])
+  })
+})

@@ -22,6 +22,8 @@ import {
 } from "../editor/shortcuts"
 import { createFileTransferControls, readExportMarkdown, type ImportedDocumentSeed } from "../file-transfer/file-transfer-controls"
 import { createFindReplacePanel } from "../find-replace/find-replace-panel"
+import { createBlockGutter } from "../line-numbers/block-gutter"
+import type { LineNumbersToggle } from "../line-numbers/line-numbers"
 import type { FrontmatterExtras } from "../markdown/frontmatter"
 import type { OutlinePanel } from "../outline/outline-panel"
 import { commandsFromToolbarItems, type PaletteItem } from "../palette/palette-commands"
@@ -55,6 +57,9 @@ export interface DocumentSessionOptions {
   // display, and binds the picker to its `ThemeState`.
   themeDisplay: ThemeDisplay
   themePicker: ThemePicker
+  // Round 22 (Unit 22C): the page-wide "Line numbers" toggle, owned by
+  // `main.ts`. The session draws the numbers of its own document gutter.
+  lineNumbers: LineNumbersToggle
   // Set only by `main.ts`'s import handler, for the one document open this
   // session must seed instead of starting empty. Every other open (new
   // document, sidebar click, page load, popstate) leaves this undefined.
@@ -204,6 +209,7 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
     themeState,
     sourcePane: options.sourcePane,
     themePicker: { open: () => options.themePicker.open(themeState) },
+    lineNumbers: options.lineNumbers,
   }
   const toolbar = createToolbar(toolbarContext)
   toolbarRoot.appendChild(toolbar.element)
@@ -301,8 +307,18 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
     wordCountBar.scheduleUpdate()
     options.outlinePanel.refresh()
   }
+  // Round 22 (Unit 22C): the numbers of the document gutter. The same
+  // `Y.Doc` event tells the gutter about a local and a remote edit.
+  const blockGutter = createBlockGutter(crepe.editor.ctx.get(editorViewCtx))
+  blockGutter.setEnabled(options.lineNumbers.isOn())
+  const unsubscribeLineNumbers = options.lineNumbers.subscribe((on) => {
+    blockGutter.setEnabled(on)
+    toolbar.refresh()
+  })
+
   const onDocUpdate = (_update: Uint8Array, origin: unknown): void => {
     sourcePane.noteChange()
+    blockGutter.scheduleUpdate()
     if (isForeignDocChange(origin)) refreshAfterForeignChange()
   }
   syncClient.doc.on("update", onDocUpdate)
@@ -410,6 +426,8 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
       connectionPanel.destroy()
       options.outlinePanel.detach()
       syncClient.doc.off("update", onDocUpdate)
+      unsubscribeLineNumbers()
+      blockGutter.destroy()
       unsubscribeSourcePane()
       sourcePane.detach()
       saveIndicator.destroy()

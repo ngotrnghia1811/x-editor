@@ -54,6 +54,13 @@ export interface ThemePickerOpener {
   open(): void
 }
 
+// Round 22 (Unit 22C): the part of the page-wide "Line numbers" toggle
+// (`line-numbers/line-numbers.ts`) that the toolbar button needs.
+export interface LineNumbersSwitch {
+  isOn(): boolean
+  toggle(): void
+}
+
 export interface ToolbarContext {
   ctx: Ctx
   themeState: ThemeState
@@ -62,6 +69,7 @@ export interface ToolbarContext {
   sourcePane?: SourcePaneToggle
   // Optional for the same reason as `sourcePane`.
   themePicker?: ThemePickerOpener
+  lineNumbers?: LineNumbersSwitch
 }
 
 export interface ToolbarButtonItem {
@@ -360,6 +368,18 @@ export function buildToolbarItems(): ToolbarItem[] {
       run: (context) => context.sourcePane?.toggle(),
       isActive: (context) => context.sourcePane?.isOpen() ?? false,
       isDisabled: (context) => context.sourcePane === undefined,
+    },
+    // Round 22 (Unit 22C): one toggle for the numbers of the document
+    // gutter and of the source pane. The palette lists it by this label.
+    // No shortcut: see the line numbers note in `editor/shortcuts.ts`.
+    {
+      kind: "button",
+      id: "line-numbers",
+      label: "Toggle line numbers",
+      glyph: "#",
+      run: (context) => context.lineNumbers?.toggle(),
+      isActive: (context) => context.lineNumbers?.isOn() ?? false,
+      isDisabled: (context) => context.lineNumbers === undefined,
     },
   ]
 }

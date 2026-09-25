@@ -1,0 +1,110 @@
+/* Round 22 (Unit 22C), line numbers. `line-numbers.ts` puts the
+   `x-line-numbers` class on `<html>` while the toggle is on.
+
+   The document gutter (`block-gutter.ts`) is a 2.5rem strip left of
+   `.milkdown`. While the numbers show, `#editor-root` and `#title-root`
+   get 2.5rem more left padding for it, so the 88px block-handle gutter
+   inside `.ProseMirror` keeps its width and the title keeps the left edge
+   of the text. */
+html.x-line-numbers #editor-root,
+html.x-line-numbers #title-root {
+  padding-left: 3.5rem;
+}
+
+.x-block-gutter {
+  position: absolute;
+  top: 0;
+  right: 100%;
+  width: 2.5rem;
+  height: 0;
+  color: var(--x-chrome-muted-color, #666666);
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.x-block-gutter[hidden] {
+  display: none;
+}
+
+/* Each row has the font, the size, and the line height of the first line
+   of its block, so the small number inside it sits on the same text
+   baseline. The sizes match the heading rules of `style.css`. */
+.x-block-number {
+  position: absolute;
+  left: 0;
+  right: 0;
+  padding-right: 0.6rem;
+  text-align: right;
+  white-space: nowrap;
+  font-family: var(--x-font-family);
+  font-size: var(--x-font-size);
+  line-height: var(--x-line-height);
+}
+
+.x-block-number[data-kind="h1"] {
+  font-size: calc(var(--x-font-size) * 2);
+}
+
+.x-block-number[data-kind="h2"] {
+  font-size: calc(var(--x-font-size) * 1.5);
+}
+
+.x-block-number[data-kind="h3"] {
+  font-size: calc(var(--x-font-size) * 1.17);
+}
+
+.x-block-number[data-kind="h5"] {
+  font-size: calc(var(--x-font-size) * 0.83);
+}
+
+.x-block-number[data-kind="h6"] {
+  font-size: calc(var(--x-font-size) * 0.67);
+}
+
+.x-block-number > span {
+  font-family: var(--x-font-family-code);
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The line numbers of a code block. CodeMirror's `basicSetup`, which
+   Crepe loads, shows them in every code block. These rules only give them
+   the theme colours. */
+.milkdown .milkdown-code-block .cm-gutters {
+  color: var(--x-chrome-muted-color, #666666);
+}
+
+.milkdown .milkdown-code-block .cm-activeLineGutter {
+  background: var(--x-chrome-hover-color, rgba(0, 0, 0, 0.06));
+  color: var(--x-chrome-text-color, #1a1a1a);
+}
+
+/* The line numbers of the Markdown source pane (`source-pane.ts`). Each
+   line is its own block, and its number is a CSS counter in `::before`,
+   so a copy of the pane text never holds a number. The alternative text
+   after the slash is empty, so a screen reader does not read the numbers
+   either. */
+.x-source-pane-text.has-line-numbers {
+  counter-reset: x-source-line;
+  padding-left: 3.25rem;
+}
+
+.x-source-pane-text.has-line-numbers .x-source-line {
+  display: block;
+  position: relative;
+  counter-increment: x-source-line;
+}
+
+.x-source-pane-text.has-line-numbers .x-source-line::before {
+  content: counter(x-source-line) / "";
+  position: absolute;
+  left: -3rem;
+  width: 2.25rem;
+  text-align: right;
+  white-space: nowrap;
+  color: var(--x-chrome-muted-color, #666666);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  -webkit-user-select: none;
+}

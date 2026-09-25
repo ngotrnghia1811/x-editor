@@ -1,4 +1,5 @@
 import { copyText } from "../clipboard/copy-text"
+import { splitSourceLines } from "../line-numbers/line-numbers-logic"
 import { createSourcePaneController, parseStoredSourcePane, SOURCE_PANE_STORAGE_KEY } from "./source-pane-logic"
 
 export interface SourcePane {
@@ -15,6 +16,9 @@ export interface SourcePane {
   // Calls `listener` after each change of the open state, for example to
   // repaint the `aria-pressed` state of the toolbar button.
   subscribe(listener: () => void): () => void
+  // Round 22 (Unit 22C): shows a number beside each Markdown line while
+  // the "Line numbers" toggle is on.
+  setLineNumbers(on: boolean): void
   destroy(): void
 }
 
@@ -88,9 +92,33 @@ export function createSourcePane(root: HTMLElement): SourcePane {
   const listeners = new Set<() => void>()
   let statusTimer: ReturnType<typeof setTimeout> | undefined
 
+  let lineNumbers = false
+  let shown: string | null = null
+
+  // With line numbers, each Markdown line is its own element, and
+  // `line-numbers.css` draws its number. Each element keeps the line break
+  // at its end, so the text content of the pane stays the exact Markdown.
+  function paint(): void {
+    const markdown = shown ?? ""
+    text.classList.toggle("has-line-numbers", lineNumbers)
+    if (!lineNumbers) {
+      text.textContent = markdown
+      return
+    }
+    text.replaceChildren(
+      ...splitSourceLines(markdown).map((line) => {
+        const element = document.createElement("span")
+        element.className = "x-source-line"
+        element.textContent = line.text
+        return element
+      })
+    )
+  }
+
   const controller = createSourcePaneController({
     render: (markdown) => {
-      text.textContent = markdown ?? ""
+      shown = markdown
+      paint()
     },
   })
 
@@ -134,6 +162,11 @@ export function createSourcePane(root: HTMLElement): SourcePane {
     subscribe(listener: () => void): () => void {
       listeners.add(listener)
       return () => listeners.delete(listener)
+    },
+    setLineNumbers(on: boolean): void {
+      if (on === lineNumbers) return
+      lineNumbers = on
+      paint()
     },
     destroy(): void {
       clearTimeout(statusTimer)

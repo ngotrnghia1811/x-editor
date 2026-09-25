@@ -64,3 +64,13 @@ export const TOGGLE_FOCUS_MODE_SHORTCUT = "Mod-Shift-Enter"
 // profile, `Mod-Shift-u` starts Unicode input on Ubuntu (IBus), and
 // `Mod-Shift-l` and `Mod-Shift-k` are CodeMirror commands in a code block.
 export const TOGGLE_SOURCE_PANE_SHORTCUT = "Mod-Shift-e"
+
+// Round 22 (Unit 22C), line numbers: no shortcut, on purpose. The toggle is
+// in the toolbar (`#`) and in the command palette ("Toggle line numbers").
+// The keys with a letter that names it are taken: `Mod-Shift-l` selects
+// all matches in a code block (CodeMirror), `Mod-Shift-n` opens an
+// incognito window (Chrome), `Mod-l` goes to the address bar (Chrome), and
+// `Mod-Alt-l` and `Mod-Alt-n` are not safe for a window listener, because
+// Option changes `event.key` on macOS. The free `Mod-Shift` letters (s, x)
+// name nothing about line numbers, and `Mod-Shift-y` is a macOS service
+// shortcut (Stickies).

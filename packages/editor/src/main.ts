@@ -26,6 +26,7 @@ import "./focus-mode/focus-mode.css"
 import "./title/title-field.css"
 import "./source-pane/source-pane.css"
 import "./theme-picker/theme-picker.css"
+import "./line-numbers/line-numbers.css"
 
 import { clearLocalRoomData } from "@x-editor/sync"
 import { getRoomParamFromUrl, isReservedRoomName, urlWithRoom } from "./collab/room"
@@ -41,6 +42,7 @@ import {
 } from "./editor/shortcuts"
 import type { ImportedDocumentSeed } from "./file-transfer/file-transfer-controls"
 import { createFocusMode } from "./focus-mode/focus-mode"
+import { createLineNumbersToggle } from "./line-numbers/line-numbers"
 import type { FrontmatterExtras } from "./markdown/frontmatter"
 import { createOutlinePanel } from "./outline/outline-panel"
 import { createCommandPalette } from "./palette/command-palette"
@@ -151,6 +153,7 @@ async function main(): Promise<void> {
         sourcePane,
         themeDisplay,
         themePicker,
+        lineNumbers,
         initialContent,
         onImportFile: importMarkdownFile,
         onNotice: (message) => appAlert.show(message),
@@ -352,6 +355,14 @@ async function main(): Promise<void> {
   const themeDisplay = createThemeDisplay(applyThemeToDocument)
   const themePicker = createThemePicker(themeDisplay)
   document.body.appendChild(themePicker.element)
+
+  // Round 22 (Unit 22C): one "Line numbers" toggle for the whole page. Its
+  // state stays in `localStorage` (`x-editor.line-numbers`), off by
+  // default. Each session draws its own document gutter. The source pane
+  // is page-wide, so it subscribes here.
+  const lineNumbers = createLineNumbersToggle()
+  sourcePane.setLineNumbers(lineNumbers.isOn())
+  lineNumbers.subscribe((on) => sourcePane.setLineNumbers(on))
 
   // The pane sticks below the sticky toolbar while the document scrolls,
   // so it needs the height of the toolbar rows, which wrap in a narrow
