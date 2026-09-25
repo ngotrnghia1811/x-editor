@@ -6,6 +6,7 @@ import { createSyncClient, type SyncClient } from "@x-editor/sync"
 import { pastePlainText } from "../clipboard/paste-plain-text"
 import { enhanceCodeBlockCopyButtons } from "../code-block/copy-button-enhancer"
 import { createConnectionPanel } from "../collab/connection-panel"
+import { isForeignDocChange } from "../collab/foreign-change"
 import { writeFrontmatterExtrasToMeta } from "../collab/frontmatter-sync"
 import { bindThemeMeta, getMetaMap, readThemeFromMeta } from "../collab/theme-sync"
 import { disconnectCollab, setupCollab } from "../collab/setup-collab"
@@ -281,7 +282,29 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
   // `Y.Doc`.
   const { sourcePane } = options
   sourcePane.attach(() => readExportMarkdown(crepe.editor.ctx, themeState, meta))
-  const onDocUpdate = (): void => sourcePane.noteChange()
+
+  // Round 22 (Unit 22C), a Unit 22B leftover: the same skip in Milkdown's
+  // `updated` listener left the word count, the outline, the find panel,
+  // and the toolbar state as they were before a remote edit, and before a
+  // Yjs undo or redo, which `ySyncPlugin` applies the same way. A real
+  // two-context browser check showed a word count of 5 in one context and
+  // 12 in the other after the other context typed. `updated` covers a local
+  // edit already, so this runs only for a foreign change
+  // (`collab/foreign-change.ts`). `ySyncPlugin` puts such a change into the editor from a Yjs observer,
+  // and Yjs calls the observers before the `update` event, so the editor
+  // state is new when this runs. The title and the `updatedAt` stamp stay
+  // with `updated` on purpose: the machine that made the edit writes them.
+  function refreshAfterForeignChange(): void {
+    if (destroyed) return
+    toolbar.refresh()
+    findReplacePanel.refresh()
+    wordCountBar.scheduleUpdate()
+    options.outlinePanel.refresh()
+  }
+  const onDocUpdate = (_update: Uint8Array, origin: unknown): void => {
+    sourcePane.noteChange()
+    if (isForeignDocChange(origin)) refreshAfterForeignChange()
+  }
   syncClient.doc.on("update", onDocUpdate)
   // The shortcut and the palette open the pane with no toolbar click, so
   // the toolbar repaints the pressed state of its button here.
