@@ -10,6 +10,7 @@ export {
 export { getOrCreateLocalUser, type LocalUser } from "./local-user"
 export {
   createConnectionStateStore,
+  waitForConnectionState,
   type ConnectionState,
   type ConnectionStateStore,
   type MutableConnectionStateStore,

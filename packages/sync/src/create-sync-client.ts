@@ -26,6 +26,10 @@ export interface SyncClientOptions {
   storage?: StorageLike | null
   webSocketPolyfill?: WebSocketPolyfill
   maxBackoffTimeMs?: number
+  // Round 22, delete with undo: a Yjs update that the new `Y.Doc` holds
+  // before the local IndexedDB copy opens. The undo of a delete puts the
+  // saved state of the deleted document into a new room this way.
+  initialUpdate?: Uint8Array
 }
 
 export interface SyncClient {
@@ -44,6 +48,12 @@ export interface SyncClient {
 
 export function createSyncClient(options: SyncClientOptions): SyncClient {
   const doc = new Y.Doc()
+  // WHY before `IndexeddbPersistence`: when it opens, it writes the whole
+  // state of `doc` into the local copy, in the same transaction that reads
+  // the stored updates. So `whenIndexedDbSynced` resolves after the local
+  // copy holds this update. The provider sends it to the hub on its first
+  // sync exchange.
+  if (options.initialUpdate) Y.applyUpdate(doc, options.initialUpdate)
   const awareness = new Awareness(doc)
   const localUser = getOrCreateLocalUser(options.storage)
   awareness.setLocalStateField("user", localUser)

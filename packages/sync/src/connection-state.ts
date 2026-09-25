@@ -39,3 +39,22 @@ export function createConnectionStateStore(initial: ConnectionState = "offline")
 
   return { getState, setState, subscribe }
 }
+
+// Round 22: resolves `true` when `store` reaches `wanted`, or `false` after
+// `timeoutMs`. The undo of a delete uses it to wait, for a limited time,
+// until the hub has a room's state.
+export function waitForConnectionState(store: ConnectionStateStore, wanted: ConnectionState, timeoutMs: number): Promise<boolean> {
+  if (store.getState() === wanted) return Promise.resolve(true)
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      unsubscribe()
+      resolve(false)
+    }, timeoutMs)
+    const unsubscribe = store.subscribe((state) => {
+      if (state !== wanted) return
+      clearTimeout(timer)
+      unsubscribe()
+      resolve(true)
+    })
+  })
+}
