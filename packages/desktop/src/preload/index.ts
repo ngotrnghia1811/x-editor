@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron"
 import type { DiscoveredHub } from "../main/discovery-packet"
 import type { HubToggleState } from "../main/in-process-hub"
 
-// WHY these six are literal strings, not an import from
+// WHY these eight are literal strings, not an import from
 // `../shared/ipc-channels.ts`: a sandboxed preload script (this app sets
 // `sandbox: true`) runs inside Electron's restricted preload environment,
 // whose own `require` loads Electron modules and a small allow-listed
@@ -10,13 +10,14 @@ import type { HubToggleState } from "../main/in-process-hub"
 // `require("../shared/ipc-channels")` here threw "module not found" at
 // preload time, silently leaving `window.xEditorHostClipboard` and
 // `window.xEditorHostDiscovery` both `undefined`, with `copy-text.ts`'s
-// tier 1 falling through to tier 2 with no error anywhere. These 7
+// tier 1 falling through to tier 2 with no error anywhere. These 8
 // values must stay byte-for-byte identical to `../shared/ipc-
 // channels.ts`, which the main process (never sandboxed) still imports
 // normally. `import type { HubToggleState }` above is safe here, unlike
 // a value import: TypeScript erases a type-only import completely, so it
 // leaves no runtime `require()` call for the sandboxed preload to fail.
 const IPC_CLIPBOARD_WRITE_TEXT = "clipboard:write-text"
+const IPC_CLIPBOARD_READ_TEXT = "clipboard:read-text"
 const IPC_DISCOVERY_LIST_HUBS = "discovery:list-hubs"
 const IPC_DISCOVERY_HUBS_CHANGED = "discovery:hubs-changed"
 const IPC_HUB_GET_STATE = "hub:get-state"
@@ -36,6 +37,8 @@ const IPC_HUB_DELETE_ROOM = "hub:delete-room"
 
 contextBridge.exposeInMainWorld("xEditorHostClipboard", {
   writeText: (text: string): Promise<boolean> => ipcRenderer.invoke(IPC_CLIPBOARD_WRITE_TEXT, text),
+  // Round 22, paste as plain text: the plain-text part of the clipboard only.
+  readText: (): Promise<string> => ipcRenderer.invoke(IPC_CLIPBOARD_READ_TEXT),
 })
 
 contextBridge.exposeInMainWorld("xEditorHostDiscovery", {

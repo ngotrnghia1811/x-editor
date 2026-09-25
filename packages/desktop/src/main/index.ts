@@ -9,6 +9,7 @@ import { deleteRoomFromMain } from "./hub-room-delete"
 import { loadHubSettings, saveHubSettings } from "./hub-settings"
 import { InProcessHubController, type HubToggleState } from "./in-process-hub"
 import {
+  IPC_CLIPBOARD_READ_TEXT,
   IPC_CLIPBOARD_WRITE_TEXT,
   IPC_DISCOVERY_HUBS_CHANGED,
   IPC_DISCOVERY_LIST_HUBS,
@@ -38,6 +39,13 @@ ipcMain.handle(IPC_CLIPBOARD_WRITE_TEXT, (_event, text: unknown): boolean => {
   clipboard.writeText(text)
   return true
 })
+
+// Round 22, paste as plain text. WHY the main process: a browser asks for
+// permission before `navigator.clipboard.readText` runs, and the Electron
+// renderer has no such prompt to answer. `readText` returns only the
+// plain-text part of the clipboard, so the formatting never reaches the
+// renderer.
+ipcMain.handle(IPC_CLIPBOARD_READ_TEXT, async (): Promise<string> => await clipboard.readText())
 
 ipcMain.handle(IPC_DISCOVERY_LIST_HUBS, (): DiscoveredHub[] => {
   return discovery?.list() ?? []

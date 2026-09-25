@@ -103,6 +103,7 @@ async function main(): Promise<void> {
         outlinePanel,
         initialContent,
         onImportFile: importMarkdownFile,
+        onNotice: (message) => appAlert.show(message),
       })
       currentSession = session
     } catch (error) {

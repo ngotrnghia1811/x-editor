@@ -4,6 +4,9 @@
 // a stable tier 1 contract to call, and the later round changes zero call sites.
 export interface HostClipboardBridge {
   writeText: (text: string) => Promise<boolean>
+  // Round 22, paste as plain text. Optional, because an older desktop
+  // build has only `writeText`.
+  readText?: () => Promise<string>
 }
 
 declare global {

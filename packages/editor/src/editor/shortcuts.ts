@@ -38,5 +38,11 @@ export const QUICK_OPEN_SHORTCUT = "Mod-p"
 // `file-transfer/file-transfer-controls.ts` bind these keys with their own
 // window listeners.
 export const OPEN_FIND_REPLACE_SHORTCUT = "Mod-f"
+
+// Round 22, paste as plain text. `Mod-Shift-v` is the key most editors and
+// browsers use for this. A grep of `packages/editor/src` and of the
+// installed Milkdown, ProseMirror, and CodeMirror packages found no binding
+// for it. `workspace/document-session.ts` binds it with a window listener.
+export const PASTE_PLAIN_TEXT_SHORTCUT = "Mod-Shift-v"
 export const EXPORT_MARKDOWN_SHORTCUT = "Mod-s"
 export const IMPORT_MARKDOWN_SHORTCUT = "Mod-o"

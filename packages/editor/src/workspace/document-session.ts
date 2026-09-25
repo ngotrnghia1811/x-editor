@@ -2,6 +2,7 @@ import { editorViewCtx } from "@milkdown/kit/core"
 import { replaceAll } from "@milkdown/kit/utils"
 import * as Y from "yjs"
 import { createSyncClient, type SyncClient } from "@x-editor/sync"
+import { pastePlainText } from "../clipboard/paste-plain-text"
 import { enhanceCodeBlockCopyButtons } from "../code-block/copy-button-enhancer"
 import { createConnectionPanel } from "../collab/connection-panel"
 import { writeFrontmatterExtrasToMeta } from "../collab/frontmatter-sync"
@@ -11,12 +12,18 @@ import { setYjsUndoRedoBridge } from "../collab/yjs-undo-bridge"
 import { deriveTitleFromDoc } from "../documents/derive-title"
 import type { DocumentIndexClient } from "../documents/document-index"
 import { createEditor } from "../editor/create-editor"
-import { EXPORT_MARKDOWN_SHORTCUT, IMPORT_MARKDOWN_SHORTCUT, OPEN_FIND_REPLACE_SHORTCUT } from "../editor/shortcuts"
+import {
+  EXPORT_MARKDOWN_SHORTCUT,
+  IMPORT_MARKDOWN_SHORTCUT,
+  OPEN_FIND_REPLACE_SHORTCUT,
+  PASTE_PLAIN_TEXT_SHORTCUT,
+} from "../editor/shortcuts"
 import { createFileTransferControls, type ImportedDocumentSeed } from "../file-transfer/file-transfer-controls"
 import { createFindReplacePanel } from "../find-replace/find-replace-panel"
 import type { FrontmatterExtras } from "../markdown/frontmatter"
 import type { OutlinePanel } from "../outline/outline-panel"
 import { commandsFromToolbarItems, type PaletteItem } from "../palette/palette-commands"
+import { isMacPlatform, matchesShortcut } from "../palette/palette-logic"
 import { createSaveIndicator } from "../save-indicator/save-indicator"
 import { applyThemeToDocument, ThemeState, type ThemeName } from "../themes"
 import { createToolbar } from "../toolbar/toolbar"
@@ -39,6 +46,9 @@ export interface DocumentSessionOptions {
   // document, sidebar click, page load, popstate) leaves this undefined.
   initialContent?: { markdown: string; theme: ThemeName; frontmatterExtras?: FrontmatterExtras }
   onImportFile: (seed: ImportedDocumentSeed) => Promise<void>
+  // Round 22: shows a message that does not block work, for example a
+  // clipboard that the browser did not let the editor read.
+  onNotice: (message: string) => void
 }
 
 export interface DocumentSession {
@@ -255,6 +265,29 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
 
   const disconnectCopyButtonWatcher = enhanceCodeBlockCopyButtons(editorRoot)
 
+  // Round 22, paste as plain text. The normal paste stays as it is.
+  async function runPastePlainText(): Promise<void> {
+    const result = await pastePlainText(() => (destroyed ? null : crepe.editor.ctx.get(editorViewCtx)))
+    if (result === "unavailable") {
+      options.onNotice("Paste as plain text could not read the clipboard. Allow clipboard access for this page, or paste with Ctrl+V or Cmd+V.")
+    }
+  }
+
+  // A window listener, the same pattern as `Mod-f`, `Mod-s`, and `Mod-o`.
+  // WHY only while the focus is in the document text: the key must not
+  // paste into the document from a sidebar field or from the hub address
+  // field. A code block (CodeMirror) keeps its own paste, which is plain
+  // text already.
+  const isMac = isMacPlatform(navigator.platform)
+  function onPastePlainKeydown(event: KeyboardEvent): void {
+    if (!matchesShortcut(event, PASTE_PLAIN_TEXT_SHORTCUT, isMac)) return
+    const view = crepe.editor.ctx.get(editorViewCtx)
+    if (document.activeElement !== view.dom) return
+    event.preventDefault()
+    void runPastePlainText()
+  }
+  window.addEventListener("keydown", onPastePlainKeydown)
+
   return {
     room,
 
@@ -271,6 +304,7 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
         { id: "panel:find-replace", label: "Find and replace", shortcut: OPEN_FIND_REPLACE_SHORTCUT, run: () => findReplacePanel.open() },
         { id: "panel:export", label: "Export Markdown", shortcut: EXPORT_MARKDOWN_SHORTCUT, run: () => fileTransferControls.exportDocument() },
         { id: "panel:import", label: "Import Markdown", shortcut: IMPORT_MARKDOWN_SHORTCUT, run: () => fileTransferControls.chooseImportFile() },
+        { id: "editor:paste-plain-text", label: "Paste as plain text", shortcut: PASTE_PLAIN_TEXT_SHORTCUT, run: () => void runPastePlainText() },
       ]
     },
 
@@ -282,6 +316,7 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
       // editor first, so none of it can fire again while the five
       // numbered steps below run.
       documentIndex.cancelBodyChange(room)
+      window.removeEventListener("keydown", onPastePlainKeydown)
       disconnectCopyButtonWatcher()
       fileTransferControls.destroy()
       connectionPanel.destroy()

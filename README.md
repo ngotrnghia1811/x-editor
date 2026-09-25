@@ -180,11 +180,27 @@ Press Ctrl+Shift+P (Cmd+Shift+P on macOS) to open the command palette.
 - Press the Up and Down arrow keys to move. Press Enter to run the command.
 - Press Escape to close the palette. Focus returns to the document.
 - The list holds every toolbar command, one command for each theme, find
-  and replace, export, import, new document, and the sidebar toggle.
+  and replace, export, import, paste as plain text, new document, and the
+  sidebar toggle.
 
 Press Ctrl+P (Cmd+P on macOS) to open quick open. Type part of a document
 title, then press Enter to open that document. In a browser, this
 shortcut opens quick open instead of the print dialog.
+
+### Paste as plain text
+
+Press Ctrl+Shift+V (Cmd+Shift+V on macOS), or run **Paste as plain text**
+from the command palette, to paste the clipboard text with no formatting.
+
+- Bold, italic, links, and other formatting from the copied source do not
+  come along. Markdown syntax in the text, for example `**word**`, stays
+  literal text.
+- Each line of the text becomes one paragraph. Inside a code block, the
+  text goes in as it is.
+- The normal paste, Ctrl+V (Cmd+V on macOS), does not change.
+- The desktop app reads the clipboard through its native bridge. A browser
+  can ask for permission to read the clipboard the first time. If the
+  browser refuses, a message names the normal paste as the other way.
 
 ### Save indicator
 

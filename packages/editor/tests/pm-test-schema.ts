@@ -29,7 +29,9 @@ export const testSchema = new Schema({
       content: "inline*",
       attrs: { level: { default: 1 } },
     },
-    code_block: { group: "block", content: "text*", marks: "" },
+    // `code: true` matches the real `code_block` schema of
+    // `@milkdown/preset-commonmark`. Round 22 (paste as plain text) reads it.
+    code_block: { group: "block", content: "text*", marks: "", code: true },
     text: { group: "inline" },
   },
   marks: {

@@ -1068,6 +1068,52 @@ async function runInlineLinkCheck(rows, page) {
   )
 }
 
+// Round 22, paste as plain text. The main process writes HTML with bold
+// text and a plain-text version to the real system clipboard. Mod-v must
+// keep the bold, and Mod-Shift-v must paste the text with no formatting.
+// The plain paste reads the clipboard through the native bridge
+// (`clipboard:read-text`), so the check also reads which bridge methods the
+// page has.
+async function runPastePlainTextCheck(rows, page, electronApp) {
+  const label = "Paste as plain text: Mod-Shift-v drops the formatting through the native bridge, Mod-v keeps it"
+  const writeClipboard = (html, text) => electronApp.evaluate(({ clipboard }, value) => clipboard.write(value), { html, text })
+  const startRoom = await currentRoom(page)
+  await page.getByRole("button", { name: "New document", exact: true }).click()
+  await waitForRoomChange(page, startRoom)
+  await page.locator("#editor-root .milkdown").first().waitFor({ timeout: WINDOW_READY_TIMEOUT_MS })
+  await page.locator("#editor-root .milkdown [contenteditable='true']").first().click()
+  await page.keyboard.type("paste check ")
+
+  await writeClipboard("<p><strong>DesktopRichWord</strong> rich</p>", "DesktopRichWord rich")
+  await page.keyboard.press(`${MOD_KEY}+v`)
+  const normalBold = await page
+    .waitForFunction(() => Array.from(document.querySelectorAll("#editor-root .ProseMirror strong")).some((el) => el.textContent === "DesktopRichWord"), null, { timeout: 5000 })
+    .then(
+      () => true,
+      () => false,
+    )
+
+  await page.keyboard.press("Enter")
+  await writeClipboard("<p><strong>DesktopPlainWord</strong> **md**</p>", "DesktopPlainWord **md**")
+  await page.keyboard.press(`${MOD_KEY}+Shift+v`)
+  const plainPasted = await page
+    .waitForFunction(() => (document.querySelector("#editor-root .ProseMirror")?.textContent ?? "").includes("DesktopPlainWord **md**"), null, { timeout: 5000 })
+    .then(
+      () => true,
+      () => false,
+    )
+  const formatted = await page.evaluate(() =>
+    Array.from(document.querySelectorAll("#editor-root .ProseMirror :is(strong, em, b, i)")).map((el) => el.textContent ?? ""),
+  )
+  const bridge = await page.evaluate(() => Object.keys(window.xEditorHostClipboard ?? {}).sort())
+  addResult(
+    rows,
+    label,
+    normalBold && plainPasted && !formatted.some((text) => text.includes("DesktopPlainWord")) && bridge.includes("readText"),
+    `Mod-v kept <strong>=${normalBold}, Mod-Shift-v pasted the text=${plainPasted}, formatted texts=${JSON.stringify(formatted)}, bridge methods=${JSON.stringify(bridge)}`,
+  )
+}
+
 function waitForRoomChange(page, previousRoom) {
   return page
     .waitForFunction((previous) => new URL(location.href).searchParams.get("room") !== previous, previousRoom, { timeout: SYNC_TIMEOUT_MS })
@@ -1350,6 +1396,7 @@ async function main() {
     await runCommandPaletteCheck(rows, page)
     await runInlineLinkCheck(rows, page)
     await runInlineRenameCheck(rows, page)
+    await runPastePlainTextCheck(rows, page, electronApp)
     await runQuickOpenCheck(rows, page)
     await runRetryNowCheck(rows, page, hub)
     await runDiscoveryCheck(rows, page)

@@ -8,6 +8,8 @@
 // copy of every channel name below, byte-for-byte identical to the values
 // here.
 export const IPC_CLIPBOARD_WRITE_TEXT = "clipboard:write-text"
+// Round 22: paste as plain text reads the clipboard through the main process.
+export const IPC_CLIPBOARD_READ_TEXT = "clipboard:read-text"
 export const IPC_DISCOVERY_LIST_HUBS = "discovery:list-hubs"
 export const IPC_DISCOVERY_HUBS_CHANGED = "discovery:hubs-changed"
 export const IPC_HUB_GET_STATE = "hub:get-state"
