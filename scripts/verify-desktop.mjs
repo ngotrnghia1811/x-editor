@@ -1091,6 +1091,58 @@ async function runCodeBlockNumbersCheck(rows, page) {
   )
 }
 
+// Round 22 (Unit 22D): the Copy button of a code block. It is hidden at
+// rest and shows on hover and on keyboard focus (Escape, then Tab, from the
+// code). A click copies only the code through the native clipboard bridge,
+// with the line numbers on, and shows and announces "Copied" for about
+// 1.5 seconds.
+async function runCodeCopyButtonCheck(rows, page, electronApp) {
+  const label = "Code block Copy button: hidden at rest, shown on hover and on keyboard focus, copies only the code, and shows and announces Copied"
+  const toggle = page.getByRole("button", { name: "Toggle line numbers" })
+  await toggle.click()
+  const block = page.locator("#editor-root .milkdown-code-block").first()
+  const button = block.getByRole("button", { name: "Copy code" })
+  const opacity = () => button.evaluate((element) => Number(getComputedStyle(element).opacity))
+  await page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined))
+  await page.mouse.move(2, 2)
+  await page.waitForTimeout(400)
+  const atRest = await opacity()
+  await block.locator(".cm-line").first().click()
+  await page.keyboard.press("Escape")
+  await page.keyboard.press("Tab")
+  const focused = await page.evaluate(() => document.activeElement?.getAttribute("aria-label"))
+  await page.waitForTimeout(400)
+  const onFocus = await opacity()
+  await page.mouse.move(2, 2)
+  await block.hover()
+  await page.waitForTimeout(400)
+  const onHover = await opacity()
+  await electronApp.evaluate(({ clipboard }) => clipboard.writeText(""))
+  const code = await block.evaluate((element) => [...element.querySelectorAll(".cm-content > .cm-line")].map((line) => line.textContent).join("\n"))
+  await button.click()
+  await page.waitForTimeout(300)
+  const copied = await electronApp.evaluate(({ clipboard }) => clipboard.readText())
+  const shown = { text: (await button.textContent())?.trim(), live: await page.evaluate(() => document.querySelector(".x-code-copy-status")?.textContent) }
+  await page.waitForTimeout(1600)
+  const reset = (await button.textContent())?.trim()
+  await toggle.click()
+  addResult(
+    rows,
+    label,
+    atRest === 0 &&
+      focused === "Copy code" &&
+      onFocus === 1 &&
+      onHover === 1 &&
+      code.length > 0 &&
+      copied === code &&
+      !/^\s*\d/.test(copied) &&
+      shown.text === "Copied" &&
+      shown.live === "Copied" &&
+      reset === "Copy",
+    `opacity at rest=${atRest}, focus after Escape and Tab="${focused}", opacity on focus=${onFocus}, on hover=${onHover}, code=${JSON.stringify(code)}, native clipboard=${JSON.stringify(copied)}, after the click=${JSON.stringify(shown)}, after 1.6 s="${reset}"`,
+  )
+}
+
 // Round 19, A1: the toolbar's roving tabindex used to take ArrowRight
 // inside the hub address field and move focus to Undo. This puts the
 // caret at the start of the field, presses ArrowRight, and reads where
@@ -1922,6 +1974,7 @@ async function main() {
     await runThemePickerCheck(rows, page)
     await runLineNumbersCheck(rows, page)
     await runCodeBlockNumbersCheck(rows, page)
+    await runCodeCopyButtonCheck(rows, page, electronApp)
     await runSidebarResizeCheck(rows, page)
     await runFocusModeCheck(rows, page)
     await runBlockHandleCheck(rows, page)

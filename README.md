@@ -309,6 +309,23 @@ Use the same keys or the same button to close it.
 - The editor remembers whether the pane is open in the browser's own local
   storage.
 
+### Copy the code of a code block
+
+Point at a code block to show its **Copy** button in the top right corner.
+Click it to copy the code of that block.
+
+- The copy holds only the code. It holds no line numbers and no language
+  name.
+- The button shows "Copied" for about 1.5 seconds. A screen reader
+  announces the result.
+- With the keyboard, put the cursor in the code block, press Escape, then
+  press Tab. The button shows while it has the focus. Press Enter or Space
+  to copy.
+- The desktop app copies through its native clipboard bridge. A browser
+  uses its own clipboard.
+- The button is not part of the document. It does not sync, and the
+  Markdown export and the source pane do not show it.
+
 ### Paste as plain text
 
 Press Ctrl+Shift+V (Cmd+Shift+V on macOS), or run **Paste as plain text**
