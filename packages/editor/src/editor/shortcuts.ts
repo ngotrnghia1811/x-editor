@@ -46,3 +46,11 @@ export const OPEN_FIND_REPLACE_SHORTCUT = "Mod-f"
 export const PASTE_PLAIN_TEXT_SHORTCUT = "Mod-Shift-v"
 export const EXPORT_MARKDOWN_SHORTCUT = "Mod-s"
 export const IMPORT_MARKDOWN_SHORTCUT = "Mod-o"
+
+// Round 22, focus mode (`focus-mode/focus-mode.ts`). WHY this key: a grep of
+// `packages/editor/src` and of the installed Milkdown, ProseMirror, and
+// CodeMirror packages found no binding for it. A key on the letter `f` is
+// not free, because the find panel opens on any modifier with `f`. An
+// `Alt` key is not safe for a window listener on macOS, because Option
+// changes `event.key` there.
+export const TOGGLE_FOCUS_MODE_SHORTCUT = "Mod-Shift-Enter"

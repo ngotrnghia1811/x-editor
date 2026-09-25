@@ -22,14 +22,16 @@ import "./outline/outline.css"
 import "./palette/command-palette.css"
 import "./editor/inline-form.css"
 import "./undo-toast/undo-toast.css"
+import "./focus-mode/focus-mode.css"
 
 import { clearLocalRoomData } from "@x-editor/sync"
 import { getRoomParamFromUrl, isReservedRoomName, urlWithRoom } from "./collab/room"
 import { isDiagnosticsRequested } from "./diagnostics/diagnostics-flag"
 import { createDocumentIndexClient } from "./documents/document-index"
 import { formatRelativeTime } from "./documents/relative-time"
-import { OPEN_COMMAND_PALETTE_SHORTCUT, QUICK_OPEN_SHORTCUT } from "./editor/shortcuts"
+import { OPEN_COMMAND_PALETTE_SHORTCUT, QUICK_OPEN_SHORTCUT, TOGGLE_FOCUS_MODE_SHORTCUT } from "./editor/shortcuts"
 import type { ImportedDocumentSeed } from "./file-transfer/file-transfer-controls"
+import { createFocusMode } from "./focus-mode/focus-mode"
 import type { FrontmatterExtras } from "./markdown/frontmatter"
 import { createOutlinePanel } from "./outline/outline-panel"
 import { createCommandPalette } from "./palette/command-palette"
@@ -289,6 +291,9 @@ async function main(): Promise<void> {
   const palette = createCommandPalette({ isMac, onClose: () => currentSession?.focusEditor() })
   document.body.appendChild(palette.element)
 
+  // Round 22: focus mode, created once for the whole page, like the palette.
+  const focusMode = createFocusMode({ isMac, focusEditor: () => currentSession?.focusEditor() })
+
   // Opens a document through `openDocument`, the same path and the same
   // switch queue a sidebar click uses, then focuses the new editor. A
   // pick of the document that is already open only focuses it, because a
@@ -309,6 +314,12 @@ async function main(): Promise<void> {
         id: "app:toggle-sidebar",
         label: "Collapse or expand the sidebar",
         run: () => sidebar.toggleCollapsed(),
+      },
+      {
+        id: "app:toggle-focus-mode",
+        label: focusMode.isActive() ? "Leave focus mode" : "Enter focus mode",
+        shortcut: TOGGLE_FOCUS_MODE_SHORTCUT,
+        run: () => focusMode.toggle(),
       },
     ]
     return [...(currentSession?.paletteCommands() ?? []), ...appCommands]

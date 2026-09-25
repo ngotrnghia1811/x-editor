@@ -187,12 +187,26 @@ Press Ctrl+Shift+P (Cmd+Shift+P on macOS) to open the command palette.
 - Press the Up and Down arrow keys to move. Press Enter to run the command.
 - Press Escape to close the palette. Focus returns to the document.
 - The list holds every toolbar command, one command for each theme, find
-  and replace, export, import, paste as plain text, new document, and the
-  sidebar toggle.
+  and replace, export, import, paste as plain text, new document, the
+  sidebar toggle, and focus mode.
 
 Press Ctrl+P (Cmd+P on macOS) to open quick open. Type part of a document
 title, then press Enter to open that document. In a browser, this
 shortcut opens quick open instead of the print dialog.
+
+### Focus mode
+
+Press Ctrl+Shift+Enter (Cmd+Shift+Enter on macOS), or run **Enter focus
+mode** from the command palette, to hide the sidebar, the toolbar, and the
+status rows. The text column stays in the middle of the window.
+
+- Press Escape, press the same keys again, or click **Exit focus mode** in
+  the top right corner to leave focus mode.
+- An Escape that closes a menu, the command palette, or a form closes only
+  that item. Focus mode stays on.
+- The command palette still opens in focus mode.
+- The editor remembers focus mode in the browser's own local storage, so a
+  reload keeps it.
 
 ### Paste as plain text
 
