@@ -1,9 +1,7 @@
 import type { Credentials } from "google-auth-library"
-import { google } from "googleapis"
 import { describeError } from "../error-message"
 import { ensureDeviceId } from "./device-id"
 import { DriveRoomStore } from "./drive-room-store"
-import { GoogleDriveApi } from "./google-drive-api"
 import { loadToken, saveToken, tokenFilePath } from "./token-store"
 
 export interface DriveTierCredentials {
@@ -35,7 +33,11 @@ export async function createDriveTierRuntime(
   }
 
   const deviceId = await ensureDeviceId(dataDir)
-  const oauth2Client = new google.auth.OAuth2({
+  // Unit 23A: the Google client libraries load here, only when the Drive
+  // tier starts. WHY: Drive is off unless X_EDITOR_DRIVE=1, and a static
+  // import loaded them at every hub start, in the desktop app too.
+  const [{ OAuth2Client }, { GoogleDriveApi }] = await Promise.all([import("google-auth-library"), import("./google-drive-api")])
+  const oauth2Client = new OAuth2Client({
     clientId: credentials.clientId,
     clientSecret: credentials.clientSecret,
   })

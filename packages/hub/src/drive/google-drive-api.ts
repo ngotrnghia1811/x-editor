@@ -1,6 +1,6 @@
 import { Readable } from "node:stream"
 import type { OAuth2Client } from "google-auth-library"
-import { google, type drive_v3 } from "googleapis"
+import { drive, type drive_v3 } from "@googleapis/drive"
 import type { DriveApi, DriveFile, DriveFileQuery } from "./drive-api"
 
 async function streamToUint8Array(stream: Readable): Promise<Uint8Array> {
@@ -33,7 +33,7 @@ function requireField<T>(value: T | null | undefined, field: string): T {
 }
 
 // The real Drive `appDataFolder` writer (Part 4.1 of the brief). Every
-// method is a direct translation to one `googleapis` `drive_v3.Drive`
+// method is a direct translation to one `@googleapis/drive` `drive_v3.Drive`
 // call, with no retry logic of its own: `DriveRoomStore` always wraps its
 // injected `DriveApi` in `withRetryingDriveApi`, so retry lives in exactly
 // one place regardless of which `DriveApi` implementation runs underneath.
@@ -43,11 +43,15 @@ function requireField<T>(value: T | null | undefined, field: string): T {
 // and `google-auth-library@11.0.2` `.d.ts` files read during this round,
 // but no request from this class has ever actually reached Google's
 // servers.
+//
+// Unit 23A: `drive_v3` comes from `@googleapis/drive`, the Drive-only
+// package of the same generator. The full `googleapis` package holds every
+// Google API and made `app.asar` of the desktop app about 50 MB larger.
 export class GoogleDriveApi implements DriveApi {
   private readonly drive: drive_v3.Drive
 
   constructor(auth: OAuth2Client) {
-    this.drive = google.drive({ version: "v3", auth })
+    this.drive = drive({ version: "v3", auth })
   }
 
   async listFiles(query: DriveFileQuery): Promise<DriveFile[]> {

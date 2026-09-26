@@ -710,7 +710,7 @@ pnpm verify-appimage
      - The table shows the file name, the size in MB, and the SHA-256.
      - The script checks that the package holds no `.env`, `google-token.json`, or `.x-editor-data`.
      - The build log must not say that the icon or `desktopName` is missing.
-     - The table shows the size of `app.asar` and the number of `googleapis` files in it.
+     - The table shows the size of `app.asar`. The row fails when a file of the full `googleapis` package is in it.
   4. Launch: the AppImage starts in the Wayland or X11 session of the user.
      - With FUSE 2 (`libfuse.so.2`), the AppImage mounts its own file system, the normal way.
        - A row proves that the app runs from a `.mount_*` FUSE mount, with no `APPIMAGE_EXTRACT_AND_RUN`.

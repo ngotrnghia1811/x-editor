@@ -1,7 +1,6 @@
 import { execFile } from "node:child_process"
 import { createServer } from "node:http"
-import type { Credentials } from "google-auth-library"
-import { google } from "googleapis"
+import { OAuth2Client, type Credentials } from "google-auth-library"
 import { describeError } from "../error-message"
 
 // Part 3.4 of the brief: request only the non-sensitive `drive.appdata`
@@ -98,7 +97,7 @@ export async function runLoopbackConsentFlow(
       const address = server.address()
       const port = typeof address === "object" && address !== null ? address.port : 0
       const redirectUri = `http://127.0.0.1:${port}`
-      const oauth2Client = new google.auth.OAuth2({ clientId, clientSecret, redirectUri })
+      const oauth2Client = new OAuth2Client({ clientId, clientSecret, redirectUri })
       const authUrl = oauth2Client.generateAuthUrl({ access_type: "offline", prompt: "consent", scope: SCOPES })
       console.log("Open this URL to grant x-editor access to your Google Drive appDataFolder:")
       console.log(authUrl)
@@ -124,7 +123,7 @@ export async function runLoopbackConsentFlow(
   // A second client, built with the exact `redirectUri` the first one
   // used: Google's token exchange rejects a mismatch between the
   // `redirect_uri` sent here and the one used to generate the consent URL.
-  const oauth2Client = new google.auth.OAuth2({ clientId, clientSecret, redirectUri })
+  const oauth2Client = new OAuth2Client({ clientId, clientSecret, redirectUri })
   const { tokens } = await oauth2Client.getToken(code)
 
   if (!tokens.refresh_token) {

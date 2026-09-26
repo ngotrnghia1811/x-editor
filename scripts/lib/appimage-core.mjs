@@ -663,14 +663,16 @@ export function evaluateIcon(values, expectedSha256) {
 }
 
 /**
- * The app.asar row: its size, and the number of googleapis files in it.
+ * The app.asar row: its size, and no file of the full `googleapis` package
+ * in it. WHY (Unit 23A): that package holds every Google API, about 50 MB
+ * of app.asar. The hub needs only `@googleapis/drive`.
  */
 export function evaluateAsar(values) {
   const bytes = Number.parseInt(values["ASAR_BYTES"] ?? "", 10)
   const googleapisFiles = Number.parseInt(values["ASAR_GOOGLEAPIS_FILES"] ?? "", 10)
   return row(
-    "app.asar size, and the googleapis files in it",
-    Number.isFinite(bytes),
+    "app.asar size, and no file of the full googleapis package in it",
+    Number.isFinite(bytes) && googleapisFiles === 0,
     `app.asar ${Number.isFinite(bytes) ? `${formatMegabytes(bytes)} (${bytes} bytes)` : "?"}, googleapis files in it=${Number.isFinite(googleapisFiles) ? googleapisFiles : "?"}`,
   )
 }

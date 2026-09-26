@@ -97,12 +97,12 @@ importers:
 
   packages/hub:
     dependencies:
+      '@googleapis/drive':
+        specifier: ^26.0.1
+        version: 26.0.1(supports-color@7.2.0)
       google-auth-library:
         specifier: ^11.0.2
         version: 11.0.2(supports-color@7.2.0)
-      googleapis:
-        specifier: ^180.0.0
-        version: 180.0.0(supports-color@7.2.0)
       lib0:
         specifier: ^0.2.102
         version: 0.2.117
@@ -534,6 +534,10 @@ packages:
 
   '@floating-ui/utils@0.2.12':
     resolution: {integrity: sha512-HpCo8tmWzLVad5s2d19EhAz5zqrrQ6s69qd6moPMQvkOuSwDT1YgRfWSVuc4ennqrgv3OHppiOGMQ7oC13yIww==}
+
+  '@googleapis/drive@26.0.1':
+    resolution: {integrity: sha512-q1U+WNS2OPAS3Prn3FD0otYNudnv+feXX9DP8qrDqGGwIVU90OBnP6NV66aTc0qJrqeJvnrCYcnjddjm4h23iQ==}
+    engines: {node: '>=22.0.0'}
 
   '@isaacs/fs-minipass@4.0.1':
     resolution: {integrity: sha512-wgm9Ehl2jpeqP3zw/7mo3kRHFp5MEDhqAdwy1fTGkHAwnkGOVsgpvQhL8B5n1qlb01jV3n/bI0ZfZp5lWA1k4w==}
@@ -1584,13 +1588,9 @@ packages:
     resolution: {integrity: sha512-HMhaQghlOTvbcb3c4T5jmmOMtG3JUF1iOQMezaJXL86CDS+Tm2vHd0IeLFRAx3+ewd+bo9E1HFHoy17X5aJa9A==}
     engines: {node: '>=22'}
 
-  googleapis-common@9.0.4:
-    resolution: {integrity: sha512-fcI5bm1gN+9MNb+gvANRPFsxaJ07h/ZYvKCh6H3RoDJBUTwp5ySaCpCqnmX8gnGJUD/9bKmkacivRJT1g+xXyg==}
+  googleapis-common@9.1.0:
+    resolution: {integrity: sha512-UJBElspYPJb0+fI8q0LxARw1hPnwd9yd5NqhKqEUPxjhnB1jdsRP7rlRTBp69JS5Vo10bCiRE9+ISsIG2A+Ttg==}
     engines: {node: '>=22'}
-
-  googleapis@180.0.0:
-    resolution: {integrity: sha512-vuIkT4W09kDZn+dQbvSh1p2VU4DMZ7B/zLlxxlQgZjb06U0C6rA+5HSbZSlhp3DiSOZYHCOsuXJ+DUWIOQMVhw==}
-    engines: {node: '>=22.0.0'}
 
   gopd@1.2.0:
     resolution: {integrity: sha512-ZUKRh6/kUFoAiTAtTYPZJ3hw9wNxx+BIBOijnlG9PnrJsCcSjs1wyyD6vJpaYtgnzDrKYRSqf3OO6Rfa93xsRg==}
@@ -3366,6 +3366,12 @@ snapshots:
 
   '@floating-ui/utils@0.2.12': {}
 
+  '@googleapis/drive@26.0.1(supports-color@7.2.0)':
+    dependencies:
+      googleapis-common: 9.1.0(supports-color@7.2.0)
+    transitivePeerDependencies:
+      - supports-color
+
   '@isaacs/fs-minipass@4.0.1':
     dependencies:
       minipass: 7.1.3
@@ -4719,7 +4725,7 @@ snapshots:
 
   google-logging-utils@2.0.1: {}
 
-  googleapis-common@9.0.4(supports-color@7.2.0):
+  googleapis-common@9.1.0(supports-color@7.2.0):
     dependencies:
       extend: 3.0.2
       gaxios: 7.3.1(supports-color@7.2.0)
@@ -4727,13 +4733,6 @@ snapshots:
       google-logging-utils: 2.0.1
       qs: 6.16.0
       url-template: 2.0.8
-    transitivePeerDependencies:
-      - supports-color
-
-  googleapis@180.0.0(supports-color@7.2.0):
-    dependencies:
-      google-auth-library: 11.0.2(supports-color@7.2.0)
-      googleapis-common: 9.0.4(supports-color@7.2.0)
     transitivePeerDependencies:
       - supports-color
 

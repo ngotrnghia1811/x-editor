@@ -462,10 +462,12 @@ describe("evaluateDesktopEntry, evaluateIcon, and findPackagingWarnings", () => 
 })
 
 describe("evaluateAsar", () => {
-  it("names the size of app.asar and the number of googleapis files in it", () => {
+  it("names the size of app.asar, and fails when a file of the full googleapis package is in it", () => {
     const result = evaluateAsar({ ASAR_BYTES: "52000000", ASAR_GOOGLEAPIS_FILES: "1234" })
-    expect(result.status).toBe("PASS")
+    expect(result.status).toBe("FAIL")
     expect(result.evidence).toBe("app.asar 52.0 MB (52000000 bytes), googleapis files in it=1234")
+    expect(evaluateAsar({ ASAR_BYTES: "4000000", ASAR_GOOGLEAPIS_FILES: "0" }).status).toBe("PASS")
+    expect(evaluateAsar({ ASAR_BYTES: "4000000" }).status).toBe("FAIL")
     expect(evaluateAsar({}).status).toBe("FAIL")
   })
 

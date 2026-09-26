@@ -1,5 +1,4 @@
-import type { Credentials } from "google-auth-library"
-import { google } from "googleapis"
+import { OAuth2Client, type Credentials } from "google-auth-library"
 import * as Y from "yjs"
 import { resolveDataDir } from "../data-dir"
 import { describeError } from "../error-message"
@@ -120,7 +119,7 @@ async function main(): Promise<void> {
   }
 
   const deviceId = await ensureDeviceId(dataDir)
-  const oauth2Client = new google.auth.OAuth2({ clientId, clientSecret })
+  const oauth2Client = new OAuth2Client({ clientId, clientSecret })
   oauth2Client.setCredentials(token)
   oauth2Client.on("tokens", (fresh: Credentials) => {
     // Mirrors `drive-tier-runtime.ts`: a saved access token expires after
