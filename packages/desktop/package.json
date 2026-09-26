@@ -2,6 +2,8 @@
   "name": "@x-editor/desktop",
   "private": true,
   "version": "0.1.0",
+  "description": "Markdown editor that syncs your documents between your own machines",
+  "desktopName": "x-editor.desktop",
   "main": "dist/main/index.js",
   "engines": {
     "node": ">=20.19.0"
@@ -45,7 +47,15 @@
       "target": [{ "target": "AppImage", "arch": ["x64"] }],
       "executableName": "x-editor",
       "icon": "build-resources/icon.png",
-      "category": "Office"
+      "category": "Office",
+      "syncDesktopName": true,
+      "desktop": {
+        "entry": {
+          "Name": "x-editor",
+          "GenericName": "Markdown Editor",
+          "Keywords": "markdown;editor;notes;"
+        }
+      }
     }
   }
 }

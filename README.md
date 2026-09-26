@@ -616,6 +616,11 @@ The app icon is `packages/desktop/build-resources/icon.svg`. The file
 `electron-builder` makes the macOS and the Linux icons from `icon.png`.
 On Linux, the window also shows this icon.
 
+The Linux package holds the desktop entry `x-editor.desktop`, with a name,
+a comment, and the Office category. `desktopName` in
+`packages/desktop/package.json` names this file. Electron uses the same name
+as the window class, so the desktop links the open window to the entry.
+
 ## Run the checks
 
 ```sh
