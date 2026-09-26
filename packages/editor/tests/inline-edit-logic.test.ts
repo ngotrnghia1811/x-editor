@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import {
   createInlineEditSession,
+  inlineEditBlurAction,
   inlineEditKeyAction,
   placeInlineForm,
   readImageFormValues,
@@ -25,6 +26,27 @@ describe("inlineEditKeyAction", () => {
   it("ignores Enter and Escape while an input method editor composes a character", () => {
     expect(inlineEditKeyAction("Enter", true)).toBeNull()
     expect(inlineEditKeyAction("Escape", true)).toBeNull()
+  })
+})
+
+describe("inlineEditBlurAction", () => {
+  const facts = { focusMovedToElement: false, pointerDownOutside: false, documentHasFocus: true }
+
+  it("saves when the focus moves to another element of the page", () => {
+    expect(inlineEditBlurAction({ ...facts, focusMovedToElement: true })).toBe("commit")
+    expect(inlineEditBlurAction({ ...facts, focusMovedToElement: true, documentHasFocus: false })).toBe("commit")
+  })
+
+  it("saves after a click elsewhere, also on an element that takes no focus", () => {
+    expect(inlineEditBlurAction({ ...facts, pointerDownOutside: true })).toBe("commit")
+  })
+
+  it("keeps the field open when the window loses the focus", () => {
+    expect(inlineEditBlurAction({ ...facts, documentHasFocus: false })).toBe("keep")
+  })
+
+  it("puts the focus back in the field after a focus loss with no user action in the page", () => {
+    expect(inlineEditBlurAction(facts)).toBe("refocus")
   })
 })
 

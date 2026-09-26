@@ -17,6 +17,33 @@ export function inlineEditKeyAction(key: string, isComposing: boolean): InlineEd
   return null
 }
 
+export type InlineEditBlurAction = "commit" | "keep" | "refocus"
+
+export interface InlineEditBlurFacts {
+  // `true` when the blur moves the focus to another element of the page
+  // (`relatedTarget` is not null), for example after Tab.
+  focusMovedToElement: boolean
+  // `true` after a pointer press outside the field since the edit began.
+  pointerDownOutside: boolean
+  // `document.hasFocus()` during the blur event.
+  documentHasFocus: boolean
+}
+
+// Maps a blur of an inline edit field to an action.
+// - A focus move to another element, or a click elsewhere, saves the edit.
+// - A switch to another window or app keeps the field open. The page keeps
+//   the field as its focused element, so the focus comes back with the
+//   window.
+// - A focus loss with no user action in the page puts the focus back in
+//   the field. WHY (Unit 23A, my-mini verify-desktop flake): such a loss
+//   saved the text typed so far and closed the field. The keys typed next
+//   then reached a sidebar button, and a typed space clicked it.
+export function inlineEditBlurAction(facts: InlineEditBlurFacts): InlineEditBlurAction {
+  if (facts.focusMovedToElement || facts.pointerDownOutside) return "commit"
+  if (!facts.documentHasFocus) return "keep"
+  return "refocus"
+}
+
 export interface InlineEditSession<T> {
   commit(value: T): void
   cancel(): void

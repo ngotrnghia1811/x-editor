@@ -1452,6 +1452,53 @@ async function runTitleFieldCheck(rows, page, electronApp) {
   )
 }
 
+// Unit 23A, the my-mini flake of the inline rename check. A focus loss of
+// the web page while the rename field was open saved the text typed so far
+// and closed the field. Chromium then moved the focus to a sidebar button,
+// and the next typed space clicked it. `BrowserWindow.blur()` makes the same
+// focus loss at a known moment. The field must take the focus back, keep
+// the text, and save the whole title on Enter.
+async function runRenameFocusLossCheck(rows, page, electronApp) {
+  const label = "Inline rename: a focus loss of the window in the middle of typing keeps the field, its text, and its focus"
+  const firstPart = "Focus Loss"
+  const newTitle = `${firstPart} Rename Check`
+  await page.locator(".x-sidebar-item.is-current .x-sidebar-item-rename").click()
+  const field = page.locator(".x-sidebar-rename-input")
+  const fieldShown = await field.waitFor({ timeout: 5000 }).then(
+    () => true,
+    () => false,
+  )
+  await page.keyboard.type(firstPart)
+  await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.blur())
+  // The field takes the focus back in the task after the blur.
+  const focusBack = await page
+    .waitForFunction(() => document.activeElement?.classList.contains("x-sidebar-rename-input") ?? false, null, { timeout: 5000 })
+    .then(
+      () => true,
+      () => false,
+    )
+  const textKept = (await field.inputValue().catch(() => "(no field)")) === firstPart
+  await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.focus())
+  await page.keyboard.type(newTitle.slice(firstPart.length))
+  await page.keyboard.press("Enter")
+  const renamed = await page
+    .waitForFunction((title) => document.querySelector(".x-sidebar-item.is-current .x-sidebar-item-title")?.textContent === title, newTitle, {
+      timeout: 5000,
+    })
+    .then(
+      () => true,
+      () => false,
+    )
+  const sidebarCollapsed = await page.evaluate(() => document.querySelector("#sidebar-root")?.classList.contains("is-collapsed") ?? false)
+  const titleNow = (await page.locator(".x-sidebar-item.is-current .x-sidebar-item-title").textContent().catch(() => "(no title)")) ?? ""
+  addResult(
+    rows,
+    label,
+    fieldShown && focusBack && textKept && renamed && !sidebarCollapsed,
+    `field shown=${fieldShown}, focus back in the field=${focusBack}, text kept="${firstPart}"=${textKept}, renamed to "${newTitle}"=${renamed} (title now "${titleNow}"), sidebar collapsed by a typed key=${sidebarCollapsed}`,
+  )
+}
+
 // Round 22, read-only Markdown source pane. `Mod-Shift-e` opens it, it
 // shows the Markdown of the open document, and it follows a new edit after
 // its debounce. The toolbar button shows the state with `aria-pressed`, and
@@ -1984,6 +2031,7 @@ async function main() {
     await runInlineLinkCheck(rows, page)
     await runInlineRenameCheck(rows, page)
     await runTitleFieldCheck(rows, page, electronApp)
+    await runRenameFocusLossCheck(rows, page, electronApp)
     await runSourcePaneCheck(rows, page)
     await runConnectionPopoverCheck(rows, page)
     await runPastePlainTextCheck(rows, page, electronApp)

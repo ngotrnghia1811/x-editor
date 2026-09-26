@@ -1,6 +1,6 @@
 import type { DocumentIndexClient, DocumentSummary } from "../documents/document-index"
 import { formatRelativeTime } from "../documents/relative-time"
-import { createInlineEditSession, inlineEditKeyAction, resolveRenameTitle } from "../editor/inline-edit-logic"
+import { createInlineEditSession, inlineEditBlurAction, inlineEditKeyAction, resolveRenameTitle } from "../editor/inline-edit-logic"
 
 const COLLAPSE_STORAGE_KEY = "x-editor.sidebar-collapsed"
 
@@ -139,8 +139,16 @@ export function createSidebar(options: SidebarOptions): Sidebar {
     input.setAttribute("aria-label", `New title for ${summary.title}`)
 
     let focusRowAfter = false
+    // A press outside the field means that a blur after it is a click
+    // elsewhere, which saves the title.
+    let pointerDownOutside = false
+    const onPointerDown = (event: PointerEvent): void => {
+      if (event.target !== input) pointerDownOutside = true
+    }
+    document.addEventListener("pointerdown", onPointerDown, true)
     const session = createInlineEditSession<string>({
       onCommit: (draft) => {
+        document.removeEventListener("pointerdown", onPointerDown, true)
         const title = resolveRenameTitle(summary.title, draft)
         renamingId = null
         if (title !== null) documentIndex.renameDocument(summary.id, title)
@@ -148,6 +156,7 @@ export function createSidebar(options: SidebarOptions): Sidebar {
         if (focusRowAfter) focusRenameButton(summary.id)
       },
       onCancel: () => {
+        document.removeEventListener("pointerdown", onPointerDown, true)
         renamingId = null
         render()
         if (focusRowAfter) focusRenameButton(summary.id)
@@ -166,7 +175,23 @@ export function createSidebar(options: SidebarOptions): Sidebar {
       else session.cancel()
     })
     // A click elsewhere saves the title, and leaves focus where it went.
-    input.addEventListener("blur", () => session.commit(input.value))
+    // `inlineEditBlurAction` holds the rules for the other blurs.
+    input.addEventListener("blur", (event) => {
+      const action = inlineEditBlurAction({
+        focusMovedToElement: event.relatedTarget !== null,
+        pointerDownOutside,
+        documentHasFocus: document.hasFocus(),
+      })
+      if (action === "commit") session.commit(input.value)
+      // WHY a task and not at once: after the blur, Chromium can move the
+      // focus on to the first button of the page by itself. The field takes
+      // the focus back after that move. A click in the meantime wins.
+      if (action === "refocus") {
+        window.setTimeout(() => {
+          if (!session.isSettled() && input.isConnected && !pointerDownOutside) input.focus()
+        }, 0)
+      }
+    })
 
     renamingId = summary.id
     titleButton.replaceWith(input)
