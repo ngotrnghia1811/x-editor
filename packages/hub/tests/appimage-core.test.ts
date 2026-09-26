@@ -424,7 +424,7 @@ describe("evaluateDesktopEntry, evaluateIcon, and findPackagingWarnings", () => 
 
   it("passes a complete x-editor.desktop, and names each missing or wrong field", () => {
     expect(evaluateDesktopEntry("x-editor.desktop", parseDesktopEntry(desktopStdout)).status).toBe("PASS")
-    const entry = { ...parseDesktopEntry(desktopStdout), StartupWMClass: "x-editor-desktop" }
+    const entry: Record<string, string> = { ...parseDesktopEntry(desktopStdout), StartupWMClass: "x-editor-desktop" }
     delete entry["Comment"]
     const result = evaluateDesktopEntry("x-editor-desktop.desktop", entry)
     expect(result.status).toBe("FAIL")
