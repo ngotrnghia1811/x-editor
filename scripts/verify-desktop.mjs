@@ -1729,7 +1729,17 @@ async function runQuickOpenCheck(rows, page) {
 async function runRetryNowCheck(rows, page, hub) {
   const label = "Retry now: shown while the hub is unreachable, and it reconnects after the hub returns"
   const syncedBefore = await waitForConnectionLabel(page, "Synced", SYNC_TIMEOUT_MS)
+  // Unit 23A: y-websocket waits 100 ms x 2^n after the n-th failed attempt.
+  // The hub now restarts in about 0.2 s, because it no longer loads the
+  // Google libraries at startup, so an automatic attempt often reconnected
+  // before the click and hid the button. The check counts the failed
+  // attempts, and restarts the hub only when the next one is 6.4 s away.
+  let failedAttempts = 0
+  const onWebSocket = (socket) => {
+    if (socket.url().includes(`:${hub.port}`)) socket.on("close", () => (failedAttempts += 1))
+  }
   await stopHubProcess(hub.child)
+  page.on("websocket", onWebSocket)
   const retryShown = await page
     .waitForFunction(
       () => {
@@ -1745,18 +1755,22 @@ async function runRetryNowCheck(rows, page, hub) {
     )
   const stateLabel = (await page.locator(".x-connection-label").textContent()) ?? ""
   const detail = (await page.locator(".x-connection-detail").textContent()) ?? ""
+  const RETRY_ATTEMPTS_BEFORE_RESTART = 6
+  const attemptsSeen = await waitForCondition(() => failedAttempts >= RETRY_ATTEMPTS_BEFORE_RESTART, 3 * SYNC_TIMEOUT_MS)
+  page.off("websocket", onWebSocket)
 
-  await restartTestHub(hub)
   await openConnectionPopover(page)
-  await page.getByRole("button", { name: "Retry now", exact: true }).click()
+  await restartTestHub(hub)
+  const labelBeforeClick = (await page.locator(".x-connection-label").textContent()) ?? ""
+  await page.getByRole("button", { name: "Retry now", exact: true }).click({ timeout: 5000 })
   const syncedAfter = await waitForConnectionLabel(page, "Synced", SYNC_TIMEOUT_MS)
   const retryHiddenAfter = await page.locator(".x-connection-retry").isHidden()
 
   addResult(
     rows,
     label,
-    syncedBefore && retryShown && stateLabel === "Connecting" && detail.length > 0 && syncedAfter && retryHiddenAfter,
-    `synced before=${syncedBefore}, "Retry now" shown after the hub stopped=${retryShown}, label="${stateLabel}", explanation="${detail}", synced after restart and click=${syncedAfter}, "Retry now" hidden again=${retryHiddenAfter}`,
+    syncedBefore && retryShown && stateLabel === "Connecting" && detail.length > 0 && attemptsSeen && labelBeforeClick === "Connecting" && syncedAfter && retryHiddenAfter,
+    `synced before=${syncedBefore}, "Retry now" shown after the hub stopped=${retryShown}, label="${stateLabel}", explanation="${detail}", failed automatic attempts before the restart=${failedAttempts} (want ${RETRY_ATTEMPTS_BEFORE_RESTART}), label before the click="${labelBeforeClick}", synced after restart and click=${syncedAfter}, "Retry now" hidden again=${retryHiddenAfter}`,
   )
 }
 
