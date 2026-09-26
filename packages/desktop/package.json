@@ -29,7 +29,7 @@
       "output": "release",
       "buildResources": "build-resources"
     },
-    "files": ["dist/**/*"],
+    "files": ["dist/**/*", "build-resources/icon.png"],
     "extraResources": [
       {
         "from": "../editor/dist",
@@ -38,11 +38,13 @@
     ],
     "mac": {
       "target": [{ "target": "dmg", "arch": ["arm64"] }],
-      "identity": null
+      "identity": null,
+      "icon": "build-resources/icon.png"
     },
     "linux": {
       "target": [{ "target": "AppImage", "arch": ["x64"] }],
       "executableName": "x-editor",
+      "icon": "build-resources/icon.png",
       "category": "Office"
     }
   }

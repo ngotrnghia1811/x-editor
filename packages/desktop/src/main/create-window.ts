@@ -2,6 +2,7 @@ import path from "node:path"
 import { describeError } from "@x-editor/hub"
 import { app, BrowserWindow, session, shell } from "electron"
 import { isAllowedNavigationTarget, isSafeExternalUrl, type AppPageLocation } from "./navigation-policy"
+import { windowIconPath } from "./window-icon"
 
 const DEV_SERVER_URL = "http://localhost:5173"
 
@@ -55,10 +56,12 @@ function openExternalIfSafe(url: string): void {
 
 export function createMainWindow(): BrowserWindow {
   const preloadPath = path.join(__dirname, "..", "preload", "index.js")
+  const iconPath = windowIconPath(process.platform, __dirname)
 
   const window = new BrowserWindow({
     width: 1200,
     height: 800,
+    ...(iconPath === null ? {} : { icon: iconPath }),
     // WHY hidden at first: a window that shows before its page paints
     // flashes an empty frame. `ready-to-show` below shows it after the
     // first paint, as the Electron `BrowserWindow` documentation advises.

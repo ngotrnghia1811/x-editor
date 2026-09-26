@@ -611,6 +611,11 @@ pnpm --filter @x-editor/desktop run package
 its own, separate from the editor bundle. No code signing is configured.
 This is a personal project for 3 known machines, not a public release.
 
+The app icon is `packages/desktop/build-resources/icon.svg`. The file
+`icon.png` next to it is the same drawing at 512 x 512 pixels.
+`electron-builder` makes the macOS and the Linux icons from `icon.png`.
+On Linux, the window also shows this icon.
+
 ## Run the checks
 
 ```sh
