@@ -19,6 +19,7 @@
     "verify-desktop": "node scripts/verify-desktop.mjs",
     "verify-fleet": "node scripts/verify-fleet.mjs",
     "verify-fleet-sigint": "node --test scripts/test/verify-fleet-sigint.test.mjs",
+    "verify-appimage": "node scripts/verify-appimage.mjs",
     "build-appimage": "bash scripts/build-appimage.sh"
   },
   "devDependencies": {

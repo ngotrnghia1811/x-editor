@@ -677,6 +677,52 @@ pnpm verify-fleet-sigint
   - the output has no install advice and no bootstrap line,
   - the second Ctrl+C adds no row.
 
+## Ubuntu AppImage check
+
+Run one command on this Mac. It builds the Linux AppImage of HEAD on the
+Ubuntu machine, starts the packaged app there, and checks it.
+
+```sh
+pnpm verify-appimage
+```
+
+- Options:
+  - `--host <name>` names the Ubuntu machine. The default is `my-linux`.
+  - `--out <dir>` moves the logs.
+  - `--screenshot-out <file>` also copies the window screenshot to this file.
+- Phases, in order:
+  1. Preflight: the local git state, SSH reach, and a new folder `/tmp/x-editor-appimage.XXXXXX`.
+     - The script also finds the graphical session of the logged-in user.
+  2. Code sync: a `git bundle` of HEAD over scp, cloned into that folder.
+     - Then `pnpm install --frozen-lockfile` runs in the clone.
+     - Uncommitted edits do not reach the build. The first row names them.
+  3. Build: the editor, the desktop main process, then `electron-builder --linux AppImage --x64`.
+     - The table shows the file name, the size in MB, and the SHA-256.
+     - The script checks that the package holds no `.env`, `google-token.json`, or `.x-editor-data`.
+  4. Launch: the AppImage starts in the Wayland or X11 session of the user.
+     - With no FUSE 2 (`libfuse.so.2`), the image runs with `APPIMAGE_EXTRACT_AND_RUN=1`.
+     - The check passes `--no-sandbox` only when the Chromium sandbox cannot start. The row names the reason.
+     - The profile, the configuration, the hub data, and the extracted image stay in the temporary folder.
+     - `X_EDITOR_DRIVE=0` is set. A new profile holds no "Act as hub" choice, so no hub starts.
+  5. Checks through the Chrome DevTools Protocol on 127.0.0.1 of the Ubuntu machine:
+     - The window title ends with "x-editor", and the editor mounts and takes typed text.
+     - The clipboard bridge of the preload script exists, and a round trip works.
+       - The check puts the earlier clipboard text back.
+     - The page is the `index.html` inside the package, not a dev server.
+     - A full page load gives no console error.
+     - No TCP socket uses port 17017 while the app runs.
+     - The app quits within 10 s after its window closes, and no process stays.
+     - A screenshot of the window comes back to this Mac.
+  6. Cleanup: the temporary folder goes, with the clone, `node_modules`, and the build output.
+- Logs:
+  - `.fleet-logs/<timestamp>-appimage/` holds `summary.txt`, `summary.json`, `run.log`, and one folder per machine.
+  - The Ubuntu folder holds one log per phase, `app.log` of the packaged app, and `appimage-window.png`.
+- The caches of electron-builder (`~/.cache/electron-builder`) and Electron (`~/.cache/electron`) stay on the Ubuntu machine, so the next build is faster.
+- Stop the run with Ctrl+C:
+  - The running steps stop, and the checks that did not start read SKIP.
+  - The cleanup stops the app of this run and removes the temporary folder.
+  - A second Ctrl+C does not stop the cleanup and adds no row.
+
 ## What does not work yet
 
 - Chunk encryption is designed but not implemented. Drive holds

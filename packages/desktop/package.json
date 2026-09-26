@@ -13,9 +13,11 @@
     "start": "pnpm build && electron .",
     "package": "electron-builder"
   },
+  "dependencies": {
+    "@x-editor/hub": "workspace:*"
+  },
   "devDependencies": {
     "@types/node": "^26.5.1",
-    "@x-editor/hub": "workspace:*",
     "electron": "^44.4.3",
     "electron-builder": "^26.15.3",
     "vitest": "^5.0.0"
@@ -40,6 +42,7 @@
     },
     "linux": {
       "target": [{ "target": "AppImage", "arch": ["x64"] }],
+      "executableName": "x-editor",
       "category": "Office"
     }
   }
