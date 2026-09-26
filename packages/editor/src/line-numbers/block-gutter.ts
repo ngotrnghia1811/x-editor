@@ -3,6 +3,7 @@ import type { EditorView } from "@milkdown/kit/prose/view"
 import {
   firstLineOffset,
   firstLineSelectors,
+  firstLineShift,
   numberTopLevelBlocks,
   planGutter,
   type BlockKind,
@@ -71,6 +72,8 @@ export function createBlockGutter(view: EditorView): BlockGutter {
   // the block, relative to `host`. Only a code block, a table, and a
   // divider need an extra read. WHY: a paragraph costs no extra read, so a
   // keystroke in a document of 2000 paragraphs costs the same as before.
+  // Round 22 (Unit 22E): a paragraph, a list, and a quote move down by the
+  // constant `firstLineShift`, with no read.
   function rowFor(kind: BlockKind, blockElement: HTMLElement, top: number): GutterRow {
     if (kind === "divider") return { top, kind, height: blockElement.offsetHeight }
     for (const selector of firstLineSelectors(kind)) {
@@ -87,7 +90,7 @@ export function createBlockGutter(view: EditorView): BlockGutter {
       // The weight does not move the baseline.
       return { top: top + offset, kind, font: `${style.fontSize}/${style.lineHeight} ${style.fontFamily}` }
     }
-    return { top, kind }
+    return { top: top + firstLineShift(kind), kind }
   }
 
   // The row of each block, relative to `host`: the top edge of the block,

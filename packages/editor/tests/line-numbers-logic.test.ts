@@ -4,6 +4,7 @@ import {
   blockKind,
   firstLineOffset,
   firstLineSelectors,
+  firstLineShift,
   numberTopLevelBlocks,
   parseStoredLineNumbers,
   planGutter,
@@ -21,6 +22,7 @@ const schema = new Schema({
     heading: { group: "block", content: "inline*", attrs: { level: { default: 1 } } },
     blockquote: { group: "block", content: "block+" },
     bullet_list: { group: "block", content: "list_item+" },
+    ordered_list: { group: "block", content: "list_item+" },
     list_item: { content: "paragraph block*" },
     code_block: { group: "block", content: "text*", marks: "", code: true },
     hr: { group: "block" },
@@ -59,7 +61,7 @@ describe("block numbers", () => {
     ])
     const blocks = numberTopLevelBlocks(doc)
     expect(blocks.map((block) => block.number)).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
-    expect(blocks.map((block) => block.kind)).toEqual(["h1", "text", "text", "text", "code", "divider", "h3", "text"])
+    expect(blocks.map((block) => block.kind)).toEqual(["h1", "paragraph", "list", "quote", "code", "divider", "h3", "paragraph"])
     // Each position is the start of that block in the document.
     blocks.forEach((block, index) => {
       expect(doc.resolve(block.pos).index(0)).toBe(index)
@@ -68,11 +70,25 @@ describe("block numbers", () => {
     })
   })
 
-  it("gives a heading of every level its own kind, and anything else the text kind", () => {
+  it("gives a heading of every level its own kind, and an unknown block the text kind", () => {
     for (let level = 1; level <= 6; level += 1) expect(blockKind(h(level, "x"))).toBe(`h${level}`)
     expect(blockKind({ type: { name: "heading" }, attrs: { level: 9 }, nodeSize: 2 })).toBe("text")
-    expect(blockKind(p("x"))).toBe("text")
+    expect(blockKind({ type: { name: "image-block" }, attrs: {}, nodeSize: 1 })).toBe("text")
+  })
+
+  it("gives a paragraph, and a list or a quote that starts with a paragraph, their own kind", () => {
+    expect(blockKind(p("x"))).toBe("paragraph")
+    expect(blockKind(p(""))).toBe("paragraph")
+    expect(blockKind(schema.node("bullet_list", null, [schema.node("list_item", null, [p("one")])]))).toBe("list")
+    expect(blockKind(schema.node("ordered_list", null, [schema.node("list_item", null, [p("one")])]))).toBe("list")
+    expect(blockKind(schema.node("blockquote", null, [p("quoted")]))).toBe("quote")
+  })
+
+  it("gives a quote that starts with another block the text kind", () => {
+    expect(blockKind(schema.node("blockquote", null, [h(2, "x"), p("y")]))).toBe("text")
+    expect(blockKind(schema.node("blockquote", null, [schema.node("code_block", null, [schema.text("x")])]))).toBe("text")
     expect(blockKind({ type: { name: "blockquote" }, attrs: {}, nodeSize: 4 })).toBe("text")
+    expect(blockKind({ type: { name: "bullet_list" }, attrs: {}, nodeSize: 4, firstChild: null })).toBe("text")
   })
 
   it("gives a code block, a table, and a divider their own kind", () => {
@@ -134,8 +150,13 @@ describe("first text line of a block", () => {
     expect(firstLineSelectors("table")).toEqual(["th > p, td > p", "th, td"])
   })
 
-  it("reads nothing more for a block whose first line is at its top edge", () => {
-    for (const kind of ["text", "h1", "h6", "divider"] as const) expect(firstLineSelectors(kind)).toEqual([])
+  it("reads nothing more for a block whose first line is at its top edge or at a fixed distance below it", () => {
+    for (const kind of ["text", "paragraph", "list", "quote", "h1", "h6", "divider"] as const) expect(firstLineSelectors(kind)).toEqual([])
+  })
+
+  it("moves a paragraph, a list, and a quote down by the 4px top padding of the paragraph, and no other kind", () => {
+    for (const kind of ["paragraph", "list", "quote"] as const) expect(firstLineShift(kind)).toBe(4)
+    for (const kind of ["text", "h1", "h2", "h3", "h4", "h5", "h6", "code", "table", "divider"] as const) expect(firstLineShift(kind)).toBe(0)
   })
 
   it("adds the top padding and the top border of the line element to its distance from the block top", () => {

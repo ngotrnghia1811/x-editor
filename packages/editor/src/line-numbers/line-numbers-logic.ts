@@ -19,8 +19,24 @@ export function parseStoredLineNumbers(raw: string | null): boolean {
 //   Their number goes on that line, with the font of that line.
 // - Round 22 (Unit 22D): a divider has no text. Its number goes on the
 //   middle of the rule.
+// - Round 22 (Unit 22E): a paragraph, and a list or a quote that starts
+//   with a paragraph, have their first text line below their top edge by
+//   the top padding of that paragraph (`FIRST_LINE_SHIFT`).
 // - Every other block uses the body text size at its top edge.
-export type BlockKind = "text" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "code" | "table" | "divider"
+export type BlockKind =
+  | "text"
+  | "paragraph"
+  | "list"
+  | "quote"
+  | "h1"
+  | "h2"
+  | "h3"
+  | "h4"
+  | "h5"
+  | "h6"
+  | "code"
+  | "table"
+  | "divider"
 
 // The part of a ProseMirror node this module reads. A structural type, so
 // a test can pass a node of any schema.
@@ -28,6 +44,7 @@ export interface BlockNodeLike {
   readonly type: { readonly name: string }
   readonly attrs: Readonly<Record<string, unknown>>
   readonly nodeSize: number
+  readonly firstChild?: BlockNodeLike | null
 }
 
 export interface DocLike<N extends BlockNodeLike> {
@@ -46,14 +63,24 @@ export interface NumberedBlock<N extends BlockNodeLike = BlockNodeLike> {
 // The node type names of `@milkdown/preset-commonmark` and
 // `@milkdown/preset-gfm` for the kinds with their own rule.
 const KIND_OF_TYPE: Readonly<Record<string, BlockKind>> = {
+  paragraph: "paragraph",
   code_block: "code",
   table: "table",
   hr: "divider",
 }
 
+function startsWithParagraph(node: BlockNodeLike | null | undefined): boolean {
+  return node?.firstChild?.type.name === "paragraph"
+}
+
 export function blockKind(node: BlockNodeLike): BlockKind {
   const named = KIND_OF_TYPE[node.type.name]
   if (named) return named
+  // A list: the first line is the paragraph of its first item. WHY the
+  // check: an item can start with another block, for example a code block,
+  // and then the top edge rule applies.
+  if (node.type.name === "bullet_list" || node.type.name === "ordered_list") return startsWithParagraph(node.firstChild) ? "list" : "text"
+  if (node.type.name === "blockquote") return startsWithParagraph(node) ? "quote" : "text"
   if (node.type.name !== "heading") return "text"
   const level = Number(node.attrs.level)
   if (level >= 1 && level <= 6 && Number.isInteger(level)) return `h${level}` as BlockKind
@@ -87,6 +114,21 @@ export function firstLineSelectors(kind: BlockKind): readonly string[] {
   if (kind === "code") return CODE_FIRST_LINE
   if (kind === "table") return TABLE_FIRST_LINE
   return AT_TOP_EDGE
+}
+
+// Round 22 (Unit 22E): the top padding of a paragraph, in pixels. Crepe's
+// `reset.css` sets `.milkdown .ProseMirror p { padding: 4px 0 }`, a fixed
+// value that no theme of `style.css` changes. The list item and the quote
+// hold the same paragraph, with no padding of their own above it.
+const PARAGRAPH_PADDING_TOP = 4
+
+// Round 22 (Unit 22E): the distance from the top edge of a block to its
+// first text line, for a kind where that distance is a constant. WHY a
+// constant and not a read: `block-gutter.ts` then reads no more of the
+// page for a paragraph, so a keystroke in 2000 paragraphs costs the same.
+export function firstLineShift(kind: BlockKind): number {
+  if (kind === "paragraph" || kind === "list" || kind === "quote") return PARAGRAPH_PADDING_TOP
+  return 0
 }
 
 // One row of the gutter: where its number goes, and how big the text of
