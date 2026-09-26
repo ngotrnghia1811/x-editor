@@ -274,12 +274,15 @@ async function runChecks(rows, page, consoleErrors) {
   return { tier, succeeded }
 }
 
-// Round 22 (Unit 22D): at a window 1280 pixels wide, with the sidebar at
-// its default width, every toolbar control sits on one row, Export and
-// Import too. The check reads the top edge of each visible control. The
-// window goes back to its size from before the check.
+// Round 22 (Unit 22D, Unit 22E): with the sidebar at its default width,
+// every toolbar control sits on one row, Export and Import too, in a window
+// 1200 pixels wide (the default width of the Electron window,
+// `packages/desktop/src/main/create-window.ts`) and in one 1280 pixels
+// wide. The check reads the top edge of each visible control, and the
+// space left at the right end of the row (`slack`). The window goes back
+// to its size from before the check.
 async function runToolbarOneRowCheck(rows, page, electronApp) {
-  const label = "Toolbar: every control, Export and Import too, sits on one row in a window 1280 pixels wide"
+  const label = "Toolbar: every control, Export and Import too, sits on one row in a window 1200 pixels wide (the Electron default) and 1280 pixels wide"
   const setContentSize = (size) =>
     electronApp.evaluate(({ BrowserWindow }, next) => {
       const window = BrowserWindow.getAllWindows()[0]
@@ -287,27 +290,46 @@ async function runToolbarOneRowCheck(rows, page, electronApp) {
       window.setContentSize(next[0], next[1])
       return before
     }, size)
-  const before = await setContentSize([1280, 800])
-  await page.waitForFunction(() => window.innerWidth === 1280, null, { timeout: 5000 }).catch(() => {})
-  await page.waitForTimeout(300)
-  const layout = await page.evaluate(() => {
-    const tops = new Set()
-    for (const control of document.querySelectorAll(".x-toolbar button, .x-toolbar select")) {
-      const box = control.getBoundingClientRect()
-      if (box.width > 0) tops.add(Math.round(box.top))
-    }
-    const top = (name) => {
-      const control = [...document.querySelectorAll(".x-toolbar button")].find((button) => button.getAttribute("aria-label")?.startsWith(name))
-      return control ? Math.round(control.getBoundingClientRect().top) : null
-    }
-    return { viewport: window.innerWidth, rows: tops.size, undo: top("Undo"), exportTop: top("Export Markdown"), importTop: top("Import Markdown") }
-  })
+  const readLayout = () =>
+    page.evaluate(() => {
+      const tops = new Set()
+      let right = 0
+      for (const control of document.querySelectorAll(".x-toolbar button, .x-toolbar select")) {
+        const box = control.getBoundingClientRect()
+        if (box.width > 0) {
+          tops.add(Math.round(box.top))
+          right = Math.max(right, box.right)
+        }
+      }
+      const top = (name) => {
+        const control = [...document.querySelectorAll(".x-toolbar button")].find((button) => button.getAttribute("aria-label")?.startsWith(name))
+        return control ? Math.round(control.getBoundingClientRect().top) : null
+      }
+      const bar = document.querySelector(".x-toolbar")?.getBoundingClientRect()
+      return {
+        viewport: window.innerWidth,
+        rows: tops.size,
+        slack: bar ? Math.round(bar.right - right) : null,
+        undo: top("Undo"),
+        exportTop: top("Export Markdown"),
+        importTop: top("Import Markdown"),
+      }
+    })
+  const layouts = []
+  let before = null
+  for (const width of [1200, 1280]) {
+    const previous = await setContentSize([width, 800])
+    before ??= previous
+    await page.waitForFunction((want) => window.innerWidth === want, width, { timeout: 5000 }).catch(() => {})
+    await page.waitForTimeout(300)
+    layouts.push({ width, ...(await readLayout()) })
+  }
   await setContentSize(before)
   addResult(
     rows,
     label,
-    layout.viewport === 1280 && layout.rows === 1 && layout.exportTop === layout.undo && layout.importTop === layout.undo,
-    `${JSON.stringify(layout)}, window content size before the check=${JSON.stringify(before)}`,
+    layouts.every((layout) => layout.viewport === layout.width && layout.rows === 1 && layout.exportTop === layout.undo && layout.importTop === layout.undo),
+    `${JSON.stringify(layouts)}, window content size before the check=${JSON.stringify(before)}`,
   )
 }
 

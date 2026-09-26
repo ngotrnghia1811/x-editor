@@ -1,8 +1,9 @@
-/* Round 22 (Unit 22D): every control fits on one row in a window 1280
-   pixels wide with the sidebar at its default width, with room left for a
-   scroll bar. The gaps are small and the separators have no margin for
-   that reason. The buttons keep their 2rem size. A narrower window still
-   wraps the row, so no control is ever cut off. */
+/* Round 22 (Unit 22E): every control fits on one row in a window 1200
+   pixels wide, the default size of the Electron window, with the sidebar
+   at its default width and room left for a scroll bar. The gaps are small
+   and the separators have no margin for that reason. A window narrower
+   than about 1150 pixels still wraps the row, so no control is ever cut
+   off and no control moves into a menu. */
 .x-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -21,10 +22,14 @@
   background: var(--x-border-color, #d0d0d0);
 }
 
+/* Round 22 (Unit 22E): 1.75rem wide and 2rem high, with a small side
+   padding. WHY: at 2rem wide, the row needed about 1010 pixels, and the
+   main column of a 1200 pixel window has 959. Each glyph still fits, and
+   the target stays larger than the 24 by 24 pixel minimum of WCAG 2.2. */
 .x-toolbar-button {
-  min-width: 2rem;
+  min-width: 1.75rem;
   height: 2rem;
-  padding: 0 0.5rem;
+  padding: 0 0.25rem;
   border: 1px solid transparent;
   border-radius: 4px;
   background: transparent;
