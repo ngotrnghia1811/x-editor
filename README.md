@@ -709,11 +709,20 @@ pnpm verify-appimage
   3. Build: the editor, the desktop main process, then `electron-builder --linux AppImage --x64`.
      - The table shows the file name, the size in MB, and the SHA-256.
      - The script checks that the package holds no `.env`, `google-token.json`, or `.x-editor-data`.
+     - The build log must not say that the icon or `desktopName` is missing.
+     - The table shows the size of `app.asar` and the number of `googleapis` files in it.
   4. Launch: the AppImage starts in the Wayland or X11 session of the user.
-     - With no FUSE 2 (`libfuse.so.2`), the image runs with `APPIMAGE_EXTRACT_AND_RUN=1`.
+     - With FUSE 2 (`libfuse.so.2`), the AppImage mounts its own file system, the normal way.
+       - A row proves that the app runs from a `.mount_*` FUSE mount, with no `APPIMAGE_EXTRACT_AND_RUN`.
+       - A row proves that the mount is gone after the app quits.
+     - With no FUSE 2, the image runs with `APPIMAGE_EXTRACT_AND_RUN=1` from an extracted folder.
+       - The same two rows then prove the extracted folder, and that it is gone after the quit.
      - The check passes `--no-sandbox` only when the Chromium sandbox cannot start. The row names the reason.
-     - The profile, the configuration, the hub data, and the extracted image stay in the temporary folder.
+     - The profile, the configuration, the hub data, the mount, and the extracted image stay in the temporary folder.
      - `X_EDITOR_DRIVE=0` is set. A new profile holds no "Act as hub" choice, so no hub starts.
+     - Before the start, the script takes two files out of the image:
+       - `x-editor.desktop` must hold Name, Comment, Categories, Icon, and StartupWMClass.
+       - The icon must be the committed `icon.png`, byte for byte, at 512 x 512 pixels.
   5. Checks through the Chrome DevTools Protocol on 127.0.0.1 of the Ubuntu machine:
      - The window title ends with "x-editor", and the editor mounts and takes typed text.
      - The clipboard bridge of the preload script exists, and a round trip works.
@@ -724,6 +733,7 @@ pnpm verify-appimage
      - The app quits within 10 s after its window closes, and no process stays.
      - A screenshot of the window comes back to this Mac.
   6. Cleanup: the temporary folder goes, with the clone, `node_modules`, and the build output.
+     - A FUSE mount of the run that is still there is unmounted first.
 - Logs:
   - `.fleet-logs/<timestamp>-appimage/` holds `summary.txt`, `summary.json`, `run.log`, and one folder per machine.
   - The Ubuntu folder holds one log per phase, `app.log` of the packaged app, and `appimage-window.png`.

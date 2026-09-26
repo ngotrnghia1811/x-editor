@@ -99,3 +99,13 @@ export declare function parseProbeLine(stdout: string): ProbeResult | null
 export declare function evaluateProbe(result: ProbeResult | null, options: { packageRoot: string }): CheckRow[]
 export declare function evaluateQuit(values: Record<string, string>): CheckRow
 export declare function evaluateHubPort(values: Record<string, string>, connectionLabel: string | null | undefined): CheckRow
+
+export type LaunchMode = "fuse" | "extract-and-run"
+export declare function evaluateLaunchModeProof(values: Record<string, string>, mode: LaunchMode): CheckRow
+export declare function evaluateMountGone(values: Record<string, string>, mode: LaunchMode): CheckRow
+export declare function parseDesktopEntry(stdout: string): Record<string, string>
+export declare const EXPECTED_DESKTOP_FILE: string
+export declare function evaluateDesktopEntry(fileName: string | null, entry: Record<string, string>): CheckRow
+export declare function evaluateIcon(values: Record<string, string>, expectedSha256: string): CheckRow
+export declare function findPackagingWarnings(output: string): string[]
+export declare function evaluateAsar(values: Record<string, string>): CheckRow

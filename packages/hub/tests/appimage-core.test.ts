@@ -14,15 +14,22 @@ import {
   decideLaunchMode,
   decideSandbox,
   describeConsoleError,
+  evaluateAsar,
+  evaluateDesktopEntry,
   evaluateHubPort,
+  evaluateIcon,
+  evaluateLaunchModeProof,
+  evaluateMountGone,
   evaluateProbe,
   evaluateQuit,
   findBuildError,
+  findPackagingWarnings,
   findPageTarget,
   formatMegabytes,
   isPackagedPageUrl,
   parseAppimageArgs,
   parseArtifactLines,
+  parseDesktopEntry,
   parseProbeArgs,
   parseProbeLine,
   parseSecretFiles,
@@ -318,5 +325,146 @@ describe("evaluateQuit and evaluateHubPort", () => {
     expect(evaluateHubPort({ PORT_17017_SOCKETS: "0", LISTEN_BY_APP: "udp:0.0.0.0:21027" }, "Offline")).toMatchObject({ status: "PASS" })
     expect(evaluateHubPort({ PORT_17017_SOCKETS: "1" }, "Synced").status).toBe("FAIL")
     expect(evaluateHubPort({}, null).status).toBe("FAIL")
+  })
+})
+
+// Unit 23A: the proof of the launch mode, both branches, and the checks of
+// the desktop entry, the icon, and the build warnings.
+describe("evaluateLaunchModeProof and evaluateMountGone", () => {
+  const fuseRunning = {
+    APPDIR_OF_APP: "/tmp/x-editor-appimage.ab/run/.mount_x-editAbC123",
+    APPDIR_FSTYPE: "fuse.x-editor-0.1.0.AppImage",
+    EXTRACT_ENV: "0",
+    APP_EXE: "/tmp/x-editor-appimage.ab/run/.mount_x-editAbC123/x-editor",
+  }
+  const extractRunning = {
+    APPDIR_OF_APP: "/tmp/x-editor-appimage.ab/run/appimage_extracted_6c08a5",
+    APPDIR_FSTYPE: "",
+    EXTRACT_ENV: "1",
+  }
+
+  it("passes the FUSE branch for a FUSE mount with no APPIMAGE_EXTRACT_AND_RUN", () => {
+    const result = evaluateLaunchModeProof(fuseRunning, "fuse")
+    expect(result.status).toBe("PASS")
+    expect(result.evidence).toContain("mount type fuse.x-editor-0.1.0.AppImage")
+  })
+
+  it("fails the FUSE branch for an extracted folder, a missing mount, or APPIMAGE_EXTRACT_AND_RUN", () => {
+    expect(evaluateLaunchModeProof(extractRunning, "fuse").status).toBe("FAIL")
+    expect(evaluateLaunchModeProof({ ...fuseRunning, APPDIR_FSTYPE: "" }, "fuse").status).toBe("FAIL")
+    expect(evaluateLaunchModeProof({ ...fuseRunning, EXTRACT_ENV: "1" }, "fuse").status).toBe("FAIL")
+    expect(evaluateLaunchModeProof({}, "fuse").evidence).toContain("APPDIR (not found)")
+  })
+
+  it("passes the extract-and-run branch for the extracted folder, and fails it for a FUSE mount", () => {
+    expect(evaluateLaunchModeProof(extractRunning, "extract-and-run").status).toBe("PASS")
+    expect(evaluateLaunchModeProof(fuseRunning, "extract-and-run").status).toBe("FAIL")
+  })
+
+  it("passes the check after the quit only when no mount and no folder is left, in both branches", () => {
+    const gone = { MOUNT_LEFT: "0", APPDIR_LEFT: "no", EXTRACT_LEFT: "no" }
+    expect(evaluateMountGone({ ...fuseRunning, ...gone }, "fuse").status).toBe("PASS")
+    expect(evaluateMountGone({ ...extractRunning, ...gone }, "extract-and-run").status).toBe("PASS")
+    expect(evaluateMountGone({ ...fuseRunning, ...gone, MOUNT_LEFT: "1" }, "fuse").status).toBe("FAIL")
+    expect(evaluateMountGone({ ...fuseRunning, ...gone, APPDIR_LEFT: "yes" }, "fuse").status).toBe("FAIL")
+    expect(evaluateMountGone({ ...extractRunning, ...gone, EXTRACT_LEFT: "yes" }, "extract-and-run").status).toBe("FAIL")
+    expect(evaluateMountGone(gone, "fuse").status).toBe("FAIL")
+  })
+
+  it("reads APPDIR from the app environment and waits for the mount to go after the quit", () => {
+    const script = buildLaunchScript({
+      tmp: "/tmp/x-editor-appimage.ab",
+      appImage: "/tmp/x.AppImage",
+      guiExports: "",
+      environment: buildAppEnvironment({ tmp: "/tmp/x-editor-appimage.ab", hubPort: 40002, extractAndRun: false }),
+      launchArgs: [],
+      cdpPort: 40001,
+      probeArgs: [],
+    })
+    const order = ["--action check", "APPDIR_OF_APP=", "APPDIR_FSTYPE=", "--action quit", "MOUNT_LEFT=", "APPDIR_LEFT="]
+    const positions = order.map((part) => script.indexOf(part))
+    expect(positions.every((position) => position >= 0)).toBe(true)
+    expect([...positions].sort((a, b) => a - b)).toEqual(positions)
+    expect(script).toContain('/proc/$APP_PID/environ')
+    expect(script).not.toContain("APPIMAGE_EXTRACT_AND_RUN='1'")
+  })
+
+  it("unmounts a leftover FUSE mount of the run before it removes the folder", () => {
+    const script = buildAppimageCleanupScript({ tmp: "/tmp/x-editor-appimage.ab12" })
+    expect(script.indexOf("fusermount -u")).toBeGreaterThan(-1)
+    expect(script.indexOf("fusermount -u")).toBeLessThan(script.indexOf('rm -rf "$TMP"'))
+    expect(script).toContain('cat "$TMP/appdir.txt"')
+    execFileSync("bash", ["-n"], { input: script })
+  })
+})
+
+describe("evaluateDesktopEntry, evaluateIcon, and findPackagingWarnings", () => {
+  const desktopStdout = [
+    "DESKTOP_FILE=x-editor.desktop",
+    "DESKTOP_LINE=[Desktop Entry]",
+    "DESKTOP_LINE=Name=x-editor",
+    "DESKTOP_LINE=Exec=AppRun --no-sandbox %U",
+    "DESKTOP_LINE=Terminal=false",
+    "DESKTOP_LINE=Type=Application",
+    "DESKTOP_LINE=Icon=x-editor",
+    "DESKTOP_LINE=StartupWMClass=x-editor",
+    "DESKTOP_LINE=Comment=Markdown editor",
+    "DESKTOP_LINE=Categories=Office;",
+    "DESKTOP_LINE=",
+    "DESKTOP_LINE=[Desktop Action New]",
+    "DESKTOP_LINE=Name=Other",
+  ].join("\n")
+
+  it("reads only the [Desktop Entry] group", () => {
+    const entry = parseDesktopEntry(desktopStdout)
+    expect(entry["Name"]).toBe("x-editor")
+    expect(entry["Categories"]).toBe("Office;")
+    expect(Object.keys(entry)).not.toContain("[Desktop Action New]")
+  })
+
+  it("passes a complete x-editor.desktop, and names each missing or wrong field", () => {
+    expect(evaluateDesktopEntry("x-editor.desktop", parseDesktopEntry(desktopStdout)).status).toBe("PASS")
+    const entry = { ...parseDesktopEntry(desktopStdout), StartupWMClass: "x-editor-desktop" }
+    delete entry["Comment"]
+    const result = evaluateDesktopEntry("x-editor-desktop.desktop", entry)
+    expect(result.status).toBe("FAIL")
+    expect(result.evidence).toContain("want x-editor.desktop")
+    expect(result.evidence).toContain("no Comment")
+    expect(result.evidence).toContain("StartupWMClass")
+  })
+
+  it("passes the committed icon at 512 x 512, and fails another icon or another size", () => {
+    const sha = "b".repeat(64)
+    expect(evaluateIcon({ ICON_FILE: "x-editor.png", ICON_SHA256: sha, ICON_SIZE: "512x512" }, sha).status).toBe("PASS")
+    expect(evaluateIcon({ ICON_FILE: "x-editor.png", ICON_SHA256: "c".repeat(64), ICON_SIZE: "512x512" }, sha).evidence).toContain("(different)")
+    expect(evaluateIcon({ ICON_SHA256: sha, ICON_SIZE: "256x256" }, sha).status).toBe("FAIL")
+    expect(evaluateIcon({}, sha).status).toBe("FAIL")
+  })
+
+  it("finds the electron-builder lines about a missing desktopName or icon", () => {
+    const log = "  • building target=AppImage\n  • electron uses desktopName ...  reason=desktopName is not set in package.json\n  • default Electron icon is used  reason=application icon is not set\n"
+    expect(findPackagingWarnings(log)).toHaveLength(2)
+    expect(findPackagingWarnings("  • building target=AppImage\n")).toEqual([])
+  })
+
+  it("takes the desktop entry and the icon out of the image in a script that bash can parse", () => {
+    const script = buildLaunchProbeScript({ tmp: "/tmp/x-editor-appimage.ab", appImage: "/tmp/x.AppImage" })
+    expect(script).toContain('--appimage-extract "*.desktop"')
+    expect(script).toContain('--appimage-extract ".DirIcon"')
+    expect(script).toContain('rm -rf "$TMP/meta"')
+    execFileSync("bash", ["-n"], { input: script })
+  })
+})
+
+describe("evaluateAsar", () => {
+  it("names the size of app.asar and the number of googleapis files in it", () => {
+    const result = evaluateAsar({ ASAR_BYTES: "52000000", ASAR_GOOGLEAPIS_FILES: "1234" })
+    expect(result.status).toBe("PASS")
+    expect(result.evidence).toBe("app.asar 52.0 MB (52000000 bytes), googleapis files in it=1234")
+    expect(evaluateAsar({}).status).toBe("FAIL")
+  })
+
+  it("lists the googleapis files of app.asar in the build script", () => {
+    expect(buildBuildScript({ repo: "/tmp/r" })).toContain("ASAR_GOOGLEAPIS_FILES=")
   })
 })

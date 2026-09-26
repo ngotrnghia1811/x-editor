@@ -181,6 +181,10 @@ export function buildBuildScript({ repo }) {
     "ASAR=\"$(find ../../node_modules/.pnpm -maxdepth 4 -type d -path '*@electron/asar' -print -quit)\"",
     '[ -n "$ASAR" ] && node -e \'const a=require(process.argv[1]);for (const f of a.listPackage(process.argv[2])) if (/(^|\\/)(\\.env(\\..*)?|google-token\\.json|\\.x-editor-data)$/.test(f)) console.log("SECRET_FILE=app.asar:"+f)\' "$(realpath "$ASAR")" release/linux-unpacked/resources/app.asar',
     'echo "ASAR_CHECKED=${ASAR:+yes}"',
+    // Unit 23A: the size of app.asar, and the number of googleapis files in
+    // it, for `evaluateAsar`.
+    'echo "ASAR_BYTES=$(stat -c %s release/linux-unpacked/resources/app.asar 2>/dev/null)"',
+    '[ -n "$ASAR" ] && node -e \'const a=require(process.argv[1]);console.log("ASAR_GOOGLEAPIS_FILES="+a.listPackage(process.argv[2]).filter((f)=>/^[\\/\\\\]node_modules[\\/\\\\]googleapis[\\/\\\\]/.test(f)).length)\' "$(realpath "$ASAR")" release/linux-unpacked/resources/app.asar',
   ].join("\n")
 }
 
@@ -237,6 +241,18 @@ export function buildLaunchProbeScript({ tmp, appImage }) {
     'SANDBOX="$(find "$TMP/sb" -name chrome-sandbox -print -quit)"',
     'if [ -n "$SANDBOX" ]; then echo "SANDBOX_MODE=$(stat -c %a "$SANDBOX")"; echo "SANDBOX_OWNER=$(stat -c %U "$SANDBOX")"; fi',
     'cd "$TMP" && rm -rf "$TMP/sb"',
+    // Unit 23A: the desktop entry and the icon at the top of the image, for
+    // `evaluateDesktopEntry` and `evaluateIcon`. `.DirIcon` is the icon
+    // that a file manager shows for the AppImage file.
+    'mkdir -p "$TMP/meta" && cd "$TMP/meta" || exit 13',
+    '"$APPIMAGE" --appimage-extract "*.desktop" >/dev/null 2>&1',
+    '"$APPIMAGE" --appimage-extract ".DirIcon" >/dev/null 2>&1',
+    '"$APPIMAGE" --appimage-extract "*.png" >/dev/null 2>&1',
+    'DESKTOP="$(find "$TMP/meta/squashfs-root" -maxdepth 1 -name "*.desktop" -print -quit)"',
+    'if [ -n "$DESKTOP" ]; then echo "DESKTOP_FILE=$(basename "$DESKTOP")"; sed "s/^/DESKTOP_LINE=/" "$DESKTOP"; fi',
+    'ICON="$(readlink -f "$TMP/meta/squashfs-root/.DirIcon" 2>/dev/null)"',
+    `if [ -f "$ICON" ]; then echo "ICON_FILE=\${ICON#$TMP/meta/squashfs-root/}"; echo "ICON_SHA256=$(sha256sum "$ICON" | cut -d " " -f 1)"; echo "ICON_SIZE=$(node -e 'const b=require("fs").readFileSync(process.argv[1]);console.log(b.toString("ascii",12,16)==="IHDR"?b.readUInt32BE(16)+"x"+b.readUInt32BE(20):"not-png")' "$ICON")"; fi`,
+    'cd "$TMP" && rm -rf "$TMP/meta"',
     // Two free ports on 127.0.0.1: one for the DevTools protocol, one for
     // the in-process hub. Neither is 17017.
     `node -e 'const net=require("net");const take=()=>new Promise(r=>{const s=net.createServer().listen(0,"127.0.0.1",()=>{const p=s.address().port;s.close(()=>r(p))})});(async()=>{let a,b;do{a=await take()}while(a===${FORBIDDEN_HUB_PORT});do{b=await take()}while(b===${FORBIDDEN_HUB_PORT}||b===a);console.log("CDP_PORT="+a);console.log("HUB_PORT="+b)})()'`,
@@ -299,6 +315,15 @@ export function buildLaunchScript({ tmp, appImage, guiExports, environment, laun
     `echo "PORT_${FORBIDDEN_HUB_PORT}_SOCKETS=$(ss -Htan 2>/dev/null | awk '$4 ~ /:${FORBIDDEN_HUB_PORT}$/ || $5 ~ /:${FORBIDDEN_HUB_PORT}$/' | wc -l)"`,
     String.raw`PIDS_RE="$(pgrep -f -- "$TMP/" | paste -sd '|')"`,
     String.raw`echo "LISTEN_BY_APP=$([ -n "$PIDS_RE" ] && ss -Htlnup 2>/dev/null | grep -E "pid=($PIDS_RE)," | awk '{print $1 ":" $5}' | paste -sd ';')"`,
+    // Unit 23A: where the app runs from, for `evaluateLaunchModeProof`. The
+    // AppImage runtime sets APPDIR to its FUSE mount, or to the extracted
+    // folder, before it starts the app. The cleanup reads `appdir.txt`.
+    String.raw`APPDIR_OF_APP="$(tr '\0' '\n' < "/proc/$APP_PID/environ" 2>/dev/null | sed -n 's/^APPDIR=//p' | head -n 1)"`,
+    'echo "$APPDIR_OF_APP" > "$TMP/appdir.txt"',
+    'echo "APPDIR_OF_APP=$APPDIR_OF_APP"',
+    String.raw`echo "EXTRACT_ENV=$(tr '\0' '\n' < "/proc/$APP_PID/environ" 2>/dev/null | grep -c '^APPIMAGE_EXTRACT_AND_RUN=')"`,
+    'echo "APP_EXE=$(readlink "/proc/$APP_PID/exe")"',
+    String.raw`echo "APPDIR_FSTYPE=$(awk -v d="$APPDIR_OF_APP" '$2 == d { print $3 }' /proc/mounts | head -n 1)"`,
     'QUIT_START="$(date +%s%3N)"',
     `${probe} --action quit`,
     'echo "PROBE_QUIT_EXIT=$?"',
@@ -312,7 +337,15 @@ export function buildLaunchScript({ tmp, appImage, guiExports, environment, laun
     'echo "EXIT_WAIT_MS=$((QUIT_END - QUIT_START))"',
     'if [ "$EXITED" = yes ]; then wait "$APP_PID"; echo "EXIT_CODE=$?"; fi',
     // Chromium helper processes can end a moment after the main process.
+    // The FUSE process of the runtime unmounts the image after the app
+    // exits, so this waits up to 5 s for the mount to go.
     "sleep 1",
+    'for STEP in $(seq 1 50); do',
+    String.raw`  [ -n "$APPDIR_OF_APP" ] && awk -v d="$APPDIR_OF_APP" '$2 == d { found = 1 } END { exit !found }' /proc/mounts || break`,
+    "  sleep 0.1",
+    "done",
+    String.raw`echo "MOUNT_LEFT=$(awk -v d="$APPDIR_OF_APP" '$2 == d' /proc/mounts | wc -l)"`,
+    'if [ -n "$APPDIR_OF_APP" ] && [ -e "$APPDIR_OF_APP" ]; then echo "APPDIR_LEFT=yes"; else echo "APPDIR_LEFT=no"; fi',
     'LEFT="$(pgrep -f -- "$TMP/" | tr "\\n" " ")"',
     'echo "LEFTOVER_PIDS=$LEFT"',
     'if [ -n "$LEFT" ]; then ps -o pid=,args= -p "$(echo $LEFT | tr " " ",")" | sed "s/^/LEFTOVER_PROCESS=/" | cut -c 1-300; fi',
@@ -333,6 +366,14 @@ export function buildAppimageCleanupScript({ tmp }) {
     'case "$TMP" in /tmp/x-editor-appimage.*) ;; *) echo "REFUSED=not a folder of this check"; exit 3;; esac',
     'for PIDFILE in "$TMP"/*.pid; do [ -f "$PIDFILE" ] || continue; PGID="$(cat "$PIDFILE")"; kill -TERM -- "-$PGID" 2>/dev/null && echo "STOPPED_GROUP=$PGID"; done',
     'if pgrep -f -- "$TMP/" >/dev/null; then sleep 3; pkill -KILL -f -- "$TMP/" && echo "KILLED_LEFTOVERS=yes"; fi',
+    // Unit 23A: a FUSE mount of this run that is still there, for example
+    // after a stop by force. It can sit in the run folder, or where
+    // `appdir.txt` names it. `rm -rf` cannot remove a mounted folder.
+    'APPDIR_OF_APP="$(cat "$TMP/appdir.txt" 2>/dev/null)"',
+    String.raw`for MOUNT in $(awk -v t="$TMP/" -v d="$APPDIR_OF_APP" 'index($2, t) == 1 || (d != "" && $2 == d) { print $2 }' /proc/mounts); do`,
+    '  fusermount -u "$MOUNT" 2>/dev/null || fusermount -uz "$MOUNT" 2>/dev/null',
+    '  echo "UNMOUNTED=$MOUNT"',
+    "done",
     'rm -rf "$TMP" && echo "REMOVED=$TMP"',
     '[ ! -e "$TMP" ] && echo "TMP_GONE=yes"',
     'echo "PROCESSES_LEFT=$(pgrep -f -- "$TMP/" | wc -l)"',
@@ -511,4 +552,129 @@ export function evaluateHubPort(values, connectionLabel) {
     count === 0,
     `${Number.isFinite(count) ? count : "?"} TCP sockets on port ${FORBIDDEN_HUB_PORT}, sockets that the app listens on: ${values["LISTEN_BY_APP"] || "none"}, connection label ${JSON.stringify(connectionLabel ?? "")}`,
   )
+}
+
+// ---------------------------------------------------------------------------
+// Unit 23A: launch mode proof, desktop entry, icon, and build warnings
+// ---------------------------------------------------------------------------
+
+/**
+ * The proof row of the launch mode, from the `KEY=value` lines of the
+ * launch script. `mode` is the decision of `decideLaunchMode`.
+ * - "fuse": APPDIR is a FUSE mount (`/proc/mounts` type `fuse.*`) named
+ *   `.mount_*`, and the app has no APPIMAGE_EXTRACT_AND_RUN.
+ * - "extract-and-run": APPDIR is an `appimage_extracted_*` folder, it is
+ *   not a mount, and the app has APPIMAGE_EXTRACT_AND_RUN.
+ */
+export function evaluateLaunchModeProof(values, mode) {
+  const appdir = String(values["APPDIR_OF_APP"] ?? "")
+  const fstype = String(values["APPDIR_FSTYPE"] ?? "")
+  const extractEnv = values["EXTRACT_ENV"] ?? "?"
+  const passed =
+    mode === "fuse"
+      ? /\/\.mount_[^/]+$/.test(appdir) && fstype.startsWith("fuse") && extractEnv === "0"
+      : /\/appimage_extracted_[^/]+$/.test(appdir) && fstype === "" && extractEnv === "1"
+  return row(
+    "The app runs in the decided launch mode: from a FUSE mount, or from the extracted folder",
+    passed,
+    `mode ${mode}, APPDIR ${appdir || "(not found)"}, mount type ${fstype || "none"}, APPIMAGE_EXTRACT_AND_RUN in the app environment=${extractEnv === "1" ? "yes" : extractEnv === "0" ? "no" : "?"}, app executable ${values["APP_EXE"] || "?"}`,
+  )
+}
+
+/**
+ * After the quit: no mount at APPDIR, and no APPDIR folder, in both modes.
+ */
+export function evaluateMountGone(values, mode) {
+  const appdir = String(values["APPDIR_OF_APP"] ?? "")
+  const passed = appdir !== "" && values["MOUNT_LEFT"] === "0" && values["APPDIR_LEFT"] === "no" && values["EXTRACT_LEFT"] === "no"
+  return row(
+    "The FUSE mount, or the extracted image, is gone after the app quits",
+    passed,
+    `mode ${mode}, APPDIR ${appdir || "(not found)"}, mounts left there=${values["MOUNT_LEFT"] ?? "?"}, folder left=${values["APPDIR_LEFT"] ?? "?"}, extracted image left=${values["EXTRACT_LEFT"] ?? "?"}`,
+  )
+}
+
+// The `DESKTOP_LINE=` lines of the launch probe, as `key -> value` of the
+// `[Desktop Entry]` group.
+export function parseDesktopEntry(stdout) {
+  const entry = {}
+  let group = null
+  for (const raw of String(stdout).split(/\r?\n/)) {
+    if (!raw.startsWith("DESKTOP_LINE=")) continue
+    const line = raw.slice("DESKTOP_LINE=".length).trim()
+    const header = /^\[(.+)\]$/.exec(line)
+    if (header) {
+      group = header[1]
+      continue
+    }
+    const equals = line.indexOf("=")
+    if (group === "Desktop Entry" && equals > 0) entry[line.slice(0, equals)] = line.slice(equals + 1)
+  }
+  return entry
+}
+
+// The desktop entry that `packages/desktop/package.json` asks for.
+export const EXPECTED_DESKTOP_FILE = "x-editor.desktop"
+
+/**
+ * The row of the `.desktop` file at the top of the AppImage.
+ */
+export function evaluateDesktopEntry(fileName, entry) {
+  const problems = []
+  if (fileName !== EXPECTED_DESKTOP_FILE) problems.push(`file name ${JSON.stringify(fileName ?? null)}, want ${EXPECTED_DESKTOP_FILE}`)
+  const want = { Type: "Application", Name: "x-editor", Icon: "x-editor", StartupWMClass: "x-editor" }
+  for (const [key, value] of Object.entries(want)) if (entry[key] !== value) problems.push(`${key}=${JSON.stringify(entry[key] ?? null)}, want ${value}`)
+  if (!entry["Comment"]) problems.push("no Comment")
+  if (!String(entry["Categories"] ?? "").split(";").includes("Office")) problems.push(`Categories=${JSON.stringify(entry["Categories"] ?? null)}, want Office`)
+  if (!entry["Exec"]) problems.push("no Exec")
+  const shown = ["Name", "Comment", "Categories", "Icon", "StartupWMClass", "Exec"].map((key) => `${key}=${entry[key] ?? "(none)"}`).join("; ")
+  return row(
+    "Desktop entry inside the AppImage: x-editor.desktop with Name, Comment, Categories, Icon, and StartupWMClass",
+    problems.length === 0,
+    problems.length === 0 ? `${fileName}: ${shown}` : `${problems.join(", ")}. Found: ${shown}`,
+  )
+}
+
+/**
+ * The row of the icon at the top of the AppImage (`.DirIcon`). It must be
+ * the committed `packages/desktop/build-resources/icon.png`, byte for byte,
+ * so the default Electron icon cannot pass.
+ */
+export function evaluateIcon(values, expectedSha256) {
+  const sha = values["ICON_SHA256"] ?? null
+  const size = values["ICON_SIZE"] ?? null
+  const passed = sha !== null && sha === expectedSha256 && size === "512x512"
+  return row(
+    "Icon inside the AppImage: the x-editor icon, 512 x 512 pixels, not the default Electron icon",
+    passed,
+    `.DirIcon -> ${values["ICON_FILE"] ?? "(none)"}, size ${size ?? "?"}, sha256 ${sha ?? "?"}, committed icon.png sha256 ${expectedSha256}${sha !== null && sha !== expectedSha256 ? " (different)" : ""}`,
+  )
+}
+
+/**
+ * The app.asar row: its size, and the number of googleapis files in it.
+ */
+export function evaluateAsar(values) {
+  const bytes = Number.parseInt(values["ASAR_BYTES"] ?? "", 10)
+  const googleapisFiles = Number.parseInt(values["ASAR_GOOGLEAPIS_FILES"] ?? "", 10)
+  return row(
+    "app.asar size, and the googleapis files in it",
+    Number.isFinite(bytes),
+    `app.asar ${Number.isFinite(bytes) ? `${formatMegabytes(bytes)} (${bytes} bytes)` : "?"}, googleapis files in it=${Number.isFinite(googleapisFiles) ? googleapisFiles : "?"}`,
+  )
+}
+
+// electron-builder warnings that Unit 23A fixed. A line that names one of
+// them means that the icon or the desktop name is missing again.
+const PACKAGING_WARNINGS = [/desktopName is not set/, /default Electron icon is used/]
+
+/**
+ * The electron-builder log lines of the build that name a missing icon or a
+ * missing `desktopName`.
+ */
+export function findPackagingWarnings(output) {
+  return String(output)
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => PACKAGING_WARNINGS.some((pattern) => pattern.test(line)))
 }

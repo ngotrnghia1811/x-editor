@@ -18,8 +18,9 @@
 // `lib/appimage-core.mjs` and `lib/fleet-core.mjs`, with tests in
 // `packages/hub/tests/`. The process handling follows `verify-fleet.mjs`.
 import { spawn } from "node:child_process"
+import { createHash } from "node:crypto"
 import { existsSync } from "node:fs"
-import { appendFile, copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { appendFile, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -35,13 +36,20 @@ import {
   buildLaunchScript,
   decideLaunchMode,
   decideSandbox,
+  evaluateAsar,
+  evaluateDesktopEntry,
   evaluateHubPort,
+  evaluateIcon,
+  evaluateLaunchModeProof,
+  evaluateMountGone,
   evaluateProbe,
   evaluateQuit,
   findBuildError,
+  findPackagingWarnings,
   formatMegabytes,
   parseAppimageArgs,
   parseArtifactLines,
+  parseDesktopEntry,
   parseProbeLine,
   parseSecretFiles,
 } from "./lib/appimage-core.mjs"
@@ -70,6 +78,8 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, "..")
+// Unit 23A: the committed app icon. The icon inside the AppImage must match it.
+const ICON_FILE = path.join(REPO_ROOT, "packages/desktop/build-resources/icon.png")
 const PROBE_FILES = [
   { local: path.join(__dirname, "appimage-cdp-probe.mjs"), remote: "probe/appimage-cdp-probe.mjs" },
   { local: path.join(__dirname, "lib/appimage-core.mjs"), remote: "probe/lib/appimage-core.mjs" },
@@ -380,7 +390,13 @@ async function install(run) {
 }
 
 async function build(run) {
-  const checks = ["Editor, desktop, and electron-builder Linux AppImage x64 build", "AppImage file: name, size, SHA-256", "Package holds no .env, google-token.json, or .x-editor-data"]
+  const checks = [
+    "Editor, desktop, and electron-builder Linux AppImage x64 build",
+    "AppImage file: name, size, SHA-256",
+    "Package holds no .env, google-token.json, or .x-editor-data",
+    "electron-builder names no missing icon and no missing desktopName",
+    evaluateAsar({}).check,
+  ]
   if (skipIfBlocked(run, run.host, "build", checks)) return
   const script = [pidFileLine(run, "build"), buildBuildScript({ repo: `${run.remoteTmp}/repo` })].join("\n")
   const result = await runRemote(run, "build", "build the AppImage", script, BUILD_MS)
@@ -407,11 +423,27 @@ async function build(run) {
     secrets.length === 0 ? `no such file in release/linux-unpacked, and none in app.asar (asar listed=${asarChecked})` : `found: ${secrets.join(", ")}`,
     [result],
   )
+  const warnings = findPackagingWarnings(`${result.stdout}\n${result.stderr}`)
+  addRow(run, run.host, "build", checks[3], warnings.length === 0 ? "PASS" : "FAIL", warnings.length === 0 ? "no \"desktopName is not set\" line and no \"default Electron icon is used\" line in the build log" : warnings.join(" | "), [result])
+  const asarRow = evaluateAsar(values)
+  run.facts.appAsar = asarRow.evidence
+  addRow(run, run.host, "build", asarRow.check, asarRow.status, asarRow.evidence, [result])
 }
 
 async function launch(run) {
   const probeChecks = evaluateProbe(null, { packageRoot: "" }).map((entry) => entry.check)
-  const checks = ["Launch mode: FUSE or extract-and-run", "Chromium sandbox: on, or --no-sandbox with the reason", ...probeChecks, "No hub and no connection on port 17017 while the app runs", "App quits cleanly within 10 s after its window closes, and leaves no process", "Screenshot copied back to this Mac"]
+  const metaChecks = [evaluateDesktopEntry(null, {}).check, evaluateIcon({}, "").check]
+  const checks = [
+    "Launch mode: FUSE or extract-and-run",
+    "Chromium sandbox: on, or --no-sandbox with the reason",
+    ...metaChecks,
+    ...probeChecks,
+    evaluateLaunchModeProof({}, "fuse").check,
+    "No hub and no connection on port 17017 while the app runs",
+    "App quits cleanly within 10 s after its window closes, and leaves no process",
+    evaluateMountGone({}, "fuse").check,
+    "Screenshot copied back to this Mac",
+  ]
   if (skipIfBlocked(run, run.host, "launch", checks)) return
   const appImage = run.artifact.path
   const probe = await runRemote(run, "launch", "FUSE, sandbox, and port probe", buildLaunchProbeScript({ tmp: run.remoteTmp, appImage }), QUICK_MS)
@@ -429,6 +461,12 @@ async function launch(run) {
     for (const check of checks.slice(2)) addRow(run, run.host, "launch", check, "SKIP", "skipped: the launch probe failed", [probe])
     return
   }
+  // Unit 23A: the desktop entry and the icon that the probe took out of the image.
+  const desktopRow = evaluateDesktopEntry(env["DESKTOP_FILE"] ?? null, parseDesktopEntry(probe.stdout))
+  addRow(run, run.host, "launch", desktopRow.check, desktopRow.status, desktopRow.evidence, [probe])
+  const iconSha256 = createHash("sha256").update(await readFile(ICON_FILE)).digest("hex")
+  const iconRow = evaluateIcon(env, iconSha256)
+  addRow(run, run.host, "launch", iconRow.check, iconRow.status, iconRow.evidence, [probe])
   run.notes.push(`Launch mode: ${mode.mode}. ${mode.reason}.`)
   run.notes.push(`Sandbox: ${sandbox.noSandbox ? "--no-sandbox" : "on"}. ${sandbox.reason}.`)
   run.notes.push("The app ran with --user-data-dir, XDG_CONFIG_HOME, TMPDIR, and X_EDITOR_HUB_DATA_DIR in the temporary folder, X_EDITOR_DRIVE=0, and X_EDITOR_HUB_PORT on a free port. A new profile holds no \"Act as hub\" choice, so the app starts no hub.")
@@ -450,10 +488,14 @@ async function launch(run) {
   const checkLine = result.stdout.split(/\r?\n/).filter((line) => line.startsWith("APPIMAGE_PROBE_RESULT ")).at(0) ?? ""
   const probeResult = parseProbeLine(checkLine)
   for (const entry of evaluateProbe(probeResult, { packageRoot })) addRow(run, run.host, "launch", entry.check, entry.status, entry.evidence, [result])
+  const modeRow = evaluateLaunchModeProof(values, mode.mode)
+  addRow(run, run.host, "launch", modeRow.check, modeRow.status, modeRow.evidence, [result])
   const hubRow = evaluateHubPort(values, probeResult?.connectionLabel)
   addRow(run, run.host, "launch", hubRow.check, hubRow.status, hubRow.evidence, [result])
   const quitRow = evaluateQuit(values)
   addRow(run, run.host, "launch", quitRow.check, quitRow.status, `${quitRow.evidence}, extracted image left=${values["EXTRACT_LEFT"] ?? "?"}`, [result])
+  const goneRow = evaluateMountGone(values, mode.mode)
+  addRow(run, run.host, "launch", goneRow.check, goneRow.status, goneRow.evidence, [result])
 
   // WHY: a stopped run copies nothing back, so this check did not start.
   if (run.interrupted) {
@@ -488,7 +530,11 @@ async function cleanup(run) {
   if (run.remoteTmp) {
     const result = await runRemote(run, "cleanup", "stop the processes of this run and remove the temporary folder", buildAppimageCleanupScript({ tmp: run.remoteTmp }), QUICK_MS, { detached: true })
     const values = parseKeyValueLines(result.stdout)
-    const stopped = [values["KILLED_LEFTOVERS"] === "yes" ? "killed leftover processes" : null, result.stdout.includes("STOPPED_GROUP=") ? "stopped leftover step process groups" : null].filter(Boolean)
+    const stopped = [
+      values["KILLED_LEFTOVERS"] === "yes" ? "killed leftover processes" : null,
+      result.stdout.includes("STOPPED_GROUP=") ? "stopped leftover step process groups" : null,
+      values["UNMOUNTED"] ? `unmounted a leftover FUSE mount ${values["UNMOUNTED"]}` : null,
+    ].filter(Boolean)
     const ok = values["TMP_GONE"] === "yes" && values["PROCESSES_LEFT"] === "0"
     addRow(
       run,
