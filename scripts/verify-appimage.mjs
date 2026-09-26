@@ -464,7 +464,7 @@ async function launch(run) {
   // Unit 23A: the desktop entry and the icon that the probe took out of the image.
   const desktopRow = evaluateDesktopEntry(env["DESKTOP_FILE"] ?? null, parseDesktopEntry(probe.stdout))
   addRow(run, run.host, "launch", desktopRow.check, desktopRow.status, desktopRow.evidence, [probe])
-  const iconSha256 = createHash("sha256").update(await readFile(ICON_FILE)).digest("hex")
+  const iconSha256 = existsSync(ICON_FILE) ? createHash("sha256").update(await readFile(ICON_FILE)).digest("hex") : "(no committed icon.png)"
   const iconRow = evaluateIcon(env, iconSha256)
   addRow(run, run.host, "launch", iconRow.check, iconRow.status, iconRow.evidence, [probe])
   run.notes.push(`Launch mode: ${mode.mode}. ${mode.reason}.`)

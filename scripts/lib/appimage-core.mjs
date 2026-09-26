@@ -247,7 +247,11 @@ export function buildLaunchProbeScript({ tmp, appImage }) {
     'mkdir -p "$TMP/meta" && cd "$TMP/meta" || exit 13',
     '"$APPIMAGE" --appimage-extract "*.desktop" >/dev/null 2>&1',
     '"$APPIMAGE" --appimage-extract ".DirIcon" >/dev/null 2>&1',
-    '"$APPIMAGE" --appimage-extract "*.png" >/dev/null 2>&1',
+    // `.DirIcon` is a link into `usr/share/icons`. The pattern of
+    // `--appimage-extract` does not match across a `/`, so this takes out
+    // the target of the link by its exact path.
+    'ICON_LINK="$(readlink "$TMP/meta/squashfs-root/.DirIcon" 2>/dev/null)"',
+    'if [ -n "$ICON_LINK" ]; then "$APPIMAGE" --appimage-extract "$ICON_LINK" >/dev/null 2>&1; fi',
     'DESKTOP="$(find "$TMP/meta/squashfs-root" -maxdepth 1 -name "*.desktop" -print -quit)"',
     'if [ -n "$DESKTOP" ]; then echo "DESKTOP_FILE=$(basename "$DESKTOP")"; sed "s/^/DESKTOP_LINE=/" "$DESKTOP"; fi',
     'ICON="$(readlink -f "$TMP/meta/squashfs-root/.DirIcon" 2>/dev/null)"',
@@ -316,13 +320,20 @@ export function buildLaunchScript({ tmp, appImage, guiExports, environment, laun
     String.raw`PIDS_RE="$(pgrep -f -- "$TMP/" | paste -sd '|')"`,
     String.raw`echo "LISTEN_BY_APP=$([ -n "$PIDS_RE" ] && ss -Htlnup 2>/dev/null | grep -E "pid=($PIDS_RE)," | awk '{print $1 ":" $5}' | paste -sd ';')"`,
     // Unit 23A: where the app runs from, for `evaluateLaunchModeProof`. The
-    // AppImage runtime sets APPDIR to its FUSE mount, or to the extracted
-    // folder, before it starts the app. The cleanup reads `appdir.txt`.
-    String.raw`APPDIR_OF_APP="$(tr '\0' '\n' < "/proc/$APP_PID/environ" 2>/dev/null | sed -n 's/^APPDIR=//p' | head -n 1)"`,
+    // app executable sits at the top of the image, so its folder is the
+    // FUSE mount, or the extracted folder. WHY not APPDIR from
+    // `/proc/<pid>/environ`: Chromium writes its process title over that
+    // memory, so the file no longer holds the environment. The cleanup
+    // reads `appdir.txt`.
+    'APP_EXE="$(readlink "/proc/$APP_PID/exe")"',
+    // With extract-and-run, the runtime stays, so the app is its child.
+    `if [ "$APP_EXE" = "$(readlink -f ${shellQuote(appImage)})" ]; then CHILD="$(pgrep -P "$APP_PID" | head -n 1)"; [ -n "$CHILD" ] && APP_EXE="$(readlink "/proc/$CHILD/exe")"; fi`,
+    'echo "APP_EXE=$APP_EXE"',
+    'APPDIR_OF_APP="$([ -n "$APP_EXE" ] && dirname "$APP_EXE")"',
     'echo "$APPDIR_OF_APP" > "$TMP/appdir.txt"',
     'echo "APPDIR_OF_APP=$APPDIR_OF_APP"',
-    String.raw`echo "EXTRACT_ENV=$(tr '\0' '\n' < "/proc/$APP_PID/environ" 2>/dev/null | grep -c '^APPIMAGE_EXTRACT_AND_RUN=')"`,
-    'echo "APP_EXE=$(readlink "/proc/$APP_PID/exe")"',
+    // The environment that this script gave the app.
+    'echo "EXTRACT_ENV=$([ -n "${APPIMAGE_EXTRACT_AND_RUN:-}" ] && echo 1 || echo 0)"',
     String.raw`echo "APPDIR_FSTYPE=$(awk -v d="$APPDIR_OF_APP" '$2 == d { print $3 }' /proc/mounts | head -n 1)"`,
     'QUIT_START="$(date +%s%3N)"',
     `${probe} --action quit`,

@@ -371,7 +371,7 @@ describe("evaluateLaunchModeProof and evaluateMountGone", () => {
     expect(evaluateMountGone(gone, "fuse").status).toBe("FAIL")
   })
 
-  it("reads APPDIR from the app environment and waits for the mount to go after the quit", () => {
+  it("finds APPDIR from the app executable and waits for the mount to go after the quit", () => {
     const script = buildLaunchScript({
       tmp: "/tmp/x-editor-appimage.ab",
       appImage: "/tmp/x.AppImage",
@@ -385,8 +385,11 @@ describe("evaluateLaunchModeProof and evaluateMountGone", () => {
     const positions = order.map((part) => script.indexOf(part))
     expect(positions.every((position) => position >= 0)).toBe(true)
     expect([...positions].sort((a, b) => a - b)).toEqual(positions)
-    expect(script).toContain('/proc/$APP_PID/environ')
+    expect(script).toContain('readlink "/proc/$APP_PID/exe"')
+    // With extract-and-run, the app is a child of the runtime.
+    expect(script).toContain("readlink -f '/tmp/x.AppImage'")
     expect(script).not.toContain("APPIMAGE_EXTRACT_AND_RUN='1'")
+    execFileSync("bash", ["-n"], { input: script })
   })
 
   it("unmounts a leftover FUSE mount of the run before it removes the folder", () => {
@@ -451,6 +454,8 @@ describe("evaluateDesktopEntry, evaluateIcon, and findPackagingWarnings", () => 
     const script = buildLaunchProbeScript({ tmp: "/tmp/x-editor-appimage.ab", appImage: "/tmp/x.AppImage" })
     expect(script).toContain('--appimage-extract "*.desktop"')
     expect(script).toContain('--appimage-extract ".DirIcon"')
+    // `.DirIcon` links into usr/share/icons, so the link target comes out too.
+    expect(script).toContain('--appimage-extract "$ICON_LINK"')
     expect(script).toContain('rm -rf "$TMP/meta"')
     execFileSync("bash", ["-n"], { input: script })
   })
