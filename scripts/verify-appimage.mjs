@@ -55,6 +55,7 @@ import {
   formatResultsTable,
   formatSeconds,
   LOCAL_HOST,
+  NOT_STARTED_EVIDENCE,
   parseKeyValueLines,
   parseSyncOutput,
   pickGuiEnvironment,
@@ -454,6 +455,11 @@ async function launch(run) {
   const quitRow = evaluateQuit(values)
   addRow(run, run.host, "launch", quitRow.check, quitRow.status, `${quitRow.evidence}, extracted image left=${values["EXTRACT_LEFT"] ?? "?"}`, [result])
 
+  // WHY: a stopped run copies nothing back, so this check did not start.
+  if (run.interrupted) {
+    addRow(run, run.host, "launch", checks.at(-1), "SKIP", NOT_STARTED_EVIDENCE)
+    return
+  }
   // The app log and the screenshot go into the log folder.
   const logTarget = path.join(run.logDir, run.host, "app.log")
   await scp(run, "launch", "scp the app log", `${run.host}:${run.remoteTmp}/app.log`, logTarget)
