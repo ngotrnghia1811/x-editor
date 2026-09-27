@@ -1,6 +1,6 @@
 import path from "node:path"
 import { DEFAULT_HUB_PORT, describeError } from "@x-editor/hub"
-import { app, BrowserWindow, clipboard, ipcMain } from "electron"
+import { app, BrowserWindow, clipboard, ipcMain, screen } from "electron"
 import { writeClipboardText } from "./clipboard-write"
 import { createMainWindow } from "./create-window"
 import type { DiscoveredHub } from "./discovery-packet"
@@ -9,6 +9,7 @@ import { resolveHubAutoStart, type HubAutoStartOutcome } from "./hub-auto-start"
 import { deleteRoomFromMain } from "./hub-room-delete"
 import { loadHubSettings, saveHubSettings } from "./hub-settings"
 import { InProcessHubController, type HubToggleState } from "./in-process-hub"
+import { boundsToSave, canSetWindowPosition, loadWindowBounds, resolveInitialWindowBounds, saveWindowBounds } from "./window-bounds"
 import {
   IPC_CLIPBOARD_READ_TEXT,
   IPC_CLIPBOARD_WRITE_TEXT,
@@ -102,9 +103,37 @@ ipcMain.handle(IPC_HUB_SET_ENABLED, async (_event, enabled: unknown): Promise<Hu
   return state
 })
 
+// Unit 24A, D1: `false` on Wayland, where the app cannot place its window,
+// so only the size is saved and restored there.
+function windowPositionSettable(): boolean {
+  return canSetWindowPosition({
+    platform: process.platform,
+    ozonePlatformSwitch: app.commandLine.getSwitchValue("ozone-platform"),
+    env: process.env,
+  })
+}
+
 function createWindow(): void {
-  mainWindow = createMainWindow()
+  const positionSettable = windowPositionSettable()
+  const userDataDir = app.getPath("userData")
+  // The primary display first, the order that `resolveInitialWindowBounds`
+  // expects.
+  const primary = screen.getPrimaryDisplay()
+  const workAreas = [primary, ...screen.getAllDisplays().filter((display) => display.id !== primary.id)].map((display) => display.workArea)
+  mainWindow = createMainWindow(resolveInitialWindowBounds({ saved: loadWindowBounds(userDataDir), workAreas, positionSettable }))
   const window = mainWindow
+
+  // WHY `close` and not `closed`: after `closed` the window is gone and has
+  // no bounds to read. `app.quit()` closes the window first, so a quit
+  // saves the bounds too. A failed save costs only the size and position,
+  // so it logs and the close goes on.
+  window.on("close", () => {
+    try {
+      saveWindowBounds(userDataDir, boundsToSave(window.getNormalBounds(), positionSettable))
+    } catch (error) {
+      console.error(`[desktop] could not save the window size and position: ${describeError(error)}`)
+    }
+  })
 
   discovery = startHubDiscoveryListener({
     onChange: (hubs) => {

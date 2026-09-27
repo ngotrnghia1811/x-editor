@@ -2,6 +2,7 @@ import path from "node:path"
 import { describeError } from "@x-editor/hub"
 import { app, BrowserWindow, session, shell } from "electron"
 import { isAllowedNavigationTarget, isSafeExternalUrl, type AppPageLocation } from "./navigation-policy"
+import type { InitialWindowBounds } from "./window-bounds"
 import { windowIconPath } from "./window-icon"
 
 const DEV_SERVER_URL = "http://localhost:5173"
@@ -54,13 +55,14 @@ function openExternalIfSafe(url: string): void {
   })
 }
 
-export function createMainWindow(): BrowserWindow {
+// Unit 24A, D1: `bounds` comes from `resolveInitialWindowBounds`
+// (`./window-bounds.ts`). With no `x` and `y`, Electron centers the window.
+export function createMainWindow(bounds: InitialWindowBounds): BrowserWindow {
   const preloadPath = path.join(__dirname, "..", "preload", "index.js")
   const iconPath = windowIconPath(process.platform, __dirname)
 
   const window = new BrowserWindow({
-    width: 1200,
-    height: 800,
+    ...bounds,
     ...(iconPath === null ? {} : { icon: iconPath }),
     // WHY hidden at first: a window that shows before its page paints
     // flashes an empty frame. `ready-to-show` below shows it after the
