@@ -118,9 +118,13 @@ The editor keeps every document in a left sidebar.
      IndexedDB storage. Every other machine removes its own local copy
      when the delete reaches it through sync. An undo reaches the other
      machines as a new document.
-5. Click the collapse button at the top of the sidebar to hide the list.
+5. Click **Pin** next to a document to keep it at the top of the list.
+   Click **Unpin** to put it back in time order. The pin syncs to every
+   machine. The command palette also offers **Pin this document** and
+   **Unpin this document** for the open document.
+6. Click the collapse button at the top of the sidebar to hide the list.
    The editor remembers this choice in the browser's own local storage.
-6. Drag the right edge of the sidebar to change its width, from 180 to 480
+7. Drag the right edge of the sidebar to change its width, from 180 to 480
    pixels. The editor column always keeps at least 360 pixels.
    - Press Tab to reach the edge. Press the Left or Right arrow key to
      change the width by 16 pixels, or by 64 pixels with Shift. Press Home
@@ -129,7 +133,7 @@ The editor keeps every document in a left sidebar.
    - The editor remembers the width in the browser's own local storage.
 
 The sidebar sorts documents newest first, by the time each one last
-changed. A document with no explicit title shows the text of its own
+changed. Pinned documents come first, newest first among themselves. A document with no explicit title shows the text of its own
 first heading instead of "Untitled".
 
 ### Title above the editor
@@ -564,6 +568,18 @@ pnpm --filter @x-editor/desktop start
 Set `X_EDITOR_DEV=1` before the second command to load the Vite dev
 server (`pnpm dev`, started separately) instead of the built bundle.
 
+### Window size and position
+
+The app remembers the size and the position of its window, and opens the
+next time at the same place.
+
+- On Ubuntu with Wayland, the app keeps the size only. Wayland does not let
+  an app place its own window.
+- If the saved position is off every screen, for example after you unplug a
+  monitor, the window opens in the middle of the main screen.
+- The app stores the values in `window-bounds.json` in its own `userData`
+  folder.
+
 ### Discovered hubs
 
 A dropdown in the connection panel, before the manual hub address field,
@@ -709,7 +725,7 @@ pnpm verify-appimage
   3. Build: the editor, the desktop main process, then `electron-builder --linux AppImage --x64`.
      - The table shows the file name, the size in MB, and the SHA-256.
      - The script checks that the package holds no `.env`, `google-token.json`, or `.x-editor-data`.
-     - The build log must not say that the icon or `desktopName` is missing.
+     - The build log must not say that the icon, `desktopName`, or the author is missing.
      - The table shows the size of `app.asar`. The row fails when a file of the full `googleapis` package is in it.
   4. Launch: the AppImage starts in the Wayland or X11 session of the user.
      - With FUSE 2 (`libfuse.so.2`), the AppImage mounts its own file system, the normal way.
@@ -729,6 +745,7 @@ pnpm verify-appimage
        - The check puts the earlier clipboard text back.
      - The page is the `index.html` inside the package, not a dev server.
      - A full page load gives no console error.
+       - Each error names its frame type (main frame, iframe, or worker), its world, and its page address.
      - No TCP socket uses port 17017 while the app runs.
      - The app quits within 10 s after its window closes, and no process stays.
      - A screenshot of the window comes back to this Mac.
@@ -743,10 +760,70 @@ pnpm verify-appimage
   - The cleanup stops the app of this run and removes the temporary folder.
   - A second Ctrl+C does not stop the cleanup and adds no row.
 
+## Install the app on all three machines
+
+Run one command on this Mac. It builds the packaged app from the current
+commit on each machine, and installs it there.
+
+```sh
+pnpm install-fleet
+```
+
+- Where the app goes:
+  - macOS (this Mac and `my-mini`): `/Applications/x-editor.app`.
+  - Ubuntu (`my-linux`): `~/Applications/x-editor.AppImage`.
+    - The desktop entry goes to `~/.local/share/applications/x-editor.desktop`.
+    - The icon goes to `~/.local/share/icons/hicolor/512x512/apps/x-editor.png`.
+- Options:
+  - `--host <name>` installs on one machine only: `local` for this Mac, `my-mini`, or `my-linux`.
+  - `--dest <folder>` installs into another folder on every machine. Use it for a test.
+    - On Ubuntu, the desktop entry and the icon then go into `<folder>/share`.
+  - `--restart` quits a running x-editor, installs, and starts it again.
+  - `--out <dir>` moves the logs.
+- Phases, in order:
+  1. Preflight: the local git state, a `git bundle` of HEAD, and a new temporary folder on each machine.
+  2. Running app check: a machine where x-editor runs is skipped, with a message.
+     - With `--restart`, the script sends the app a normal quit signal just before the install.
+     - The script never stops the app by force. If the app does not quit within 20 s, that machine is skipped.
+  3. Code sync: the bundle goes to each machine over scp, the same way as `pnpm verify-fleet`.
+  4. Build, on all machines at once: `pnpm install --frozen-lockfile`, the editor, the desktop app, and `electron-builder`.
+     - macOS builds an unpacked `x-editor.app`. It needs no DMG.
+     - Ubuntu builds the AppImage.
+  5. Install, one machine at a time:
+     - An app that is already at the target becomes one backup: `x-editor.app.previous` or `x-editor.AppImage.previous`.
+       The install replaces an older backup.
+     - macOS copies the app with `ditto`.
+     - A table row checks that the installed app matches the build, with the same app id and product name.
+  6. Cleanup: the temporary folder goes, with the clone, `node_modules`, and the build output.
+- Your documents stay. The install never touches the `userData` folder of the app, and it never changes the
+  app id (`com.x-editor.desktop`) or the product name (`x-editor`), so the new app reads the same folder.
+- The app is not signed. This is a personal project for 3 known machines.
+- On Ubuntu 24.04, the Chromium sandbox of the AppImage needs an AppArmor profile for its path.
+  - The desktop entry does not turn the sandbox off.
+  - When no profile exists, the summary prints the two `sudo` commands that add one.
+- Logs: `.fleet-logs/<timestamp>-install/` holds `summary.txt`, `summary.json`, `run.log`, and one folder per machine.
+- Stop the run with Ctrl+C: the running steps stop, and the cleanup removes the temporary folders.
+  An install that already started its final swap finishes it, so the target never stays empty.
+
+### Test the install script with a fake machine
+
+This test does not connect to a machine and installs nothing. It puts fake
+`ssh` and `scp` programs at the front of `PATH`.
+
+```sh
+pnpm install-fleet-harness
+```
+
+The test runs a normal install, a skip for a running app, a `--restart`, and a
+Ctrl+C during the build.
+
 ## What does not work yet
 
 - Chunk encryption is designed but not implemented. Drive holds
   plaintext today.
+- An image file cannot go into a document yet, because an image file does not
+  sync. A pasted image file shows a message instead. An image link from the
+  web works, through **Insert image**.
 
 ## Operations
 
