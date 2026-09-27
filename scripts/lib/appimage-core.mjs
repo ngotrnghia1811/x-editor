@@ -468,6 +468,70 @@ export function describeConsoleError(method, params) {
   return null
 }
 
+// ---------------------------------------------------------------------------
+// Unit 24A, Q1: where each console error comes from
+// ---------------------------------------------------------------------------
+
+/**
+ * The execution context id that one error event names, or null. Only the
+ * `Runtime` events name one. A `Log.entryAdded` entry names no context.
+ */
+export function errorContextId(method, params) {
+  if (method === "Runtime.consoleAPICalled") return typeof params?.executionContextId === "number" ? params.executionContextId : null
+  if (method === "Runtime.exceptionThrown") {
+    const id = params?.exceptionDetails?.executionContextId
+    return typeof id === "number" ? id : null
+  }
+  return null
+}
+
+/**
+ * The script URL that one error event names, or null: the top stack frame,
+ * the URL of the exception, or the URL of the log entry.
+ */
+export function errorScriptUrl(method, params) {
+  const top = (trace) => trace?.callFrames?.find((frame) => typeof frame?.url === "string" && frame.url.length > 0)?.url ?? null
+  if (method === "Runtime.consoleAPICalled") return top(params?.stackTrace)
+  if (method === "Runtime.exceptionThrown") return top(params?.exceptionDetails?.stackTrace) ?? (params?.exceptionDetails?.url || null)
+  if (method === "Log.entryAdded") return params?.entry?.url || null
+  return null
+}
+
+/**
+ * The frame type and the page address of one error. The probe collects:
+ * - `target`: the attached target of the event, when the event came from a
+ *   child session (a worker, or an out-of-process iframe), else null.
+ * - `context`: the `Runtime.executionContextCreated` context of the event.
+ * - `contextId`: the context id of the event, from `errorContextId`.
+ * - `frames`: frame id -> `{ url, parentId }`, from the frame tree and
+ *   `Page.frameNavigated`.
+ * - `mainFrameId`: the id of the top frame of the page.
+ * The frame type is "main frame", "iframe", or the target type (for example
+ * "worker"). A context that is not the default one adds the world name,
+ * for example "main frame, isolated world Electron Isolated Context".
+ */
+export function describeErrorSource({ target, context, contextId = null, frames, mainFrameId }) {
+  if (target) return { frameType: String(target.type || "unknown target"), pageUrl: target.url || "(no URL)" }
+  const aux = context?.auxData ?? null
+  const frameId = aux?.frameId ?? null
+  const frame = frameId && frames ? (frames[frameId] ?? null) : null
+  let frameType
+  if (!context && contextId !== null) frameType = `unknown (execution context ${contextId} was never reported by Runtime.executionContextCreated)`
+  else if (!context) frameType = "unknown (no execution context in the event)"
+  else if (!frameId) frameType = `no frame (context type ${aux?.type ?? "unknown"})`
+  else frameType = frameId === mainFrameId ? "main frame" : "iframe"
+  if (context && aux && aux.isDefault === false) frameType += `, ${aux.type ?? "non-default"} world${context.name ? ` ${JSON.stringify(context.name)}` : ""}`
+  const pageUrl = frame?.url || context?.origin || (mainFrameId && frames?.[mainFrameId]?.url) || "(no URL)"
+  return { frameType, pageUrl }
+}
+
+/**
+ * The text of one error with its source, for the result line.
+ */
+export function formatErrorWithSource(text, source, scriptUrl) {
+  return `${text} [frame: ${source.frameType}; page: ${source.pageUrl}${scriptUrl ? `; script: ${scriptUrl}` : ""}]`
+}
+
 // `true` when the page URL is the editor `index.html` of the package,
 // under `packageRoot`, and not a dev server.
 export function isPackagedPageUrl(href, packageRoot) {
@@ -677,9 +741,12 @@ export function evaluateAsar(values) {
   )
 }
 
-// electron-builder warnings that Unit 23A fixed. A line that names one of
-// them means that the icon or the desktop name is missing again.
-const PACKAGING_WARNINGS = [/desktopName is not set/, /default Electron icon is used/]
+// electron-builder warnings that Unit 23A and Unit 24A fixed. A line that
+// names one of them means that the icon, the desktop name, or the author
+// is missing again.
+// Unit 24A, Q1: the "author is missed" warning, fixed by the `author` field of
+// `packages/desktop/package.json`.
+const PACKAGING_WARNINGS = [/desktopName is not set/, /default Electron icon is used/, /author is missed/]
 
 /**
  * The electron-builder log lines of the build that name a missing icon or a

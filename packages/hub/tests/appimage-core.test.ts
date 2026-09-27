@@ -14,6 +14,10 @@ import {
   decideLaunchMode,
   decideSandbox,
   describeConsoleError,
+  describeErrorSource,
+  errorContextId,
+  errorScriptUrl,
+  formatErrorWithSource,
   evaluateAsar,
   evaluateDesktopEntry,
   evaluateHubPort,
@@ -256,6 +260,37 @@ describe("probe helpers", () => {
     expect(describeConsoleError("Log.entryAdded", { entry: { level: "warning", source: "other", text: "w" } })).toBeNull()
   })
 
+  // Unit 24A, Q1: the source of each console error.
+  it("reads the context id and the script URL of an error event", () => {
+    const consoleCall = { type: "error", executionContextId: 7, stackTrace: { callFrames: [{ url: "" }, { url: "node:electron/js2c/sandbox_bundle" }] } }
+    expect(errorContextId("Runtime.consoleAPICalled", consoleCall)).toBe(7)
+    expect(errorScriptUrl("Runtime.consoleAPICalled", consoleCall)).toBe("node:electron/js2c/sandbox_bundle")
+    const exception = { exceptionDetails: { executionContextId: 3, url: "file:///app/index.js" } }
+    expect(errorContextId("Runtime.exceptionThrown", exception)).toBe(3)
+    expect(errorScriptUrl("Runtime.exceptionThrown", exception)).toBe("file:///app/index.js")
+    expect(errorContextId("Log.entryAdded", { entry: { url: "file:///a" } })).toBeNull()
+    expect(errorScriptUrl("Log.entryAdded", { entry: { url: "file:///a" } })).toBe("file:///a")
+    expect(errorScriptUrl("Runtime.consoleAPICalled", { type: "error" })).toBeNull()
+  })
+
+  it("names the frame type and the page address of an error", () => {
+    const frames = { main: { url: "file:///run/resources/editor/index.html", parentId: null }, child: { url: "about:blank", parentId: "main" } }
+    const mainWorld = { id: 1, origin: "file://", name: "", auxData: { frameId: "main", isDefault: true, type: "default" } }
+    expect(describeErrorSource({ target: null, context: mainWorld, frames, mainFrameId: "main" })).toEqual({ frameType: "main frame", pageUrl: "file:///run/resources/editor/index.html" })
+    const isolated = { id: 2, origin: "", name: "Electron Isolated Context", auxData: { frameId: "main", isDefault: false, type: "isolated" } }
+    expect(describeErrorSource({ target: null, context: isolated, frames, mainFrameId: "main" }).frameType).toBe('main frame, isolated world "Electron Isolated Context"')
+    const iframe = { id: 3, origin: "null", name: "", auxData: { frameId: "child", isDefault: true, type: "default" } }
+    expect(describeErrorSource({ target: null, context: iframe, frames, mainFrameId: "main" })).toEqual({ frameType: "iframe", pageUrl: "about:blank" })
+    expect(describeErrorSource({ target: { type: "worker", url: "file:///w.js" }, context: null, frames, mainFrameId: "main" })).toEqual({ frameType: "worker", pageUrl: "file:///w.js" })
+    expect(describeErrorSource({ target: null, context: null, contextId: 9, frames, mainFrameId: "main" }).frameType).toContain("execution context 9 was never reported")
+    expect(describeErrorSource({ target: null, context: null, frames, mainFrameId: "main" })).toEqual({
+      frameType: "unknown (no execution context in the event)",
+      pageUrl: "file:///run/resources/editor/index.html",
+    })
+    expect(formatErrorWithSource("console.error: x", { frameType: "main frame", pageUrl: "file:///p" }, "file:///s.js")).toBe("console.error: x [frame: main frame; page: file:///p; script: file:///s.js]")
+    expect(formatErrorWithSource("console.error: x", { frameType: "worker", pageUrl: "file:///w" }, null)).toBe("console.error: x [frame: worker; page: file:///w]")
+  })
+
   it("accepts only the editor index.html inside the package as the page URL", () => {
     const root = "/tmp/x-editor-appimage.ab/run"
     expect(isPackagedPageUrl(`file://${root}/appimage_extracted_1/resources/editor/index.html?room=r`, root)).toBe(true)
@@ -444,9 +479,9 @@ describe("evaluateDesktopEntry, evaluateIcon, and findPackagingWarnings", () => 
     expect(evaluateIcon({}, sha).status).toBe("FAIL")
   })
 
-  it("finds the electron-builder lines about a missing desktopName or icon", () => {
-    const log = "  • building target=AppImage\n  • electron uses desktopName ...  reason=desktopName is not set in package.json\n  • default Electron icon is used  reason=application icon is not set\n"
-    expect(findPackagingWarnings(log)).toHaveLength(2)
+  it("finds the electron-builder lines about a missing desktopName, icon, or author", () => {
+    const log = "  • building target=AppImage\n  • electron uses desktopName ...  reason=desktopName is not set in package.json\n  • default Electron icon is used  reason=application icon is not set\n  ⚠ author is missed in the package.json  appPackageFile=/r/packages/desktop/package.json\n"
+    expect(findPackagingWarnings(log)).toHaveLength(3)
     expect(findPackagingWarnings("  • building target=AppImage\n")).toEqual([])
   })
 

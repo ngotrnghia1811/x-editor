@@ -394,7 +394,7 @@ async function build(run) {
     "Editor, desktop, and electron-builder Linux AppImage x64 build",
     "AppImage file: name, size, SHA-256",
     "Package holds no .env, google-token.json, or .x-editor-data",
-    "electron-builder names no missing icon and no missing desktopName",
+    "electron-builder names no missing icon, desktopName, or author",
     evaluateAsar({}).check,
   ]
   if (skipIfBlocked(run, run.host, "build", checks)) return
@@ -424,7 +424,7 @@ async function build(run) {
     [result],
   )
   const warnings = findPackagingWarnings(`${result.stdout}\n${result.stderr}`)
-  addRow(run, run.host, "build", checks[3], warnings.length === 0 ? "PASS" : "FAIL", warnings.length === 0 ? "no \"desktopName is not set\" line and no \"default Electron icon is used\" line in the build log" : warnings.join(" | "), [result])
+  addRow(run, run.host, "build", checks[3], warnings.length === 0 ? "PASS" : "FAIL", warnings.length === 0 ? "no \"desktopName is not set\", \"default Electron icon is used\", or \"author is missed\" line in the build log" : warnings.join(" | "), [result])
   const asarRow = evaluateAsar(values)
   run.facts.appAsar = asarRow.evidence
   addRow(run, run.host, "build", asarRow.check, asarRow.status, asarRow.evidence, [result])

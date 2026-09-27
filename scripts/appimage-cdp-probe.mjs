@@ -9,8 +9,22 @@
 // the window, the editor, the clipboard bridge, and the page URL, types a
 // text, takes a screenshot, and prints one `APPIMAGE_PROBE_RESULT {json}`
 // line. `--action quit` closes the window the way a user does.
+//
+// Unit 24A, Q1: each console error carries its frame type (main frame,
+// iframe, worker, and the world of its execution context) and the address
+// of its page, so the FUSE-only preload error can be traced to its frame.
 import { writeFile } from "node:fs/promises"
-import { buildTypingEvents, describeConsoleError, findPageTarget, parseProbeArgs, PROBE_RESULT_PREFIX } from "./lib/appimage-core.mjs"
+import {
+  buildTypingEvents,
+  describeConsoleError,
+  describeErrorSource,
+  errorContextId,
+  errorScriptUrl,
+  findPageTarget,
+  formatErrorWithSource,
+  parseProbeArgs,
+  PROBE_RESULT_PREFIX,
+} from "./lib/appimage-core.mjs"
 
 const parsed = parseProbeArgs(process.argv.slice(2))
 if (!parsed.ok) {
@@ -61,7 +75,9 @@ function openSession(url) {
         else waiter?.resolve(message.result)
         return
       }
-      for (const listener of listeners) listener(message.method, message.params)
+      // `sessionId` is set for an event of a child target (a worker, or an
+      // out-of-process iframe) that `Target.setAutoAttach` attached.
+      for (const listener of listeners) listener(message.method, message.params, message.sessionId ?? null)
     })
     socket.addEventListener("close", () => {
       for (const waiter of pending.values()) waiter.reject(new Error("the DevTools connection closed"))
@@ -72,12 +88,12 @@ function openSession(url) {
       "open",
       () =>
         resolve({
-          send(method, params = {}) {
+          send(method, params = {}, sessionId = null) {
             const id = nextId
             nextId += 1
             return new Promise((resolveSend, rejectSend) => {
               pending.set(id, { resolve: resolveSend, reject: rejectSend })
-              socket.send(JSON.stringify({ id, method, params }))
+              socket.send(JSON.stringify(sessionId ? { id, method, params, sessionId } : { id, method, params }))
             })
           },
           onEvent(listener) {
@@ -110,14 +126,63 @@ const EDITABLE = "#editor-root .milkdown [contenteditable='true']"
 
 async function runCheck(session) {
   const result = { ok: false, stage: "attach", consoleErrors: [] }
-  session.onEvent((method, params) => {
+  // Unit 24A, Q1: what the probe knows about the source of each error.
+  // Execution contexts are per session, so the key holds the session id.
+  const contexts = new Map()
+  const frames = {}
+  const targets = new Map()
+  let mainFrameId = null
+  const contextKey = (sessionId, id) => `${sessionId ?? "page"}:${id}`
+  session.onEvent((method, params, sessionId) => {
+    if (method === "Runtime.executionContextCreated" && params?.context) {
+      contexts.set(contextKey(sessionId, params.context.id), params.context)
+      return
+    }
+    if (method === "Page.frameNavigated" && params?.frame && !sessionId) {
+      frames[params.frame.id] = { url: params.frame.url, parentId: params.frame.parentId ?? null }
+      if (!params.frame.parentId) mainFrameId = params.frame.id
+      return
+    }
+    if (method === "Target.attachedToTarget" && params?.sessionId) {
+      targets.set(params.sessionId, { type: params.targetInfo?.type, url: params.targetInfo?.url })
+      // WHY no await: this runs in the event listener. A failure only
+      // means that this target reports no error, and the probe says so.
+      for (const domain of ["Runtime.enable", "Log.enable"]) {
+        session.send(domain, {}, params.sessionId).catch((error) => {
+          result.consoleErrors.push(`probe: could not enable ${domain} on the ${params.targetInfo?.type ?? "unknown"} target ${params.targetInfo?.url ?? ""}: ${describe(error)}`)
+        })
+      }
+      return
+    }
     const text = describeConsoleError(method, params)
-    if (text) result.consoleErrors.push(text)
+    if (!text) return
+    const contextId = errorContextId(method, params)
+    const source = describeErrorSource({
+      target: sessionId ? (targets.get(sessionId) ?? { type: "unknown child target" }) : null,
+      context: contextId === null ? null : (contexts.get(contextKey(sessionId, contextId)) ?? null),
+      contextId,
+      frames,
+      mainFrameId,
+    })
+    result.consoleErrors.push(formatErrorWithSource(text, source, errorScriptUrl(method, params)))
   })
   try {
+    await session.send("Page.enable")
+    // The frames that exist before the reload. `Page.frameNavigated` adds
+    // the frames of the reload.
+    const tree = await session.send("Page.getFrameTree")
+    const addTree = (node) => {
+      if (!node?.frame) return
+      frames[node.frame.id] = { url: node.frame.url, parentId: node.frame.parentId ?? null }
+      for (const child of node.childFrames ?? []) addTree(child)
+    }
+    addTree(tree?.frameTree)
+    mainFrameId = tree?.frameTree?.frame?.id ?? null
+    // Workers and out-of-process iframes run in targets of their own. Auto
+    // attach reports them as child sessions, with no pause at their start.
+    await session.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true })
     await session.send("Runtime.enable")
     await session.send("Log.enable")
-    await session.send("Page.enable")
     // WHY a reload: the page loaded before this probe attached, so its
     // first console messages are gone. The reload runs the whole load again
     // with the listeners on. WHY the wait first: a reload during the first

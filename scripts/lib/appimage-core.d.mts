@@ -80,6 +80,22 @@ export interface DevToolsTarget {
 export declare function findPageTarget(targets: unknown): DevToolsTarget | null
 export declare function buildTypingEvents(text: string): Array<{ type: "keyDown" | "keyUp"; key: string; text?: string; unmodifiedText?: string }>
 export declare function describeConsoleError(method: string, params: unknown): string | null
+
+export interface ErrorSourceInput {
+  target: { type?: string; url?: string } | null
+  context: { id?: number; origin?: string; name?: string; auxData?: { frameId?: string; isDefault?: boolean; type?: string } } | null
+  contextId?: number | null
+  frames: Record<string, { url?: string; parentId?: string | null }> | null
+  mainFrameId: string | null
+}
+export interface ErrorSource {
+  frameType: string
+  pageUrl: string
+}
+export declare function errorContextId(method: string, params: unknown): number | null
+export declare function errorScriptUrl(method: string, params: unknown): string | null
+export declare function describeErrorSource(input: ErrorSourceInput): ErrorSource
+export declare function formatErrorWithSource(text: string, source: ErrorSource, scriptUrl: string | null): string
 export declare function isPackagedPageUrl(href: string, packageRoot: string): boolean
 
 export interface ProbeResult {
