@@ -1,0 +1,134 @@
+import "fake-indexeddb/auto"
+import { describe, expect, it } from "vitest"
+import * as Y from "yjs"
+import { createSyncClient } from "../src/create-sync-client"
+import type { StorageLike } from "../src/storage"
+import { createWriteTracker, decodeJournal, encodeJournal, unloadJournalKey, type UnloadJournalEnvironment } from "../src/unload-journal"
+
+function memoryStorage(): StorageLike & { values: Map<string, string> } {
+  const values = new Map<string, string>()
+  return {
+    values,
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => void values.set(key, value),
+    removeItem: (key) => void values.delete(key),
+  }
+}
+
+function environment(): UnloadJournalEnvironment & { storage: ReturnType<typeof memoryStorage>; hide(): void } {
+  const storage = memoryStorage()
+  const events = new EventTarget()
+  return {
+    storage,
+    events: {
+      addEventListener: (type, listener) => events.addEventListener(type, listener),
+      removeEventListener: (type, listener) => events.removeEventListener(type, listener),
+    },
+    hide: () => events.dispatchEvent(new Event("pagehide")),
+  }
+}
+
+async function until(check: () => boolean): Promise<void> {
+  const deadline = Date.now() + 5000
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error("timed out")
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+}
+
+describe("unload journal helpers (Unit 24A fix)", () => {
+  it("encodes and decodes an update, and gives null for broken text", () => {
+    const update = new Uint8Array([0, 1, 2, 250, 255])
+    expect(decodeJournal(encodeJournal(update))).toEqual(update)
+    expect(decodeJournal("%%% not base64")).toBeNull()
+    expect(decodeJournal(null)).toBeNull()
+    expect(decodeJournal("")).toBeNull()
+  })
+
+  it("counts the writes that IndexedDB has not confirmed", () => {
+    const tracker = createWriteTracker()
+    expect(tracker.hasUncommitted()).toBe(false)
+    const first = tracker.noteWrite()
+    const second = tracker.noteWrite()
+    tracker.noteCommitted(first)
+    expect(tracker.hasUncommitted()).toBe(true)
+    tracker.noteCommitted(second)
+    expect(tracker.hasUncommitted()).toBe(false)
+    tracker.noteCommitted(first)
+    expect(tracker.hasUncommitted()).toBe(false)
+  })
+})
+
+describe("createSyncClient unloadJournal", () => {
+  it("saves the whole state on pagehide while a write is not committed", async () => {
+    const env = environment()
+    const room = `journal-save-${Date.now()}`
+    const client = createSyncClient({ room, initialHubUrl: null, storage: null, unloadJournal: env })
+    await client.whenIndexedDbSynced
+    client.doc.getMap("documents").set("a", "pinned")
+    env.hide()
+    const saved = decodeJournal(env.storage.getItem(unloadJournalKey(room)))
+    expect(saved).not.toBeNull()
+    const copy = new Y.Doc()
+    Y.applyUpdate(copy, saved ?? new Uint8Array())
+    expect(copy.getMap("documents").get("a")).toBe("pinned")
+    await client.destroy()
+  })
+
+  it("saves nothing on pagehide after the writes committed", async () => {
+    const env = environment()
+    const room = `journal-quiet-${Date.now()}`
+    const client = createSyncClient({ room, initialHubUrl: null, storage: null, unloadJournal: env })
+    await client.whenIndexedDbSynced
+    client.doc.getMap("documents").set("a", "pinned")
+    // A read-only transaction completes after the write commits.
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    env.hide()
+    expect(env.storage.getItem(unloadJournalKey(room))).toBeNull()
+    await client.destroy()
+  })
+
+  it("applies a journal at start, stores it in IndexedDB, and then removes it", async () => {
+    const env = environment()
+    const room = `journal-apply-${Date.now()}`
+    // A journal that an earlier page left, with a change that never reached
+    // IndexedDB.
+    const lost = new Y.Doc()
+    lost.getMap("documents").set("b", "renamed")
+    env.storage.setItem(unloadJournalKey(room), encodeJournal(Y.encodeStateAsUpdate(lost)))
+
+    const client = createSyncClient({ room, initialHubUrl: null, storage: null, unloadJournal: env })
+    await client.whenIndexedDbSynced
+    expect(client.doc.getMap("documents").get("b")).toBe("renamed")
+    await until(() => env.storage.getItem(unloadJournalKey(room)) === null)
+    await client.destroy()
+
+    // The change now lives in IndexedDB, with no journal left.
+    const reader = createSyncClient({ room, initialHubUrl: null, storage: null, unloadJournal: environment() })
+    await reader.whenIndexedDbSynced
+    expect(reader.doc.getMap("documents").get("b")).toBe("renamed")
+    await reader.destroy()
+  })
+
+  it("ignores a broken journal and removes it", async () => {
+    const env = environment()
+    const room = `journal-broken-${Date.now()}`
+    env.storage.setItem(unloadJournalKey(room), "%%% not base64")
+    const client = createSyncClient({ room, initialHubUrl: null, storage: null, unloadJournal: env })
+    await client.whenIndexedDbSynced
+    expect(client.doc.getMap("documents").size).toBe(0)
+    await until(() => env.storage.getItem(unloadJournalKey(room)) === null)
+    await client.destroy()
+  })
+
+  it("stops listening for pagehide after destroy", async () => {
+    const env = environment()
+    const room = `journal-destroy-${Date.now()}`
+    const client = createSyncClient({ room, initialHubUrl: null, storage: null, unloadJournal: env })
+    await client.whenIndexedDbSynced
+    client.doc.getMap("documents").set("a", "x")
+    await client.destroy()
+    env.hide()
+    expect(env.storage.getItem(unloadJournalKey(room))).toBeNull()
+  })
+})

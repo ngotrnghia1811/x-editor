@@ -249,7 +249,10 @@ export interface DocumentIndexClient {
 }
 
 export function createDocumentIndexClient(): DocumentIndexClient {
-  const syncClient = createSyncClient({ room: INDEX_ROOM_NAME })
+  // Unit 24A fix: the unload journal keeps an index change (a pin, a rename,
+  // a delete) that is less than one IndexedDB commit old when the page
+  // reloads or closes (`@x-editor/sync`, `unload-journal.ts`).
+  const syncClient = createSyncClient({ room: INDEX_ROOM_NAME, unloadJournal: true })
   const documents: DocumentsMap = syncClient.doc.getMap(DOCUMENTS_MAP_NAME)
   const scheduler = createBodyChangeScheduler(documents)
 

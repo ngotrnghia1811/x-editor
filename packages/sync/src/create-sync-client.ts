@@ -7,6 +7,17 @@ import { isValidHubUrl, readHubUrl, writeHubUrl, clearHubUrl } from "./hub-addre
 import { createConnectionStateStore, type ConnectionStateStore } from "./connection-state"
 import { roomDatabaseName } from "./local-room-data"
 import type { StorageLike } from "./storage"
+import {
+  createWriteTracker,
+  decodeJournal,
+  encodeJournal,
+  pageUnloadJournalEnvironment,
+  unloadJournalKey,
+  type UnloadJournalEnvironment,
+} from "./unload-journal"
+
+// The origin of the update that a journal applies at start.
+const UNLOAD_JOURNAL_ORIGIN = Symbol("x-editor unload journal")
 
 // Matches whatever `y-websocket` itself accepts, so this package never has
 // to restate that shape and can never drift from it.
@@ -30,6 +41,10 @@ export interface SyncClientOptions {
   // before the local IndexedDB copy opens. The undo of a delete puts the
   // saved state of the deleted document into a new room this way.
   initialUpdate?: Uint8Array
+  // Unit 24A fix: keeps a change that is less than one IndexedDB commit old
+  // when the page unloads (`./unload-journal.ts`). `true` uses the page
+  // itself. Tests pass their own environment. Off by default.
+  unloadJournal?: boolean | UnloadJournalEnvironment
 }
 
 export interface SyncClient {
@@ -59,7 +74,9 @@ export function createSyncClient(options: SyncClientOptions): SyncClient {
   awareness.setLocalStateField("user", localUser)
 
   const indexeddb = new IndexeddbPersistence(roomDatabaseName(options.room), doc)
-  const whenIndexedDbSynced = indexeddb.whenSynced.then(() => undefined)
+  const journal = options.unloadJournal === true ? pageUnloadJournalEnvironment() : options.unloadJournal || null
+  const stopJournal = journal ? startUnloadJournal(options.room, doc, indexeddb, journal) : null
+  const whenIndexedDbSynced = indexeddb.whenSynced.then(() => stopJournal?.applyAtStart())
 
   const stateStore = createConnectionStateStore("offline")
   const maxBackoffTime = options.maxBackoffTimeMs ?? DEFAULT_MAX_BACKOFF_MS
@@ -173,10 +190,99 @@ export function createSyncClient(options: SyncClientOptions): SyncClient {
     // destroyed, and the socket check fails when the provider is not
     // destroyed.
     async destroy(): Promise<void> {
+      stopJournal?.stop()
       detachProvider()
       await indexeddb.destroy()
       awareness.destroy()
       doc.destroy()
+    },
+  }
+}
+
+// Unit 24A fix: the unload journal of one client. See `./unload-journal.ts`
+// for the reason and the evidence.
+function startUnloadJournal(room: string, doc: Y.Doc, indexeddb: IndexeddbPersistence, environment: UnloadJournalEnvironment) {
+  const key = unloadJournalKey(room)
+  const tracker = createWriteTracker()
+  let stopped = false
+
+  // Resolves after every IndexedDB write that started before this call has
+  // committed. WHY a read-only transaction: IndexedDB starts a transaction
+  // only after every earlier read-write transaction on the same store ends,
+  // so its `complete` event is the commit signal of those writes.
+  function whenCommitted(): Promise<void> {
+    return indexeddb.whenSynced.then(
+      () =>
+        new Promise<void>((resolve) => {
+          const db = indexeddb.db
+          if (!db || stopped) {
+            resolve()
+            return
+          }
+          // WHY the catch: a closed database throws here. Nothing is left
+          // to wait for then.
+          try {
+            const transaction = db.transaction(["updates"], "readonly")
+            transaction.oncomplete = () => resolve()
+            transaction.onabort = () => resolve()
+            transaction.onerror = () => resolve()
+          } catch {
+            resolve()
+          }
+        }),
+    )
+  }
+
+  const onUpdate = (_update: Uint8Array, origin: unknown): void => {
+    // An update that the IndexedDB copy itself loaded is stored already.
+    if (origin === indexeddb) return
+    const sequence = tracker.noteWrite()
+    void whenCommitted().then(() => tracker.noteCommitted(sequence))
+  }
+  doc.on("update", onUpdate)
+
+  const onPageHide = (): void => {
+    if (stopped || !tracker.hasUncommitted()) return
+    try {
+      environment.storage.setItem(key, encodeJournal(Y.encodeStateAsUpdate(doc)))
+    } catch (error) {
+      console.error(`[x-editor] could not save the unload journal of "${room}": ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+  environment.events.addEventListener("pagehide", onPageHide)
+
+  return {
+    // Applies a journal that an earlier page left, after the IndexedDB copy
+    // loaded, and removes it once its write committed.
+    applyAtStart(): void {
+      let text: string | null = null
+      try {
+        text = environment.storage.getItem(key)
+      } catch {
+        return
+      }
+      if (text === null) return
+      const update = decodeJournal(text)
+      if (update) {
+        try {
+          Y.applyUpdate(doc, update, UNLOAD_JOURNAL_ORIGIN)
+        } catch (error) {
+          console.error(`[x-editor] the unload journal of "${room}" did not apply: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
+      void whenCommitted().then(() => {
+        try {
+          environment.storage.removeItem(key)
+        } catch {
+          // A storage that refuses the removal applies the same journal
+          // again at the next start, which changes nothing.
+        }
+      })
+    },
+    stop(): void {
+      stopped = true
+      doc.off("update", onUpdate)
+      environment.events.removeEventListener("pagehide", onPageHide)
     },
   }
 }
