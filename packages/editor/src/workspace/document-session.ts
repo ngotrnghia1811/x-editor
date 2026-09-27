@@ -13,6 +13,7 @@ import { setYjsUndoRedoBridge } from "../collab/yjs-undo-bridge"
 import { deriveTitleFromDoc, UNTITLED } from "../documents/derive-title"
 import type { DocumentIndexClient } from "../documents/document-index"
 import { createEditor } from "../editor/create-editor"
+import { IMAGE_REFUSED_MESSAGE } from "../editor/image-refusal"
 import {
   EXPORT_MARKDOWN_SHORTCUT,
   IMPORT_MARKDOWN_SHORTCUT,
@@ -191,7 +192,7 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
   // feature (on by default) shows hint text until the user types. Once
   // `setupCollab` connects below, `ySyncPlugin` replaces this seed with
   // whatever the room already holds, from IndexedDB or from the hub.
-  const crepe = createEditor({ root: editorRoot, defaultValue: "" })
+  const crepe = createEditor({ root: editorRoot, defaultValue: "", onImageRefused: () => options.onNotice(IMAGE_REFUSED_MESSAGE) })
   await crepe.create()
   await setupCollab(crepe, syncClient)
 
