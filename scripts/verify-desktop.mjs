@@ -1739,6 +1739,10 @@ async function runPinCheck(rows, page) {
   await page.getByRole("button", { name: "Pin Verify Order Older", exact: true }).click()
   const afterPin = await titles()
   const focusAfterPin = await describeActiveElement(page)
+  // WHY no wait before the reload: the reload comes a few milliseconds after
+  // the click, before IndexedDB commits the pin. On my-mini that lost the
+  // pin until the unload journal of `@x-editor/sync` existed. This row
+  // checks that journal. Do not add a wait here.
   await page.reload()
   await page.locator("#editor-root .milkdown").first().waitFor({ timeout: WINDOW_READY_TIMEOUT_MS })
   await page.waitForFunction(() => document.querySelectorAll(".x-sidebar-item").length > 1, null, { timeout: 5000 }).catch(() => {})
