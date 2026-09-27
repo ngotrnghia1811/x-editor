@@ -455,17 +455,22 @@ export function evaluateDesktopEntryInstall(stdout, values, { expectedIconSha256
 
 /**
  * The note about the Chromium sandbox after an Ubuntu install, or null when
- * the sandbox can start. WHY a note and no `--no-sandbox` in the desktop
- * entry: the flag turns off a real security boundary for every launch. The
- * user decides. An AppArmor profile for the installed path keeps the
- * sandbox on.
+ * user namespaces work or a profile names the path. WHY a note and no
+ * `--no-sandbox` in the desktop entry: the flag turns off a real security
+ * boundary for every launch. The user decides. An AppArmor profile for the
+ * installed path lets the sandbox use a user namespace.
+ *
+ * On 2026-09-27, the AppImage that this script installed on my-linux
+ * started with no `--no-sandbox` and loaded the editor, although that
+ * machine blocks unprivileged user namespaces. So the note is advice for a
+ * start that fails, not a claim that the start fails.
  */
 export function sandboxNote(values, host) {
   if (values["USERNS_WORKS"] === "yes" || values["APPARMOR_PROFILE"] === "yes") return null
   const target = values["INSTALLED_PATH"] ?? "<installed AppImage>"
   return [
     `${host}: this Ubuntu blocks unprivileged user namespaces, and no AppArmor profile names ${target}.`,
-    "The app aborts at start with a sandbox error until you add a profile for that path, once, with sudo:",
+    "If the app does not start and its output names the sandbox, add a profile for that path, once, with sudo:",
     `  printf 'abi <abi/4.0>,\\ninclude <tunables/global>\\nprofile x-editor-appimage "${target}" flags=(unconfined) {\\n  userns,\\n}\\n' | sudo tee /etc/apparmor.d/x-editor-appimage`,
     "  sudo apparmor_parser -r /etc/apparmor.d/x-editor-appimage",
   ].join("\n")

@@ -798,9 +798,10 @@ pnpm install-fleet
 - Your documents stay. The install never touches the `userData` folder of the app, and it never changes the
   app id (`com.x-editor.desktop`) or the product name (`x-editor`), so the new app reads the same folder.
 - The app is not signed. This is a personal project for 3 known machines.
-- On Ubuntu 24.04, the Chromium sandbox of the AppImage needs an AppArmor profile for its path.
+- Ubuntu 24.04 blocks the user namespaces that the Chromium sandbox can use.
   - The desktop entry does not turn the sandbox off.
-  - When no profile exists, the summary prints the two `sudo` commands that add one.
+  - The summary then prints two `sudo` commands that add an AppArmor profile for the installed path.
+    Use them only if the app does not start and its output names the sandbox.
 - Logs: `.fleet-logs/<timestamp>-install/` holds `summary.txt`, `summary.json`, `run.log`, and one folder per machine.
 - Stop the run with Ctrl+C: the running steps stop, and the cleanup removes the temporary folders.
   An install that already started its final swap finishes it, so the target never stays empty.
