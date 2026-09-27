@@ -282,6 +282,14 @@ describe("probe helpers", () => {
     const iframe = { id: 3, origin: "null", name: "", auxData: { frameId: "child", isDefault: true, type: "default" } }
     expect(describeErrorSource({ target: null, context: iframe, frames, mainFrameId: "main" })).toEqual({ frameType: "iframe", pageUrl: "about:blank" })
     expect(describeErrorSource({ target: { type: "worker", url: "file:///w.js" }, context: null, frames, mainFrameId: "main" })).toEqual({ frameType: "worker", pageUrl: "file:///w.js" })
+    // Unit 24A, Q1: the FUSE-only error came from such a frame, with the origin "://".
+    const dropped = { id: 4, origin: "://", name: "Electron Isolated Context", auxData: { frameId: "gone", isDefault: false, type: "isolated" } }
+    expect(describeErrorSource({ target: null, context: dropped, frames, mainFrameId: "main" })).toEqual({
+      frameType: 'frame gone, not in the frame tree (it never navigated), isolated world "Electron Isolated Context"',
+      pageUrl: "://",
+    })
+    const newMain = { id: 5, origin: "file://", name: "", auxData: { frameId: "next", isDefault: true, type: "default" } }
+    expect(describeErrorSource({ target: null, context: newMain, frames: { ...frames, next: { url: "file:///n", parentId: null } }, mainFrameId: "main" }).frameType).toBe("main frame of a new navigation")
     expect(describeErrorSource({ target: null, context: null, contextId: 9, frames, mainFrameId: "main" }).frameType).toContain("execution context 9 was never reported")
     expect(describeErrorSource({ target: null, context: null, frames, mainFrameId: "main" })).toEqual({
       frameType: "unknown (no execution context in the event)",

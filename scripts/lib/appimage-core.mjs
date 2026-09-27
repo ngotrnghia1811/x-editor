@@ -506,8 +506,8 @@ export function errorScriptUrl(method, params) {
  * - `frames`: frame id -> `{ url, parentId }`, from the frame tree and
  *   `Page.frameNavigated`.
  * - `mainFrameId`: the id of the top frame of the page.
- * The frame type is "main frame", "iframe", or the target type (for example
- * "worker"). A context that is not the default one adds the world name,
+ * The frame type is "main frame", "iframe", a frame that never navigated,
+ * or the target type (for example "worker"). A context that is not the default one adds the world name,
  * for example "main frame, isolated world Electron Isolated Context".
  */
 export function describeErrorSource({ target, context, contextId = null, frames, mainFrameId }) {
@@ -519,7 +519,11 @@ export function describeErrorSource({ target, context, contextId = null, frames,
   if (!context && contextId !== null) frameType = `unknown (execution context ${contextId} was never reported by Runtime.executionContextCreated)`
   else if (!context) frameType = "unknown (no execution context in the event)"
   else if (!frameId) frameType = `no frame (context type ${aux?.type ?? "unknown"})`
-  else frameType = frameId === mainFrameId ? "main frame" : "iframe"
+  else if (frameId === mainFrameId) frameType = "main frame"
+  else if (frame) frameType = frame.parentId ? "iframe" : "main frame of a new navigation"
+  // A frame that is not in the frame tree never navigated, for example a
+  // frame that a reload made and then dropped.
+  else frameType = `frame ${frameId}, not in the frame tree (it never navigated)`
   if (context && aux && aux.isDefault === false) frameType += `, ${aux.type ?? "non-default"} world${context.name ? ` ${JSON.stringify(context.name)}` : ""}`
   const pageUrl = frame?.url || context?.origin || (mainFrameId && frames?.[mainFrameId]?.url) || "(no URL)"
   return { frameType, pageUrl }
