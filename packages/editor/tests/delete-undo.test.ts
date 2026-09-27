@@ -3,7 +3,7 @@ import type { DocumentSummary } from "../src/documents/document-index"
 import { createDeleteUndo, type DeleteUndoDependencies } from "../src/workspace/delete-undo"
 
 function summary(id: string, title: string): DocumentSummary {
-  return { id, title, titleIsExplicit: true, createdAt: 1, updatedAt: 2 }
+  return { id, title, titleIsExplicit: true, createdAt: 1, updatedAt: 2, pinned: false }
 }
 
 // A fake world: an index map, one open document, and a log of every step.

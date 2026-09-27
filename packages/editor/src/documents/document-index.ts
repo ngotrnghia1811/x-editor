@@ -24,6 +24,9 @@ export interface DocumentSummary {
   titleIsExplicit: boolean
   createdAt: number
   updatedAt: number
+  // Unit 24A, O2: a pinned document stays at the top of the list. The flag
+  // lives in the synced index entry, so a pin reaches every machine.
+  pinned: boolean
 }
 
 export interface CreateDocumentOptions {
@@ -41,6 +44,9 @@ function readSummary(id: string, entry: DocumentEntry): DocumentSummary {
     titleIsExplicit: entry.get("titleIsExplicit") === true,
     createdAt: typeof createdAt === "number" ? createdAt : 0,
     updatedAt: typeof updatedAt === "number" ? updatedAt : 0,
+    // WHY `=== true`: an entry that an older build wrote has no flag, and
+    // it reads as not pinned.
+    pinned: entry.get("pinned") === true,
   }
 }
 
@@ -52,11 +58,13 @@ function readSummary(id: string, entry: DocumentEntry): DocumentSummary {
 // a real, `__index`-room `SyncClient`.
 // ---------------------------------------------------------------------
 
-// Sorted newest-first, matching section 2.3's sidebar order.
+// Sorted newest-first, matching section 2.3's sidebar order. Unit 24A, O2:
+// the pinned documents come first, newest-first among themselves, then the
+// rest, newest-first.
 export function listDocuments(documents: DocumentsMap): DocumentSummary[] {
   const summaries: DocumentSummary[] = []
   documents.forEach((entry, id) => summaries.push(readSummary(id, entry)))
-  return summaries.sort((a, b) => b.updatedAt - a.updatedAt)
+  return summaries.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt)
 }
 
 export function createDocumentEntry(documents: DocumentsMap, options: CreateDocumentOptions = {}): string {
@@ -105,6 +113,21 @@ export function clearExplicitTitleEntry(documents: DocumentsMap, id: string, der
   return true
 }
 
+// Unit 24A, O2: pins or unpins one document. WHY no `updatedAt` change: a
+// pin is not an edit of the document, so the time in the sidebar stays.
+// Returns `false` when the id is not in the index, or when the flag already
+// has that value, so no empty Yjs update goes out.
+export function setDocumentPinnedEntry(documents: DocumentsMap, id: string, pinned: boolean): boolean {
+  const entry = documents.get(id)
+  if (!entry) return false
+  if ((entry.get("pinned") === true) === pinned) return false
+  // WHY delete for unpin: an unpinned entry then looks the same as an entry
+  // that was never pinned.
+  if (pinned) entry.set("pinned", true)
+  else entry.delete("pinned")
+  return true
+}
+
 export function deleteDocumentEntry(documents: DocumentsMap, id: string): void {
   documents.delete(id)
 }
@@ -129,6 +152,8 @@ export function restoreDocumentEntry(documents: DocumentsMap, snapshot: Document
   entry.set("titleIsExplicit", snapshot.titleIsExplicit)
   entry.set("createdAt", snapshot.createdAt)
   entry.set("updatedAt", snapshot.updatedAt)
+  // Unit 24A, O2: the undo of a delete keeps the pin.
+  if (snapshot.pinned) entry.set("pinned", true)
   documents.set(id, entry)
   return id
 }
@@ -214,6 +239,7 @@ export interface DocumentIndexClient {
   createDocument(title?: string): string
   renameDocument(id: string, title: string): boolean
   clearExplicitTitle(id: string, derivedTitle: string): boolean
+  setDocumentPinned(id: string, pinned: boolean): boolean
   deleteDocument(id: string): void
   snapshotDocument(id: string): DocumentSummary | null
   restoreDocument(snapshot: DocumentSummary, id?: string): string
@@ -270,6 +296,10 @@ export function createDocumentIndexClient(): DocumentIndexClient {
 
     clearExplicitTitle(id, derivedTitle) {
       return clearExplicitTitleEntry(documents, id, derivedTitle)
+    },
+
+    setDocumentPinned(id, pinned) {
+      return setDocumentPinnedEntry(documents, id, pinned)
     },
 
     deleteDocument(id): void {

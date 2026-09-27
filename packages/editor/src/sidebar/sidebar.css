@@ -65,6 +65,12 @@
   background: var(--x-chrome-selected-color, rgba(30, 111, 217, 0.12));
 }
 
+/* Unit 24A, O2: a pinned row has an accent bar on its left edge. The
+   "Unpin" text of its button names the state for a screen reader. */
+.x-sidebar-item.is-pinned {
+  box-shadow: inset 3px 0 0 var(--x-accent-color, #1e6fd9);
+}
+
 .x-sidebar-item-title {
   flex: 1;
   min-width: 0;

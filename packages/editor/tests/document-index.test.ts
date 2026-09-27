@@ -10,6 +10,7 @@ import {
   removedDocumentIds,
   renameDocumentEntry,
   restoreDocumentEntry,
+  setDocumentPinnedEntry,
   snapshotDocumentEntry,
   type DocumentsMap,
 } from "../src/documents/document-index"
@@ -305,5 +306,84 @@ describe("clearExplicitTitleEntry", () => {
     expect(clearExplicitTitleEntry(documents, "missing", "Heading")).toBe(false)
     expect(updates).toHaveLength(0)
     expect(snapshotDocumentEntry(documents, id)?.title).toBe("Untitled")
+  })
+})
+
+// Unit 24A, O2: pinned documents.
+describe("pinned documents", () => {
+  function threeDocuments(documents: DocumentsMap): string[] {
+    return ["Oldest", "Middle", "Newest"].map((title, index) => {
+      const id = createDocumentEntry(documents, { title })
+      documents.get(id)?.set("updatedAt", 1000 + index)
+      return id
+    })
+  }
+
+  it("lists a pinned document first, and keeps its time", () => {
+    const documents = freshDocumentsMap()
+    const [oldestId] = threeDocuments(documents)
+    expect(setDocumentPinnedEntry(documents, oldestId ?? "", true)).toBe(true)
+    const list = listDocuments(documents)
+    expect(list.map((entry) => entry.title)).toEqual(["Oldest", "Newest", "Middle"])
+    expect(list[0]).toMatchObject({ pinned: true, updatedAt: 1000 })
+    expect(list.slice(1).every((entry) => !entry.pinned)).toBe(true)
+  })
+
+  it("sorts two pinned documents newest-first among themselves", () => {
+    const documents = freshDocumentsMap()
+    const [oldestId, middleId] = threeDocuments(documents)
+    setDocumentPinnedEntry(documents, oldestId ?? "", true)
+    setDocumentPinnedEntry(documents, middleId ?? "", true)
+    expect(listDocuments(documents).map((entry) => entry.title)).toEqual(["Middle", "Oldest", "Newest"])
+  })
+
+  it("unpin puts the document back in time order and removes the flag", () => {
+    const documents = freshDocumentsMap()
+    const [oldestId] = threeDocuments(documents)
+    setDocumentPinnedEntry(documents, oldestId ?? "", true)
+    expect(setDocumentPinnedEntry(documents, oldestId ?? "", false)).toBe(true)
+    expect(listDocuments(documents).map((entry) => entry.title)).toEqual(["Newest", "Middle", "Oldest"])
+    expect(documents.get(oldestId ?? "")?.has("pinned")).toBe(false)
+  })
+
+  it("writes nothing for an unknown id or an unchanged flag", () => {
+    const documents = freshDocumentsMap()
+    const [oldestId] = threeDocuments(documents)
+    const updates: Uint8Array[] = []
+    documents.doc?.on("update", (update: Uint8Array) => updates.push(update))
+    expect(setDocumentPinnedEntry(documents, "missing", true)).toBe(false)
+    expect(setDocumentPinnedEntry(documents, oldestId ?? "", false)).toBe(false)
+    expect(updates).toHaveLength(0)
+  })
+
+  it("reads an entry with no flag, from an older build, as not pinned", () => {
+    const documents = freshDocumentsMap()
+    const id = createDocumentEntry(documents, { title: "Old entry" })
+    expect(documents.get(id)?.has("pinned")).toBe(false)
+    expect(snapshotDocumentEntry(documents, id)?.pinned).toBe(false)
+  })
+
+  it("syncs the pin to a second machine through a Yjs update", () => {
+    const docA = new Y.Doc()
+    const docB = new Y.Doc()
+    const documentsA: DocumentsMap = docA.getMap("documents")
+    const documentsB: DocumentsMap = docB.getMap("documents")
+    const [oldestId] = threeDocuments(documentsA)
+    Y.applyUpdate(docB, Y.encodeStateAsUpdate(docA))
+    const before = Y.encodeStateVector(docB)
+    setDocumentPinnedEntry(documentsA, oldestId ?? "", true)
+    Y.applyUpdate(docB, Y.encodeStateAsUpdate(docA, before))
+    expect(listDocuments(documentsB)[0]).toMatchObject({ id: oldestId, pinned: true })
+  })
+
+  it("the undo of a delete keeps the pin", () => {
+    const documents = freshDocumentsMap()
+    const [oldestId] = threeDocuments(documents)
+    setDocumentPinnedEntry(documents, oldestId ?? "", true)
+    const snapshot = snapshotDocumentEntry(documents, oldestId ?? "")
+    if (!snapshot) throw new Error("no snapshot")
+    deleteDocumentEntry(documents, oldestId ?? "")
+    const restoredId = restoreDocumentEntry(documents, snapshot)
+    expect(listDocuments(documents)[0]).toMatchObject({ id: restoredId, title: "Oldest", pinned: true })
   })
 })

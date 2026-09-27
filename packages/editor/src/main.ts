@@ -415,6 +415,19 @@ async function main(): Promise<void> {
         run: () => focusMode.toggle(),
       },
     ]
+    // Unit 24A, O2: pin or unpin the open document. The label names the
+    // action that the command does now.
+    const openRoom = currentSession?.room
+    const openSummary = openRoom ? documentIndex.snapshotDocument(openRoom) : null
+    if (openRoom && openSummary) {
+      appCommands.push({
+        id: "app:toggle-pin",
+        label: openSummary.pinned ? "Unpin this document" : "Pin this document",
+        run: () => {
+          documentIndex.setDocumentPinned(openRoom, !openSummary.pinned)
+        },
+      })
+    }
     return [...(currentSession?.paletteCommands() ?? []), ...appCommands]
   }
 

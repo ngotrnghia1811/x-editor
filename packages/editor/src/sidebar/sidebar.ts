@@ -52,7 +52,8 @@ export interface Sidebar {
 
 // Section 2.3 of the brief: the left sidebar listing every document from
 // the index, newest first, with New, Rename, and Delete controls and a
-// collapse toggle. This module only renders and forwards user intent.
+// collapse toggle. Unit 24A, O2 adds Pin and Unpin, and the pinned
+// documents come first (`listDocuments`). This module only renders and forwards user intent.
 // `main.ts` owns what happens next: `onOpen` runs the actual document
 // switch (`workspace/document-session.ts`), and `onDelete` runs the
 // switch-away-if-needed-then-delete sequence section 2.4 and section 2.5
@@ -116,15 +117,19 @@ export function createSidebar(options: SidebarOptions): Sidebar {
     onOpen(id)
   })
 
-  // Puts focus on the Rename button of one row, after a render built the
-  // row again. Keyboard users stay where the rename started.
-  function focusRenameButton(id: string): void {
+  // Puts focus on one button of one row, after a render built the row
+  // again. Keyboard users stay where the action started.
+  function focusRowButton(id: string, selector: string): void {
     for (const row of Array.from(list.children)) {
       if (row instanceof HTMLElement && row.dataset["documentId"] === id) {
-        row.querySelector<HTMLButtonElement>(".x-sidebar-item-rename")?.focus()
+        row.querySelector<HTMLButtonElement>(selector)?.focus()
         return
       }
     }
+  }
+
+  function focusRenameButton(id: string): void {
+    focusRowButton(id, ".x-sidebar-item-rename")
   }
 
   // Round 20, C1 item 1: the Electron renderer has no `window.prompt`, so
@@ -204,6 +209,7 @@ export function createSidebar(options: SidebarOptions): Sidebar {
     item.className = "x-sidebar-item"
     item.dataset["documentId"] = summary.id
     if (summary.id === currentId) item.classList.add("is-current")
+    if (summary.pinned) item.classList.add("is-pinned")
 
     const titleButton = document.createElement("button")
     titleButton.type = "button"
@@ -215,6 +221,21 @@ export function createSidebar(options: SidebarOptions): Sidebar {
     const time = document.createElement("span")
     time.className = "x-sidebar-item-time"
     time.textContent = formatRelativeTime(summary.updatedAt)
+
+    // Unit 24A, O2: a pinned document stays at the top of the list. The
+    // index change renders the list again, and the focus stays on this
+    // button of the same row, which now reads the other action.
+    const pinButton = document.createElement("button")
+    pinButton.type = "button"
+    pinButton.className = "x-sidebar-item-action x-sidebar-item-pin"
+    pinButton.textContent = summary.pinned ? "Unpin" : "Pin"
+    pinButton.setAttribute("aria-label", `${summary.pinned ? "Unpin" : "Pin"} ${summary.title}`)
+    pinButton.addEventListener("click", (event) => {
+      event.stopPropagation()
+      if (renamingId !== null) return
+      documentIndex.setDocumentPinned(summary.id, !summary.pinned)
+      focusRowButton(summary.id, ".x-sidebar-item-pin")
+    })
 
     const renameButton = document.createElement("button")
     renameButton.type = "button"
@@ -241,7 +262,7 @@ export function createSidebar(options: SidebarOptions): Sidebar {
       onDelete(summary.id, { byKeyboard: event.detail === 0 })
     })
 
-    item.append(titleButton, time, renameButton, deleteButton)
+    item.append(titleButton, time, pinButton, renameButton, deleteButton)
     return item
   }
 
