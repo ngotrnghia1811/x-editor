@@ -167,6 +167,14 @@ async function runCheck(session) {
     result.consoleErrors.push(formatErrorWithSource(text, source, errorScriptUrl(method, params)))
   })
   try {
+    // Unit 24A, Q1: the order of these calls changes the result under a
+    // FUSE launch. The order before Unit 24A (Runtime, Log, then Page)
+    // logged two Electron preload errors ("sandboxed_renderer.bundle.js
+    // script failed to run" and "binding.startupData is null") during the
+    // reload below. Both came from the "Electron Isolated Context" world of
+    // a frame that never navigated, with the origin "://". This order logs
+    // none, with the app of 1a54269 and with the app of Unit 24A. The
+    // committed page itself logged no error in any run.
     await session.send("Page.enable")
     // The frames that exist before the reload. `Page.frameNavigated` adds
     // the frames of the reload.
