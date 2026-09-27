@@ -1,0 +1,292 @@
+// `scripts/install-fleet.mjs` end to end, with fake `ssh` and `scp`
+// programs. Run it with `pnpm install-fleet-harness`.
+//
+// The same harness rules as `verify-fleet-sigint.test.mjs`: fake programs in
+// a temporary folder at the front of PATH, one fake host name, and no real
+// machine. The fake programs never open a network connection and never
+// install anything. They log each call and print the lines that
+// install-fleet reads. Every run uses `--host fake-install-a`, so this Mac
+// builds and installs nothing either.
+//
+// The runs:
+// 1. A normal install: every row passes.
+// 2. The app runs, with no --restart: the machine is skipped with a clear
+//    message, and nothing is built or installed.
+// 3. The app runs, with --restart: the app quits, then the install runs,
+//    then the app starts again, in that order.
+// 4. Ctrl+C during the build: the run stops, the cleanup runs to its end,
+//    nothing is installed, and the exit code is 130.
+import assert from "node:assert/strict"
+import { spawn, spawnSync } from "node:child_process"
+import { createHash } from "node:crypto"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { after, before, describe, test } from "node:test"
+import { fileURLToPath } from "node:url"
+import { NOT_STARTED_EVIDENCE } from "../lib/fleet-core.mjs"
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..")
+const INSTALL_SCRIPT = path.join(REPO_ROOT, "scripts", "install-fleet.mjs")
+const HOST = "fake-install-a"
+const STEP_TIMEOUT_MS = 30_000
+const RUN_TIMEOUT_MS = 60_000
+const HEAD = spawnSync("git", ["rev-parse", "HEAD"], { cwd: REPO_ROOT, encoding: "utf-8" }).stdout.trim()
+const ICON_SHA256 = createHash("sha256").update(readFileSync(path.join(REPO_ROOT, "packages/desktop/build-resources/icon.png"))).digest("hex")
+
+// One program for both names. It reads its own name to know which it is.
+// It refuses any host that does not start with `fake-`.
+const FAKE_PROGRAM = String.raw`
+import { appendFileSync, existsSync, writeFileSync } from "node:fs"
+import path from "node:path"
+
+const name = path.basename(process.argv[1], ".mjs")
+const args = process.argv.slice(2)
+const log = (entry) => appendFileSync(process.env.FAKE_REMOTE_LOG, JSON.stringify({ ...entry, name, pid: process.pid, at: Date.now() }) + "\n")
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+const operands = []
+for (let index = 0; index < args.length; index += 1) {
+  if (args[index] === "-o") index += 1
+  else if (!args[index].startsWith("-")) operands.push(args[index])
+}
+const host = name === "scp" ? (operands.find((operand) => operand.includes(":")) ?? "").split(":")[0] : operands[0]
+if (!host || !host.startsWith("fake-")) {
+  log({ event: "refused", host: host ?? null, args })
+  console.error("fake " + name + ": refused host " + host + ", only fake- hosts are allowed")
+  process.exit(255)
+}
+
+let script = ""
+if (name === "ssh") for await (const chunk of process.stdin) script += chunk
+const kind =
+  name === "scp" ? "scp"
+  : script.includes("TMP_GONE=yes") ? "cleanup"
+  : script.includes("INSTALL_STEP=1") ? "install"
+  : script.includes("electron-builder") ? "build"
+  : script.includes("SYNC_ACTION=cloned") ? "sync"
+  : script.includes("INSTALL_TMP=") ? "preflight"
+  : script.includes("STILL_RUNNING=") ? "quit"
+  : script.includes("show-environment") ? "gui-probe"
+  : script.includes("setsid") || script.includes("open '") ? "start"
+  : script.includes("RUNNING_PROBE=1") ? "running-probe"
+  : "other"
+log({ event: "start", host, kind })
+
+const root = process.env.FAKE_REMOTE_ROOT
+const tmp = root + "/x-editor-install.fake"
+const quitFile = root + "/quit-done"
+const appRuns = process.env.FAKE_RUNNING === "1" && !existsSync(quitFile)
+const out = (lines) => console.log(lines.join("\n"))
+
+if (kind === "preflight") {
+  out(["UNAME_S=Linux", "UNAME_M=x86_64", "OS_VERSION=Ubuntu 24.04.5 LTS", "NODE_VERSION=v24.21.0", "PNPM_VERSION=12.5.1", "INSTALL_TMP=" + tmp])
+} else if (kind === "running-probe") {
+  out(["RUNNING_PROBE=1", ...(appRuns ? ["RUNNING=4242 /tmp/.mount_x-ediFAKE/x-editor"] : [])])
+} else if (kind === "sync") {
+  out(["SYNC_ACTION=cloned", "REMOTE_HEAD=" + process.env.FAKE_HEAD, "REMOTE_BRANCH=master"])
+} else if (kind === "build") {
+  await sleep(Number(process.env.FAKE_BUILD_MS))
+  out(["BUILT_PATH=" + tmp + "/repo/packages/desktop/release/x-editor-0.1.0.AppImage", "BUILT_BYTES=126800000", "BUILT_SHA256=" + "a".repeat(64), "ICON_SOURCE=" + tmp + "/repo/packages/desktop/build-resources/icon.png"])
+} else if (kind === "quit") {
+  writeFileSync(quitFile, "yes")
+  out(["SENT_TERM=4242", "STILL_RUNNING="])
+} else if (kind === "gui-probe") {
+  out(["DISPLAY=:0", "WAYLAND_DISPLAY=wayland-0", "XDG_RUNTIME_DIR=/run/user/1000"])
+} else if (kind === "install") {
+  const target = "/tmp/fake-dest/x-editor.AppImage"
+  const icon = "/tmp/fake-dest/share/icons/hicolor/512x512/apps/x-editor.png"
+  out([
+    "INSTALL_STEP=1",
+    "BACKUP_MADE=" + target + ".previous",
+    "INSTALLED_PATH=" + target,
+    "INSTALLED_EXECUTABLE=yes",
+    "INSTALLED_SHA256=" + "a".repeat(64),
+    "DESKTOP_FILE=/tmp/fake-dest/share/applications/x-editor.desktop",
+    "DESKTOP_LINE=[Desktop Entry]",
+    "DESKTOP_LINE=Name=x-editor",
+    'DESKTOP_LINE=Exec="' + target + '" %U',
+    "DESKTOP_LINE=Icon=" + icon,
+    "DESKTOP_LINE=StartupWMClass=x-editor",
+    "DESKTOP_VALID=yes",
+    "ICON_FILE=" + icon,
+    "ICON_SHA256=" + process.env.FAKE_ICON_SHA256,
+    "USERNS_WORKS=no",
+    "APPARMOR_PROFILE=yes",
+  ])
+} else if (kind === "start") {
+  out(["RUNNING_PROBE=1", "RUNNING=5555 /tmp/.mount_x-ediNEW/x-editor"])
+} else if (kind === "cleanup") {
+  await sleep(Number(process.env.FAKE_CLEANUP_MS))
+  out(["REMOVED=" + tmp, "TMP_GONE=yes"])
+}
+log({ event: "end", host, kind })
+`
+
+function readCalls(logFile) {
+  if (!existsSync(logFile)) return []
+  return readFileSync(logFile, "utf-8")
+    .split("\n")
+    .filter((line) => line.trim().length > 0)
+    .map((line) => JSON.parse(line))
+}
+
+async function waitFor(condition, what) {
+  const deadline = Date.now() + STEP_TIMEOUT_MS
+  while (Date.now() < deadline) {
+    if (condition()) return
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+  throw new Error(`timed out after ${STEP_TIMEOUT_MS} ms waiting for ${what}`)
+}
+
+// One run of install-fleet with the fake programs. `interruptAt` names the
+// kind of step at whose start the harness sends SIGINT, or null.
+async function runInstall(label, { extraArgs = [], running = false, buildMs = 50, interruptAt = null }) {
+  const result = { dir: null, output: "", exit: null, calls: [], summary: null }
+  result.dir = mkdtempSync(path.join(os.tmpdir(), `x-editor-install-fleet-${label}-`))
+  const binDir = path.join(result.dir, "bin")
+  const logFile = path.join(result.dir, "calls.jsonl")
+  const outDir = path.join(result.dir, "logs")
+  mkdirSync(binDir)
+  mkdirSync(path.join(result.dir, "remote"))
+  for (const name of ["ssh", "scp"]) {
+    const program = path.join(binDir, `${name}.mjs`)
+    writeFileSync(program, FAKE_PROGRAM, "utf-8")
+    const wrapper = path.join(binDir, name)
+    writeFileSync(wrapper, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(program)} "$@"\n`, "utf-8")
+    chmodSync(wrapper, 0o755)
+  }
+  const env = {
+    ...process.env,
+    PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ""}`,
+    X_EDITOR_DRIVE: "0",
+    FAKE_REMOTE_LOG: logFile,
+    FAKE_REMOTE_ROOT: path.join(result.dir, "remote"),
+    FAKE_HEAD: HEAD,
+    FAKE_ICON_SHA256: ICON_SHA256,
+    FAKE_RUNNING: running ? "1" : "0",
+    FAKE_BUILD_MS: String(buildMs),
+    FAKE_CLEANUP_MS: interruptAt ? "1500" : "10",
+  }
+  for (const name of ["ssh", "scp"]) {
+    const found = spawnSync("sh", ["-c", `command -v ${name}`], { env, encoding: "utf-8" }).stdout.trim()
+    assert.equal(found, path.join(binDir, name), `${name} must resolve to the fake program`)
+  }
+  const child = spawn(process.execPath, [INSTALL_SCRIPT, "--host", HOST, "--dest", "/tmp/fake-dest", "--out", outDir, ...extraArgs], {
+    cwd: REPO_ROOT,
+    env,
+    detached: true,
+    stdio: ["ignore", "pipe", "pipe"],
+  })
+  child.stdout.on("data", (chunk) => {
+    result.output += chunk.toString()
+  })
+  child.stderr.on("data", (chunk) => {
+    result.output += chunk.toString()
+  })
+  const closed = new Promise((resolve) => child.once("close", (code, signal) => resolve({ code, signal })))
+  try {
+    if (interruptAt) {
+      await waitFor(() => readCalls(logFile).some((call) => call.event === "start" && call.kind === interruptAt), `the ${interruptAt} step`)
+      process.kill(-child.pid, "SIGINT")
+    }
+    let timer
+    const timeout = new Promise((resolve) => {
+      timer = setTimeout(() => resolve(null), RUN_TIMEOUT_MS)
+    })
+    result.exit = await Promise.race([closed, timeout])
+    clearTimeout(timer)
+  } finally {
+    if (result.exit === null) {
+      try {
+        process.kill(-child.pid, "SIGKILL")
+      } catch {
+        // The group is already gone.
+      }
+    }
+  }
+  result.calls = readCalls(logFile)
+  const summaryFile = path.join(outDir, "summary.json")
+  result.summary = existsSync(summaryFile) ? JSON.parse(readFileSync(summaryFile, "utf-8")) : null
+  return result
+}
+
+function describeRun(label, options, checks) {
+  describe(label, () => {
+    let state = { dir: null, output: "", exit: null, calls: [], summary: null }
+    before(async () => {
+      state = await runInstall(label.replace(/[^a-z0-9]+/gi, "-").toLowerCase(), options)
+    })
+    after(() => {
+      if (state.dir) rmSync(state.dir, { recursive: true, force: true })
+    })
+    const helpers = {
+      state: () => state,
+      rows: () => {
+        assert.ok(state.summary, `summary.json must exist. Output:\n${state.output}`)
+        return state.summary.rows.filter((row) => row.host === HOST)
+      },
+      kinds: () => state.calls.filter((call) => call.event === "start").map((call) => call.kind),
+    }
+    test("the fake programs got only the fake host name", () => {
+      assert.ok(state.calls.length > 0, "the fake programs must log calls")
+      for (const call of state.calls) assert.equal(call.host, HOST)
+    })
+    test("the cleanup ran to its end on the machine", () => {
+      assert.equal(state.calls.filter((call) => call.event === "end" && call.kind === "cleanup").length, 1)
+      const row = helpers.rows().find((candidate) => candidate.check === "Build folder removed (clone, node_modules, build output)")
+      assert.equal(row?.status, "PASS", JSON.stringify(row))
+    })
+    checks(helpers)
+  })
+}
+
+describeRun("a normal install", {}, ({ state, rows, kinds }) => {
+  test("exits 0, and every row of the machine passes", () => {
+    assert.deepEqual(state().exit, { code: 0, signal: null }, state().output)
+    const failed = rows().filter((row) => row.status !== "PASS")
+    assert.deepEqual(failed, [])
+  })
+  test("builds, then installs, with the backup, the install, and the desktop entry rows", () => {
+    assert.deepEqual(kinds(), ["preflight", "running-probe", "scp", "sync", "build", "running-probe", "install", "cleanup"])
+    const checks = rows().map((row) => row.check)
+    for (const check of ["One backup of the replaced app", "Installed app matches the build, with the same app id and product name", "Desktop entry and icon written, the entry starts the installed AppImage"]) {
+      assert.ok(checks.includes(check), `missing row: ${check}`)
+    }
+    assert.match(state().output, /RESULT: \d+ passed, 0 failed, 0 skipped/)
+  })
+})
+
+describeRun("the app runs, with no --restart", { running: true }, ({ state, rows, kinds }) => {
+  test("skips the machine with a message that names --restart, and builds nothing", () => {
+    assert.deepEqual(state().exit, { code: 0, signal: null }, state().output)
+    const running = rows().find((row) => row.phase === "running")
+    assert.equal(running?.status, "SKIP")
+    assert.match(running?.evidence ?? "", /x-editor runs on fake-install-a \(pid 4242\).*--restart/)
+    assert.ok(!kinds().includes("build") && !kinds().includes("install") && !kinds().includes("quit"), JSON.stringify(kinds()))
+    assert.ok(rows().filter((row) => row.phase === "install").every((row) => row.status === "SKIP"))
+  })
+})
+
+describeRun("the app runs, with --restart", { running: true, extraArgs: ["--restart"] }, ({ state, rows, kinds }) => {
+  test("quits the app, installs, and starts it again, in that order", () => {
+    assert.deepEqual(state().exit, { code: 0, signal: null }, state().output)
+    const order = kinds().filter((kind) => ["build", "quit", "install", "start"].includes(kind))
+    assert.deepEqual(order, ["build", "quit", "install", "start"])
+    assert.equal(rows().find((row) => row.check === "x-editor started again after the install")?.status, "PASS")
+    assert.equal(rows().find((row) => row.check === "x-editor still does not run, or quits for --restart")?.status, "PASS")
+  })
+})
+
+describeRun("Ctrl+C during the build", { buildMs: 120_000, interruptAt: "build" }, ({ state, rows, kinds }) => {
+  test("exits 130, and installs nothing", () => {
+    assert.deepEqual(state().exit, { code: 130, signal: null }, state().output)
+    assert.ok(!kinds().includes("install"), JSON.stringify(kinds()))
+    for (const row of rows().filter((candidate) => candidate.phase === "install")) {
+      assert.deepEqual([row.status, row.evidence], ["SKIP", NOT_STARTED_EVIDENCE], JSON.stringify(row))
+    }
+    const interrupted = state().summary.rows.filter((row) => /^Run interrupted by /.test(row.check))
+    assert.equal(interrupted.length, 1)
+  })
+})

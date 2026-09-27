@@ -20,7 +20,9 @@
     "verify-fleet": "node scripts/verify-fleet.mjs",
     "verify-fleet-sigint": "node --test scripts/test/verify-fleet-sigint.test.mjs",
     "verify-appimage": "node scripts/verify-appimage.mjs",
-    "build-appimage": "bash scripts/build-appimage.sh"
+    "build-appimage": "bash scripts/build-appimage.sh",
+    "install-fleet": "node scripts/install-fleet.mjs",
+    "install-fleet-harness": "node --test scripts/test/install-fleet.test.mjs"
   },
   "devDependencies": {
     "playwright": "1.61.0",

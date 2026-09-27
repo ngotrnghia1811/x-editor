@@ -1,0 +1,339 @@
+import { execFileSync, spawnSync } from "node:child_process"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
+// Relative path, not a package name: `scripts/lib/install-core.mjs` is not
+// part of any workspace package, the same reason as `fleet-core.test.ts`.
+import {
+  APP_ID,
+  buildDesktopEntryScript,
+  buildInstallBuildScript,
+  buildInstallCleanupScript,
+  buildInstallScript,
+  buildQuitScript,
+  buildStartScript,
+  decideRunningAction,
+  DEFAULT_INSTALL_HOSTS,
+  destProblem,
+  evaluateBackup,
+  evaluateDesktopEntryInstall,
+  evaluateInstall,
+  INSTALL_PREFLIGHT_SCRIPT,
+  installPlan,
+  parseBuildLines,
+  parseInstallArgs,
+  parseRunningLines,
+  RUNNING_PROBE_SCRIPT,
+  sandboxNote,
+} from "../../../scripts/lib/install-core.mjs"
+
+describe("parseInstallArgs (Unit 24A, D5)", () => {
+  it("defaults to all three machines, the real folders, and no restart", () => {
+    expect(parseInstallArgs([])).toEqual({ ok: true, args: { hosts: DEFAULT_INSTALL_HOSTS, dest: null, restart: false, out: null, help: false } })
+    expect(DEFAULT_INSTALL_HOSTS).toEqual(["local", "my-mini", "my-linux"])
+  })
+
+  it("limits the run to one machine with --host", () => {
+    expect(parseInstallArgs(["--host", "my-mini"])).toMatchObject({ ok: true, args: { hosts: ["my-mini"] } })
+    expect(parseInstallArgs(["--host=local"])).toMatchObject({ ok: true, args: { hosts: ["local"] } })
+    expect(parseInstallArgs(["--host"])).toMatchObject({ ok: false })
+    expect(parseInstallArgs(["--host", "bad host"])).toMatchObject({ ok: false })
+  })
+
+  it("takes --dest, --restart, and --out", () => {
+    expect(parseInstallArgs(["--dest", "/tmp/x-test/", "--restart", "--out", "logs"])).toEqual({
+      ok: true,
+      args: { hosts: DEFAULT_INSTALL_HOSTS, dest: "/tmp/x-test", restart: true, out: "logs", help: false },
+    })
+    expect(parseInstallArgs(["--dest", "~/Apps-test"])).toMatchObject({ ok: true, args: { dest: "~/Apps-test" } })
+  })
+
+  it("refuses a relative, root, or home --dest, and an unknown option", () => {
+    expect(parseInstallArgs(["--dest", "apps"])).toMatchObject({ ok: false })
+    expect(destProblem("/")).toMatch(/below/)
+    expect(destProblem("~")).toMatch(/below/)
+    expect(destProblem("~/")).toMatch(/below/)
+    expect(destProblem("/tmp/a\nb")).toMatch(/line break/)
+    expect(destProblem("/tmp/ok")).toBeNull()
+    expect(parseInstallArgs(["--restarts"])).toEqual({ ok: false, error: 'Unknown option "--restarts".' })
+  })
+})
+
+describe("installPlan", () => {
+  it("installs x-editor.app into /Applications on macOS, with no desktop entry", () => {
+    const plan = installPlan({ unameS: "Darwin", dest: null })
+    expect(plan).toMatchObject({ platform: "mac", folder: "/Applications", appName: "x-editor.app", targetExpr: "'/Applications/x-editor.app'", desktopEntry: null })
+  })
+
+  it("installs the AppImage into ~/Applications on Ubuntu, with the entry in ~/.local/share", () => {
+    const plan = installPlan({ unameS: "Linux", dest: null })
+    expect(plan?.targetExpr).toBe(`"$HOME"'/Applications/x-editor.AppImage'`)
+    expect(plan?.desktopEntry?.fileExpr).toBe(`"$HOME"'/.local/share/applications/x-editor.desktop'`)
+    expect(plan?.desktopEntry?.iconExpr).toBe(`"$HOME"'/.local/share/icons/hicolor/512x512/apps/x-editor.png'`)
+  })
+
+  it("puts everything under --dest, the desktop entry too", () => {
+    const plan = installPlan({ unameS: "Linux", dest: "/tmp/t" })
+    expect(plan?.targetExpr).toBe("'/tmp/t/x-editor.AppImage'")
+    expect(plan?.desktopEntry?.fileExpr).toBe("'/tmp/t/share/applications/x-editor.desktop'")
+    expect(installPlan({ unameS: "Darwin", dest: "/tmp/t" })?.targetExpr).toBe("'/tmp/t/x-editor.app'")
+  })
+
+  it("has no plan for an unknown platform", () => {
+    expect(installPlan({ unameS: "FreeBSD", dest: null })).toBeNull()
+    expect(installPlan({ unameS: undefined, dest: null })).toBeNull()
+  })
+})
+
+describe("running app detection", () => {
+  it("reads the RUNNING lines", () => {
+    const stdout = "RUNNING_PROBE=1\nRUNNING=4242 /Applications/x-editor.app/Contents/MacOS/x-editor\nnoise\nRUNNING=17 /tmp/.mount_x-ediAb/x-editor --no-sandbox\n"
+    expect(parseRunningLines(stdout)).toEqual([
+      { pid: 4242, command: "/Applications/x-editor.app/Contents/MacOS/x-editor" },
+      { pid: 17, command: "/tmp/.mount_x-ediAb/x-editor --no-sandbox" },
+    ])
+  })
+
+  it("skips a machine where the app runs, unless --restart is given", () => {
+    expect(decideRunningAction({ host: "my-mini", running: [], restart: false }).action).toBe("proceed")
+    const skip = decideRunningAction({ host: "my-mini", running: [{ pid: 9, command: "x" }], restart: false })
+    expect(skip.action).toBe("skip")
+    expect(skip.message).toContain("my-mini (pid 9)")
+    expect(skip.message).toContain("--restart")
+    expect(decideRunningAction({ host: "my-mini", running: [{ pid: 9, command: "x" }], restart: true }).action).toBe("restart")
+  })
+
+  it("matches the packaged app on both platforms, and not a helper or the unpacked Electron", () => {
+    const sample = [
+      "  101 /Applications/x-editor.app/Contents/MacOS/x-editor",
+      "  102 /Applications/x-editor.app/Contents/Frameworks/x-editor Helper (Renderer).app/Contents/MacOS/x-editor Helper (Renderer) --type=renderer",
+      "  103 /tmp/.mount_x-ediQx1/x-editor",
+      "  104 /tmp/.mount_x-ediQx1/x-editor --type=zygote",
+      "  105 /home/u/x-editor/node_modules/electron/dist/electron .",
+      "  106 /tmp/run/appimage_extracted_abc/x-editor --no-sandbox",
+      "  107 vim /tmp/notes-about-x-editor.txt",
+    ].join("\n")
+    const dir = mkdtempSync(path.join(os.tmpdir(), "x-editor-running-probe-"))
+    try {
+      const file = path.join(dir, "ps.txt")
+      writeFileSync(file, `${sample}\n`)
+      const script = RUNNING_PROBE_SCRIPT.replace("ps -Ao pid=,args= 2>/dev/null", `cat '${file}'`)
+      expect(script).toContain(`cat '${file}'`)
+      const out = execFileSync("bash", ["-s"], { input: script, encoding: "utf-8" })
+      expect(parseRunningLines(out).map((entry) => entry.pid)).toEqual([101, 103, 106])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("build script", () => {
+  it("builds an unpacked app for the arch on macOS, and the AppImage on Linux", () => {
+    const mac = buildInstallBuildScript({ repo: "/tmp/r", platform: "mac", arch: "arm64" })
+    expect(mac).toContain("pnpm install --frozen-lockfile")
+    expect(mac).toContain("electron-builder --mac dir --arm64 --publish never")
+    expect(buildInstallBuildScript({ repo: "/tmp/r", platform: "mac", arch: "x86_64" })).toContain("--mac dir --x64")
+    const linux = buildInstallBuildScript({ repo: "/tmp/r", platform: "linux", arch: "x86_64" })
+    expect(linux).toContain("electron-builder --linux AppImage --x64 --publish never")
+    expect(linux).toContain("BUILT_SHA256")
+    for (const script of [mac, linux, INSTALL_PREFLIGHT_SCRIPT]) execFileSync("bash", ["-n"], { input: script })
+  })
+
+  it("reads the BUILT lines", () => {
+    const sha = "a".repeat(64)
+    expect(parseBuildLines({ BUILT_PATH: "/r/x.AppImage", BUILT_BYTES: "1200", BUILT_SHA256: sha, ICON_SOURCE: "/r/icon.png" })).toEqual({
+      path: "/r/x.AppImage",
+      bytes: 1200,
+      sha256: sha,
+      bundleId: null,
+      name: null,
+      version: null,
+      iconSource: "/r/icon.png",
+    })
+    expect(parseBuildLines({ BUILT_SHA256: "short" }).sha256).toBeNull()
+  })
+})
+
+describe("install script, run for real in a temporary folder", () => {
+  let dir: string
+  let bin: string
+
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(os.tmpdir(), "x-editor-install-core-test-"))
+    // A fake `ditto` (macOS only) that copies a folder the way `cp -R` does,
+    // so this test runs on Ubuntu too.
+    bin = path.join(dir, "bin")
+    mkdirSync(bin)
+    writeFileSync(path.join(bin, "ditto"), '#!/bin/sh\nexec cp -R "$1" "$2"\n')
+    chmodSync(path.join(bin, "ditto"), 0o755)
+  })
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  function buildApp(marker: string): string {
+    const app = path.join(dir, `build-${marker}`, "x-editor.app")
+    mkdirSync(path.join(app, "Contents", "MacOS"), { recursive: true })
+    writeFileSync(path.join(app, "Contents", "MacOS", "x-editor"), `#!/bin/sh\necho ${marker}\n`)
+    chmodSync(path.join(app, "Contents", "MacOS", "x-editor"), 0o755)
+    return app
+  }
+
+  function install(builtPath: string): Record<string, string> {
+    const plan = installPlan({ unameS: "Darwin", dest: path.join(dir, "dest") })
+    if (!plan) throw new Error("no plan")
+    const out = execFileSync("bash", ["-s"], { input: buildInstallScript({ plan, builtPath, iconSource: "" }), encoding: "utf-8", env: { ...process.env, PATH: `${bin}:${process.env["PATH"] ?? ""}` } })
+    return Object.fromEntries(out.split("\n").filter((line) => /^[A-Z_]+=/.test(line)).map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]))
+  }
+
+  it("installs, then keeps exactly one backup of the replaced app, and leaves other files alone", () => {
+    const dest = path.join(dir, "dest")
+    mkdirSync(dest)
+    writeFileSync(path.join(dest, "user-notes.txt"), "keep me")
+    const target = path.join(dest, "x-editor.app")
+    const read = (app: string) => readFileSync(path.join(app, "Contents", "MacOS", "x-editor"), "utf-8")
+
+    expect(install(buildApp("one"))).toMatchObject({ BACKUP_MADE: "none", INSTALLED_PATH: target, INSTALLED_EXECUTABLE: "yes", INSTALLED_SAME_AS_BUILD: "yes" })
+    expect(read(target)).toContain("one")
+
+    expect(install(buildApp("two"))).toMatchObject({ BACKUP_MADE: `${target}.previous` })
+    expect(read(target)).toContain("two")
+    expect(read(`${target}.previous`)).toContain("one")
+
+    install(buildApp("three"))
+    expect(read(target)).toContain("three")
+    expect(read(`${target}.previous`)).toContain("two")
+    expect(readdirSync(dest).sort()).toEqual(["user-notes.txt", "x-editor.app", "x-editor.app.previous"])
+    expect(readFileSync(path.join(dest, "user-notes.txt"), "utf-8")).toBe("keep me")
+  })
+
+  it("keeps the current app when the copy fails", () => {
+    const dest = path.join(dir, "dest")
+    install(buildApp("one"))
+    const plan = installPlan({ unameS: "Darwin", dest })
+    if (!plan) throw new Error("no plan")
+    const result = spawnSync("bash", ["-s"], { input: buildInstallScript({ plan, builtPath: path.join(dir, "missing.app"), iconSource: "" }), encoding: "utf-8", env: { ...process.env, PATH: `${bin}:${process.env["PATH"] ?? ""}` } })
+    expect(result.status).toBe(61)
+    expect(readdirSync(dest).sort()).toEqual(["x-editor.app"])
+  })
+
+  it("writes a desktop entry that starts the AppImage and names the icon", () => {
+    const entryFile = path.join(dir, "x-editor.desktop")
+    const script = `${buildDesktopEntryScript({ appImageExpr: "'/home/u/Applications/x-editor.AppImage'", iconExpr: "'/home/u/icon.png'", fileExpr: `'${entryFile}'` })}\nmv "$ENTRY_FILE.installing" "$ENTRY_FILE"`
+    execFileSync("bash", ["-s"], { input: script })
+    const text = readFileSync(entryFile, "utf-8")
+    expect(text.split("\n")).toEqual([
+      "[Desktop Entry]",
+      "Type=Application",
+      "Name=x-editor",
+      "GenericName=Markdown Editor",
+      "Comment=Markdown editor that syncs your documents between your own machines",
+      'Exec="/home/u/Applications/x-editor.AppImage" %U',
+      "Icon=/home/u/icon.png",
+      "Terminal=false",
+      "Categories=Office;",
+      "Keywords=markdown;editor;notes;",
+      "StartupWMClass=x-editor",
+      "",
+    ])
+  })
+
+  it("writes Linux install, quit, start, and cleanup scripts that bash can parse", () => {
+    const plan = installPlan({ unameS: "Linux", dest: null })
+    if (!plan) throw new Error("no plan")
+    execFileSync("bash", ["-n"], { input: buildInstallScript({ plan, builtPath: "/tmp/b/x.AppImage", iconSource: "/tmp/b/icon.png" }) })
+    execFileSync("bash", ["-n"], { input: buildQuitScript({ pids: [1, 2] }) })
+    execFileSync("bash", ["-n"], { input: buildStartScript({ plan, guiExports: "export DISPLAY=':0'" }) })
+    execFileSync("bash", ["-n"], { input: buildInstallCleanupScript({ tmp: "/tmp/x-editor-install.ab", targetExpr: plan.targetExpr }) })
+  })
+})
+
+describe("quit and cleanup", () => {
+  it("never sends SIGKILL to the app", () => {
+    const script = buildQuitScript({ pids: [123] })
+    expect(script).toContain("kill -TERM")
+    expect(script).not.toMatch(/KILL|-9/)
+  })
+
+  it("the cleanup refuses a folder that install-fleet did not make", () => {
+    const result = spawnSync("bash", ["-c", `${buildInstallCleanupScript({ tmp: "/home/someone", targetExpr: null })}\necho NOT_REACHED`], { encoding: "utf-8" })
+    expect(result.stdout).toContain("REFUSED=")
+    expect(result.stdout).not.toContain("NOT_REACHED")
+  })
+
+  it("the cleanup removes the build folder and an unfinished staging copy", () => {
+    const base = mkdtempSync(path.join(os.tmpdir(), "x-editor-install-cleanup-"))
+    try {
+      const tmp = path.join(base, "x-editor-install.test1")
+      mkdirSync(path.join(tmp, "repo"), { recursive: true })
+      const staging = path.join(base, "dest", "x-editor.AppImage.installing")
+      mkdirSync(path.dirname(staging), { recursive: true })
+      writeFileSync(staging, "partial")
+      writeFileSync(path.join(base, "dest", "x-editor.AppImage"), "current")
+      const out = execFileSync("bash", ["-s"], { input: buildInstallCleanupScript({ tmp, targetExpr: `'${path.join(base, "dest", "x-editor.AppImage")}'` }), encoding: "utf-8" })
+      expect(out).toContain("TMP_GONE=yes")
+      expect(existsSync(tmp)).toBe(false)
+      expect(existsSync(staging)).toBe(false)
+      expect(readFileSync(path.join(base, "dest", "x-editor.AppImage"), "utf-8")).toBe("current")
+    } finally {
+      rmSync(base, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("result rows", () => {
+  const macPlan = installPlan({ unameS: "Darwin", dest: null })
+  const linuxPlan = installPlan({ unameS: "Linux", dest: "/tmp/t" })
+  const sha = "b".repeat(64)
+  const build = { path: "/b", bytes: 1, sha256: sha, bundleId: APP_ID, name: "x-editor", version: "0.1.0", iconSource: "/b/icon.png" }
+
+  it("passes a macOS install with the same bundle id and name, and fails another id", () => {
+    if (!macPlan) throw new Error("no plan")
+    const values = { INSTALLED_PATH: "/Applications/x-editor.app", INSTALLED_EXECUTABLE: "yes", INSTALLED_BUNDLE_ID: APP_ID, INSTALLED_NAME: "x-editor", INSTALLED_SAME_AS_BUILD: "yes" }
+    expect(evaluateInstall(values, build, macPlan).status).toBe("PASS")
+    expect(evaluateInstall({ ...values, INSTALLED_BUNDLE_ID: "com.other" }, build, macPlan).evidence).toContain("want com.x-editor.desktop")
+  })
+
+  it("passes a Linux install only when the sha256 matches the build", () => {
+    if (!linuxPlan) throw new Error("no plan")
+    const values = { INSTALLED_PATH: "/tmp/t/x-editor.AppImage", INSTALLED_EXECUTABLE: "yes", INSTALLED_SHA256: sha }
+    expect(evaluateInstall(values, build, linuxPlan).status).toBe("PASS")
+    expect(evaluateInstall({ ...values, INSTALLED_SHA256: "c".repeat(64) }, build, linuxPlan).status).toBe("FAIL")
+  })
+
+  it("reports the backup", () => {
+    expect(evaluateBackup({ BACKUP_MADE: "none" }).evidence).toContain("no earlier app")
+    expect(evaluateBackup({ BACKUP_MADE: "/A/x-editor.app.previous" }).evidence).toContain("/A/x-editor.app.previous")
+    expect(evaluateBackup({}).status).toBe("FAIL")
+  })
+
+  it("checks the desktop entry against the installed paths and the icon", () => {
+    const stdout = [
+      "DESKTOP_LINE=[Desktop Entry]",
+      "DESKTOP_LINE=Name=x-editor",
+      'DESKTOP_LINE=Exec="/tmp/t/x-editor.AppImage" %U',
+      "DESKTOP_LINE=Icon=/tmp/t/share/icons/hicolor/512x512/apps/x-editor.png",
+      "DESKTOP_LINE=StartupWMClass=x-editor",
+    ].join("\n")
+    const values = {
+      DESKTOP_FILE: "/tmp/t/share/applications/x-editor.desktop",
+      INSTALLED_PATH: "/tmp/t/x-editor.AppImage",
+      ICON_FILE: "/tmp/t/share/icons/hicolor/512x512/apps/x-editor.png",
+      ICON_SHA256: sha,
+      DESKTOP_VALID: "yes",
+    }
+    expect(evaluateDesktopEntryInstall(stdout, values, { expectedIconSha256: sha }).status).toBe("PASS")
+    expect(evaluateDesktopEntryInstall(stdout, { ...values, INSTALLED_PATH: "/other" }, { expectedIconSha256: sha }).status).toBe("FAIL")
+    expect(evaluateDesktopEntryInstall(stdout, values, { expectedIconSha256: "c".repeat(64) }).evidence).toContain("icon differs")
+  })
+
+  it("adds a sandbox note only when neither user namespaces nor an AppArmor profile work", () => {
+    expect(sandboxNote({ USERNS_WORKS: "yes" }, "u")).toBeNull()
+    expect(sandboxNote({ USERNS_WORKS: "no", APPARMOR_PROFILE: "yes" }, "u")).toBeNull()
+    const note = sandboxNote({ USERNS_WORKS: "no", APPARMOR_PROFILE: "no", INSTALLED_PATH: "/home/u/Applications/x-editor.AppImage" }, "my-linux")
+    expect(note).toContain('profile x-editor-appimage "/home/u/Applications/x-editor.AppImage"')
+    expect(note).not.toContain("--no-sandbox")
+  })
+})

@@ -1,0 +1,84 @@
+// Hand-written declarations for `install-core.mjs`, for the same reason as
+// `fleet-core.d.mts`: the script stays plain JavaScript, and this file lets
+// `packages/hub/tests/install-core.test.ts` type-check.
+import type { FleetStatus } from "./fleet-core.mjs"
+
+export declare const DEFAULT_INSTALL_HOSTS: string[]
+export declare const APP_ID: string
+export declare const PRODUCT_NAME: string
+export declare const MAC_APP_NAME: string
+export declare const LINUX_APP_NAME: string
+export declare const DESKTOP_FILE_NAME: string
+export declare const ICON_FILE_NAME: string
+export declare const BACKUP_SUFFIX: string
+export declare const STAGING_SUFFIX: string
+export declare const QUIT_LIMIT_SECONDS: number
+export declare const INSTALL_USAGE_TEXT: string
+export declare const INSTALL_PREFLIGHT_SCRIPT: string
+export declare const RUNNING_PROBE_SCRIPT: string
+export declare const INSTALL_PHASE_DEPENDENCIES: Record<string, string[]>
+
+export interface InstallArgs {
+  hosts: string[]
+  dest: string | null
+  restart: boolean
+  out: string | null
+  help: boolean
+}
+export type ParseInstallArgsResult = { ok: true; args: InstallArgs } | { ok: false; error: string }
+export declare function parseInstallArgs(argv: string[]): ParseInstallArgsResult
+export declare function destProblem(value: string): string | null
+
+export interface DesktopEntryPlan {
+  folderExpr: string
+  fileExpr: string
+  iconFolderExpr: string
+  iconExpr: string
+}
+export interface InstallPlan {
+  platform: "mac" | "linux"
+  folder: string
+  folderExpr: string
+  appName: string
+  targetExpr: string
+  desktopEntry: DesktopEntryPlan | null
+}
+export declare function installPlan(options: { unameS: string | undefined; dest: string | null }): InstallPlan | null
+export declare function buildDesktopEntryScript(options: { appImageExpr: string; iconExpr: string; fileExpr: string }): string
+
+export interface RunningProcess {
+  pid: number
+  command: string
+}
+export declare function parseRunningLines(stdout: string): RunningProcess[]
+export interface RunningDecision {
+  action: "proceed" | "skip" | "restart"
+  message: string
+}
+export declare function decideRunningAction(options: { host: string; running: RunningProcess[]; restart: boolean }): RunningDecision
+
+export declare function buildInstallBuildScript(options: { repo: string; platform: "mac" | "linux"; arch: string | null }): string
+export interface BuildFacts {
+  path: string | null
+  bytes: number | null
+  sha256: string | null
+  bundleId: string | null
+  name: string | null
+  version: string | null
+  iconSource: string | null
+}
+export declare function parseBuildLines(values: Record<string, string>): BuildFacts
+export declare function buildInstallScript(options: { plan: InstallPlan; builtPath: string; iconSource: string }): string
+
+export interface InstallRow {
+  check: string
+  status: FleetStatus
+  evidence: string
+}
+export declare function evaluateInstall(values: Record<string, string>, build: BuildFacts, plan: InstallPlan): InstallRow
+export declare function evaluateBackup(values: Record<string, string>): InstallRow
+export declare function evaluateDesktopEntryInstall(stdout: string, values: Record<string, string>, options: { expectedIconSha256: string | null }): InstallRow
+export declare function sandboxNote(values: Record<string, string>, host: string): string | null
+export declare function buildQuitScript(options: { pids: number[] }): string
+export declare function buildStartScript(options: { plan: InstallPlan; guiExports: string }): string
+export declare function buildInstallCleanupScript(options: { tmp: string; targetExpr: string | null }): string
