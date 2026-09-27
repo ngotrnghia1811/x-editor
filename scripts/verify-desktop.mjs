@@ -11,7 +11,7 @@
 // packaged-shape app through Playwright's Electron support, not a mock.
 import { spawn, spawnSync } from "node:child_process"
 import { existsSync } from "node:fs"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import net from "node:net"
 import os from "node:os"
@@ -1663,6 +1663,105 @@ async function runPastePlainTextCheck(rows, page, electronApp) {
   )
 }
 
+// Unit 24A, W1: a 1 x 1 red PNG.
+const RED_PIXEL_PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=="
+
+// Unit 24A, W1 phase 1. Crepe gives a pasted image file a `blob:` link, which
+// does not sync. The main process puts a PNG image on the real system
+// clipboard, and Mod-v pastes it: the editor must add no image and show the
+// message of `packages/editor/src/editor/image-refusal.ts`. A drop of an
+// image file goes to the Markdown import, which refuses it with its own
+// message, and adds no image either.
+async function runImageRefusalCheck(rows, page, electronApp) {
+  const label = "Image file: a paste and a drop add no blob: image, and each shows a message"
+  const startRoom = await currentRoom(page)
+  await page.getByRole("button", { name: "New document", exact: true }).click()
+  await waitForRoomChange(page, startRoom)
+  await page.locator("#editor-root .milkdown").first().waitFor({ timeout: WINDOW_READY_TIMEOUT_MS })
+  await page.locator("#editor-root .milkdown [contenteditable='true']").first().click()
+  await page.keyboard.type("image check ")
+  await electronApp.evaluate(({ clipboard, ClipboardItem }, base64) => clipboard.write([new ClipboardItem({ "image/png": new Blob([Buffer.from(base64, "base64")], { type: "image/png" }) })]), RED_PIXEL_PNG_BASE64)
+  await page.keyboard.press(`${MOD_KEY}+v`)
+  const pasteMessage = await page
+    .waitForFunction(() => {
+      const alert = document.querySelector(".x-app-alert")
+      return alert instanceof HTMLElement && !alert.hidden ? (alert.querySelector(".x-app-alert-text")?.textContent ?? "") : ""
+    }, null, { timeout: 5000 })
+    .then(
+      (handle) => handle.jsonValue(),
+      () => "",
+    )
+  await page.locator(".x-app-alert-dismiss").click().catch(() => {})
+  const readImages = () => page.evaluate(() => Array.from(document.querySelectorAll("#editor-root img")).map((img) => img.getAttribute("src") ?? ""))
+  const afterPaste = await readImages()
+
+  const box = await page.locator("#editor-root .ProseMirror").boundingBox()
+  await page.evaluate(
+    ({ base64, x, y }) => {
+      const bytes = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0))
+      const data = new DataTransfer()
+      data.items.add(new File([bytes], "dropped.png", { type: "image/png" }))
+      const target = document.querySelector("#editor-root .ProseMirror")
+      target?.dispatchEvent(new DragEvent("dragover", { dataTransfer: data, clientX: x, clientY: y, bubbles: true, cancelable: true }))
+      target?.dispatchEvent(new DragEvent("drop", { dataTransfer: data, clientX: x, clientY: y, bubbles: true, cancelable: true }))
+    },
+    { base64: RED_PIXEL_PNG_BASE64, x: (box?.x ?? 0) + 40, y: (box?.y ?? 0) + 10 },
+  )
+  await page.waitForTimeout(500)
+  const dropMessage = (await page.locator(".x-file-transfer-status").first().textContent()) ?? ""
+  const afterDrop = await readImages()
+  addResult(
+    rows,
+    label,
+    pasteMessage.includes("did not add the image") && dropMessage.includes("is not a Markdown file") && afterPaste.length === 0 && afterDrop.length === 0,
+    `paste message=${JSON.stringify(pasteMessage)}, <img> srcs after paste=${JSON.stringify(afterPaste)}, drop message=${JSON.stringify(dropMessage)}, <img> srcs after drop=${JSON.stringify(afterDrop)}`,
+  )
+}
+
+// Unit 24A, O2: Pin in the sidebar moves an older document to the top of
+// the list, the pin survives a reload, and Unpin puts the document back.
+async function runPinCheck(rows, page) {
+  const label = "Pin: the sidebar Pin button moves a document to the top, and the order survives a reload"
+  const titles = () => page.locator(".x-sidebar-item-title").allTextContents()
+  const names = ["Verify Order Older", "Verify Order Newer"]
+  for (const name of names) {
+    const before = await currentRoom(page)
+    await page.getByRole("button", { name: "New document", exact: true }).click()
+    await waitForRoomChange(page, before)
+    await page.locator("#editor-root .milkdown").first().waitFor({ timeout: WINDOW_READY_TIMEOUT_MS })
+    const field = page.locator(".x-title-input")
+    await field.click()
+    await field.fill(name)
+    await field.press("Enter")
+    await page.waitForFunction((title) => document.querySelector(".x-sidebar-item.is-current .x-sidebar-item-title")?.textContent === title, name, { timeout: 5000 }).catch(() => {})
+  }
+  const before = await titles()
+  await page.getByRole("button", { name: "Pin Verify Order Older", exact: true }).click()
+  const afterPin = await titles()
+  const focusAfterPin = await describeActiveElement(page)
+  await page.reload()
+  await page.locator("#editor-root .milkdown").first().waitFor({ timeout: WINDOW_READY_TIMEOUT_MS })
+  await page.waitForFunction(() => document.querySelectorAll(".x-sidebar-item").length > 1, null, { timeout: 5000 }).catch(() => {})
+  const afterReload = await titles()
+  const unpinShown = await page.getByRole("button", { name: "Unpin Verify Order Older", exact: true }).count()
+  const pinnedRows = await page.locator(".x-sidebar-item.is-pinned").count()
+  // Leaves no pin behind for the checks that follow.
+  await page.getByRole("button", { name: "Unpin Verify Order Older", exact: true }).click().catch(() => {})
+  const afterUnpin = await titles()
+  addResult(
+    rows,
+    label,
+    before[0] === names[1] &&
+      afterPin[0] === names[0] &&
+      afterReload[0] === names[0] &&
+      unpinShown === 1 &&
+      pinnedRows === 1 &&
+      focusAfterPin.includes("x-sidebar-item-pin") &&
+      afterUnpin[0] === names[1],
+    `before=${JSON.stringify(before.slice(0, 3))}, after Pin=${JSON.stringify(afterPin.slice(0, 3))}, focus after Pin="${focusAfterPin}", after reload=${JSON.stringify(afterReload.slice(0, 3))}, Unpin buttons=${unpinShown}, pinned rows=${pinnedRows}, after Unpin=${JSON.stringify(afterUnpin.slice(0, 3))}`,
+  )
+}
+
 function waitForRoomChange(page, previousRoom) {
   return page
     .waitForFunction((previous) => new URL(location.href).searchParams.get("room") !== previous, previousRoom, { timeout: SYNC_TIMEOUT_MS })
@@ -1922,6 +2021,76 @@ async function runBlockHandleCheck(rows, page) {
   )
 }
 
+// Unit 24A, D1: the window keeps its size and position between launches
+// (`packages/desktop/src/main/window-bounds.ts`). The check moves and sizes
+// the window, quits the app, starts it again with the same profile, and
+// reads the bounds. Then it writes a saved position that is off every
+// screen, starts the app a third time, and the window must be centered on
+// the primary display. On Wayland the app cannot place its window, so the
+// check reads the size only there. Returns the app that runs at the end.
+async function runWindowBoundsCheck(rows, electronApp, launchApp, userDataDir) {
+  // WHY a holder: a failure after a relaunch must still close the app that
+  // runs then, and the caller only knows the first one.
+  const holder = { app: electronApp }
+  try {
+    return await windowBoundsSteps(rows, holder, launchApp, userDataDir)
+  } catch (error) {
+    await holder.app.close().catch(() => {})
+    throw error
+  }
+}
+
+async function windowBoundsSteps(rows, holder, launchApp, userDataDir) {
+  const electronApp = holder.app
+  const readWindow = (app) =>
+    app.evaluate(({ BrowserWindow, screen }) => {
+      const window = BrowserWindow.getAllWindows()[0]
+      return { bounds: window?.getBounds() ?? null, workArea: screen.getPrimaryDisplay().workArea, platform: process.platform, wayland: Boolean(process.env.WAYLAND_DISPLAY || process.env.XDG_SESSION_TYPE === "wayland") }
+    })
+  const boundsFile = path.join(userDataDir, "window-bounds.json")
+  const first = await readWindow(electronApp)
+  const positionSettable = !(first.platform === "linux" && first.wayland)
+  const target = { x: first.workArea.x + 60, y: first.workArea.y + 50, width: 1010, height: 690 }
+  await electronApp.evaluate(({ BrowserWindow }, bounds) => BrowserWindow.getAllWindows()[0]?.setBounds(bounds), target)
+  await new Promise((resolve) => setTimeout(resolve, 500))
+  const beforeQuit = await readWindow(electronApp)
+  await electronApp.close()
+  const saved = existsSync(boundsFile) ? JSON.parse(await readFile(boundsFile, "utf-8")) : null
+  let app = await launchApp()
+  holder.app = app
+  await (await app.firstWindow()).waitForSelector("#editor-root .milkdown", { timeout: WINDOW_READY_TIMEOUT_MS })
+  const restored = await readWindow(app)
+  const sizeKept = restored.bounds?.width === beforeQuit.bounds?.width && restored.bounds?.height === beforeQuit.bounds?.height
+  const positionKept = !positionSettable || (restored.bounds?.x === beforeQuit.bounds?.x && restored.bounds?.y === beforeQuit.bounds?.y)
+  const savedMatches = saved !== null && saved.width === beforeQuit.bounds?.width && saved.height === beforeQuit.bounds?.height && (positionSettable ? saved.x === beforeQuit.bounds?.x : saved.x === undefined)
+  addResult(
+    rows,
+    "Window size and position: restored after a restart (the size only on Wayland)",
+    sizeKept && positionKept && savedMatches,
+    `position can be set=${positionSettable}, bounds before quit=${JSON.stringify(beforeQuit.bounds)}, saved file=${JSON.stringify(saved)}, bounds after restart=${JSON.stringify(restored.bounds)}`,
+  )
+
+  await app.close()
+  await writeFile(boundsFile, `${JSON.stringify({ width: 900, height: 600, x: -30000, y: -30000 })}\n`, "utf-8")
+  app = await launchApp()
+  holder.app = app
+  await (await app.firstWindow()).waitForSelector("#editor-root .milkdown", { timeout: WINDOW_READY_TIMEOUT_MS })
+  const offScreen = await readWindow(app)
+  const area = offScreen.workArea
+  const bounds = offScreen.bounds
+  const centerX = area.x + Math.round((area.width - 900) / 2)
+  const centerY = area.y + Math.round((area.height - 600) / 2)
+  // A window manager can move a new window by a few pixels.
+  const centered = bounds !== null && Math.abs(bounds.x - centerX) <= 30 && Math.abs(bounds.y - centerY) <= 30
+  addResult(
+    rows,
+    "Window position: a saved position off every screen opens the window centered, with the saved size",
+    bounds !== null && bounds.width === 900 && bounds.height === 600 && (centered || !positionSettable),
+    `saved {x:-30000,y:-30000,width:900,height:600}, primary work area=${JSON.stringify(area)}, bounds=${JSON.stringify(bounds)}, centered position=(${centerX}, ${centerY})${positionSettable ? "" : ", position not checked on Wayland"}`,
+  )
+  return app
+}
+
 function formatTable(rows) {
   const headers = ["Check", "Result", "Evidence"]
   const widths = headers.map((header, index) => {
@@ -2006,22 +2175,27 @@ async function main() {
     // script ran twice in a row.
     electronUserDataDir = await mkdtemp(path.join(os.tmpdir(), "x-editor-verify-desktop-profile-"))
 
-    electronApp = await _electron.launch({
-      executablePath: electronExecutablePath,
-      args: [".", `--user-data-dir=${electronUserDataDir}`, ...extraElectronArgs],
-      cwd: DESKTOP_DIR,
-      env: {
-        ...process.env,
-        X_EDITOR_DIAGNOSTICS: "1",
-        // Read by `packages/desktop/src/main/index.ts`'s
-        // `resolveHubPort`/`resolveHubDataDir`, the same env var names
-        // `packages/hub`'s own standalone CLI already defines. Neither
-        // is 17017, and X_EDITOR_DRIVE is not set to "1" here, matching
-        // the in-process hub's own `drive: null` default.
-        X_EDITOR_HUB_PORT: String(inProcessHubPort),
-        X_EDITOR_HUB_DATA_DIR: inProcessHubDataDir,
-      },
-    })
+    // Unit 24A, D1: one launch function, because the window size check
+    // quits the app and starts it again with the same profile.
+    const launchApp = () =>
+      _electron.launch({
+        executablePath: electronExecutablePath,
+        args: [".", `--user-data-dir=${electronUserDataDir}`, ...extraElectronArgs],
+        cwd: DESKTOP_DIR,
+        env: {
+          ...process.env,
+          X_EDITOR_DIAGNOSTICS: "1",
+          // Read by `packages/desktop/src/main/index.ts`'s
+          // `resolveHubPort`/`resolveHubDataDir`, the same env var names
+          // `packages/hub`'s own standalone CLI already defines. Neither
+          // is 17017, and X_EDITOR_DRIVE is not set to "1" here, matching
+          // the in-process hub's own `drive: null` default.
+          X_EDITOR_HUB_PORT: String(inProcessHubPort),
+          X_EDITOR_HUB_DATA_DIR: inProcessHubDataDir,
+          X_EDITOR_DRIVE: "0",
+        },
+      })
+    electronApp = await launchApp()
 
     const consoleErrors = []
     const page = await electronApp.firstWindow()
@@ -2049,6 +2223,7 @@ async function main() {
     await runSourcePaneCheck(rows, page)
     await runConnectionPopoverCheck(rows, page)
     await runPastePlainTextCheck(rows, page, electronApp)
+    await runImageRefusalCheck(rows, page, electronApp)
     await runQuickOpenCheck(rows, page)
     await runRetryNowCheck(rows, page, hub)
     await runDiscoveryCheck(rows, page)
@@ -2064,7 +2239,10 @@ async function main() {
     await runCodeCopyButtonCheck(rows, page, electronApp)
     await runSidebarResizeCheck(rows, page)
     await runFocusModeCheck(rows, page)
+    await runPinCheck(rows, page)
     await runBlockHandleCheck(rows, page)
+    // Unit 24A, D1: last, because it quits the app and starts it again.
+    electronApp = await runWindowBoundsCheck(rows, electronApp, launchApp, electronUserDataDir)
 
     print(formatTable(rows))
     print("")
