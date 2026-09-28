@@ -731,7 +731,7 @@ export function appRunSandboxFallback({ entryOk, values }) {
   const restrict = values["APPARMOR_RESTRICT_USERNS"] ?? ""
   const cause =
     restrict === "1"
-      ? "the AppArmor restriction of unprivileged user namespaces is on (kernel.apparmor_restrict_unprivileged_userns=1), and no AppArmor profile names the AppImage"
+      ? "the AppArmor restriction of unprivileged user namespaces is on (kernel.apparmor_restrict_unprivileged_userns=1)"
       : `unprivileged user namespaces do not work (kernel.apparmor_restrict_unprivileged_userns=${restrict || "?"})`
   return `WARN: the renderer runs without the Chromium sandbox. The AppRun script of the AppImage added --no-sandbox, because ${cause}`
 }
