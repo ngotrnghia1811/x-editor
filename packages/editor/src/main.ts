@@ -64,6 +64,7 @@ import { createAppAlert } from "./workspace/app-alert"
 import { describeError } from "./workspace/describe-error"
 import { createDeleteUndo } from "./workspace/delete-undo"
 import { deleteRoomOnHub, roomDeleteMetadata } from "./workspace/hub-http"
+import { nextDocumentIdAfter, startDocumentId } from "./workspace/start-document"
 import { listTrashOnHub, restoreTrashOnHub, type TrashListItem } from "./workspace/hub-trash"
 import { captureRoomState, seedRoomState } from "./workspace/room-state"
 import { openDocumentSession, type DocumentSession } from "./workspace/document-session"
@@ -213,9 +214,9 @@ async function main(): Promise<void> {
   // Switches away from `removedId` to the newest other document, or to a
   // new empty one when no other document exists. Only a queued task calls
   // this, and only while `removedId` is the mounted document.
+  // Unit 24B: `nextDocumentIdAfter` holds the rule, so a unit test covers it.
   async function mountNextDocumentAfter(removedId: string): Promise<void> {
-    const [nextExisting] = documentIndex.list().filter((entry) => entry.id !== removedId)
-    const nextId = nextExisting?.id ?? documentIndex.createDocument()
+    const nextId = nextDocumentIdAfter(removedId, documentIndex.list()) ?? documentIndex.createDocument()
     await mountDocument(nextId, true)
   }
 
@@ -511,12 +512,10 @@ async function main(): Promise<void> {
     void openDocument(room, false)
   })
 
+  // Unit 24B: `startDocumentId` holds the rule, so a unit test covers it.
+  // A pinned document opens first, because it is the first row of the list.
   function resolveInitialRoom(): string {
-    const urlRoom = getRoomParamFromUrl()
-    if (urlRoom && !isReservedRoomName(urlRoom)) return urlRoom
-    const [newest] = documentIndex.list()
-    if (newest) return newest.id
-    return documentIndex.createDocument()
+    return startDocumentId(getRoomParamFromUrl(), documentIndex.list()) ?? documentIndex.createDocument()
   }
 
   const initialRoom = resolveInitialRoom()
