@@ -18,6 +18,7 @@ import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { _electron } from "playwright"
+import { createRemoteDocuments, deleteRemoteDocument } from "./lib/remote-documents.mjs"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, "..")
@@ -1420,6 +1421,182 @@ async function runTrashCheck(rows, page, hub) {
   await reopenRoom(page, startRoom)
 }
 
+// Unit 24C, S1: `TYPING_IDLE_MS` in
+// `packages/editor/src/offline/replication-queue.ts`.
+const TYPING_IDLE_MS = 3000
+
+// Unit 24C, S1: the offline line below the document list
+// (`packages/editor/src/offline/offline-status.ts`).
+function readOfflineLine(page) {
+  return page.evaluate(() => {
+    const element = document.querySelector(".x-sidebar-offline")
+    if (!element) return null
+    const data = element.dataset
+    return { text: element.textContent, state: data.state, available: Number(data.available), total: Number(data.total), pending: Number(data.pending) }
+  })
+}
+
+function waitForAllAvailable(page, minTotal, timeoutMs) {
+  return page
+    .waitForFunction(
+      (min) => {
+        const data = document.querySelector(".x-sidebar-offline")?.dataset
+        return !!data && Number(data.total) >= min && data.available === data.total && data.pending === "0"
+      },
+      minTotal,
+      { timeout: timeoutMs, polling: 50 },
+    )
+    .then(
+      () => true,
+      () => false,
+    )
+}
+
+// Tells whether a row of the local IndexedDB copy of `room` holds `word`.
+// A Yjs update stores text as UTF-8, so an ASCII word is in the bytes.
+function localCopyHolds(page, room, word) {
+  return page.evaluate(
+    async ({ name, word }) => {
+      const names = (await indexedDB.databases()).map((entry) => entry.name)
+      if (!names.includes(name)) return { exists: false, holds: false }
+      const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open(name)
+        request.onsuccess = () => resolve(request.result)
+        request.onerror = () => reject(request.error)
+      })
+      const rows = await new Promise((resolve, reject) => {
+        const request = db.transaction(["updates"], "readonly").objectStore("updates").getAll()
+        request.onsuccess = () => resolve(request.result)
+        request.onerror = () => reject(request.error)
+      })
+      db.close()
+      const decoder = new TextDecoder()
+      return { exists: true, holds: rows.some((row) => decoder.decode(row).includes(word)) }
+    },
+    { name: `x-editor:${room}`, word },
+  )
+}
+
+// Unit 24C, S1 and O1: the offline copy of every document, and the
+// full-text search of quick open. A second client
+// (`scripts/lib/remote-documents.mjs`) writes documents to the test hub, the
+// way another machine does. The page records each WebSocket it opens, so a
+// row can prove which rooms the queue opened, and when.
+async function runOfflineCopyChecks(rows, page, hub) {
+  const createdLabel = "Offline copy: a document that another client created on the hub becomes available offline here, with no open"
+  const searchLabel = "Quick open: finds a word that is only in the text of a document that this machine never opened, and selects it"
+  const pauseLabel = "Offline copy: the queue opens no room while the user types, and goes on after 3 s with no key"
+  const removedLabel = "Offline copy: a removed document is not replicated, and its room is not recreated on the hub"
+  const sockets = []
+  const onSocket = (socket) => sockets.push({ room: decodeURIComponent(new URL(socket.url()).pathname.slice(1)), at: Date.now() })
+  page.on("websocket", onSocket)
+  const socketsTo = (room) => sockets.filter((entry) => entry.room === room)
+  const startRoom = await currentRoom(page)
+  try {
+    const synced = await waitForConnectionLabel(page, "Synced", SYNC_TIMEOUT_MS)
+    const suffix = Math.random().toString(36).slice(2, 8)
+    const target = { id: crypto.randomUUID(), title: `Verify Offline Target ${suffix}`, word: `zephyrquartz${suffix}` }
+    await createRemoteDocuments(hub.hubUrl, [{ id: target.id, title: target.title, paragraphs: ["First paragraph.", `The hidden word is ${target.word} here.`] }])
+    const available = await waitForAllAvailable(page, 2, SYNC_TIMEOUT_MS)
+    const line = await readOfflineLine(page)
+    const local = await localCopyHolds(page, target.id, target.word)
+    const roomUnchanged = (await currentRoom(page)) === startRoom
+    addResult(
+      rows,
+      createdLabel,
+      synced && available && local.holds && roomUnchanged && socketsTo(target.id).length >= 1,
+      `synced=${synced}, line="${line?.text}" (${line?.available}/${line?.total}, pending ${line?.pending}), local copy exists=${local.exists}, holds the word=${local.holds}, open room unchanged=${roomUnchanged}, room sockets of the queue=${socketsTo(target.id).length}`,
+    )
+
+    await page.keyboard.press(`${MOD_KEY}+p`)
+    await page.locator(".x-palette-backdrop:not([hidden])").waitFor({ timeout: 5000 }).catch(() => {})
+    await page.keyboard.type(target.word)
+    const found = await page.locator(".x-palette-option").evaluateAll((options) =>
+      options.map((option) => ({
+        label: option.querySelector(".x-palette-option-label")?.textContent ?? "",
+        mark: option.querySelector(".x-palette-option-snippet mark")?.textContent ?? null,
+      })),
+    )
+    await page.keyboard.press("Enter")
+    const opened = await page
+      .waitForFunction((room) => new URL(location.href).searchParams.get("room") === room, target.id, { timeout: SYNC_TIMEOUT_MS })
+      .then(
+        () => true,
+        () => false,
+      )
+    const selected = await page
+      .waitForFunction((word) => window.getSelection()?.toString() === word, target.word, { timeout: 5000 })
+      .then(
+        () => true,
+        () => false,
+      )
+    if (await page.locator(".x-palette-backdrop").isVisible()) await page.keyboard.press("Escape")
+    addResult(
+      rows,
+      searchLabel,
+      found.length === 1 && found[0]?.label === target.title && found[0]?.mark === target.word && opened && selected,
+      `rows for "${target.word}"=${JSON.stringify(found)}, opened the document=${opened}, selection is the word=${selected}`,
+    )
+
+    // Typing in a new document. Two documents arrive while the keys go on,
+    // and the other client deletes one of them while it waits.
+    const beforeNew = await currentRoom(page)
+    await page.getByRole("button", { name: "New document", exact: true }).click()
+    await waitForRoomChange(page, beforeNew)
+    await page.locator("#editor-root .milkdown [contenteditable='true']").first().click()
+    const kept = { id: crypto.randomUUID(), title: `Verify Kept While Typing ${suffix}` }
+    const removed = { id: crypto.randomUUID(), title: `Verify Removed While Waiting ${suffix}` }
+    const typing = page.keyboard.type("typing keeps the queue paused ".repeat(2), { delay: 100 })
+    await new Promise((resolve) => setTimeout(resolve, 800))
+    await createRemoteDocuments(hub.hubUrl, [
+      { id: kept.id, title: kept.title, paragraphs: ["kept text"] },
+      { id: removed.id, title: removed.title, paragraphs: ["removed text"] },
+    ])
+    const listed = await page
+      .waitForFunction((ids) => ids.every((id) => document.querySelector(`.x-sidebar-item[data-document-id="${id}"]`)), [kept.id, removed.id], { timeout: SYNC_TIMEOUT_MS })
+      .then(
+        () => true,
+        () => false,
+      )
+    const whileTyping = await readOfflineLine(page)
+    const socketsWhileTyping = socketsTo(kept.id).length + socketsTo(removed.id).length
+    await deleteRemoteDocument(hub.hubUrl, removed.id, removed.title)
+    const leftList = await page
+      .waitForFunction((id) => !document.querySelector(`.x-sidebar-item[data-document-id="${id}"]`), removed.id, { timeout: SYNC_TIMEOUT_MS })
+      .then(
+        () => true,
+        () => false,
+      )
+    await typing
+    const typingEnd = Date.now()
+    const drained = await waitForAllAvailable(page, 3, TYPING_IDLE_MS + SYNC_TIMEOUT_MS)
+    const keptSocket = socketsTo(kept.id)[0]
+    const resumeDelay = keptSocket ? keptSocket.at - typingEnd : null
+    addResult(
+      rows,
+      pauseLabel,
+      listed && whileTyping?.state === "paused" && whileTyping.pending >= 1 && socketsWhileTyping === 0 && drained && resumeDelay !== null && resumeDelay >= TYPING_IDLE_MS - 1000,
+      `both rows listed=${listed}, line while typing=${JSON.stringify(whileTyping)}, room sockets while typing=${socketsWhileTyping}, all available after=${drained}, first socket of the kept document ${resumeDelay} ms after the last key (idle time ${TYPING_IDLE_MS} ms)`,
+    )
+
+    // Longer than the save debounce of the hub (1000 ms).
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+    const trashItems = (await readHubTrash(hub)).filter((item) => item.room === removed.id).length
+    const roomFile = existsSync(path.join(hub.dataDir, `${encodeURIComponent(removed.id)}.ybin`))
+    const localCopy = await page.evaluate(async (name) => (await indexedDB.databases()).some((entry) => entry.name === name), `x-editor:${removed.id}`)
+    addResult(
+      rows,
+      removedLabel,
+      leftList && socketsTo(removed.id).length === 0 && !roomFile && !localCopy && trashItems === 1,
+      `left the list=${leftList}, room sockets=${socketsTo(removed.id).length}, hub room file after 1.5 s=${roomFile}, local copy=${localCopy}, hub trash items of the room=${trashItems}`,
+    )
+  } finally {
+    page.off("websocket", onSocket)
+    if (await page.locator(".x-palette-backdrop").isVisible()) await page.keyboard.press("Escape")
+    await reopenRoom(page, startRoom)
+  }
+}
+
 // The later checks type after text in the document that was open before
 // the trash check, so this opens that document again.
 async function reopenRoom(page, room) {
@@ -2428,6 +2605,8 @@ async function main() {
     // Unit 24B, S2: needs the test hub, so it runs while the window is
     // still connected to it.
     await runTrashCheck(rows, page, hub)
+    // Unit 24C, S1 and O1: need the test hub too.
+    await runOfflineCopyChecks(rows, page, hub)
     await runCommandPaletteCheck(rows, page)
     await runInlineLinkCheck(rows, page)
     await runInlineRenameCheck(rows, page)
