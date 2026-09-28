@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "node:http"
 import WebSocket, { WebSocketServer } from "ws"
 import * as encoding from "lib0/encoding"
@@ -11,6 +12,18 @@ import { readAllowedOrigins } from "./hub-config"
 import { isAllowedOrigin } from "./origin-policy"
 import { createRoomPersistence, deleteRoomFile, type RoomPersistence } from "./persistence"
 import { validateRoomName } from "./room-name"
+import {
+  isTrashId,
+  listTrash,
+  parseTrashMetadata,
+  purgeTrash,
+  readTrashItem,
+  removeTrashItem,
+  TRASH_PURGE_INTERVAL_MS,
+  TRASH_RETENTION_MS,
+  writeTrashItem,
+  type TrashMetadata,
+} from "./trash"
 
 // Wire framing matches `y-websocket`'s client exactly
 // (`node_modules/y-websocket/src/y-websocket.js`, `messageSync` /
@@ -62,6 +75,12 @@ export interface HubOptions {
   // `startHub`, so both apply one policy with no second place to forget.
   // A test passes `[]` to stay independent of the environment.
   allowedOrigins?: readonly string[]
+  // Unit 24B, test-only seams for the trash (`trash.ts`). `now` gives the
+  // time of a delete and of a purge, so a test can move 30 days ahead
+  // with no wait. `trashPurgeIntervalMs` sets the timer of the purge.
+  // `index.ts` and the desktop app set neither.
+  now?: () => number
+  trashPurgeIntervalMs?: number
 }
 
 export interface Hub {
@@ -137,10 +156,61 @@ function logRefusedOrigin(request: string, origin: string | undefined): void {
   )
 }
 
+// The largest delete body the hub reads. The editor sends a few index
+// fields only, far below this size.
+const MAX_DELETE_BODY_BYTES = 16 * 1024
+
+function sendJson(response: ServerResponse, status: number, body: unknown): void {
+  response.writeHead(status, { "content-type": "application/json" })
+  response.end(`${JSON.stringify(body)}\n`)
+}
+
+// Unit 24B: reads the JSON body of a delete request. Never rejects: a
+// missing, broken, or too large body gives the empty fields, because the
+// delete itself must still run for an older editor build that sends none.
+function readDeleteMetadata(request: IncomingMessage): Promise<TrashMetadata> {
+  return new Promise((resolve) => {
+    const chunks: Buffer[] = []
+    let size = 0
+    let tooLarge = false
+    request.on("data", (chunk: Buffer) => {
+      size += chunk.length
+      if (size > MAX_DELETE_BODY_BYTES) tooLarge = true
+      else chunks.push(chunk)
+    })
+    request.on("error", () => resolve(parseTrashMetadata(null)))
+    request.on("end", () => {
+      if (tooLarge || chunks.length === 0) {
+        resolve(parseTrashMetadata(null))
+        return
+      }
+      try {
+        resolve(parseTrashMetadata(JSON.parse(Buffer.concat(chunks).toString("utf-8"))))
+      } catch {
+        resolve(parseTrashMetadata(null))
+      }
+    })
+  })
+}
+
+// The whole state of `doc`, or null when no client ever wrote to it. A
+// room with no data puts nothing in the trash.
+function encodeNonEmptyState(doc: Y.Doc): Uint8Array | null {
+  return doc.store.clients.size > 0 ? Y.encodeStateAsUpdate(doc) : null
+}
+
+// Unit 24B: the trash routes. They send titles and document text, so the
+// hub serves them to an allowed origin only, for every method.
+function isTrashPath(url: string | undefined): boolean {
+  const pathname = pathnameOf(url)
+  return pathname === "/trash" || pathname.startsWith("/trash/")
+}
+
 export async function startHub(options: HubOptions): Promise<Hub> {
   const host = options.host ?? "0.0.0.0"
   const rooms = new Map<string, Room>()
   const allowedOrigins = options.allowedOrigins ?? readAllowedOrigins()
+  const now = options.now ?? (() => Date.now())
 
   // WHY this runs once per process, not once per room: every room shares
   // the same Google account and the same OAuth token, so there is exactly
@@ -215,6 +285,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   }
 
   const DELETE_ROOM_PATH = /^\/rooms\/([^/]+)$/
+  const TRASH_RESTORE_PATH = /^\/trash\/([^/]+)\/restore$/
 
   // Section 2.5 of the brief: "Add a small HTTP endpoint or a control
   // message. Choose one and explain your choice." This hub already runs
@@ -243,6 +314,11 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       return
     }
 
+    // Unit 24B: the editor sends the index fields of the document (its
+    // title, for example) in the body, so the trash can list it by title.
+    // A body that is missing or broken gives an item with no title.
+    const metadata = await readDeleteMetadata(request)
+
     // A room already open in this process must stop writing to disk and
     // disconnect its sockets BEFORE the file is removed. Otherwise a
     // pending debounced `scheduleSave` timer (`persistence.ts`) would
@@ -258,6 +334,28 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       rooms.delete(roomName)
     }
 
+    // Unit 24B, S2: the room goes into the trash before its file goes.
+    // The state comes from the open room, or else from the same load path
+    // as a room open (`persistence.ts`, `load`): the local file, and the
+    // Drive chunks when the Drive tier is on. So the trash holds the
+    // Drive copy too, before the Drive cleanup below removes it.
+    const state = room ? encodeNonEmptyState(room.doc) : await loadRoomState(roomName)
+    if (state !== null) {
+      try {
+        await writeTrashItem(options.dataDir, { room: roomName, state, deletedAt: now(), metadata })
+      } catch (error) {
+        // WHY stop here: the room file is the only copy left. The delete
+        // must not remove it when the trash did not take the state. The
+        // flush writes the newest state of an open room back to its file,
+        // because the `dispose` above cancelled its pending write.
+        console.error(`[hub] could not move room "${roomName}" to the trash, so the room stays: ${describeError(error)}`)
+        if (room) await room.persistence.flush(room.doc).catch(() => undefined)
+        response.writeHead(500, { "content-type": "text/plain" })
+        response.end("The hub could not move the room to the trash. The room was not deleted.\n")
+        return
+      }
+    }
+
     await deleteRoomFile(options.dataDir, roomName)
 
     // Runs AFTER the local delete above, and its own errors never reach
@@ -265,10 +363,130 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     // full reasoning: the document is already gone locally by this line,
     // so a Drive-side failure here must never turn into a failed
     // response for a delete that, from the user's point of view, worked.
+    //
+    // Unit 24B, S2: the Drive delete stays at the time of the delete, and
+    // does not wait for the 30-day purge. WHY:
+    // - The trash item above already holds the Drive copy, because the
+    //   state load reads the Drive chunks too.
+    // - A restore makes a NEW room, so it never reads the Drive chunks of
+    //   the old room.
+    // - Drive chunks that stay under the old room name bring that room
+    //   back to life when any client opens the old name again, because a
+    //   room open reads Drive (`persistence.ts`, `load`).
+    // `tests/trash-drive.test.ts` covers this rule with `InMemoryDriveApi`.
     await cleanupDriveForRoom(driveTier, roomName)
 
     response.writeHead(204)
     response.end()
+  }
+
+  // The whole state of a room that is not open in this process, read
+  // through a throwaway `Y.Doc`. Returns null for a room with no data, so
+  // a delete of a room that the hub never saw puts nothing in the trash.
+  async function loadRoomState(name: string): Promise<Uint8Array | null> {
+    const doc = new Y.Doc()
+    try {
+      const persistence = createRoomPersistence(options.dataDir, name, driveTier)
+      await persistence.load(doc)
+      persistence.dispose()
+      return encodeNonEmptyState(doc)
+    } finally {
+      doc.destroy()
+    }
+  }
+
+  // Unit 24B, S2: `GET /trash` lists the trash, newest delete first.
+  async function handleListTrash(response: ServerResponse): Promise<void> {
+    try {
+      const entries = await listTrash(options.dataDir)
+      sendJson(response, 200, {
+        retentionDays: TRASH_RETENTION_MS / (24 * 60 * 60 * 1000),
+        items: entries.map((entry) => ({ id: entry.id, title: entry.title, deletedAt: entry.deletedAt, purgeAt: entry.purgeAt })),
+      })
+    } catch (error) {
+      console.error(`[hub] could not list the trash: ${describeError(error)}`)
+      sendJson(response, 500, { error: "The hub could not read the trash." })
+    }
+  }
+
+  // The ids of the restores that run now. WHY: two restore requests for
+  // one item at the same time both read it before either removes it, and
+  // that makes two new documents.
+  const restoresInFlight = new Set<string>()
+
+  // Unit 24B, S2: `POST /trash/:id/restore` puts the state of one item into
+  // a NEW room, with a new name from this hub, and removes the item. WHY a
+  // new room: every machine already removed its local copy of the old
+  // room, and those removals run on their own. A new room cannot meet a
+  // late removal of the old one. The undo of a delete follows the same rule
+  // (`packages/editor/src/documents/document-index.ts`,
+  // `restoreDocumentEntry`). The answer carries the new room name, the
+  // index fields, and the state, so the editor can add the index entry and
+  // seed its local copy before it opens the document.
+  async function handleRestoreTrash(id: string, response: ServerResponse): Promise<void> {
+    if (!isTrashId(id)) {
+      sendJson(response, 400, { error: "This is not a trash item id." })
+      return
+    }
+    if (restoresInFlight.has(id)) {
+      sendJson(response, 409, { error: "A restore of this item runs already." })
+      return
+    }
+    restoresInFlight.add(id)
+    try {
+      const item = await readTrashItem(options.dataDir, id)
+      if (!item) {
+        sendJson(response, 404, { error: "The trash has no such item. It was restored or purged already." })
+        return
+      }
+      const newRoomName = randomUUID()
+      const room = await getOrCreateRoom(newRoomName)
+      Y.applyUpdate(room.doc, item.state, "hub-trash-restore")
+      // WHY a flush and not the debounced save: the item leaves the trash
+      // on the next line, so the new room file must exist first.
+      await room.persistence.flush(room.doc)
+      await removeTrashItem(options.dataDir, id)
+      const { entry } = item
+      sendJson(response, 200, {
+        room: newRoomName,
+        title: entry.title,
+        titleIsExplicit: entry.titleIsExplicit,
+        createdAt: entry.createdAt,
+        updatedAt: entry.updatedAt,
+        pinned: entry.pinned,
+        deletedAt: entry.deletedAt,
+        state: Buffer.from(item.state).toString("base64"),
+      })
+    } catch (error) {
+      console.error(`[hub] could not restore trash item ${id}: ${describeError(error)}`)
+      sendJson(response, 500, { error: "The hub could not restore the item." })
+    } finally {
+      restoresInFlight.delete(id)
+    }
+  }
+
+  // Unit 24B, S2: removes the items that are 30 days old. Never throws.
+  async function runTrashPurge(): Promise<void> {
+    try {
+      const purged = await purgeTrash(options.dataDir, now())
+      if (purged.length > 0) console.log(`[hub] purged ${purged.length} trash item(s) older than 30 days`)
+    } catch (error) {
+      console.error(`[hub] the trash purge failed: ${describeError(error)}`)
+    }
+  }
+
+  function handleTrashRequest(request: IncomingMessage, response: ServerResponse): boolean {
+    const pathname = pathnameOf(request.url)
+    if (pathname === "/trash" && request.method === "GET") {
+      void handleListTrash(response)
+      return true
+    }
+    const restore = TRASH_RESTORE_PATH.exec(pathname)
+    if (restore && request.method === "POST") {
+      void handleRestoreTrash(decodeURIComponent(restore[1] ?? ""), response)
+      return true
+    }
+    return false
   }
 
   const httpServer: HttpServer = createServer((req, res) => {
@@ -296,11 +514,16 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     res.setHeader("vary", "origin")
     if (origin !== undefined && originAllowed) {
       res.setHeader("access-control-allow-origin", origin)
-      res.setHeader("access-control-allow-methods", "GET, DELETE, OPTIONS")
+      res.setHeader("access-control-allow-methods", "GET, POST, DELETE, OPTIONS")
       res.setHeader("access-control-allow-headers", "content-type")
     }
 
-    if (!originAllowed && (req.method === "DELETE" || req.method === "OPTIONS")) {
+    // Unit 24B: `POST` joins the refused methods. WHY: a browser sends a
+    // `POST` with a plain body with no preflight, so without this check any
+    // web page could restore a trash item. The trash routes also refuse a
+    // `GET` from a disallowed origin, because the list names documents.
+    const refusedMethod = req.method === "DELETE" || req.method === "OPTIONS" || req.method === "POST"
+    if (!originAllowed && (refusedMethod || isTrashPath(req.url))) {
       logRefusedOrigin(`an HTTP ${req.method} request`, origin)
       res.writeHead(403, { "content-type": "text/plain" })
       res.end("Forbidden origin\n")
@@ -316,6 +539,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       void handleDeleteRoom(req, res)
       return
     }
+    if (handleTrashRequest(req, res)) return
     res.writeHead(200, { "content-type": "text/plain" })
     res.end("x-editor hub\n")
   })
@@ -513,10 +737,19 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   const address = httpServer.address()
   const port = typeof address === "object" && address !== null ? address.port : (options.port ?? 0)
 
+  // Unit 24B, S2: the trash purge runs once at start and then on a timer.
+  // WHY after the listen: a failed start (a busy port, for example) must
+  // not touch the data folder. WHY `unref`: the timer alone must not keep
+  // the process alive after `close()`.
+  await runTrashPurge()
+  const purgeTimer = setInterval(() => void runTrashPurge(), options.trashPurgeIntervalMs ?? TRASH_PURGE_INTERVAL_MS)
+  purgeTimer.unref()
+
   return {
     port,
     host,
     async close(): Promise<void> {
+      clearInterval(purgeTimer)
       // Order matters (Part 1.3 of the brief): stop accepting new work
       // first, then flush, then release handles. These two calls only
       // REGISTER the close intent, they do not wait for it, so no new

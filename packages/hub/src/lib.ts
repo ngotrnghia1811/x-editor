@@ -28,5 +28,9 @@ export { describeError } from "./error-message"
 // room name from the renderer with the hub's own rule before it asks the
 // hub to delete that room.
 export { validateRoomName } from "./room-name"
+// Exported for `packages/desktop` (Unit 24B): its main process checks a
+// trash item id from the renderer with the hub's own rule before it asks
+// the hub to restore that item.
+export { isTrashId } from "./trash"
 export { startAnnouncing, type Announcer, type AnnouncePayload } from "./discovery"
 export type { DriveTierCredentials } from "./drive/drive-tier-runtime"
