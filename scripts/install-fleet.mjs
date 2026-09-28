@@ -384,7 +384,11 @@ async function installApp(run, host, iconSha256) {
     "Installed app matches the build, with the same app id and product name",
     ...(plan?.platform === "linux" ? ["Desktop entry and icon written, the entry starts the installed AppImage"] : []),
   ]
-  if (skipIfBlocked(run, host, "install", checks)) return
+  if (skipIfBlocked(run, host, "install", checks)) {
+    // Unit 25A: the launch check shows as skipped too, with the same reason.
+    skipIfBlocked(run, host, "launch", launchCheckNames(plan?.platform ?? "mac"))
+    return
+  }
   // The app can start during the build, so the check runs again here.
   const probe = await probeRunning(run, host)
   const decision = decideRunningAction({ host, running: probe.running, restart: run.args.restart })
