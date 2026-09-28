@@ -1,5 +1,6 @@
 export { createSyncClient, type SyncClient, type SyncClientOptions } from "./create-sync-client"
 export { clearLocalRoomData, roomDatabaseName } from "./local-room-data"
+export { pullFromHub, replicateRoom, ReplicationAbortedError } from "./replicate-room"
 export {
   HUB_URL_STORAGE_KEY,
   isValidHubUrl,

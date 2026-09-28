@@ -137,6 +137,9 @@ importers:
 
   packages/sync:
     dependencies:
+      lib0:
+        specifier: ^0.2.117
+        version: 0.2.117
       y-indexeddb:
         specifier: ^9.0.12
         version: 9.0.12(yjs@13.6.32)
