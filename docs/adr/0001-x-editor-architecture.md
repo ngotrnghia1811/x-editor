@@ -212,7 +212,7 @@
 - **Reasons:**
   - The user asked for every document on every machine, and for a search of the document text that works offline.
   - A `WebsocketProvider` answers the sync step 1 of the hub with the whole local state. After a delete on another machine, that answer writes the deleted text into a new room of the same name, and the hub saves it. `packages/hub/tests/replicate-room.test.ts` shows this, and shows that the pull does not do it.
-  - The copy job opens every document once per pass anyway, so the search text costs no second read. A quick open search of 200 documents with about 2.8 MB of text, with the render of the list, took 1.5 ms (median) and 2.9 ms (worst) in headless Chromium on this Mac, so an index structure or a search library adds no value at this size.
+  - The copy job opens every document once per pass anyway, so the search text costs no second read. A quick open search of 200 documents with about 2.8 MB of text, with the render of the list, took 1.5 to 1.8 ms (median) and 2.8 to 3.7 ms (worst) in three runs of headless Chromium on the MacBook Pro, so an index structure or a search library adds no value at this size.
 - **Rejected alternatives:**
   - A provider for each document, kept open: one socket and one `Y.Doc` in memory for each document, and the delete hazard above.
   - A search text store on disk: a second copy of every text that must follow every delete, for a start that the local pass already makes fast (204 documents in about 0.4 s).
@@ -220,7 +220,7 @@
 - **Consequences:**
   - An edit that a machine made while the hub was away, in a document that is closed now, reaches the hub only when the document opens again. That is the behavior from before this decision.
   - A search right after the start can miss a document that the first pass did not reach yet. Quick open says how many documents are not ready.
-  - The page memory grows with the text of all documents: about 7 MB for 2.8 MB of text in the measured case, because the page keeps a lower-case copy too.
+  - The page memory grows with the text of all documents: 7.2 MB and 9.2 MB in two runs for 2.8 MB of text, because the page keeps a lower-case copy too.
 
 ## Markdown fidelity contract
 
