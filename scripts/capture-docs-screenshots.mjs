@@ -1,0 +1,407 @@
+#!/usr/bin/env node
+// v1.0: makes the screenshots of `docs/tutorial.md` and `README.md` again.
+// It builds the editor, serves the build with `vite preview` on a loopback
+// port, starts a test hub on a free port (never 17017) with Drive off and a
+// temporary data folder, and drives headless Chromium through Playwright.
+// Every document holds sample text only. Two browser contexts stand for two
+// machines. Each context has a new, empty profile.
+//
+// Rules for each image: PNG, at most 1280 x 800 pixels, and less than
+// 200 KB. Rule for all images: less than 3 MB together. Each image and each
+// sync step is one PASS or FAIL line, then a RESULT line.
+//
+// Usage: node scripts/capture-docs-screenshots.mjs [--skip-build] [--out <dir>]
+// The default folder is `docs/images`. Exit code 1 on a failure.
+import { spawn, spawnSync } from "node:child_process"
+import { mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises"
+import net from "node:net"
+import os from "node:os"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
+import { chromium } from "playwright"
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const REPO_ROOT = path.resolve(__dirname, "..")
+const HUB_DIR = path.join(REPO_ROOT, "packages/hub")
+const EDITOR_DIR = path.join(REPO_ROOT, "packages/editor")
+const REAL_HUB_PORT = 17017
+const TIMEOUT_MS = 20000
+const VIEWPORT = { width: 1200, height: 760 }
+const MAX_WIDTH = 1280
+const MAX_HEIGHT = 800
+const MAX_FILE_BYTES = 200 * 1024
+const MAX_TOTAL_BYTES = 3 * 1024 * 1024
+// The time between two typed keys, and the pause after each Enter. WHY:
+// with no pause, Playwright sends the next key in the same instant as the
+// Enter, faster than a person types, and that key can land at another
+// place in the document. A pause of 30 ms or more after the Enter never
+// did in the 2026-09-28 test.
+const KEY_DELAY_MS = 30
+const ENTER_PAUSE_MS = 100
+
+function argValue(name) {
+  const index = process.argv.indexOf(name)
+  return index >= 0 ? process.argv[index + 1] : undefined
+}
+
+const OUT_DIR = path.resolve(argValue("--out") ?? path.join(REPO_ROOT, "docs/images"))
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer()
+    server.unref()
+    server.on("error", reject)
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address()
+      const port = typeof address === "object" && address !== null ? address.port : null
+      server.close(() => (port ? resolve(port) : reject(new Error("no free port"))))
+    })
+  })
+}
+
+async function freePortNot17017() {
+  for (;;) {
+    const port = await freePort()
+    if (port !== REAL_HUB_PORT) return port
+  }
+}
+
+function waitForOutput(child, pattern, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    let buffer = ""
+    const onData = (chunk) => {
+      buffer += chunk.toString()
+      if (pattern.test(buffer)) {
+        cleanup()
+        resolve(buffer)
+      }
+    }
+    const timer = setTimeout(() => {
+      cleanup()
+      reject(new Error(`Timed out waiting for ${pattern}. Output so far:\n${buffer}`))
+    }, timeoutMs)
+    function cleanup() {
+      clearTimeout(timer)
+      child.stdout.off("data", onData)
+      child.stderr.off("data", onData)
+    }
+    child.stdout.on("data", onData)
+    child.stderr.on("data", onData)
+  })
+}
+
+async function stop(child) {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return
+  child.kill("SIGTERM")
+  await Promise.race([new Promise((resolve) => child.once("exit", resolve)), new Promise((resolve) => setTimeout(resolve, 5000))])
+  if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL")
+}
+
+function startHub(port, dataDir) {
+  const hub = spawn(process.execPath, ["--import", "tsx", path.join(HUB_DIR, "src/index.ts")], {
+    cwd: HUB_DIR,
+    env: { ...process.env, X_EDITOR_HUB_PORT: String(port), X_EDITOR_HUB_DATA_DIR: dataDir, X_EDITOR_DRIVE: "0" },
+    stdio: ["ignore", "pipe", "pipe"],
+  })
+  return waitForOutput(hub, /x-editor hub is running/, TIMEOUT_MS).then(() => hub)
+}
+
+// The width and the height of a PNG file, from its IHDR chunk.
+function pngSize(bytes) {
+  return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) }
+}
+
+function waitTrue(promise) {
+  return promise.then(
+    () => true,
+    () => false,
+  )
+}
+
+function editorText(page) {
+  return page.evaluate(() => document.querySelector("#editor-root")?.textContent ?? "")
+}
+
+async function openEditor(page, url) {
+  await page.goto(url)
+  await page.locator("#editor-root .milkdown").first().waitFor({ timeout: TIMEOUT_MS })
+}
+
+async function connect(page, hubUrl) {
+  await page.locator(".x-connection-toggle").click()
+  await page.locator(".x-connection-input").fill(hubUrl)
+  await page.getByRole("button", { name: "Connect", exact: true }).click()
+  return waitTrue(page.waitForFunction(() => document.querySelector(".x-connection-label")?.textContent === "Synced", null, { timeout: TIMEOUT_MS }))
+}
+
+// A new document with a title. The body text is typed by the caller.
+async function newDocument(page, title) {
+  const before = await page.evaluate(() => new URL(location.href).searchParams.get("room"))
+  await page.getByRole("button", { name: "New document", exact: true }).click()
+  await page.waitForFunction((previous) => new URL(location.href).searchParams.get("room") !== previous, before, { timeout: TIMEOUT_MS })
+  await page.locator("#editor-root .milkdown").first().waitFor({ timeout: TIMEOUT_MS })
+  await page.locator(".x-title-input").click()
+  await page.locator(".x-title-input").fill(title)
+  // Enter saves the title and puts the cursor on the first line.
+  await page.locator(".x-title-input").press("Enter")
+  await page.waitForTimeout(ENTER_PAUSE_MS)
+}
+
+// Types lines. Each line ends with Enter, so the Markdown input rules run.
+async function typeLines(page, lines) {
+  for (const line of lines) {
+    await page.keyboard.type(line, { delay: KEY_DELAY_MS })
+    await page.keyboard.press("Enter")
+    await page.waitForTimeout(ENTER_PAUSE_MS)
+  }
+}
+
+async function main() {
+  if (!process.argv.includes("--skip-build")) {
+    const build = spawnSync("pnpm", ["--filter", "@x-editor/editor", "build"], { cwd: REPO_ROOT, stdio: "inherit" })
+    if (build.status !== 0) throw new Error("the editor build failed")
+  }
+  await mkdir(OUT_DIR, { recursive: true })
+  const results = []
+  const images = []
+  const record = (check, passed, evidence) => {
+    results.push({ check, passed })
+    console.log(`${passed ? "PASS" : "FAIL"} | ${check} | ${evidence}`)
+  }
+
+  // Saves one screenshot and checks its size rules.
+  async function shot(target, name, options = {}) {
+    const file = path.join(OUT_DIR, name)
+    await target.screenshot({ path: file, ...options })
+    const bytes = await readFile(file)
+    const { width, height } = pngSize(bytes)
+    images.push({ name, bytes: bytes.length })
+    record(`Screenshot ${name}`, width <= MAX_WIDTH && height <= MAX_HEIGHT && bytes.length < MAX_FILE_BYTES, `${width} x ${height} px, ${(bytes.length / 1024).toFixed(1)} KB`)
+  }
+
+  const hubPort = await freePortNot17017()
+  const previewPort = await freePortNot17017()
+  const hubUrl = `ws://127.0.0.1:${hubPort}`
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "x-editor-docs-hub-"))
+  let hub
+  let preview
+  let browser
+  try {
+    hub = await startHub(hubPort, dataDir)
+    preview = spawn(path.join(EDITOR_DIR, "node_modules/.bin/vite"), ["preview", "--host", "localhost", "--port", String(previewPort), "--strictPort"], {
+      cwd: EDITOR_DIR,
+      env: process.env,
+      stdio: ["ignore", "pipe", "pipe"],
+    })
+    await waitForOutput(preview, new RegExp(`localhost:${previewPort}`), TIMEOUT_MS)
+    const url = `http://localhost:${previewPort}/`
+    console.log(`Test hub ${hubUrl} (X_EDITOR_DRIVE=0), data dir ${dataDir}. Preview ${url}. Images go to ${OUT_DIR}`)
+
+    browser = await chromium.launch()
+    const first = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 1 })
+    const page = await first.newPage()
+    const consoleErrors = []
+    let expectErrors = false
+    page.on("console", (message) => {
+      if (message.type() === "error" && !expectErrors) consoleErrors.push(message.text())
+    })
+    page.on("pageerror", (error) => consoleErrors.push(String(error)))
+
+    // 1. First start: one empty document, no hub.
+    await openEditor(page, url)
+    await page.waitForTimeout(300)
+    await shot(page, "first-start.png")
+
+    // 2. A first document, formatted with Markdown shortcuts.
+    await page.locator(".x-title-input").click()
+    await page.locator(".x-title-input").fill("Weekly plan")
+    await page.locator(".x-title-input").press("Enter")
+    await page.waitForTimeout(ENTER_PAUSE_MS)
+    // An empty list item or quote line plus Enter ends the list or quote.
+    await typeLines(page, ["## Goals", "- Finish the **draft** report", "Call the *print* shop", "Water the plants", ""])
+    await typeLines(page, ["> Small steps every day.", ""])
+    await page.keyboard.type("Run `pnpm build` before the review. Read more on the project page.", { delay: KEY_DELAY_MS })
+    await page.waitForFunction(() => (document.querySelector(".x-save-indicator")?.textContent ?? "Saved").includes("Saved"), null, { timeout: TIMEOUT_MS }).catch(() => {})
+    await page.waitForTimeout(1000)
+    await shot(page, "first-document.png")
+    await shot(page.locator("#toolbar-root"), "toolbar.png")
+
+    // 3. A link: select "project page", then Mod-k opens the link form.
+    await page.keyboard.press("End")
+    await page.keyboard.press("ArrowLeft")
+    for (let index = 0; index < "project page".length; index += 1) await page.keyboard.press("Shift+ArrowLeft")
+    await page.keyboard.press("ControlOrMeta+k")
+    const linkForm = page.locator(".x-inline-form").first()
+    const formShown = await waitTrue(linkForm.waitFor({ timeout: TIMEOUT_MS }))
+    if (formShown) {
+      await linkForm.locator(".x-inline-form-input").first().fill("https://example.com/")
+      await shot(page, "link-form.png", { clip: { x: 240, y: 0, width: 960, height: 520 } })
+      await linkForm.locator(".x-inline-form-input").first().press("Enter")
+    }
+    const linkText = (await page.locator("#editor-root a[href='https://example.com/']").allTextContents()).join("")
+    record("Link form adds a web link to the selected words", formShown && linkText === "project page", `form shown=${formShown}, link text="${linkText}"`)
+
+    // 4. A pasted image file is refused with a message.
+    await page.locator("#editor-root .ProseMirror > p").last().click()
+    await page.keyboard.press("End")
+    await page.evaluate(() => {
+      const target = document.querySelector("#editor-root .ProseMirror")
+      const transfer = new DataTransfer()
+      transfer.items.add(new File([new Uint8Array([137, 80, 78, 71])], "photo.png", { type: "image/png" }))
+      target?.dispatchEvent(new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }))
+    })
+    const refusal = page.locator(".x-app-alert:not([hidden])")
+    const refused = await waitTrue(refusal.waitFor({ timeout: 5000 }))
+    const refusalText = refused ? ((await refusal.textContent()) ?? "") : ""
+    if (refused) await shot(page, "image-refused.png", { clip: { x: 240, y: 0, width: 960, height: 360 } })
+    record("A pasted image file is refused with a message", refused && refusalText.includes("image files cannot sync yet"), `alert="${refusalText}"`)
+    if (refused) await page.locator(".x-app-alert-dismiss").click()
+
+    // 5. Connect to the test hub, the way a user does.
+    await page.locator(".x-connection-toggle").click()
+    await page.locator(".x-connection-input").fill(hubUrl)
+    await page.getByRole("button", { name: "Connect", exact: true }).click()
+    const synced = await waitTrue(page.waitForFunction(() => document.querySelector(".x-connection-label")?.textContent === "Synced", null, { timeout: TIMEOUT_MS }))
+    await page.waitForTimeout(300)
+    await shot(page, "connection-panel.png", { clip: { x: 600, y: 0, width: 600, height: 520 } })
+    await page.keyboard.press("Escape")
+    record("The page connects to the test hub", synced, `connection label Synced=${synced}`)
+
+    // 6. More documents, a pin, and a rename.
+    await newDocument(page, "Tomato soup")
+    await typeLines(page, ["Cook the tomatoes with garlic for 20 minutes.", "Add fresh basil at the end, then blend."])
+    await newDocument(page, "Book list")
+    await typeLines(page, ["The Hobbit", "Dune"])
+    const weekly = page.locator(".x-sidebar-item", { hasText: "Weekly plan" })
+    await weekly.locator(".x-sidebar-item-pin").click()
+    const books = page.locator(".x-sidebar-item", { hasText: "Book list" })
+    await books.locator(".x-sidebar-item-rename").click()
+    await page.locator(".x-sidebar-rename-input").fill("Books to read")
+    await shot(page, "sidebar-rename.png", { clip: { x: 0, y: 0, width: 480, height: 300 } })
+    await page.locator(".x-sidebar-rename-input").press("Enter")
+    await page.waitForTimeout(300)
+    await shot(page, "sidebar-pinned.png", { clip: { x: 0, y: 0, width: 480, height: 300 } })
+    const firstTitle = (await page.locator(".x-sidebar-item-title").first().textContent()) ?? ""
+    const renamed = await page.locator(".x-sidebar-item-title", { hasText: "Books to read" }).count()
+    record("Pin puts the document first, and a rename shows in the list", firstTitle === "Weekly plan" && renamed === 1, `first row="${firstTitle}", rows named Books to read=${renamed}`)
+
+    // 7. Quick open finds a word in the text of a closed document. The text
+    // of a closed document comes from its offline copy. WHY no key press
+    // while the copies run: a key press pauses the copy queue for 3 s.
+    await page.locator(".x-sidebar-item-title", { hasText: "Weekly plan" }).click()
+    await page.locator("#editor-root .milkdown").first().waitFor({ timeout: TIMEOUT_MS })
+    const copies = await waitTrue(page.waitForFunction(() => /^All \d+ documents available offline$/.test(document.querySelector(".x-sidebar-offline")?.textContent ?? ""), null, { timeout: 3 * TIMEOUT_MS }))
+    await page.keyboard.press("ControlOrMeta+p")
+    await page.locator(".x-palette-input").fill("basil")
+    const snippet = copies && (await waitTrue(page.locator(".x-palette-option-snippet mark").first().waitFor({ timeout: TIMEOUT_MS })))
+    if (snippet) await shot(page, "quick-open.png")
+    await page.keyboard.press("Escape")
+    record("Quick open finds a word in the text of a closed document", snippet, `offline copies done=${copies}, snippet with a match shown=${snippet}`)
+
+    // 8. The command palette, and About x-editor.
+    await page.keyboard.press("ControlOrMeta+Shift+p")
+    await page.locator(".x-palette-input").waitFor({ timeout: TIMEOUT_MS })
+    await shot(page, "command-palette.png")
+    await page.locator(".x-palette-input").fill("About")
+    await page.keyboard.press("Enter")
+    const aboutShown = await waitTrue(page.locator(".x-palette-option-label", { hasText: "x-editor 1.0.0" }).waitFor({ timeout: TIMEOUT_MS }))
+    const aboutLines = await page.locator(".x-palette-option-label").allTextContents()
+    if (aboutShown) await shot(page, "about.png", { clip: { x: 200, y: 0, width: 800, height: 360 } })
+    await page.keyboard.press("Escape")
+    record("About x-editor shows the version 1.0.0 and the hub state", aboutShown && aboutLines.some((line) => line.startsWith(`Hub: ${hubUrl}, synced`)), JSON.stringify(aboutLines))
+
+    // 9. The theme picker, with a live preview of one card.
+    await page.getByRole("button", { name: "Choose theme", exact: true }).click()
+    const card = page.locator(".x-theme-card", { hasText: "Sepia paper" }).first()
+    const pickerShown = await waitTrue(card.waitFor({ timeout: TIMEOUT_MS }))
+    if (pickerShown) {
+      await card.hover()
+      await page.waitForTimeout(300)
+      await shot(page, "theme-picker.png")
+    }
+    await page.keyboard.press("Escape")
+    record("The theme picker opens", pickerShown, `Sepia paper card shown=${pickerShown}`)
+
+    // 10. Delete with Undo, then the Trash dialog.
+    await newDocument(page, "Old draft")
+    await typeLines(page, ["A draft that is no longer needed."])
+    await page.waitForTimeout(1500)
+    await page.locator(".x-sidebar-item.is-current .x-sidebar-item-delete").click()
+    const toast = page.locator(".x-undo-toast-dismiss")
+    const toastShown = await waitTrue(toast.waitFor({ timeout: TIMEOUT_MS }))
+    if (toastShown) await shot(page, "delete-undo.png")
+    // Dismiss ends the undo, so the delete reaches the hub trash.
+    if (toastShown) await toast.click()
+    await page.waitForTimeout(1500)
+    await page.getByRole("button", { name: "Trash", exact: true }).click()
+    const trashRow = page.locator(".x-trash-item", { hasText: "Old draft" }).first()
+    const trashListed = await waitTrue(trashRow.waitFor({ timeout: TIMEOUT_MS }))
+    if (trashListed) await shot(page, "trash.png")
+    await page.keyboard.press("Escape")
+    record("Delete shows Undo, and the deleted document is in the Trash dialog", toastShown && trashListed, `toast shown=${toastShown}, trash row shown=${trashListed}`)
+
+    // 11. A second machine: a second browser profile on the same hub.
+    const second = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 1 })
+    const other = await second.newPage()
+    await openEditor(other, url)
+    const otherSynced = await connect(other, hubUrl)
+    await other.keyboard.press("Escape")
+    const listed = await waitTrue(other.locator(".x-sidebar-item-title", { hasText: "Weekly plan" }).waitFor({ timeout: TIMEOUT_MS }))
+    if (listed) await other.locator(".x-sidebar-item-title", { hasText: "Weekly plan" }).click()
+    const otherText = await waitTrue(other.waitForFunction(() => (document.querySelector("#editor-root")?.textContent ?? "").includes("Small steps every day."), null, { timeout: TIMEOUT_MS }))
+    // The word count and the save label settle after the first sync.
+    await other.waitForTimeout(2000)
+    if (otherText) await shot(other, "second-machine.png")
+    const otherStatus = await other.evaluate(() => `${document.querySelector(".x-word-count-text")?.textContent ?? "?"} / ${document.querySelector(".x-save-indicator")?.textContent ?? "?"}`)
+    console.log(`Second machine status row after the sync: ${otherStatus}`)
+    record("A second machine sees the documents through the hub", otherSynced && listed && otherText, `synced=${otherSynced}, list shows Weekly plan=${listed}, text shown=${otherText}`)
+
+    // 12. Offline: every document has an offline copy, the hub stops, and
+    // an edit waits on this machine.
+    const offlineAll = await waitTrue(page.waitForFunction(() => /^All \d+ documents available offline$/.test(document.querySelector(".x-sidebar-offline")?.textContent ?? ""), null, { timeout: 3 * TIMEOUT_MS }))
+    const offlineLine = (await page.locator(".x-sidebar-offline").textContent()) ?? ""
+    expectErrors = true
+    await stop(hub)
+    const away = await waitTrue(page.waitForFunction(() => document.querySelector(".x-connection-label")?.textContent !== "Synced", null, { timeout: TIMEOUT_MS }))
+    await page.locator("#editor-root .ProseMirror > p").last().click()
+    await page.keyboard.press("End")
+    await page.keyboard.press("Enter")
+    await page.waitForTimeout(ENTER_PAUSE_MS)
+    const offlineEdit = "Typed while the hub was away."
+    await page.keyboard.type(offlineEdit, { delay: KEY_DELAY_MS })
+    await page.waitForTimeout(800)
+    await shot(page, "offline.png")
+    const label = (await page.locator(".x-connection-label").textContent()) ?? ""
+    record("Offline: every document has a local copy, and the page keeps working with the hub away", offlineAll && away, `offline line="${offlineLine}", connection label="${label}"`)
+
+    // The hub comes back on the same port and data folder. The edit syncs.
+    hub = await startHub(hubPort, dataDir)
+    await page.getByRole("button", { name: "Retry now" }).click({ timeout: 2000 }).catch(() => {})
+    const back = await waitTrue(page.waitForFunction(() => document.querySelector(".x-connection-label")?.textContent === "Synced", null, { timeout: 3 * TIMEOUT_MS }))
+    expectErrors = false
+    const reached = await waitTrue(other.waitForFunction((text) => (document.querySelector("#editor-root")?.textContent ?? "").includes(text), offlineEdit, { timeout: 3 * TIMEOUT_MS }))
+    record("After the reconnect, the offline edit reaches the second machine", back && reached, `synced again=${back}, second machine shows the edit=${reached}, first page text has it=${(await editorText(page)).includes(offlineEdit)}`)
+    record("No console error in the page, outside the time with the hub away", consoleErrors.length === 0, consoleErrors.length === 0 ? "no console errors" : JSON.stringify(consoleErrors))
+    await second.close()
+    await first.close()
+  } finally {
+    await browser?.close().catch(() => {})
+    await stop(preview)
+    await stop(hub)
+    await rm(dataDir, { recursive: true, force: true })
+  }
+
+  const total = images.reduce((sum, image) => sum + image.bytes, 0)
+  const sizes = await Promise.all(images.map(async (image) => (await stat(path.join(OUT_DIR, image.name))).size))
+  record("All images together", total < MAX_TOTAL_BYTES && sizes.length === images.length, `${images.length} images, ${(total / 1024).toFixed(1)} KB`)
+  const passed = results.filter((entry) => entry.passed).length
+  const failed = results.length - passed
+  console.log(`RESULT: ${passed} passed, ${failed} failed`)
+  process.exitCode = failed > 0 ? 1 : 0
+}
+
+main().catch((error) => {
+  console.error(`FATAL: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`)
+  console.log("RESULT: 0 passed, 1 failed")
+  process.exitCode = 1
+})
