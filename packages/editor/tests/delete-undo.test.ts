@@ -38,7 +38,7 @@ function createWorld(openId: string | null) {
       log.push(`remove ${id}`)
       index.delete(id)
     },
-    deleteOnHub: (id) => log.push(`hub delete ${id}`),
+    deleteOnHub: (id, snapshot) => log.push(`hub delete ${id} (${snapshot.title})`),
     newId: () => `restored-${++nextId}`,
     seedState: async (id, state) => {
       log.push(`seed ${id}`)
@@ -72,7 +72,8 @@ describe("createDeleteUndo", () => {
 
     world.resolveCapture(new Uint8Array([9]))
     await flush()
-    expect(world.log.at(-1)).toBe("hub delete a")
+    // Unit 24B: the hub delete gets the title for the hub trash.
+    expect(world.log.at(-1)).toBe("hub delete a (Alpha)")
   })
 
   it("saves the state of the open document before it switches away", async () => {
@@ -80,7 +81,7 @@ describe("createDeleteUndo", () => {
     const controller = createDeleteUndo(world.deps)
     await controller.deleteDocument("a")
     await flush()
-    expect(world.log).toEqual(["encode a", "switch away from a", "remove a", "deleted Alpha", "hub delete a"])
+    expect(world.log).toEqual(["encode a", "switch away from a", "remove a", "deleted Alpha", "hub delete a (Alpha)"])
   })
 
   it("restores the title, the times, and the state under a new id, state first", async () => {

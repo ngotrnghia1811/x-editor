@@ -30,7 +30,8 @@ export interface DeleteUndoDependencies {
   // `runExclusive`.
   switchAway(id: string): Promise<void>
   removeEntry(id: string): void
-  deleteOnHub(id: string): void
+  // Unit 24B: `snapshot` carries the title that the hub trash keeps.
+  deleteOnHub(id: string, snapshot: DocumentSummary): void
   newId(): string
   // Resolves when the local copy of `id` holds `state`.
   seedState(id: string, state: Uint8Array): Promise<void>
@@ -82,8 +83,8 @@ export function createDeleteUndo(deps: DeleteUndoDependencies): DeleteUndo {
         // WHY after the state: a hub delete that came first removes the
         // only copy of a document that this machine never opened.
         void state.then(
-          () => deps.deleteOnHub(id),
-          () => deps.deleteOnHub(id),
+          () => deps.deleteOnHub(id, snapshot),
+          () => deps.deleteOnHub(id, snapshot),
         )
       })
     },

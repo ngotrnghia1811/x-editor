@@ -36,6 +36,8 @@ export interface SidebarOptions {
   documentIndex: DocumentIndexClient
   onOpen: (id: string) => void
   onDelete: (id: string, request: SidebarDeleteRequest) => void
+  // Unit 24B, S2: opens the Trash dialog (`trash/trash-panel.ts`).
+  onOpenTrash: () => void
 }
 
 export interface Sidebar {
@@ -59,7 +61,7 @@ export interface Sidebar {
 // switch-away-if-needed-then-delete sequence section 2.4 and section 2.5
 // require.
 export function createSidebar(options: SidebarOptions): Sidebar {
-  const { root, documentIndex, onOpen, onDelete } = options
+  const { root, documentIndex, onOpen, onDelete, onOpenTrash } = options
   root.classList.add("x-sidebar")
 
   const header = document.createElement("div")
@@ -76,7 +78,16 @@ export function createSidebar(options: SidebarOptions): Sidebar {
   newButton.className = "x-sidebar-new-button"
   newButton.textContent = "New document"
 
-  header.append(collapseButton, newButton)
+  // Unit 24B, S2: the hub trash. WHY in the sidebar header: the sidebar is
+  // where a document is deleted, so the way back sits next to it.
+  const trashButton = document.createElement("button")
+  trashButton.type = "button"
+  trashButton.className = "x-sidebar-trash-button"
+  trashButton.textContent = "Trash"
+  trashButton.setAttribute("aria-haspopup", "dialog")
+  trashButton.addEventListener("click", () => onOpenTrash())
+
+  header.append(collapseButton, newButton, trashButton)
 
   const list = document.createElement("ul")
   list.className = "x-sidebar-list"

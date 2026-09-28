@@ -1,4 +1,5 @@
 import { getHostHubBridge } from "../collab/host-hub-bridge"
+import type { DocumentSummary } from "../documents/document-index"
 import { describeError } from "./describe-error"
 
 // Section 2.5 of the brief chose an HTTP endpoint over a control message
@@ -7,7 +8,7 @@ import { describeError } from "./describe-error"
 // from the same `ws://`/`wss://` address already configured for the
 // WebSocket connection, so deleting a document needs no separate address
 // to configure.
-function httpOriginFromHubUrl(hubUrl: string): string | null {
+export function httpOriginFromHubUrl(hubUrl: string): string | null {
   let url: URL
   try {
     url = new URL(hubUrl)
@@ -26,7 +27,16 @@ function httpOriginFromHubUrl(hubUrl: string): string | null {
 // hub that is offline when this call runs keeps the room's file on disk
 // until a later delete call reaches it. `main.ts`'s Phase 3 report lists
 // this as a known gap, not a silent bug.
-export async function deleteRoomOnHub(hubUrl: string | null, room: string): Promise<boolean> {
+// Unit 24B: the index fields that the hub keeps with the trash item, so
+// the trash can show the title of the document.
+export type RoomDeleteMetadata = Pick<DocumentSummary, "title" | "titleIsExplicit" | "createdAt" | "updatedAt" | "pinned">
+
+export function roomDeleteMetadata(snapshot: DocumentSummary): RoomDeleteMetadata {
+  const { title, titleIsExplicit, createdAt, updatedAt, pinned } = snapshot
+  return { title, titleIsExplicit, createdAt, updatedAt, pinned }
+}
+
+export async function deleteRoomOnHub(hubUrl: string | null, room: string, metadata?: RoomDeleteMetadata): Promise<boolean> {
   if (!hubUrl) return false
 
   // Round 19, L1: in the desktop app, the window's Content-Security-Policy
@@ -37,7 +47,7 @@ export async function deleteRoomOnHub(hubUrl: string | null, room: string): Prom
   const bridge = getHostHubBridge()
   if (bridge?.deleteRoom) {
     try {
-      return await bridge.deleteRoom(hubUrl, room)
+      return await bridge.deleteRoom(hubUrl, room, metadata)
     } catch (error) {
       console.error(`[x-editor] failed to delete room "${room}" on the hub: ${describeError(error)}`)
       return false
@@ -48,7 +58,10 @@ export async function deleteRoomOnHub(hubUrl: string | null, room: string): Prom
   if (!origin) return false
 
   try {
-    const response = await fetch(`${origin}/rooms/${encodeURIComponent(room)}`, { method: "DELETE" })
+    const response = await fetch(`${origin}/rooms/${encodeURIComponent(room)}`, {
+      method: "DELETE",
+      ...(metadata ? { headers: { "content-type": "application/json" }, body: JSON.stringify(metadata) } : {}),
+    })
     return response.ok
   } catch (error) {
     console.error(`[x-editor] failed to delete room "${room}" on the hub: ${describeError(error)}`)

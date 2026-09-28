@@ -35,7 +35,15 @@ export interface HostHubBridge {
   // `true` when the hub answered with a 2xx status. Optional, so an editor
   // bundle served to a desktop build without this method still falls back
   // to a plain `fetch` (`workspace/hub-http.ts`).
-  deleteRoom?: (hubUrl: string, room: string) => Promise<boolean>
+  // Unit 24B: the optional third value holds the index fields that the hub
+  // keeps with the trash item.
+  deleteRoom?: (hubUrl: string, room: string, metadata?: unknown) => Promise<boolean>
+  // Unit 24B, S2: `GET /trash` and `POST /trash/<id>/restore` from the
+  // desktop main process (`packages/desktop/src/main/hub-trash.ts`). Each
+  // resolves to `{ status, body }`, or null when the request did not run.
+  // `workspace/hub-trash.ts` checks the value.
+  listTrash?: (hubUrl: string) => Promise<unknown>
+  restoreTrash?: (hubUrl: string, id: string) => Promise<unknown>
 }
 
 declare global {

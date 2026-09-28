@@ -27,6 +27,7 @@ import "./title/title-field.css"
 import "./source-pane/source-pane.css"
 import "./theme-picker/theme-picker.css"
 import "./line-numbers/line-numbers.css"
+import "./trash/trash.css"
 
 import { clearLocalRoomData } from "@x-editor/sync"
 import { getRoomParamFromUrl, isReservedRoomName, urlWithRoom } from "./collab/room"
@@ -56,12 +57,14 @@ import { createThemePicker } from "./theme-picker/theme-picker"
 import { createThemeDisplay } from "./theme-picker/theme-picker-logic"
 import { applyThemeToDocument, type ThemeName } from "./themes"
 import { createTitleField } from "./title/title-field"
+import { createTrashPanel } from "./trash/trash-panel"
 import { windowTitleFor } from "./title/title-field-logic"
 import { createUndoToast } from "./undo-toast/undo-toast"
 import { createAppAlert } from "./workspace/app-alert"
 import { describeError } from "./workspace/describe-error"
 import { createDeleteUndo } from "./workspace/delete-undo"
-import { deleteRoomOnHub } from "./workspace/hub-http"
+import { deleteRoomOnHub, roomDeleteMetadata } from "./workspace/hub-http"
+import { listTrashOnHub, restoreTrashOnHub, type TrashListItem } from "./workspace/hub-trash"
 import { captureRoomState, seedRoomState } from "./workspace/room-state"
 import { openDocumentSession, type DocumentSession } from "./workspace/document-session"
 import { createSwitchQueue } from "./workspace/switch-queue"
@@ -237,7 +240,9 @@ async function main(): Promise<void> {
     // never blocks the local removal. See `workspace/hub-http.ts` for the
     // known gap this leaves when the hub is offline at the moment of
     // deletion.
-    deleteOnHub: (id) => void deleteRoomOnHub(documentIndex.syncClient.getHubUrl(), id),
+    // Unit 24B: the index fields go with the delete, so the hub trash can
+    // show the title.
+    deleteOnHub: (id, snapshot) => void deleteRoomOnHub(documentIndex.syncClient.getHubUrl(), id, roomDeleteMetadata(snapshot)),
     newId: () => crypto.randomUUID(),
     seedState: (id, state) => seedRoomState(id, state),
     restoreEntry: (snapshot, id) => {
@@ -316,11 +321,40 @@ async function main(): Promise<void> {
     for (const id of ids) void removeLocalCopy(id)
   })
 
+  // Unit 24B, S2: a restore from the hub trash. The hub puts the state into
+  // a NEW room and answers with its name, the index fields, and the state.
+  // Then, in the same order as the undo of a delete: the local copy gets
+  // the state first, so the new entry never opens an empty copy, and the
+  // index entry comes second. Resolves null after a restore that worked,
+  // or the message of a failure for the dialog.
+  async function restoreFromTrash(item: TrashListItem): Promise<string | null> {
+    const result = await restoreTrashOnHub(documentIndex.syncClient.getHubUrl(), item.id)
+    if (!result.ok) return result.message
+    const { room, snapshot, state } = result.value
+    try {
+      await seedRoomState(room, state)
+      documentIndex.restoreDocument(snapshot, room)
+    } catch (error) {
+      console.error(`[x-editor] failed to add restored document "${room}": ${describeError(error)}`)
+      return `The hub restored the document, but this window could not add it to the list. ${describeError(error)}`
+    }
+    await openAndFocus(room)
+    return null
+  }
+
+  const trashPanel = createTrashPanel({
+    load: () => listTrashOnHub(documentIndex.syncClient.getHubUrl()),
+    restore: (item) => restoreFromTrash(item),
+    onClose: () => currentSession?.focusEditor(),
+  })
+  document.body.appendChild(trashPanel.element)
+
   const sidebar = createSidebar({
     root: sidebarRoot,
     documentIndex,
     onOpen: (id) => void openDocument(id, true),
     onDelete: (id, request) => void deleteDocument(id, request.byKeyboard),
+    onOpenTrash: () => trashPanel.open(),
   })
 
   // Section 2.3 (document outline): created once, outside any single

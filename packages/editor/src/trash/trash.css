@@ -1,0 +1,114 @@
+/* Unit 24B, S2: the Trash dialog (`trash-panel.ts`). It uses the same
+   chrome colours and the same backdrop as the command palette, so it
+   matches every theme. */
+.x-trash-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 12vh;
+  background: rgba(0, 0, 0, 0.3);
+}
+
+.x-trash-backdrop[hidden] {
+  display: none;
+}
+
+.x-trash {
+  display: flex;
+  flex-direction: column;
+  width: min(34rem, calc(100vw - 2rem));
+  max-height: 60vh;
+  overflow: hidden;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 8px;
+  background: var(--x-surface-color, #ffffff);
+  color: var(--x-chrome-text-color, #1a1a1a);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.25);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  font-size: 0.85rem;
+}
+
+.x-trash-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.6rem 0.75rem 0.2rem;
+}
+
+.x-trash-title {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.x-trash-note,
+.x-trash-status {
+  margin: 0.2rem 0.75rem;
+  color: var(--x-chrome-muted-color, #666666);
+  font-size: 0.75rem;
+}
+
+.x-trash-status:empty {
+  display: none;
+}
+
+.x-trash-list {
+  margin: 0.3rem 0 0;
+  padding: 0 0 0.4rem;
+  overflow-y: auto;
+  list-style: none;
+  border-top: 1px solid var(--x-border-color, #d0d0d0);
+}
+
+.x-trash-item {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.4rem 0.75rem;
+  border-bottom: 1px solid var(--x-chrome-hover-color, rgba(0, 0, 0, 0.06));
+}
+
+.x-trash-item-text {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.x-trash-item-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.x-trash-item-date {
+  color: var(--x-chrome-muted-color, #666666);
+  font-size: 0.7rem;
+}
+
+.x-trash-close,
+.x-trash-item-restore {
+  flex: none;
+  height: 1.7rem;
+  padding: 0 0.6rem;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.75rem;
+}
+
+.x-trash-close:hover,
+.x-trash-item-restore:hover:not([disabled]) {
+  background: var(--x-chrome-hover-color, rgba(0, 0, 0, 0.06));
+}
+
+.x-trash-item-restore[disabled] {
+  cursor: default;
+  opacity: 0.6;
+}
