@@ -14,13 +14,15 @@
 //    and a clone of it goes into the temporary folder. HEAD must match.
 // 4. Build: `pnpm install --frozen-lockfile`, the editor, the desktop main
 //    process, and electron-builder, on all machines at once. macOS builds an
-//    unpacked `x-editor.app`, Ubuntu builds the AppImage.
+//    unpacked `x-editor.app`, Ubuntu builds the AppImage. A build that fails
+//    with ENOTFOUND, EAI_AGAIN, or ETIMEDOUT runs one more time after 10 s.
 // 5. Install, one machine at a time: one backup of the replaced app, the
 //    new app, and on Ubuntu a desktop entry with the icon.
 // 6. Launch check (Unit 25A), right after each install: the installed app
 //    starts with a temporary profile, the editor loads with no console
 //    error, no hub and no connection to port 17017 shows, and on Ubuntu the
-//    app starts from the desktop entry with the Chromium sandbox on. Then
+//    app starts from the desktop entry with the Chromium sandbox on (a WARN
+//    row when the AppRun script of the AppImage turned it off). Then
 //    SIGTERM quits it, and the profile goes. With --restart, the check runs
 //    before the real app starts again.
 // 7. Cleanup: the temporary folder goes, with the clone, `node_modules`, and
@@ -68,6 +70,7 @@ import {
   buildInstallScript,
   buildLaunchCheckScript,
   buildQuitScript,
+  buildRetryReason,
   buildStartScript,
   decideRunningAction,
   evaluateBackup,
@@ -79,6 +82,7 @@ import {
   INSTALL_USAGE_TEXT,
   installPlan,
   launchCheckNames,
+  NETWORK_RETRY_DELAY_MS,
   parseBuildLines,
   parseInstallArgs,
   parseRunningLines,
@@ -101,6 +105,15 @@ const INSTALL_MS = 5 * 60_000
 // Unit 25A: the start, the probe (at most 60 s), and the quit (at most 20 s).
 const LAUNCH_MS = 3 * 60_000
 const PROGRESS_EVERY_MS = 30_000
+// v1.0: the wait before the one retry of a build after a network error.
+// `X_EDITOR_INSTALL_RETRY_DELAY_MS` exists for the harness only
+// (`scripts/test/install-fleet.test.mjs`), so its runs stay fast.
+const RETRY_DELAY_MS = readRetryDelay(process.env.X_EDITOR_INSTALL_RETRY_DELAY_MS)
+
+function readRetryDelay(text) {
+  const value = Number.parseInt(text ?? "", 10)
+  return Number.isFinite(value) && value >= 0 ? value : NETWORK_RETRY_DELAY_MS
+}
 
 // ---------------------------------------------------------------------------
 // Rows and logs
@@ -368,12 +381,28 @@ async function buildApp(run, host) {
   const plan = run.plans[host]
   const tmp = run.hostTmp[host]
   const script = [pidFileLine(run, host, "build"), buildInstallBuildScript({ repo: `${tmp}/repo`, platform: plan.platform, arch: run.facts[host].arch })].join("\n")
-  const result = await runScript(run, host, "build", plan.platform === "mac" ? "build x-editor.app" : "build the AppImage", script, BUILD_MS)
+  const label = plan.platform === "mac" ? "build x-editor.app" : "build the AppImage"
+  let result = await runScript(run, host, "build", label, script, BUILD_MS)
+  // v1.0: one retry after a network error (`buildRetryReason`).
+  const retry = buildRetryReason({ code: result.code, timedOut: result.timedOut, interrupted: run.interrupted, output: `${result.stdout}\n${result.stderr}`, attempt: 1 })
+  if (retry !== null) {
+    say(run, `[${host}] ${label}: ${retry}, a network error. One retry in ${formatSeconds(RETRY_DELAY_MS)}.`)
+    await waitUnlessStopped(run, RETRY_DELAY_MS)
+    result = await runScript(run, host, "build", `${label}, retry after ${retry}`, script, BUILD_MS)
+  }
   const build = parseBuildLines(parseKeyValueLines(result.stdout))
   run.builds[host] = build
   const ok = result.code === 0 && build.path !== null && (plan.platform === "mac" ? build.bundleId !== null : build.sha256 !== null)
   const facts = plan.platform === "mac" ? `bundle id ${build.bundleId}, name ${build.name}, version ${build.version}` : `sha256 ${build.sha256}`
-  addRow(run, host, "build", check, ok ? "PASS" : "FAIL", ok ? `${build.path}, ${build.bytes === null ? "?" : `${(build.bytes / 1_000_000).toFixed(1)} MB`}, ${facts}, built in ${formatSeconds(result.durationMs)}` : processEvidence(result), [result])
+  const retryNote = retry === null ? "" : ok ? `PASS after 1 retry: ${retry}. ` : `failed after 1 retry, the first try failed with ${retry}. `
+  if (retry !== null) run.notes.push(`${host}: the build retried one time after ${retry}. The retry ${ok ? "passed" : "failed"}.`)
+  addRow(run, host, "build", check, ok ? "PASS" : "FAIL", `${retryNote}${ok ? `${build.path}, ${build.bytes === null ? "?" : `${(build.bytes / 1_000_000).toFixed(1)} MB`}, ${facts}, built in ${formatSeconds(result.durationMs)}` : processEvidence(result)}`, [result])
+}
+
+// Waits `ms`, or less when the user stops the run.
+async function waitUnlessStopped(run, ms) {
+  const until = Date.now() + ms
+  while (!run.interrupted && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, Math.min(200, until - Date.now())))
 }
 
 async function installApp(run, host, iconSha256) {

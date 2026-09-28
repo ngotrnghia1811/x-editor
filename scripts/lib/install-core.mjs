@@ -295,6 +295,37 @@ export function buildInstallBuildScript({ repo, platform, arch }) {
 }
 
 /**
+ * v1.0: the build retries one time after a network error. electron-builder
+ * downloads Electron and its tools from github.com, and on 2026-09-28 two
+ * builds failed with `getaddrinfo ENOTFOUND github.com`, where a manual
+ * rerun passed. Only these three codes name a name lookup or a connection
+ * that timed out. Any other failure is a real build failure and does not
+ * retry.
+ */
+export const NETWORK_RETRY_CODES = ["ENOTFOUND", "EAI_AGAIN", "ETIMEDOUT"]
+export const NETWORK_RETRY_DELAY_MS = 10_000
+
+/**
+ * The network error in the output of a failed build, for example
+ * "ENOTFOUND github.com", or null when the output names none.
+ */
+export function networkErrorIn(output) {
+  const match = new RegExp(`\\b(${NETWORK_RETRY_CODES.join("|")})\\b(?:[ \\t]+([A-Za-z0-9.:[\\]_-]+))?`).exec(String(output))
+  if (!match) return null
+  const target = (match[2] ?? "").replace(/[.:]+$/, "")
+  return target ? `${match[1]} ${target}` : match[1]
+}
+
+/**
+ * The reason to retry a finished build step, or null. A step retries at
+ * most once, and never after a timeout or a stop by the user.
+ */
+export function buildRetryReason({ code, timedOut, interrupted, output, attempt }) {
+  if (code === 0 || timedOut || interrupted || attempt !== 1) return null
+  return networkErrorIn(output)
+}
+
+/**
  * Reads the `BUILT_*=` lines of the build script.
  */
 export function parseBuildLines(values) {
@@ -473,7 +504,7 @@ export function sandboxNote(values, host) {
   const target = values["INSTALLED_PATH"] ?? "<installed AppImage>"
   return [
     `${host}: this Ubuntu blocks unprivileged user namespaces, and no AppArmor profile names ${target}.`,
-    "The AppRun script of the AppImage then starts the app with the Chromium sandbox off. A profile for that path can allow a user namespace. Add it once, with sudo:",
+    "The AppRun script of the AppImage then starts the app with the Chromium sandbox off. A profile for that path can allow a user namespace. This profile is not tested for x-editor. To try it, add it once, with sudo:",
     `  printf 'abi <abi/4.0>,\\ninclude <tunables/global>\\nprofile x-editor-appimage "${target}" flags=(unconfined) {\\n  userns,\\n}\\n' | sudo tee /etc/apparmor.d/x-editor-appimage`,
     "  sudo apparmor_parser -r /etc/apparmor.d/x-editor-appimage",
   ].join("\n")
@@ -640,6 +671,9 @@ export function buildLaunchCheckScript({ plan, tmp, guiExports }) {
           // `AppRun` script of an electron-builder AppImage adds
           // `--no-sandbox` when `unshare -Ur true` fails.
           'if unshare -Ur true 2>/dev/null; then echo "USERNS_WORKS=yes"; else echo "USERNS_WORKS=no"; fi',
+          // v1.0: the Ubuntu switch that blocks unprivileged user namespaces
+          // for a program with no AppArmor profile. The WARN row names it.
+          'echo "APPARMOR_RESTRICT_USERNS=$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)"',
           String.raw`APPRUN="$(ls -d "$LAUNCH"/run/.mount_*/AppRun 2>/dev/null | head -n 1)"; if [ -n "$APPRUN" ] && grep -q "NO_SANDBOX=(--no-sandbox)" "$APPRUN"; then echo "APPRUN_ADDS_NO_SANDBOX=yes"; elif [ -n "$APPRUN" ]; then echo "APPRUN_ADDS_NO_SANDBOX=no"; fi`,
           `grep -i -m 5 "sandbox" "$LAUNCH/app.log" 2>/dev/null | cut -c 1-300 | sed 's/^/SANDBOX_LOG=/'`,
         ]
@@ -680,6 +714,26 @@ export function launchCheckNames(platform) {
 
 function launchRow(check, passed, evidence) {
   return { check, status: passed ? "PASS" : "FAIL", evidence }
+}
+
+/**
+ * v1.0: the reason of a WARN sandbox row, or null. The row is a WARN, not a
+ * FAIL, only when the app started like the desktop entry, and the `AppRun`
+ * script of the AppImage added `--no-sandbox` itself, because unprivileged
+ * user namespaces do not work on the machine. Ubuntu 24.04 blocks them by
+ * default (`kernel.apparmor_restrict_unprivileged_userns=1`), and a fix
+ * needs an AppArmor profile, which needs sudo. Every other sandbox failure
+ * stays a FAIL.
+ */
+export function appRunSandboxFallback({ entryOk, values }) {
+  if (!entryOk) return null
+  if (values["NO_SANDBOX_ARG"] !== "yes" || values["USERNS_WORKS"] !== "no" || values["APPRUN_ADDS_NO_SANDBOX"] !== "yes") return null
+  const restrict = values["APPARMOR_RESTRICT_USERNS"] ?? ""
+  const cause =
+    restrict === "1"
+      ? "the AppArmor restriction of unprivileged user namespaces is on (kernel.apparmor_restrict_unprivileged_userns=1), and no AppArmor profile names the AppImage"
+      : `unprivileged user namespaces do not work (kernel.apparmor_restrict_unprivileged_userns=${restrict || "?"})`
+  return `WARN: the renderer runs without the Chromium sandbox. The AppRun script of the AppImage added --no-sandbox, because ${cause}`
 }
 
 // `true` for the `file:` address of the editor page inside a packaged app:
@@ -752,14 +806,14 @@ export function evaluateLaunchCheck({ stdout, values, probe, platform }) {
     const execArgs = String(values["DESKTOP_EXEC_ARGS"] ?? "").trim()
     const { renderers, sandboxedCount } = readRendererSandbox(stdout, values)
     const noSandbox = values["NO_SANDBOX_ARG"] === "yes"
-    const passed = started && exec !== "" && !exec.includes("--no-sandbox") && execArgs === "%U" && !noSandbox && renderers.length > 0 && sandboxedCount === renderers.length
-    rows.push(
-      launchRow(
-        LAUNCH_CHECKS.sandbox,
-        passed,
-        `desktop entry ${exec || "(no Exec line)"}, --no-sandbox in a process command line=${noSandbox ? `yes (pid ${values["NO_SANDBOX_PIDS"] || "?"})` : values["NO_SANDBOX_ARG"] === "no" ? "no" : "?"}, unprivileged user namespaces work=${values["USERNS_WORKS"] ?? "?"}, AppRun adds --no-sandbox when they do not=${values["APPRUN_ADDS_NO_SANDBOX"] ?? "?"}, renderers ${renderers.length}, with seccomp mode 2 and a namespace of their own ${sandboxedCount}: ${renderers.map((renderer) => `${renderer.pid} seccomp=${renderer.seccomp} pidns=${renderer.pidns} userns=${renderer.userns}`).join("; ") || "none"}, main pidns=${values["MAIN_PIDNS"] ?? "?"} userns=${values["MAIN_USERNS"] ?? "?"}${passed ? "" : logNote}`,
-      ),
-    )
+    const entryOk = started && exec !== "" && !exec.includes("--no-sandbox") && execArgs === "%U"
+    const passed = entryOk && !noSandbox && renderers.length > 0 && sandboxedCount === renderers.length
+    const fallback = passed ? null : appRunSandboxFallback({ entryOk, values })
+    rows.push({
+      check: LAUNCH_CHECKS.sandbox,
+      status: passed ? "PASS" : fallback ? "WARN" : "FAIL",
+      evidence: `${fallback ? `${fallback}. ` : ""}desktop entry ${exec || "(no Exec line)"}, --no-sandbox in a process command line=${noSandbox ? `yes (pid ${values["NO_SANDBOX_PIDS"] || "?"})` : values["NO_SANDBOX_ARG"] === "no" ? "no" : "?"}, unprivileged user namespaces work=${values["USERNS_WORKS"] ?? "?"}, AppRun adds --no-sandbox when they do not=${values["APPRUN_ADDS_NO_SANDBOX"] ?? "?"}, renderers ${renderers.length}, with seccomp mode 2 and a namespace of their own ${sandboxedCount}: ${renderers.map((renderer) => `${renderer.pid} seccomp=${renderer.seccomp} pidns=${renderer.pidns} userns=${renderer.userns}`).join("; ") || "none"}, main pidns=${values["MAIN_PIDNS"] ?? "?"} userns=${values["MAIN_USERNS"] ?? "?"}${passed ? "" : logNote}`,
+    })
   }
   const waited = Number.parseInt(values["EXIT_WAIT_MS"] ?? "", 10)
   const quitOk = values["SENT_TERM"] !== undefined && values["EXITED_IN_TIME"] === "yes" && values["FORCED_STOP"] !== "yes" && values["PROFILE_REMOVED"] === "yes"

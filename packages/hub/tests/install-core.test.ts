@@ -7,12 +7,14 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 // part of any workspace package, the same reason as `fleet-core.test.ts`.
 import {
   APP_ID,
+  appRunSandboxFallback,
   buildDesktopEntryScript,
   buildInstallBuildScript,
   buildInstallCleanupScript,
   buildInstallScript,
   buildLaunchCheckScript,
   buildQuitScript,
+  buildRetryReason,
   buildStartScript,
   decideRunningAction,
   DEFAULT_INSTALL_HOSTS,
@@ -26,6 +28,7 @@ import {
   isPackagedEditorUrl,
   LAUNCH_CHECKS,
   launchCheckNames,
+  networkErrorIn,
   parseBuildLines,
   parseInstallArgs,
   parseRunningLines,
@@ -341,6 +344,7 @@ describe("result rows", () => {
     const note = sandboxNote({ USERNS_WORKS: "no", APPARMOR_PROFILE: "no", INSTALLED_PATH: "/home/u/Applications/x-editor.AppImage" }, "my-linux")
     expect(note).toContain('profile x-editor-appimage "/home/u/Applications/x-editor.AppImage"')
     expect(note).not.toContain("--no-sandbox")
+    expect(note).toContain("This profile is not tested for x-editor.")
   })
 })
 
@@ -449,6 +453,22 @@ describe("launch check (Unit 25A)", () => {
     expect(sandboxRow("RENDERER=10 seccomp=2 pidns=pid:[1] userns=user:[1]", {})?.status).toBe("FAIL")
     expect(sandboxRow("", {})?.status).toBe("FAIL")
     expect(sandboxRow(on, { DESKTOP_EXEC: 'Exec="/a" --no-sandbox %U', DESKTOP_EXEC_ARGS: "--no-sandbox %U" })?.status).toBe("FAIL")
+
+    // v1.0: the AppRun fallback of the AppImage is a WARN that names the
+    // reason. Every other sandbox failure stays a FAIL.
+    const off = "RENDERER=10 seccomp=0 pidns=pid:[1] userns=user:[1]"
+    const fallback = { NO_SANDBOX_ARG: "yes", USERNS_WORKS: "no", APPRUN_ADDS_NO_SANDBOX: "yes", APPARMOR_RESTRICT_USERNS: "1" }
+    const warn = sandboxRow(off, fallback)
+    expect(warn?.status).toBe("WARN")
+    expect(warn?.evidence).toMatch(/^WARN: the renderer runs without the Chromium sandbox\. The AppRun script of the AppImage added --no-sandbox, because the AppArmor restriction of unprivileged user namespaces is on \(kernel\.apparmor_restrict_unprivileged_userns=1\)/)
+    expect(sandboxRow(off, { ...fallback, APPARMOR_RESTRICT_USERNS: "" })?.evidence).toContain("because unprivileged user namespaces do not work (kernel.apparmor_restrict_unprivileged_userns=?)")
+    expect(sandboxRow(off, { ...fallback, USERNS_WORKS: "yes" })?.status).toBe("FAIL")
+    expect(sandboxRow(off, { ...fallback, APPRUN_ADDS_NO_SANDBOX: "no" })?.status).toBe("FAIL")
+    expect(sandboxRow(off, { ...fallback, NO_SANDBOX_ARG: "no" })?.status).toBe("FAIL")
+    expect(sandboxRow(off, { ...fallback, DESKTOP_EXEC: 'Exec="/a" --no-sandbox %U', DESKTOP_EXEC_ARGS: "--no-sandbox %U" })?.status).toBe("FAIL")
+    const noEditor = evaluateLaunchCheck({ stdout: off, values: { ...values, ...fallback }, probe: null, platform: "linux" }).find((row) => row.check === LAUNCH_CHECKS.sandbox)
+    expect(noEditor?.status).toBe("FAIL")
+    expect(appRunSandboxFallback({ entryOk: false, values: fallback })).toBeNull()
   })
 
   it("fails the quit row after a stop by force, or with the profile still there", () => {
@@ -456,5 +476,26 @@ describe("launch check (Unit 25A)", () => {
     expect(quitRow({})?.status).toBe("PASS")
     expect(quitRow({ EXITED_IN_TIME: "no", FORCED_STOP: "yes", LEFTOVER_PIDS: "7001" })).toMatchObject({ status: "FAIL" })
     expect(quitRow({ PROFILE_REMOVED: "no" })?.status).toBe("FAIL")
+  })
+})
+
+describe("the build retry after a network error (v1.0)", () => {
+  it("names the network error and its host in the build output", () => {
+    expect(networkErrorIn("  ⨯ download failed\nError: getaddrinfo ENOTFOUND github.com\n")).toBe("ENOTFOUND github.com")
+    expect(networkErrorIn("getaddrinfo EAI_AGAIN github.com.")).toBe("EAI_AGAIN github.com")
+    expect(networkErrorIn("connect ETIMEDOUT 140.82.112.3:443")).toBe("ETIMEDOUT 140.82.112.3:443")
+    expect(networkErrorIn("ETIMEDOUT")).toBe("ETIMEDOUT")
+    expect(networkErrorIn("ENOENT: no such file or directory")).toBeNull()
+    expect(networkErrorIn("error TS1005: ';' expected.")).toBeNull()
+  })
+
+  it("retries one time, only after a network error, never after a timeout or a stop", () => {
+    const failed = { code: 42, timedOut: false, interrupted: false, output: "getaddrinfo ENOTFOUND github.com", attempt: 1 }
+    expect(buildRetryReason(failed)).toBe("ENOTFOUND github.com")
+    expect(buildRetryReason({ ...failed, attempt: 2 })).toBeNull()
+    expect(buildRetryReason({ ...failed, code: 0 })).toBeNull()
+    expect(buildRetryReason({ ...failed, timedOut: true })).toBeNull()
+    expect(buildRetryReason({ ...failed, interrupted: true })).toBeNull()
+    expect(buildRetryReason({ ...failed, output: "error TS1005" })).toBeNull()
   })
 })

@@ -2,7 +2,7 @@
 // `../check-node-version.d.mts`: the script stays plain JavaScript, and this
 // file lets `packages/hub/tests/fleet-core.test.ts` type-check with no
 // `allowJs` in that package's TypeScript configuration.
-export type FleetStatus = "PASS" | "FAIL" | "SKIP"
+export type FleetStatus = "PASS" | "FAIL" | "SKIP" | "WARN"
 export type FleetPhase = "preflight" | "toolchain" | "sync" | "install" | "unit" | "livesync" | "desktop" | "cleanup"
 
 export interface FleetArgs {
@@ -156,6 +156,8 @@ export interface FleetTotals {
   passed: number
   failed: number
   skipped: number
+  // v1.0: the WARN rows. `formatResultLine` names them only when there is one.
+  warnings?: number
 }
 export declare function summarizeRows(rows: FleetRow[]): FleetTotals
 export declare function formatResultLine(totals: FleetTotals): string

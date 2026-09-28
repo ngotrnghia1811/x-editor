@@ -68,6 +68,11 @@ export interface BuildFacts {
   iconSource: string | null
 }
 export declare function parseBuildLines(values: Record<string, string>): BuildFacts
+// v1.0: one retry of the build after a network error.
+export declare const NETWORK_RETRY_CODES: string[]
+export declare const NETWORK_RETRY_DELAY_MS: number
+export declare function networkErrorIn(output: string): string | null
+export declare function buildRetryReason(options: { code: number | null; timedOut: boolean; interrupted: boolean; output: string; attempt: number }): string | null
 export declare function buildInstallScript(options: { plan: InstallPlan; builtPath: string; iconSource: string }): string
 
 export interface InstallRow {
@@ -79,6 +84,7 @@ export declare function evaluateInstall(values: Record<string, string>, build: B
 export declare function evaluateBackup(values: Record<string, string>): InstallRow
 export declare function evaluateDesktopEntryInstall(stdout: string, values: Record<string, string>, options: { expectedIconSha256: string | null }): InstallRow
 export declare function sandboxNote(values: Record<string, string>, host: string): string | null
+export declare function appRunSandboxFallback(options: { entryOk: boolean; values: Record<string, string> }): string | null
 export declare function buildQuitScript(options: { pids: number[] }): string
 export declare function buildStartScript(options: { plan: InstallPlan; guiExports: string }): string
 export declare function buildInstallCleanupScript(options: { tmp: string; targetExpr: string | null }): string

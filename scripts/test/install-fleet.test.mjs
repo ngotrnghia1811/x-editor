@@ -19,10 +19,19 @@
 // Unit 25A, the launch check after each install:
 // - Runs 1 and 3 also prove that the check runs after the install, and with
 //   --restart before the real app starts again.
-// 5. The launched app runs with the Chromium sandbox off: the sandbox row
-//    fails with the evidence, and the run exits 1.
-// 6. The launched app shows no editor: the start row fails with the probe
+// 5. The launched app runs with the Chromium sandbox off, because the AppRun
+//    script of the AppImage added --no-sandbox (v1.0): the sandbox row is a
+//    WARN that names the reason, the RESULT line counts it, and the run
+//    exits 0.
+// 6. The launched app runs with the sandbox off for another reason: the
+//    sandbox row fails, and the run exits 1.
+// 7. The launched app shows no editor: the start row fails with the probe
 //    error and the app output.
+// v1.0, one retry of the build after a network error, with a fake builder:
+// 8. The first build fails with `getaddrinfo ENOTFOUND github.com`, and the
+//    retry passes: the row passes and names the retry.
+// 9. Both builds fail with ENOTFOUND: the row fails and names the retry.
+// 10. The build fails with an error that is not a network error: no retry.
 import assert from "node:assert/strict"
 import { spawn, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
@@ -44,7 +53,7 @@ const ICON_SHA256 = createHash("sha256").update(readFileSync(path.join(REPO_ROOT
 // One program for both names. It reads its own name to know which it is.
 // It refuses any host that does not start with `fake-`.
 const FAKE_PROGRAM = String.raw`
-import { appendFileSync, existsSync, writeFileSync } from "node:fs"
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
 
 const name = path.basename(process.argv[1], ".mjs")
@@ -95,6 +104,19 @@ if (kind === "preflight") {
   out(["SYNC_ACTION=cloned", "REMOTE_HEAD=" + process.env.FAKE_HEAD, "REMOTE_BRANCH=master"])
 } else if (kind === "build") {
   await sleep(Number(process.env.FAKE_BUILD_MS))
+  const attemptsFile = root + "/build-attempts"
+  const attempt = (existsSync(attemptsFile) ? Number(readFileSync(attemptsFile, "utf-8")) : 0) + 1
+  writeFileSync(attemptsFile, String(attempt))
+  const mode = process.env.FAKE_BUILD
+  if ((mode === "network-once" && attempt === 1) || mode === "network-always") {
+    console.error("  ⨯ Get \"https://github.com/electron/electron/releases/download/v44.4.3/electron-v44.4.3-linux-x64.zip\": dial tcp: lookup github.com")
+    console.error("Error: getaddrinfo ENOTFOUND github.com")
+    process.exit(42)
+  }
+  if (mode === "compile-error") {
+    console.error("src/main.ts(1,1): error TS1005: ';' expected.")
+    process.exit(41)
+  }
   out(["BUILT_PATH=" + tmp + "/repo/packages/desktop/release/x-editor-0.1.0.AppImage", "BUILT_BYTES=126800000", "BUILT_SHA256=" + "a".repeat(64), "ICON_SOURCE=" + tmp + "/repo/packages/desktop/build-resources/icon.png"])
 } else if (kind === "quit") {
   writeFileSync(quitFile, "yes")
@@ -125,7 +147,10 @@ if (kind === "preflight") {
 } else if (kind === "launch") {
   const mode = process.env.FAKE_LAUNCH
   const noEditor = mode === "no-editor"
+  // "sandbox-off": the AppRun script added --no-sandbox. "sandbox-broken":
+  // no --no-sandbox, but the renderer still has no sandbox.
   const sandboxOff = mode === "sandbox-off"
+  const sandboxBroken = mode === "sandbox-broken"
   const probe = noEditor
     ? { ok: false, stage: "first load", error: "timed out waiting for the editor of the first load", consoleErrors: [] }
     : { ok: true, stage: "done", consoleErrors: [], title: "Untitled - x-editor", href: "file:///tmp/fake-dest/run/.mount_x-ediAB/resources/editor/index.html?room=r1", milkdown: true, connectionLabel: "Offline", hubUrl: null }
@@ -144,10 +169,11 @@ if (kind === "preflight") {
     "MAIN_PID=7001",
     "MAIN_PIDNS=pid:[4026531836]",
     "MAIN_USERNS=user:[4026531837]",
-    sandboxOff ? "RENDERER=7002 seccomp=0 pidns=pid:[4026531836] userns=user:[4026531837]" : "RENDERER=7002 seccomp=2 pidns=pid:[4026532900] userns=user:[4026532901]",
+    sandboxOff || sandboxBroken ? "RENDERER=7002 seccomp=0 pidns=pid:[4026531836] userns=user:[4026531837]" : "RENDERER=7002 seccomp=2 pidns=pid:[4026532900] userns=user:[4026532901]",
     "NO_SANDBOX_ARG=" + (sandboxOff ? "yes" : "no"),
     "NO_SANDBOX_PIDS=" + (sandboxOff ? "7001 7002" : ""),
-    "USERNS_WORKS=" + (sandboxOff ? "no" : "yes"),
+    "USERNS_WORKS=" + (sandboxOff || sandboxBroken ? "no" : "yes"),
+    "APPARMOR_RESTRICT_USERNS=" + (sandboxOff || sandboxBroken ? "1" : "0"),
     "APPRUN_ADDS_NO_SANDBOX=yes",
     ...(sandboxOff ? ["SANDBOX_LOG=[7000:FATAL:setuid_sandbox_host.cc] No usable sandbox"] : []),
     ...(noEditor ? ["APP_LOG=[7001:ERROR:fake] the window did not open"] : []),
@@ -184,7 +210,7 @@ async function waitFor(condition, what) {
 
 // One run of install-fleet with the fake programs. `interruptAt` names the
 // kind of step at whose start the harness sends SIGINT, or null.
-async function runInstall(label, { extraArgs = [], running = false, buildMs = 50, interruptAt = null, launch = "ok" }) {
+async function runInstall(label, { extraArgs = [], running = false, buildMs = 50, interruptAt = null, launch = "ok", build = "ok" }) {
   const result = { dir: null, output: "", exit: null, calls: [], summary: null }
   result.dir = mkdtempSync(path.join(os.tmpdir(), `x-editor-install-fleet-${label}-`))
   const binDir = path.join(result.dir, "bin")
@@ -211,6 +237,9 @@ async function runInstall(label, { extraArgs = [], running = false, buildMs = 50
     FAKE_BUILD_MS: String(buildMs),
     FAKE_CLEANUP_MS: interruptAt ? "1500" : "10",
     FAKE_LAUNCH: launch,
+    FAKE_BUILD: build,
+    // v1.0: the wait before the build retry, short for the harness.
+    X_EDITOR_INSTALL_RETRY_DELAY_MS: "50",
   }
   for (const name of ["ssh", "scp"]) {
     const found = spawnSync("sh", ["-c", `command -v ${name}`], { env, encoding: "utf-8" }).stdout.trim()
@@ -352,15 +381,31 @@ describeRun("Ctrl+C during the build", { buildMs: 120_000, interruptAt: "build" 
   })
 })
 
-describeRun("the launched app runs with the sandbox off", { launch: "sandbox-off" }, ({ state, rows }) => {
-  test("fails the sandbox row with the evidence, and exits 1", () => {
-    assert.deepEqual(state().exit, { code: 1, signal: null }, state().output)
-    const sandbox = rows().find((row) => row.check === "Started like the desktop entry, with no --no-sandbox, and the Chromium sandbox is on")
-    assert.equal(sandbox?.status, "FAIL")
+const SANDBOX_CHECK = "Started like the desktop entry, with no --no-sandbox, and the Chromium sandbox is on"
+
+describeRun("the launched app runs with the sandbox off, because AppRun added --no-sandbox", { launch: "sandbox-off" }, ({ state, rows }) => {
+  test("marks the sandbox row WARN with the reason, counts it in the RESULT line, and exits 0", () => {
+    assert.deepEqual(state().exit, { code: 0, signal: null }, state().output)
+    const sandbox = rows().find((row) => row.check === SANDBOX_CHECK)
+    assert.equal(sandbox?.status, "WARN")
+    assert.match(sandbox?.evidence ?? "", /^WARN: the renderer runs without the Chromium sandbox\. The AppRun script of the AppImage added --no-sandbox, because the AppArmor restriction of unprivileged user namespaces is on \(kernel\.apparmor_restrict_unprivileged_userns=1\)/)
     assert.match(sandbox?.evidence ?? "", /--no-sandbox in a process command line=yes \(pid 7001 7002\), unprivileged user namespaces work=no, AppRun adds --no-sandbox when they do not=yes/)
     assert.match(sandbox?.evidence ?? "", /No usable sandbox/)
     const others = rows().filter((row) => row.phase === "launch" && row !== sandbox)
     assert.ok(others.every((row) => row.status === "PASS"), JSON.stringify(others))
+    assert.match(state().output, /RESULT: \d+ passed, 0 failed, 0 skipped, 1 warning\n/)
+    assert.equal(state().summary.totals.warnings, 1)
+  })
+})
+
+describeRun("the launched app runs with the sandbox off for another reason", { launch: "sandbox-broken" }, ({ state, rows }) => {
+  test("fails the sandbox row, and exits 1", () => {
+    assert.deepEqual(state().exit, { code: 1, signal: null }, state().output)
+    const sandbox = rows().find((row) => row.check === SANDBOX_CHECK)
+    assert.equal(sandbox?.status, "FAIL")
+    assert.match(sandbox?.evidence ?? "", /--no-sandbox in a process command line=no/)
+    assert.match(sandbox?.evidence ?? "", /with seccomp mode 2 and a namespace of their own 0/)
+    assert.match(state().output, /RESULT: \d+ passed, 1 failed, 0 skipped\n/)
   })
 })
 
@@ -373,5 +418,41 @@ describeRun("the launched app shows no editor", { launch: "no-editor" }, ({ stat
     assert.match(start?.evidence ?? "", /the window did not open/)
     // The quit and the profile removal still pass: the check cleans up.
     assert.equal(rows().find((row) => row.check === "App quits after SIGTERM, leaves no process, and its temporary profile is removed")?.status, "PASS")
+  })
+})
+
+const BUILD_CHECK = "Packaged app built from the clone"
+
+describeRun("the first build fails with ENOTFOUND, and the retry passes", { build: "network-once" }, ({ state, rows, kinds }) => {
+  test("builds two times, passes the build row with the retry named, and installs", () => {
+    assert.deepEqual(state().exit, { code: 0, signal: null }, state().output)
+    assert.equal(kinds().filter((kind) => kind === "build").length, 2)
+    const build = rows().find((row) => row.check === BUILD_CHECK)
+    assert.equal(build?.status, "PASS")
+    assert.match(build?.evidence ?? "", /^PASS after 1 retry: ENOTFOUND github\.com\. /)
+    assert.ok(kinds().includes("install"), JSON.stringify(kinds()))
+    assert.match(state().output, /ENOTFOUND github\.com, a network error\. One retry in/)
+  })
+})
+
+describeRun("both builds fail with ENOTFOUND", { build: "network-always" }, ({ state, rows, kinds }) => {
+  test("builds two times, fails the build row with the retry named, and installs nothing", () => {
+    assert.deepEqual(state().exit, { code: 1, signal: null }, state().output)
+    assert.equal(kinds().filter((kind) => kind === "build").length, 2)
+    const build = rows().find((row) => row.check === BUILD_CHECK)
+    assert.equal(build?.status, "FAIL")
+    assert.match(build?.evidence ?? "", /^failed after 1 retry, the first try failed with ENOTFOUND github\.com\. exit 42/)
+    assert.ok(!kinds().includes("install"), JSON.stringify(kinds()))
+  })
+})
+
+describeRun("the build fails with an error that is not a network error", { build: "compile-error" }, ({ state, rows, kinds }) => {
+  test("builds one time only, and fails the build row with no retry", () => {
+    assert.deepEqual(state().exit, { code: 1, signal: null }, state().output)
+    assert.equal(kinds().filter((kind) => kind === "build").length, 1)
+    const build = rows().find((row) => row.check === BUILD_CHECK)
+    assert.equal(build?.status, "FAIL")
+    assert.doesNotMatch(build?.evidence ?? "", /retry/)
+    assert.match(build?.evidence ?? "", /error TS1005/)
   })
 })

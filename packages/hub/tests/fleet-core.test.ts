@@ -415,7 +415,7 @@ describe("a stopped run", () => {
       { host: "local", phase: "unit", check: "pnpm test", ...test },
       { host: "local", phase: "desktop", check: "pnpm verify-desktop", status: "SKIP", evidence: reasonNotToStart({ stopped: true, blockedReason: null }) ?? "" },
     ]
-    expect(summarizeRows(rows)).toEqual({ passed: 1, failed: 1, skipped: 2 })
+    expect(summarizeRows(rows)).toEqual({ passed: 1, failed: 1, skipped: 2, warnings: 0 })
     expect(rows.filter((row) => row.status === "SKIP").map((row) => row.evidence)).toEqual([NOT_STARTED_EVIDENCE, NOT_STARTED_EVIDENCE])
   })
 })
@@ -428,8 +428,25 @@ describe("summary", () => {
   ]
 
   it("counts the rows and prints the RESULT line", () => {
-    expect(summarizeRows(rows)).toEqual({ passed: 1, failed: 1, skipped: 1 })
+    expect(summarizeRows(rows)).toEqual({ passed: 1, failed: 1, skipped: 1, warnings: 0 })
     expect(formatResultLine(summarizeRows(rows))).toBe("RESULT: 1 passed, 1 failed, 1 skipped")
+  })
+
+  it("counts WARN rows apart, and names them in the RESULT line only when there is one (v1.0)", () => {
+    const warn: FleetRow = { host: "my-linux", phase: "launch", check: "sandbox", status: "WARN", evidence: "AppRun fallback" }
+    expect(summarizeRows([...rows, warn])).toEqual({ passed: 1, failed: 1, skipped: 1, warnings: 1 })
+    expect(formatResultLine(summarizeRows([...rows, warn]))).toBe("RESULT: 1 passed, 1 failed, 1 skipped, 1 warning")
+    expect(formatResultLine(summarizeRows([...rows, warn, warn]))).toBe("RESULT: 1 passed, 1 failed, 1 skipped, 2 warnings")
+    expect(formatResultLine({ passed: 2, failed: 0, skipped: 0 })).toBe("RESULT: 2 passed, 0 failed, 0 skipped")
+  })
+
+  it("lets a phase with only WARN rows unblock the phases after it (v1.0)", () => {
+    const tracker = createHostTracker("u", { launch: [], restart: ["launch"] })
+    tracker.record("launch", "WARN")
+    expect(tracker.outcome("launch")).toBe("PASS")
+    expect(tracker.blockedReason("restart")).toBeNull()
+    tracker.record("launch", "FAIL")
+    expect(tracker.blockedReason("restart")).toBe("skipped: the launch phase failed on u")
   })
 
   it("prints one table line per row, with aligned columns", () => {
@@ -454,7 +471,7 @@ describe("summary", () => {
       notes: ["a note"],
     })
     expect(summary.durationMs).toBe(300_000)
-    expect(summary.totals).toEqual({ passed: 1, failed: 1, skipped: 1 })
+    expect(summary.totals).toEqual({ passed: 1, failed: 1, skipped: 1, warnings: 0 })
     expect(summary.resultLine).toBe("RESULT: 1 passed, 1 failed, 1 skipped")
     const text = formatSummaryText(summary)
     expect(text).toContain("Commit: abc on branch master")

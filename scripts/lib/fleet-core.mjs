@@ -610,11 +610,14 @@ export function checkConvergence(finalTexts, markers) {
 // Results
 // ---------------------------------------------------------------------------
 
-const STATUS_WEIGHT = { PASS: 0, SKIP: 1, FAIL: 2 }
+const STATUS_WEIGHT = { PASS: 0, WARN: 0, SKIP: 1, FAIL: 2 }
 
 // The outcome of a phase from its checks. A FAIL wins. A mix of PASS and
-// SKIP counts as PASS, because the checks that ran passed.
-function combineStatus(previous, next) {
+// SKIP counts as PASS, because the checks that ran passed. v1.0: a WARN row
+// counts as PASS here. The check ran, and a known limit of the machine made
+// the WARN, so the later phases still run.
+function combineStatus(previous, status) {
+  const next = status === "WARN" ? "PASS" : status
   if (previous === undefined) return next
   if (previous === "FAIL" || next === "FAIL") return "FAIL"
   if (previous === "PASS" || next === "PASS") return "PASS"
@@ -700,11 +703,17 @@ export function summarizeRows(rows) {
     passed: rows.filter((row) => row.status === "PASS").length,
     failed: rows.filter((row) => row.status === "FAIL").length,
     skipped: rows.filter((row) => row.status === "SKIP").length,
+    warnings: rows.filter((row) => row.status === "WARN").length,
   }
 }
 
+// v1.0: the line names the WARN rows only when there is one, so a run with
+// no WARN row prints the same line as before. A WARN row never counts as a
+// failure, so it never changes the exit code.
 export function formatResultLine(totals) {
-  return `RESULT: ${totals.passed} passed, ${totals.failed} failed, ${totals.skipped} skipped`
+  const warnings = totals.warnings ?? 0
+  const suffix = warnings > 0 ? `, ${warnings} ${warnings === 1 ? "warning" : "warnings"}` : ""
+  return `RESULT: ${totals.passed} passed, ${totals.failed} failed, ${totals.skipped} skipped${suffix}`
 }
 
 // A plain-text table with one row per check.
