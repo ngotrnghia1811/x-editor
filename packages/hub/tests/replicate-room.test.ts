@@ -4,15 +4,15 @@ import { existsSync } from "node:fs"
 import { mkdtemp, readdir, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { clearLocalRoomData, createSyncClient, pullFromHub, replicateRoom, ReplicationAbortedError } from "@x-editor/sync"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { clearLocalRoomData, createSyncClient, replicateRoom, ReplicationAbortedError } from "@x-editor/sync"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import * as encoding from "lib0/encoding"
 import WS from "ws"
 import * as syncProtocol from "y-protocols/sync"
 import * as Y from "yjs"
 import { roomFilePath } from "../src/persistence"
 import { startHub, type Hub } from "../src/server"
-import { waitFor, waitForState, wsPolyfill } from "./test-helpers"
+import { waitForState, wsPolyfill } from "./test-helpers"
 
 // Unit 24C, S1: `replicateRoom` pulls the hub state of one room into the
 // local IndexedDB copy, with no `WebsocketProvider`. Every test runs a real
@@ -101,11 +101,13 @@ describe("replicateRoom", () => {
     hub = await startHub({ host: "127.0.0.1", port: 0, dataDir, allowedOrigins: [] })
   })
 
-  // The hazard that decides the design: `WebsocketProvider` answers the
-  // sync step 1 of the hub with the updates of the local copy. After a
-  // delete on the hub, that answer writes the deleted text into a new room
-  // of the same name, and the hub saves it again.
-  it("observation: a provider with a local copy brings a deleted room back to the hub", async () => {
+  // The hazard that decides the design of Unit 24C: `WebsocketProvider`
+  // answers the sync step 1 of the hub with the updates of the local copy.
+  // Before Unit 25A, after a delete on the hub, that answer wrote the
+  // deleted text into a new room of the same name, and the hub saved it
+  // again. Unit 25A: the hub refuses a deleted room name, so the provider
+  // gets a close code that stops its reconnects, and no room file comes back.
+  it("a provider with a local copy cannot bring a deleted room back: the hub refuses the name once, and the provider stops", async () => {
     const room = randomUUID()
     await writeOnHub(room, "deleted text")
     await replicateRoom({ room, hubUrl, read: readBody, webSocketPolyfill: wsPolyfill })
@@ -113,14 +115,28 @@ describe("replicateRoom", () => {
     expect(deleted.status).toBe(204)
     expect(existsSync(roomFilePath(dataDir, room))).toBe(false)
 
-    const provider = createSyncClient({ room, initialHubUrl: hubUrl, webSocketPolyfill: wsPolyfill, storage: null })
-    await waitForState(provider.connectionState, "synced")
-    await waitFor(() => existsSync(roomFilePath(dataDir, room)), 5000)
-    await provider.destroy()
-    expect(existsSync(roomFilePath(dataDir, room))).toBe(true)
+    const refusals: string[] = []
+    const spy = vi.spyOn(console, "log").mockImplementation((line: unknown) => {
+      if (String(line).includes(`refused a connection to deleted room "${room}"`)) refusals.push(String(line))
+    })
+    try {
+      const provider = createSyncClient({ room, initialHubUrl: hubUrl, webSocketPolyfill: wsPolyfill, storage: null, maxBackoffTimeMs: 200 })
+      await waitForState(provider.connectionState, "error")
+      // A provider that reconnects comes back within its backoff of at most
+      // 200 ms. After 1.5 s, the hub still saw one attempt only.
+      await sleep(1500)
+      expect(provider.connectionState.getState()).toBe("error")
+      await provider.destroy()
+    } finally {
+      spy.mockRestore()
+    }
+    expect(refusals).toHaveLength(1)
+    await sleep(AFTER_SAVE_DEBOUNCE_MS)
+    expect(existsSync(roomFilePath(dataDir, room))).toBe(false)
+    expect(hub.loadedRooms()).not.toContain(room)
   })
 
-  it("never brings a deleted room back to the hub, even with a local copy that holds its text", async () => {
+  it("never brings a deleted room back to the hub: the pull ends with the refusal, and the local text stays local", async () => {
     const room = randomUUID()
     await writeOnHub(room, "deleted text")
     await replicateRoom({ room, hubUrl, read: readBody, webSocketPolyfill: wsPolyfill })
@@ -128,15 +144,14 @@ describe("replicateRoom", () => {
     expect(deleted.status).toBe(204)
 
     const result = await replicateRoom({ room, hubUrl, read: readBody, webSocketPolyfill: wsPolyfill })
-    // The pull finished, and the local text stayed local.
-    expect(result.pulled).toBe(true)
+    expect(result.pulled).toBe(false)
+    expect(result.pullError).toMatch(/code 4404/)
     expect(result.value).toBe("deleted text")
     await sleep(AFTER_SAVE_DEBOUNCE_MS)
+    // No room file, no empty room in hub memory, and the trash holds the
+    // one delete.
     expect(existsSync(roomFilePath(dataDir, room))).toBe(false)
-    // The hub room is still empty, and the trash holds the one delete.
-    const probe = new Y.Doc()
-    await pullFromHub(hubUrl, room, probe, 5000, undefined, wsPolyfill)
-    expect(probe.store.clients.size).toBe(0)
+    expect(hub.loadedRooms()).not.toContain(room)
     const trashFiles = (await readdir(path.join(dataDir, "trash"))).filter((name) => name.endsWith(".json"))
     expect(trashFiles).toHaveLength(1)
   })

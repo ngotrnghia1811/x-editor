@@ -7,6 +7,7 @@ import * as decoding from "lib0/decoding"
 import * as syncProtocol from "y-protocols/sync"
 import * as awarenessProtocol from "y-protocols/awareness"
 import * as Y from "yjs"
+import { readDeletedRooms, recordDeletedRoom } from "./deleted-rooms"
 import { createDriveTierRuntime, type DriveTierCredentials, type DriveTierRuntime } from "./drive/drive-tier-runtime"
 import { describeError } from "./error-message"
 import { readAllowedOrigins } from "./hub-config"
@@ -47,11 +48,41 @@ interface HubConnection {
 }
 
 interface Room {
+  name: string
   doc: Y.Doc
   awareness: awarenessProtocol.Awareness
   connections: Set<HubConnection>
   persistence: RoomPersistence
+  // Unit 25A: the timer of the unload after the last client left.
+  unloadTimer: ReturnType<typeof setTimeout> | null
+  // Unit 25A: the unload runs now. A new client then waits for its end and
+  // loads the room again from disk.
+  unloading: boolean
+  // Unit 25A: the room left `rooms`, after an unload or a delete. Its
+  // `Y.Doc` is destroyed, or about to be.
+  closed: boolean
 }
+
+// Unit 25A: how long the hub keeps a room in memory after its last client
+// left. WHY 10 seconds:
+// - A reconnect of `y-websocket` after a short network drop comes within
+//   about 1 to 3 seconds (its backoff starts at 100 ms and doubles), and a
+//   switch back to the same document comes within seconds. Neither reads
+//   the room file again.
+// - The replication queue of each machine pulls one document at a time and
+//   closes it at once, and it visits each document again only after 10
+//   minutes. A longer grace keeps those rooms in memory for no reader.
+// - The unload writes the room first (`persistence.ts`, `flush`), so the
+//   grace is not about data safety. It only saves a file read.
+export const ROOM_UNLOAD_GRACE_MS = 10_000
+
+// Unit 25A: the close code and reason for a WebSocket to a room name that
+// the hub deleted. WHY a code in 4400-4499: `y-websocket` does not reconnect
+// after such a code (`defaultShouldReconnect` in
+// `y-websocket/src/y-websocket.js`), and the pull of the replication queue
+// ends with an error and no retry (`packages/sync/src/replicate-room.ts`).
+export const DELETED_ROOM_CLOSE_CODE = 4404
+export const DELETED_ROOM_CLOSE_REASON = "Room deleted"
 
 export interface HubOptions {
   host?: string
@@ -82,11 +113,17 @@ export interface HubOptions {
   // `index.ts` and the desktop app set neither.
   now?: () => number
   trashPurgeIntervalMs?: number
+  // Unit 25A, test-only seam: the grace before the unload of a room with no
+  // client. `index.ts` and the desktop app use `ROOM_UNLOAD_GRACE_MS`.
+  roomUnloadGraceMs?: number
 }
 
 export interface Hub {
   readonly port: number
   readonly host: string
+  // Unit 25A: the names of the rooms in hub memory now, for tests and for
+  // `scripts/measure-hub-memory.mjs`.
+  loadedRooms(): string[]
   close(): Promise<void>
 }
 
@@ -157,19 +194,26 @@ function logRefusedOrigin(request: string, origin: string | undefined): void {
   )
 }
 
-// The largest delete body the hub reads. The editor sends a few index
-// fields only, far below this size.
-const MAX_DELETE_BODY_BYTES = 16 * 1024
+// The largest delete body the hub reads. Unit 25A: the body can carry the
+// state vector of the document (`seenStateVector`). A state vector holds one
+// entry for each Yjs client that ever wrote to the document, and each open
+// of a document in the editor is a new client, so the limit leaves room for
+// many thousands of them.
+const MAX_DELETE_BODY_BYTES = 1024 * 1024
 
 function sendJson(response: ServerResponse, status: number, body: unknown): void {
   response.writeHead(status, { "content-type": "application/json" })
   response.end(`${JSON.stringify(body)}\n`)
 }
 
+type DeleteBody = { kind: "ok"; value: unknown } | { kind: "too-large" }
+
 // Unit 24B: reads the JSON body of a delete request. Never rejects: a
-// missing, broken, or too large body gives the empty fields, because the
-// delete itself must still run for an older editor build that sends none.
-function readDeleteMetadata(request: IncomingMessage): Promise<TrashMetadata> {
+// missing or broken body gives `null`, because the delete itself must still
+// run for an older editor build that sends none. Unit 25A: a body above the
+// limit is refused, because it can carry a state vector that the hub must
+// not skip.
+function readDeleteBody(request: IncomingMessage): Promise<DeleteBody> {
   return new Promise((resolve) => {
     const chunks: Buffer[] = []
     let size = 0
@@ -179,19 +223,48 @@ function readDeleteMetadata(request: IncomingMessage): Promise<TrashMetadata> {
       if (size > MAX_DELETE_BODY_BYTES) tooLarge = true
       else chunks.push(chunk)
     })
-    request.on("error", () => resolve(parseTrashMetadata(null)))
+    request.on("error", () => resolve({ kind: "ok", value: null }))
     request.on("end", () => {
-      if (tooLarge || chunks.length === 0) {
-        resolve(parseTrashMetadata(null))
+      if (tooLarge) {
+        resolve({ kind: "too-large" })
+        return
+      }
+      if (chunks.length === 0) {
+        resolve({ kind: "ok", value: null })
         return
       }
       try {
-        resolve(parseTrashMetadata(JSON.parse(Buffer.concat(chunks).toString("utf-8"))))
+        resolve({ kind: "ok", value: JSON.parse(Buffer.concat(chunks).toString("utf-8")) as unknown })
       } catch {
-        resolve(parseTrashMetadata(null))
+        resolve({ kind: "ok", value: null })
       }
     })
   })
+}
+
+// Unit 25A: the state vector that a delete request names, or `null` when it
+// names none, or "invalid". An editor that queued a delete sends the state
+// vector of the document as it knew it at the delete.
+function readSeenStateVector(body: unknown): Map<number, number> | null | "invalid" {
+  if (typeof body !== "object" || body === null) return null
+  const raw = (body as Record<string, unknown>)["seenStateVector"]
+  if (raw === undefined || raw === null) return null
+  if (typeof raw !== "string") return "invalid"
+  try {
+    return Y.decodeStateVector(new Uint8Array(Buffer.from(raw, "base64")))
+  } catch {
+    return "invalid"
+  }
+}
+
+// Unit 25A: `true` when `state` holds an item that `seen` does not cover,
+// that is, a change that the deleting machine did not have. A change that
+// only removes text adds no item, so this rule does not see it.
+export function hasUnseenChange(state: Uint8Array, seen: Map<number, number>): boolean {
+  for (const [client, clock] of Y.decodeStateVector(Y.encodeStateVectorFromUpdate(state))) {
+    if (clock > (seen.get(client) ?? 0)) return true
+  }
+  return false
 }
 
 // The whole state of `doc`, or null when no client ever wrote to it. A
@@ -212,6 +285,15 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   const rooms = new Map<string, Room>()
   const allowedOrigins = options.allowedOrigins ?? readAllowedOrigins()
   const now = options.now ?? (() => Date.now())
+  const unloadGraceMs = options.roomUnloadGraceMs ?? ROOM_UNLOAD_GRACE_MS
+  let closing = false
+
+  // Unit 25A: every room name that this hub deleted: the names in
+  // `deleted-rooms.jsonl`, and the old names of the trash items, because a
+  // hub older than Unit 25A wrote only the trash. WHY before the listen: the
+  // first client must meet the guard.
+  const deletedRooms = await readDeletedRooms(options.dataDir)
+  for (const entry of await listTrash(options.dataDir).catch(() => [])) deletedRooms.add(entry.room)
 
   // WHY this runs once per process, not once per room: every room shares
   // the same Google account and the same OAuth token, so there is exactly
@@ -249,10 +331,94 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     }
   }
 
-  async function getOrCreateRoom(name: string): Promise<Room> {
-    const existing = rooms.get(name)
-    if (existing) return existing
+  // Unit 25A: the tasks of each room name run one at a time: the load, the
+  // unload, and the delete. WHY: each of them awaits disk or Drive I/O, and
+  // two of them on one name at the same time can lose data. For example, an
+  // unload that writes the room file after a delete removed it brings the
+  // deleted room back.
+  const roomTasks = new Map<string, Promise<void>>()
+  function withRoomLock<T>(name: string, task: () => Promise<T>): Promise<T> {
+    const previous = roomTasks.get(name) ?? Promise.resolve()
+    const run = previous.then(task)
+    const tail = run.then(
+      () => undefined,
+      () => undefined,
+    )
+    roomTasks.set(name, tail)
+    void tail.then(() => {
+      if (roomTasks.get(name) === tail) roomTasks.delete(name)
+    })
+    return run
+  }
 
+  // Frees the memory of a room that left `rooms`.
+  function discardRoom(room: Room): void {
+    room.closed = true
+    if (room.unloadTimer) clearTimeout(room.unloadTimer)
+    room.unloadTimer = null
+    room.persistence.dispose()
+    // WHY `destroy`: an `Awareness` runs an interval timer of its own.
+    room.awareness.destroy()
+    room.doc.destroy()
+  }
+
+  // Unit 25A: starts the grace timer of a room that has no client now.
+  function scheduleUnload(room: Room): void {
+    if (closing || room.closed || room.connections.size > 0) return
+    if (room.unloadTimer) clearTimeout(room.unloadTimer)
+    room.unloadTimer = setTimeout(() => {
+      room.unloadTimer = null
+      void unloadRoom(room)
+    }, unloadGraceMs)
+  }
+
+  // Unit 25A: writes the room to every tier, then drops it from memory. The
+  // room stays when a tier did not take the state, and the unload runs
+  // again after the next grace. A client that connects during the unload
+  // waits for it (`openRoom`), and then loads the room from disk.
+  async function unloadRoom(room: Room): Promise<void> {
+    await withRoomLock(room.name, async () => {
+      if (room.closed || rooms.get(room.name) !== room || room.connections.size > 0) return
+      room.unloading = true
+      let saved = false
+      try {
+        saved = await room.persistence.flush(room.doc)
+      } catch (error) {
+        console.error(`[hub] could not write room "${room.name}" before its unload, so it stays in memory: ${describeError(error)}`)
+      }
+      room.unloading = false
+      if (!saved) {
+        scheduleUnload(room)
+        return
+      }
+      rooms.delete(room.name)
+      discardRoom(room)
+    })
+  }
+
+  // The room of `name` in memory, loaded from disk (and Drive) when needed.
+  // Resolves null for a name that this hub deleted (Unit 25A).
+  async function openRoom(name: string): Promise<Room | null> {
+    if (deletedRooms.has(name)) return null
+    const existing = rooms.get(name)
+    if (existing && !existing.unloading) {
+      if (existing.unloadTimer) clearTimeout(existing.unloadTimer)
+      existing.unloadTimer = null
+      return existing
+    }
+    return withRoomLock(name, async () => {
+      if (deletedRooms.has(name)) return null
+      const current = rooms.get(name)
+      if (current) {
+        if (current.unloadTimer) clearTimeout(current.unloadTimer)
+        current.unloadTimer = null
+        return current
+      }
+      return loadRoom(name)
+    })
+  }
+
+  async function loadRoom(name: string): Promise<Room> {
     const doc = new Y.Doc()
     const awareness = new awarenessProtocol.Awareness(doc)
     // `new Awareness(doc)` seeds an empty (non-null) local state for its
@@ -262,12 +428,21 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     awareness.setLocalState(null)
 
     const persistence = createRoomPersistence(options.dataDir, name, driveTier)
-    await persistence.load(doc)
+    try {
+      await persistence.load(doc)
+    } catch (error) {
+      awareness.destroy()
+      doc.destroy()
+      throw error
+    }
 
-    const room: Room = { doc, awareness, connections: new Set(), persistence }
+    const room: Room = { name, doc, awareness, connections: new Set(), persistence, unloadTimer: null, unloading: false, closed: false }
     rooms.set(name, room)
 
     doc.on("update", (update: Uint8Array, origin: unknown) => {
+      // Unit 25A: a dropped room never schedules a write, so it cannot make
+      // its file again after a delete.
+      if (room.closed) return
       broadcastUpdate(room, update, origin)
       room.persistence.scheduleSave(room.doc)
     })
@@ -318,7 +493,42 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     // Unit 24B: the editor sends the index fields of the document (its
     // title, for example) in the body, so the trash can list it by title.
     // A body that is missing or broken gives an item with no title.
-    const metadata = await readDeleteMetadata(request)
+    const body = await readDeleteBody(request)
+    if (body.kind === "too-large") {
+      sendJson(response, 413, { error: "The delete request is too large." })
+      return
+    }
+    const metadata = parseTrashMetadata(body.value)
+    const seen = readSeenStateVector(body.value)
+    if (seen === "invalid") {
+      sendJson(response, 400, { error: "The state vector of the delete request is not valid." })
+      return
+    }
+
+    // Unit 25A: the delete runs under the lock of the room name, so an
+    // unload or a load of the same room cannot run in the middle of it.
+    await withRoomLock(roomName, () => deleteRoomLocked(roomName, metadata, seen, response))
+  }
+
+  async function deleteRoomLocked(roomName: string, metadata: TrashMetadata, seen: Map<number, number> | null, response: ServerResponse): Promise<void> {
+    // Unit 24B, S2: the room goes into the trash before its file goes.
+    // The state comes from the open room, or else from the same load path
+    // as a room open (`persistence.ts`, `load`): the local file, and the
+    // Drive chunks when the Drive tier is on. So the trash holds the
+    // Drive copy too, before the Drive cleanup below removes it.
+    const room = rooms.get(roomName)
+    const loadedState = room ? null : await loadRoomState(roomName)
+
+    // Unit 25A: an editor that queued this delete sends the state vector of
+    // the document as it knew it. A change on the hub that is not in that
+    // vector came from another machine, and the delete does not remove it.
+    // The room stays, and the editor puts the document back in its list.
+    const currentState = room ? encodeNonEmptyState(room.doc) : loadedState
+    if (seen !== null && currentState !== null && hasUnseenChange(currentState, seen)) {
+      console.log(`[hub] kept room "${roomName}": it holds a change that the deleting machine did not see`)
+      sendJson(response, 409, { error: "The room holds a change that the delete did not see. The room was not deleted.", reason: "unseen-change" })
+      return
+    }
 
     // A room already open in this process must stop writing to disk and
     // disconnect its sockets BEFORE the file is removed. Otherwise a
@@ -326,7 +536,6 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     // recreate the very file this request is about to delete, and a
     // connected client would keep editing a room whose file just vanished
     // underneath it with no signal that anything changed.
-    const room = rooms.get(roomName)
     if (room) {
       room.persistence.dispose()
       for (const connection of room.connections) {
@@ -335,12 +544,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       rooms.delete(roomName)
     }
 
-    // Unit 24B, S2: the room goes into the trash before its file goes.
-    // The state comes from the open room, or else from the same load path
-    // as a room open (`persistence.ts`, `load`): the local file, and the
-    // Drive chunks when the Drive tier is on. So the trash holds the
-    // Drive copy too, before the Drive cleanup below removes it.
-    const state = room ? encodeNonEmptyState(room.doc) : await loadRoomState(roomName)
+    const state = currentState
     if (state !== null) {
       try {
         await writeTrashItem(options.dataDir, { room: roomName, state, deletedAt: now(), metadata })
@@ -350,14 +554,23 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         // flush writes the newest state of an open room back to its file,
         // because the `dispose` above cancelled its pending write.
         console.error(`[hub] could not move room "${roomName}" to the trash, so the room stays: ${describeError(error)}`)
-        if (room) await room.persistence.flush(room.doc).catch(() => undefined)
+        if (room) {
+          await room.persistence.flush(room.doc).catch(() => false)
+          discardRoom(room)
+        }
         response.writeHead(500, { "content-type": "text/plain" })
         response.end("The hub could not move the room to the trash. The room was not deleted.\n")
         return
       }
     }
+    if (room) discardRoom(room)
 
     await deleteRoomFile(options.dataDir, roomName)
+
+    // Unit 25A: from now on, a client that opens this name gets the close
+    // code `DELETED_ROOM_CLOSE_CODE`, and no room loads for it.
+    deletedRooms.add(roomName)
+    await recordDeletedRoom(options.dataDir, roomName, now())
 
     // Runs AFTER the local delete above, and its own errors never reach
     // this response. See `cleanupDriveForRoom`'s own WHY comment for the
@@ -450,11 +663,16 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         return
       }
       const newRoomName = randomUUID()
-      const room = await getOrCreateRoom(newRoomName)
-      Y.applyUpdate(room.doc, item.state, "hub-trash-restore")
-      // WHY a flush and not the debounced save: the item leaves the trash
-      // on the next line, so the new room file must exist first.
-      await room.persistence.flush(room.doc)
+      await withRoomLock(newRoomName, async () => {
+        const room = await loadRoom(newRoomName)
+        Y.applyUpdate(room.doc, item.state, "hub-trash-restore")
+        // WHY a flush and not the debounced save: the item leaves the trash
+        // on the next line, so the new room file must exist first.
+        await room.persistence.flush(room.doc)
+        // Unit 25A: no client holds the new room yet. The editor opens it
+        // after this answer, within the grace, or the room leaves memory.
+        scheduleUnload(room)
+      })
       await removeTrashItem(options.dataDir, id)
       const { entry } = item
       sendJson(response, 200, {
@@ -626,6 +844,17 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       return
     }
 
+    // Unit 25A: a name that this hub deleted loads no room and makes no
+    // file. WHY refuse and not open and drop at once: an open reads the
+    // disk and Drive, and a client that got a sync answer from an empty
+    // room would send its own copy of the old text into it. The refusal
+    // happens before any message is read. `openRoom` checks the name again
+    // inside the room lock, for a delete that ends while this client waits.
+    if (deletedRooms.has(roomName)) {
+      refuseDeletedRoom(socket, roomName)
+      return
+    }
+
     // WHY: `getOrCreateRoom` performs real disk I/O the first time a
     // persisted room loads in this process, which is exactly what happens
     // right after a hub restart. The socket can already be emitting
@@ -645,92 +874,124 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       if (!roomReady) closedBeforeReady = true
     })
 
-    void getOrCreateRoom(roomName).then((room) => {
-      socket.off("message", bufferListener)
-      roomReady = true
-      if (closedBeforeReady) return
-
-      const connection: HubConnection = { socket, room: roomName, controlledClientIds: new Set() }
-      room.connections.add(connection)
-
-      const trackAwareness = (
-        { added, updated }: { added: number[]; updated: number[]; removed: number[] },
-        origin: unknown
-      ): void => {
-        if (origin !== connection) return
-        for (const id of added.concat(updated)) connection.controlledClientIds.add(id)
-      }
-      room.awareness.on("update", trackAwareness)
-
-      // Server-initiated half of the handshake: send our state vector so
-      // the client's reply (sync step 2) carries exactly what we are
-      // missing. `WebsocketProvider` sends its own sync step 1 on open
-      // regardless (`node_modules/y-websocket/src/y-websocket.js`,
-      // `websocket.onopen`), so both directions converge either way. This
-      // hub also pushes step 1 first so a client that briefly appears
-      // before ever sending anything (there is none today, but nothing
-      // here depends on client-side timing) still receives the room.
-      const syncEncoder = encoding.createEncoder()
-      encoding.writeVarUint(syncEncoder, MESSAGE_SYNC)
-      syncProtocol.writeSyncStep1(syncEncoder, room.doc)
-      sendRaw(socket, encoding.toUint8Array(syncEncoder))
-
-      if (room.awareness.getStates().size > 0) {
-        const awarenessEncoder = encoding.createEncoder()
-        encoding.writeVarUint(awarenessEncoder, MESSAGE_AWARENESS)
-        encoding.writeVarUint8Array(
-          awarenessEncoder,
-          awarenessProtocol.encodeAwarenessUpdate(room.awareness, Array.from(room.awareness.getStates().keys()))
-        )
-        sendRaw(socket, encoding.toUint8Array(awarenessEncoder))
-      }
-
-      function handleMessage(data: WebSocket.RawData): void {
-        const decoder = decoding.createDecoder(toUint8Array(data))
-        const messageType = decoding.readVarUint(decoder)
-        switch (messageType) {
-          case MESSAGE_SYNC: {
-            const encoder = encoding.createEncoder()
-            encoding.writeVarUint(encoder, MESSAGE_SYNC)
-            syncProtocol.readSyncMessage(decoder, encoder, room.doc, connection)
-            if (encoding.length(encoder) > 1) {
-              sendRaw(socket, encoding.toUint8Array(encoder))
-            }
-            break
-          }
-          case MESSAGE_AWARENESS: {
-            awarenessProtocol.applyAwarenessUpdate(room.awareness, decoding.readVarUint8Array(decoder), connection)
-            break
-          }
-          case MESSAGE_QUERY_AWARENESS: {
-            const encoder = encoding.createEncoder()
-            encoding.writeVarUint(encoder, MESSAGE_AWARENESS)
-            encoding.writeVarUint8Array(
-              encoder,
-              awarenessProtocol.encodeAwarenessUpdate(room.awareness, Array.from(room.awareness.getStates().keys()))
-            )
-            sendRaw(socket, encoding.toUint8Array(encoder))
-            break
-          }
-          default:
-            console.error(`[hub] unknown message type ${messageType} in room "${roomName}"`)
+    void openRoom(roomName).then(
+      (room) => {
+        socket.off("message", bufferListener)
+        roomReady = true
+        if (room === null) {
+          if (!closedBeforeReady) refuseDeletedRoom(socket, roomName)
+          return
         }
-      }
-
-      socket.on("message", handleMessage)
-      for (const data of bufferedMessages) handleMessage(data)
-
-      socket.on("close", () => {
-        room.connections.delete(connection)
-        room.awareness.off("update", trackAwareness)
-        awarenessProtocol.removeAwarenessStates(room.awareness, Array.from(connection.controlledClientIds), connection)
-      })
-
-      socket.on("error", (error: Error) => {
-        console.error(`[hub] socket error in room "${roomName}": ${describeError(error)}`)
-      })
-    })
+        if (closedBeforeReady) {
+          scheduleUnload(room)
+          return
+        }
+        if (room.closed) {
+          socket.close(4400, "Room deleted")
+          return
+        }
+        joinRoom(socket, roomName, room, bufferedMessages)
+      },
+      (error: unknown) => {
+        // Unit 25A: a room that could not load, for example a file that
+        // cannot be read. Before, this rejection had no handler.
+        console.error(`[hub] could not open room "${roomName}": ${describeError(error)}`)
+        socket.close(1011, "The hub could not open the room")
+      },
+    )
   })
+
+  function refuseDeletedRoom(socket: WebSocket, roomName: string): void {
+    console.log(`[hub] refused a connection to deleted room "${roomName}"`)
+    socket.close(DELETED_ROOM_CLOSE_CODE, DELETED_ROOM_CLOSE_REASON)
+  }
+
+  function joinRoom(socket: WebSocket, roomName: string, room: Room, bufferedMessages: WebSocket.RawData[]): void {
+    const connection: HubConnection = { socket, room: roomName, controlledClientIds: new Set() }
+    room.connections.add(connection)
+
+    const trackAwareness = (
+      { added, updated }: { added: number[]; updated: number[]; removed: number[] },
+      origin: unknown
+    ): void => {
+      if (origin !== connection) return
+      for (const id of added.concat(updated)) connection.controlledClientIds.add(id)
+    }
+    room.awareness.on("update", trackAwareness)
+
+    // Server-initiated half of the handshake: send our state vector so
+    // the client's reply (sync step 2) carries exactly what we are
+    // missing. `WebsocketProvider` sends its own sync step 1 on open
+    // regardless (`node_modules/y-websocket/src/y-websocket.js`,
+    // `websocket.onopen`), so both directions converge either way. This
+    // hub also pushes step 1 first so a client that briefly appears
+    // before ever sending anything (there is none today, but nothing
+    // here depends on client-side timing) still receives the room.
+    const syncEncoder = encoding.createEncoder()
+    encoding.writeVarUint(syncEncoder, MESSAGE_SYNC)
+    syncProtocol.writeSyncStep1(syncEncoder, room.doc)
+    sendRaw(socket, encoding.toUint8Array(syncEncoder))
+
+    if (room.awareness.getStates().size > 0) {
+      const awarenessEncoder = encoding.createEncoder()
+      encoding.writeVarUint(awarenessEncoder, MESSAGE_AWARENESS)
+      encoding.writeVarUint8Array(
+        awarenessEncoder,
+        awarenessProtocol.encodeAwarenessUpdate(room.awareness, Array.from(room.awareness.getStates().keys()))
+      )
+      sendRaw(socket, encoding.toUint8Array(awarenessEncoder))
+    }
+
+    function handleMessage(data: WebSocket.RawData): void {
+      // Unit 25A: a message that arrives after a delete of the room, before
+      // the close of this socket ends, must not change the dropped room.
+      if (room.closed) return
+      const decoder = decoding.createDecoder(toUint8Array(data))
+      const messageType = decoding.readVarUint(decoder)
+      switch (messageType) {
+        case MESSAGE_SYNC: {
+          const encoder = encoding.createEncoder()
+          encoding.writeVarUint(encoder, MESSAGE_SYNC)
+          syncProtocol.readSyncMessage(decoder, encoder, room.doc, connection)
+          if (encoding.length(encoder) > 1) {
+            sendRaw(socket, encoding.toUint8Array(encoder))
+          }
+          break
+        }
+        case MESSAGE_AWARENESS: {
+          awarenessProtocol.applyAwarenessUpdate(room.awareness, decoding.readVarUint8Array(decoder), connection)
+          break
+        }
+        case MESSAGE_QUERY_AWARENESS: {
+          const encoder = encoding.createEncoder()
+          encoding.writeVarUint(encoder, MESSAGE_AWARENESS)
+          encoding.writeVarUint8Array(
+            encoder,
+            awarenessProtocol.encodeAwarenessUpdate(room.awareness, Array.from(room.awareness.getStates().keys()))
+          )
+          sendRaw(socket, encoding.toUint8Array(encoder))
+          break
+        }
+        default:
+          console.error(`[hub] unknown message type ${messageType} in room "${roomName}"`)
+      }
+    }
+
+    socket.on("message", handleMessage)
+    for (const data of bufferedMessages) handleMessage(data)
+
+    socket.on("close", () => {
+      room.connections.delete(connection)
+      room.awareness.off("update", trackAwareness)
+      awarenessProtocol.removeAwarenessStates(room.awareness, Array.from(connection.controlledClientIds), connection)
+      // Unit 25A: the last client left, so the grace timer starts.
+      scheduleUnload(room)
+    })
+
+    socket.on("error", (error: Error) => {
+      console.error(`[hub] socket error in room "${roomName}": ${describeError(error)}`)
+    })
+  }
 
   // Listening on `wss`, not on `httpServer` directly, is what actually
   // catches a bind failure such as `EADDRINUSE`: see the `wss.on("error",
@@ -766,8 +1027,18 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   return {
     port,
     host,
+    loadedRooms(): string[] {
+      return [...rooms.keys()]
+    },
     async close(): Promise<void> {
       clearInterval(purgeTimer)
+      // Unit 25A: no unload starts from now on. The flush below writes every
+      // room that is still in memory, after the room tasks that run now.
+      closing = true
+      for (const room of rooms.values()) {
+        if (room.unloadTimer) clearTimeout(room.unloadTimer)
+        room.unloadTimer = null
+      }
       // Order matters (Part 1.3 of the brief): stop accepting new work
       // first, then flush, then release handles. These two calls only
       // REGISTER the close intent, they do not wait for it, so no new
@@ -780,6 +1051,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         httpServer.close((error) => (error ? reject(error) : resolve()))
       })
 
+      await Promise.all([...roomTasks.values()])
       for (const room of rooms.values()) {
         await room.persistence.flush(room.doc)
       }
