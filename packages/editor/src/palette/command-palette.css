@@ -97,3 +97,26 @@
 .x-palette-empty[hidden] {
   display: none;
 }
+
+/* Unit 24C, O1: a text match in quick open. The title stays on the first
+   line, and the text around the match sits below it in the muted colour. */
+.x-palette-option-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.x-palette-option-snippet {
+  overflow: hidden;
+  color: var(--x-chrome-muted-color, #666666);
+  font-size: 0.75rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.x-palette-option-snippet mark {
+  background: var(--x-chrome-selected-color, rgba(30, 111, 217, 0.12));
+  color: var(--x-chrome-text-color, #1a1a1a);
+  font-weight: 600;
+}

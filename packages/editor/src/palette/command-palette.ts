@@ -10,6 +10,9 @@ export interface PaletteOpenOptions {
   // The text under the field when no row matches.
   emptyText: string
   items: readonly PaletteItem[]
+  // Unit 24C, O1: gives the rows for the typed text. When absent, the rows
+  // are the items whose label holds the text (`filterByLabel`).
+  search?: (query: string) => PaletteItem[]
 }
 
 export interface CommandPaletteOptions {
@@ -81,6 +84,7 @@ export function createCommandPalette(options: CommandPaletteOptions): CommandPal
   backdrop.appendChild(dialog)
 
   let allItems: readonly PaletteItem[] = []
+  let search: ((query: string) => PaletteItem[]) | undefined
   let shown: PaletteItem[] = []
   let activeIndex = -1
 
@@ -99,7 +103,7 @@ export function createCommandPalette(options: CommandPaletteOptions): CommandPal
   }
 
   function renderRows(): void {
-    shown = filterByLabel(allItems, input.value)
+    shown = search ? search(input.value) : filterByLabel(allItems, input.value)
     activeIndex = shown.length > 0 ? 0 : -1
     list.replaceChildren(
       ...shown.map((item, index) => {
@@ -111,7 +115,21 @@ export function createCommandPalette(options: CommandPaletteOptions): CommandPal
         const label = document.createElement("span")
         label.className = "x-palette-option-label"
         label.textContent = item.label
-        row.appendChild(label)
+        if (item.snippet) {
+          // Unit 24C, O1: the title on the first line, and the text around
+          // the match on a second line, with the match marked.
+          const text = document.createElement("span")
+          text.className = "x-palette-option-text"
+          const snippet = document.createElement("span")
+          snippet.className = "x-palette-option-snippet"
+          const match = document.createElement("mark")
+          match.textContent = item.snippet.match
+          snippet.append(item.snippet.before, match, item.snippet.after)
+          text.append(label, snippet)
+          row.appendChild(text)
+        } else {
+          row.appendChild(label)
+        }
 
         if (item.detail) {
           const detail = document.createElement("span")
@@ -215,6 +233,7 @@ export function createCommandPalette(options: CommandPaletteOptions): CommandPal
       input.placeholder = openOptions.placeholder
       empty.textContent = openOptions.emptyText
       allItems = openOptions.items
+      search = openOptions.search
       input.value = ""
       renderRows()
       backdrop.hidden = false

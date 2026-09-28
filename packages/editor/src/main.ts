@@ -29,7 +29,7 @@ import "./theme-picker/theme-picker.css"
 import "./line-numbers/line-numbers.css"
 import "./trash/trash.css"
 
-import { clearLocalRoomData } from "@x-editor/sync"
+import { clearLocalRoomData, replicateRoom } from "@x-editor/sync"
 import { getRoomParamFromUrl, isReservedRoomName, urlWithRoom } from "./collab/room"
 import { isDiagnosticsRequested } from "./diagnostics/diagnostics-flag"
 import { UNTITLED } from "./documents/derive-title"
@@ -44,11 +44,15 @@ import {
 import type { ImportedDocumentSeed } from "./file-transfer/file-transfer-controls"
 import { createFocusMode } from "./focus-mode/focus-mode"
 import { createLineNumbersToggle } from "./line-numbers/line-numbers"
+import { createOfflineStatus } from "./offline/offline-status"
+import { createReplicationQueue } from "./offline/replication-queue"
 import type { FrontmatterExtras } from "./markdown/frontmatter"
 import { createOutlinePanel } from "./outline/outline-panel"
 import { createCommandPalette } from "./palette/command-palette"
 import type { PaletteItem } from "./palette/palette-commands"
 import { isMacPlatform, matchesShortcut } from "./palette/palette-logic"
+import { searchDocuments, toSearchText, type SearchText } from "./search/document-search"
+import { extractPlainText } from "./search/plain-text"
 import { createSidebar } from "./sidebar/sidebar"
 import { createSidebarResizer } from "./sidebar/sidebar-resizer"
 import { createSourcePane } from "./source-pane/source-pane"
@@ -104,6 +108,47 @@ async function main(): Promise<void> {
   await documentIndex.whenReady()
 
   let currentSession: DocumentSession | null = null
+  // Unit 24C, S1: the rooms that a session owns now: the open one, one
+  // that opens, and one that closes. The replication queue never starts a
+  // job for them, so no second connection opens for the open room.
+  const sessionRooms = new Set<string>()
+
+  // Unit 24C, O1: the plain text of each closed document, for the full-text
+  // search of quick open. The replication queue fills it, one document at a
+  // time, from the local copies.
+  const searchTexts = new Map<string, SearchText>()
+
+  // Unit 24C, S1: the offline copy of every document in the index
+  // (`offline/replication-queue.ts`). WHY the state of the index connection
+  // decides the pull: the index client reaches "synced" only while the hub
+  // answers, and it goes "offline" when the user presses Disconnect. With
+  // no such state, a job reads the local copy only, so the search still
+  // gets its text.
+  const offlineStatus = createOfflineStatus()
+  const indexConnection = documentIndex.syncClient.connectionState
+  function refreshOfflineStatus(): void {
+    offlineStatus.update(replication.status(), documentIndex.syncClient.getHubUrl() !== null)
+  }
+  const replication = createReplicationQueue({
+    listDocuments: () => documentIndex.list(),
+    hasDocument: (id) => documentIndex.documents.has(id),
+    isOpen: (id) => sessionRooms.has(id),
+    replicate: async (id, signal) => {
+      const hubUrl = indexConnection.getState() === "synced" ? documentIndex.syncClient.getHubUrl() : null
+      const result = await replicateRoom({ room: id, hubUrl, read: extractPlainText, signal })
+      if (result.pullError) console.warn(`[x-editor] the offline copy of "${id}" did not reach the hub: ${result.pullError}`)
+      return { availableOffline: result.availableOffline, text: result.value }
+    },
+    onResult: (id, result) => searchTexts.set(id, toSearchText(result.text)),
+    onChange: refreshOfflineStatus,
+    onError: (id, error) => console.error(`[x-editor] the offline copy of "${id}" failed: ${describeError(error)}`),
+  })
+  documentIndex.subscribe(() => replication.syncWithIndex())
+  // The hub is back: every document gets a new pull.
+  indexConnection.subscribe((state) => {
+    if (state === "synced") replication.refreshAll()
+    else refreshOfflineStatus()
+  })
 
   // Round 22, title above the editor. Created once, like the sidebar, and
   // bound to the open document after each switch. It sits in
@@ -139,6 +184,7 @@ async function main(): Promise<void> {
   // Mounts one document. Only a queued task calls this.
   async function mountDocument(id: string, pushHistory: boolean, initialContent?: InitialContent): Promise<void> {
     const previous = currentSession
+    sessionRooms.add(id)
     // An open theme picker belongs to the document that is closing. Closing
     // it shows that document's committed theme until the next one paints.
     themePicker.close()
@@ -149,7 +195,18 @@ async function main(): Promise<void> {
     titleField.beginSwitch()
     currentSession = null
     try {
-      if (previous) await previous.destroy()
+      if (previous) {
+        await previous.destroy()
+        // Unit 24C: the closed document goes back to the queue, so its
+        // search text and its offline copy follow the last edits.
+        if (previous.room !== id) {
+          sessionRooms.delete(previous.room)
+          replication.enqueue(previous.room)
+        }
+      }
+      // Unit 24C, S1: a replication job for this room ends before the
+      // session opens its own provider.
+      await replication.yieldRoom(id)
       const session = await openDocumentSession({
         room: id,
         toolbarRoot,
@@ -174,6 +231,7 @@ async function main(): Promise<void> {
       toolbarRoot.replaceChildren()
       // No document is open, so the field shows no title.
       titleField.setDocument(null)
+      sessionRooms.clear()
       throw error
     }
     appAlert.clear()
@@ -319,7 +377,13 @@ async function main(): Promise<void> {
   }
 
   documentIndex.onDocumentsRemoved((ids) => {
-    for (const id of ids) void removeLocalCopy(id)
+    for (const id of ids) {
+      // Unit 24C, S1: the queue stops a running job for the document first,
+      // so the delete of its local copy does not wait for that job.
+      replication.remove(id)
+      searchTexts.delete(id)
+      void removeLocalCopy(id)
+    }
   })
 
   // Unit 24B, S2: a restore from the hub trash. The hub puts the state into
@@ -357,6 +421,8 @@ async function main(): Promise<void> {
     onDelete: (id, request) => void deleteDocument(id, request.byKeyboard),
     onOpenTrash: () => trashPanel.open(),
   })
+  // Unit 24C, S1: below the document list, above the outline.
+  sidebarRoot.appendChild(offlineStatus.element)
 
   // Section 2.3 (document outline): created once, outside any single
   // document session, and appended right after the sidebar's own
@@ -466,13 +532,40 @@ async function main(): Promise<void> {
     return [...(currentSession?.paletteCommands() ?? []), ...appCommands]
   }
 
-  function quickOpenItems(): PaletteItem[] {
-    return documentIndex.list().map((summary) => ({
-      id: `document:${summary.id}`,
-      label: summary.title,
-      detail: summary.id === currentSession?.room ? "Open now" : formatRelativeTime(summary.updatedAt),
-      run: () => void openAndFocus(summary.id),
-    }))
+  // Unit 24C, O1: opens a document for a text match, and selects the match.
+  async function openAndReveal(id: string, query: string): Promise<void> {
+    await openAndFocus(id)
+    if (currentSession?.room === id) currentSession.revealText(query)
+  }
+
+  // Unit 24C, O1: quick open searches the titles and the text of every
+  // document (`search/document-search.ts`). The text of a closed document
+  // comes from the replication queue. The text of the open document is read
+  // once, when quick open opens, so it holds the last edits.
+  function openQuickOpen(): void {
+    const summaries = documentIndex.list()
+    const openId = currentSession?.room ?? null
+    const openText = currentSession ? toSearchText(currentSession.searchText()) : undefined
+    const textOf = (id: string): SearchText | undefined => (id === openId ? openText : searchTexts.get(id))
+    const waiting = summaries.filter((summary) => summary.id !== openId && !searchTexts.has(summary.id)).length
+    palette.open({
+      title: "Open a document",
+      inputLabel: "Search documents",
+      placeholder: "Type a title or a word from the text",
+      emptyText:
+        waiting > 0
+          ? `No document matches this text. The text of ${waiting} ${waiting === 1 ? "document is" : "documents are"} not ready for search yet.`
+          : "No document matches this text.",
+      items: [],
+      search: (query) =>
+        searchDocuments(summaries, query, textOf).map(({ summary, snippet }) => ({
+          id: `document:${summary.id}`,
+          label: summary.title,
+          detail: summary.id === openId ? "Open now" : formatRelativeTime(summary.updatedAt),
+          snippet: snippet ?? undefined,
+          run: () => void (snippet ? openAndReveal(summary.id, query) : openAndFocus(summary.id)),
+        })),
+    })
   }
 
   // A plain `window` listener, the same pattern `Mod-f`, `Mod-s`, and
@@ -493,15 +586,14 @@ async function main(): Promise<void> {
     } else if (matchesShortcut(event, QUICK_OPEN_SHORTCUT, isMac)) {
       // WHY: in a plain browser, `Mod-p` opens the print dialog.
       event.preventDefault()
-      palette.open({
-        title: "Open a document",
-        inputLabel: "Search documents",
-        placeholder: "Type a document title",
-        emptyText: "No document matches this text.",
-        items: quickOpenItems(),
-      })
+      openQuickOpen()
     }
   })
+
+  // Unit 24C, S1: a key press anywhere pauses the replication queue. WHY
+  // the capture phase: an editor or a field that stops the event still
+  // counts as typing.
+  window.addEventListener("keydown", () => replication.noteTyping(), true)
 
   // Section 2.4: "Support the browser Back button through a popstate
   // listener." A reserved or absent room in the new URL is left alone
@@ -520,6 +612,9 @@ async function main(): Promise<void> {
 
   const initialRoom = resolveInitialRoom()
   await openDocument(initialRoom, false)
+  // Unit 24C, S1: the first pass starts after the first document opened,
+  // so it never delays the first render.
+  replication.start()
   // `replaceState`, not `pushState`: the page has not navigated yet, so
   // recording a new Back-button entry here would let Back do nothing on
   // its first press. This only keeps a reload or a copied link pointed at

@@ -1,3 +1,4 @@
+import type { Snippet } from "../search/document-search"
 import type { ToolbarContext, ToolbarItem } from "../toolbar/toolbar-items"
 
 // One row of the command palette or of quick open. `shortcut` uses the raw
@@ -7,6 +8,9 @@ export interface PaletteItem {
   label: string
   shortcut?: string
   detail?: string
+  // Unit 24C, O1: the text around a match in the document text. Quick open
+  // shows it on a second line of the row.
+  snippet?: Snippet
   run: () => void
 }
 

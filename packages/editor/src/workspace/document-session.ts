@@ -1,4 +1,5 @@
 import { editorViewCtx } from "@milkdown/kit/core"
+import { TextSelection } from "@milkdown/kit/prose/state"
 import { replaceAll } from "@milkdown/kit/utils"
 import * as Y from "yjs"
 import { createSyncClient, type SyncClient } from "@x-editor/sync"
@@ -14,6 +15,7 @@ import { deriveTitleFromDoc, UNTITLED } from "../documents/derive-title"
 import type { DocumentIndexClient } from "../documents/document-index"
 import { createEditor } from "../editor/create-editor"
 import { IMAGE_REFUSED_MESSAGE } from "../editor/image-refusal"
+import { extractPlainText } from "../search/plain-text"
 import {
   EXPORT_MARKDOWN_SHORTCUT,
   IMPORT_MARKDOWN_SHORTCUT,
@@ -21,6 +23,7 @@ import {
   PASTE_PLAIN_TEXT_SHORTCUT,
 } from "../editor/shortcuts"
 import { createFileTransferControls, readExportMarkdown, type ImportedDocumentSeed } from "../file-transfer/file-transfer-controls"
+import { findMatches } from "../find-replace/find-logic"
 import { createFindReplacePanel } from "../find-replace/find-replace-panel"
 import { createBlockGutter } from "../line-numbers/block-gutter"
 import type { LineNumbersToggle } from "../line-numbers/line-numbers"
@@ -92,8 +95,20 @@ export interface DocumentSession {
   // Round 22, delete with undo: the whole Yjs state of this document, for
   // the undo to restore.
   encodeState(): Uint8Array
+  // Unit 24C, O1: the plain text of this document now, for the full-text
+  // search of quick open (`search/plain-text.ts`).
+  searchText(): string
+  // Unit 24C, O1: selects the first match of `query` in the document text,
+  // scrolls to it, and focuses the editor. Quick open calls this after it
+  // opened a document for a text match.
+  revealText(query: string): void
   destroy(): Promise<void>
 }
+
+// Unit 24C, O1: how many frames `revealText` waits for the document text.
+// WHY a wait: `y-prosemirror` draws the text of a new session one timer
+// after the bind, so the first frame can still show an empty document.
+const REVEAL_MAX_FRAMES = 30
 
 // The hub address is one app-wide setting, not a per-document one, but
 // `documentIndex.syncClient` (section 2.2's `__index` room) has no
@@ -407,6 +422,30 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
 
     encodeState(): Uint8Array {
       return Y.encodeStateAsUpdate(syncClient.doc)
+    },
+
+    searchText(): string {
+      return extractPlainText(syncClient.doc)
+    },
+
+    revealText(query: string): void {
+      const needle = query.trim()
+      if (needle.length === 0) return
+      let frames = 0
+      const attempt = (): void => {
+        if (destroyed) return
+        const view = crepe.editor.ctx.get(editorViewCtx)
+        // The same rule as the search: no case, and never across two blocks.
+        const match = findMatches(view.state.doc, needle, { caseSensitive: false, wholeWord: false })[0]
+        if (match) {
+          view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, match.from, match.to)).scrollIntoView())
+          view.focus()
+          return
+        }
+        frames += 1
+        if (frames < REVEAL_MAX_FRAMES) requestAnimationFrame(attempt)
+      }
+      attempt()
     },
 
     paletteCommands(): PaletteItem[] {
