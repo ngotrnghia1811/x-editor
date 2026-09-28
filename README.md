@@ -118,6 +118,8 @@ The editor keeps every document in a left sidebar.
      IndexedDB storage. Every other machine removes its own local copy
      when the delete reaches it through sync. An undo reaches the other
      machines as a new document.
+   - When the editor is connected to a hub, the hub keeps the deleted
+     document in its trash for 30 days. See "Trash" below.
 5. Click **Pin** next to a document to keep it at the top of the list.
    Click **Unpin** to put it back in time order. The pin syncs to every
    machine. The command palette also offers **Pin this document** and
@@ -135,6 +137,42 @@ The editor keeps every document in a left sidebar.
 The sidebar sorts documents newest first, by the time each one last
 changed. Pinned documents come first, newest first among themselves. A document with no explicit title shows the text of its own
 first heading instead of "Untitled".
+
+When the address has no `?room=` value, the editor opens the first document
+of the list. So a pinned document opens first at start, and after a delete of
+the open document.
+
+### Trash
+
+The hub keeps each deleted document in a trash for 30 days. The trash lives
+on the hub machine, in the `trash` folder of the hub data folder, so every
+machine that connects to the hub sees the same trash.
+
+1. Click **Trash** at the top of the sidebar. The Trash dialog lists each
+   deleted document with its title and the time of the delete.
+2. Click **Restore** on a row. The editor makes a new document with the old
+   title and text, adds it to the list, and opens it. The item then leaves
+   the trash.
+3. Press Escape or click **Close** to close the dialog.
+
+- A restored document gets a new `?room=` value. It is a new document, not
+  the old one.
+- The hub removes an item 30 days after the delete, by itself. It checks
+  when it starts and then once an hour. No command empties the trash or
+  deletes an item at once.
+- The trash needs a hub. With no hub address, the dialog says so. A delete
+  while the hub is away does not reach the trash.
+- A document that the hub never received does not go to the trash.
+- **Undo** in the delete message still works as before. The hub trash also
+  keeps a copy of a delete that you undid, until the 30 days end.
+- In the desktop app, the main process asks the hub for the list and the
+  restore, because the window blocks a direct HTTP call. In a browser tab,
+  the page asks the hub itself. The hub answers only an allowed origin (see
+  "Allowed origins").
+- With Google Drive on, a delete still removes the Drive copy of the
+  document at once. The trash holds the text, because the hub reads the
+  Drive copy into the trash first. A restore writes the new document to
+  Drive again.
 
 ### Title above the editor
 
@@ -643,6 +681,20 @@ as the window class, so the desktop links the open window to the entry.
 pnpm typecheck
 pnpm test
 pnpm build
+```
+
+Check the Trash dialog in a real browser, against `vite preview` of the
+build and a test hub with Drive off:
+
+```sh
+node scripts/verify-trash-browser.mjs
+```
+
+Check that typed text survives a reload or a quit at once after the last
+key, with no hub. The script runs 8 tries of each case by default:
+
+```sh
+node scripts/diagnose-text-reload.mjs --tries 8
 ```
 
 ## Test all three machines
