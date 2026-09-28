@@ -1,0 +1,335 @@
+# x-editor tutorial
+
+This tutorial takes you from the install to two machines that sync. Each
+step names the buttons and the keys. `Mod` is Cmd on macOS and Ctrl on
+Ubuntu. The screenshots show sample text only.
+
+The screenshots come from the browser build of the editor. The desktop app
+shows the same window. `node scripts/capture-docs-screenshots.mjs` makes
+them again.
+
+## 1. Install
+
+Build the app on the machine where you use it. [README.md](../README.md#install)
+lists the commands for macOS and Ubuntu.
+
+- On macOS, drag `x-editor.app` from the DMG into `/Applications`, then open it.
+- On Ubuntu, copy the `.AppImage` file to `~/Applications`, make it executable, then start it.
+
+## 2. Create your first document
+
+The app opens with one empty document.
+
+![The app at first start, with one empty document](images/first-start.png)
+
+1. Click the large **Untitled** field at the top, and type a title.
+2. Press Enter. The cursor goes to the first line of the document.
+3. Type your text.
+
+The document list on the left shows the new title. The status row shows the
+word count, and `Saved on this machine` after you stop typing.
+
+To make another document, click **New document** at the top of the list.
+
+## 3. Format with the toolbar and Markdown shortcuts
+
+The toolbar holds every format. Point at a button to see its name and its
+keys.
+
+![The toolbar](images/toolbar.png)
+
+You can also type Markdown. The editor turns it into the format as you type:
+
+| Type this | To get |
+|---|---|
+| `## ` at the start of a line | A heading. Use one to six `#` signs. |
+| `- ` at the start of a line | A bullet list. Press Enter two times to end the list. |
+| `1. ` at the start of a line | An ordered list. |
+| `> ` at the start of a line | A quote. |
+| `**text**` | Bold text. |
+| `*text*` | Italic text. |
+| `` `text` `` | Inline code. |
+
+![A document with a heading, a list, a quote, and inline code](images/first-document.png)
+
+The **Paragraph** list in the toolbar also changes the block to a heading.
+Press `Mod+Z` to undo and `Mod+Y` to redo.
+
+## 4. Add links and images
+
+To add a link:
+
+1. Select the words for the link.
+2. Press `Mod+K`, or click the link button in the toolbar.
+3. Type the web address, then press Enter or click **Add link**.
+
+![The link form under the selected words](images/link-form.png)
+
+To add an image, click the image button in the toolbar, or press
+`Mod+Alt+M`. The **Insert image** form asks for a web address of the image.
+
+The editor refuses an image file that you paste or drop, because image files
+do not sync yet. A message at the top says so. Click **Dismiss** to close it.
+
+![The message after a pasted image file](images/image-refused.png)
+
+## 5. Pin a document
+
+Click **Pin** under a document in the list. The document moves to the top,
+with a bar on its left edge. Click **Unpin** to put it back in time order.
+The pin syncs to every machine.
+
+![A pinned document at the top of the list](images/sidebar-pinned.png)
+
+A pinned document opens first when the app starts.
+
+## 6. Rename a document
+
+1. Click **Rename** under the document.
+2. Type the new title.
+3. Press Enter to save it, or press Escape to keep the old title.
+
+![The rename field in the document list](images/sidebar-rename.png)
+
+You can also edit the large title field above the text.
+
+## 7. Find a document with quick open
+
+1. Press `Mod+P`.
+2. Type part of a title, or a word from the text of any document.
+3. Press the Up and Down arrow keys to choose, then press Enter.
+
+![Quick open with a match in the text of another document](images/quick-open.png)
+
+Title matches come first. Text matches show a short piece of the text, with
+the match marked. Enter on a text match opens the document and selects the
+match. The search reads the local copies, so it also works with no hub.
+
+## 8. Use the command palette
+
+1. Press `Mod+Shift+P`.
+2. Type part of a command name.
+3. Press Enter to run the command. Press Escape to close the palette.
+
+![The command palette](images/command-palette.png)
+
+The palette holds every toolbar command, one command for each theme, and the
+app commands: new document, pin, focus mode, and more.
+
+Run **About x-editor** to see the version and the state of the hub.
+
+![About x-editor with the version and the hub state](images/about.png)
+
+## 9. Choose a theme
+
+Each document has its own theme, and the theme syncs with the document.
+
+1. Click the **◐** button in the toolbar, or run **Choose theme** from the palette.
+2. Point at a card, or move with the arrow keys. The window shows that theme as a preview.
+3. Press Enter or click the card to choose it. Press Escape to keep the current theme.
+
+![The theme picker with a preview of Sepia paper](images/theme-picker.png)
+
+The preview does not change the document, and other machines do not see it.
+
+## 10. Delete a document, and undo the delete
+
+1. Click **Delete** under the document. The document leaves the list at once.
+2. A message at the bottom shows **Undo** for 7 seconds.
+3. Click **Undo** to bring the document back.
+
+![The delete message with Undo](images/delete-undo.png)
+
+- The message stays while the pointer or the keyboard focus is on it.
+- Only the newest delete can be undone.
+- A document that comes back with **Undo** gets a new address. It leaves no copy in the Trash.
+
+## 11. Restore a document from the Trash
+
+When the delete message closes with no undo, the delete goes to the hub. The
+hub keeps the document in its Trash for 30 days. The Trash needs a hub (see
+step 13).
+
+1. Click **Trash** at the top of the document list.
+2. Click **Restore** on a row. The app makes a new document with the old title and text, and opens it.
+3. Click **Close**, or press Escape, to close the dialog.
+
+![The Trash dialog with one deleted document](images/trash.png)
+
+The hub removes each item 30 days after the delete. No command empties the
+Trash.
+
+## 12. Import and export Markdown
+
+- Click **Export Markdown** (⬇) in the toolbar, or press `Mod+S`. The open document downloads as a `.md` file named after the title.
+- Click **Import Markdown** (⬆), or press `Mod+O`, and choose a file. You can also drop a `.md` file onto the editor.
+
+Import accepts `.md` and `.markdown` files up to 2 MB. An import always makes
+a new document. It never overwrites the open document. The exported file has
+a `theme:` line at the top only when the theme is not **Default**.
+
+## 13. Set up a second machine and sync
+
+One machine runs the hub. The other machines connect to it on the local
+network.
+
+1. On the first machine, start a hub (see step 14, or run `pnpm hub` from the repository).
+2. Copy the hub address, for example `ws://<hub machine address>:17017`.
+3. On the second machine, click the connection control at the right end of the status row. It says `Offline` at first.
+4. Paste the address into the field, then click **Connect**. The control says `Synced`.
+
+![The connection panel with the hub address and Synced](images/connection-panel.png)
+
+The second machine now shows every document. An edit on one machine shows
+on the other at once, with the cursor of the other machine and its name.
+
+![The second machine with the same document and the cursor of the first machine](images/second-machine.png)
+
+The second machine adds one empty `Untitled` document at its first start.
+Delete it if you do not need it.
+
+The desktop app also lists the hubs that it finds on the network, above
+the address field. A click on a found hub only fills the field. Click
+**Connect** to join it.
+
+## 14. Act as hub
+
+In the desktop app, the connection panel has an **Act as hub** checkbox.
+The browser build does not have it, so this step has no screenshot.
+
+1. Open the connection panel.
+2. Turn on **Act as hub**. The panel shows the address for the other machines.
+3. Paste that address on each other machine, as in step 13.
+
+- The choice stays after a restart.
+- If you quit the app while it is the hub, sync stops for every other machine. The panel shows this warning.
+- If the port is busy, for example because `pnpm hub` runs on the same machine, the checkbox turns off and the panel says why.
+- Only one machine can be the hub at a time.
+
+## 15. Work offline and reconnect
+
+Each machine keeps a copy of every document, also of documents that it never
+opened. The line under the document list counts them, for example `All 4
+documents available offline`.
+
+When the hub goes away, the control says `Connecting`. Keep writing. Your
+edits stay on this machine.
+
+![Writing while the hub is away, with the offline count under the list](images/offline.png)
+
+When the hub comes back, the app connects again by itself, at most 30
+seconds apart. Click **Retry now** in the connection panel to try at once.
+The edits then reach the hub and the other machines.
+
+A delete that you make while the hub is away waits in a queue, and goes to
+the hub later. The hub keeps the document if another machine changed it
+after your delete. The document then comes back to your list, with a
+message.
+
+## 16. Google Drive (optional)
+
+The hub that `pnpm hub` starts can also keep its data in the hidden
+`appDataFolder` of your Google Drive. It is off by default. The **Act as
+hub** hub never uses Drive.
+
+1. Create a Google OAuth client of type Desktop app.
+2. Copy `.env.example` to `.env`, and fill in the client ID and the secret.
+3. Run `pnpm drive-login` one time, and grant the access in the browser.
+4. Start the hub with `X_EDITOR_DRIVE=1 pnpm hub`.
+
+The token goes to `.x-editor-data/google-token.json`. Do not print, share,
+or commit it. The Drive copy is not encrypted.
+[docs/development.md](development.md#google-drive-tier) has the details.
+
+## Reference
+
+### Title field
+
+- Enter, or the Down arrow key at the end of the title, moves the cursor to the first line of the document.
+- Some documents start with a block that is not a paragraph or a heading, for example a code block. Enter then adds an empty paragraph before that block.
+- Escape puts back the saved title before you save.
+- A typed title stays. The first heading no longer changes it.
+- Delete all the text of the title and save, to let the title follow the first heading again.
+- An empty title shows "Untitled" in grey.
+- Each document has its own `?room=<id>` value in the address, so a reload and the Back button open the same document.
+- A room name that starts with two underscores, for example `__index`, is for the list of documents, and it cannot open as a document.
+
+### Document list
+
+- The list sorts the documents by the time of the last change, newest first. Pinned documents come first.
+- A document with no typed title shows the text of its first heading.
+- The ☰ button at the top hides and shows the list.
+- Drag the right edge of the list to change its width, from 180 to 480 pixels. The editor column keeps at least 360 pixels.
+- To change the width with the keyboard, press Tab to reach the edge, then press the Left or Right arrow key. The width changes by 16 pixels, or 64 pixels with Shift. Home and End give the smallest and the largest width.
+- Double-click the edge to go back to 240 pixels.
+- The app remembers the width and the hidden state.
+
+### Find and replace, word count, and outline
+
+- Press `Mod+F` to open find and replace. Press Escape to close it.
+- The panel shows the match count, for example `3 of 12`. Enter goes to the next match, and Shift+Enter to the one before.
+- Toggles make the search case-sensitive or whole-word.
+- **Replace** replaces the current match. **Replace all** replaces every match.
+- The search highlight never goes into the document, the sync, or an export.
+- The status row shows the words, the characters, and the reading time at 200 words per minute. It does not count the text of code blocks. Select text to count the selection only.
+- The outline under the document list shows the headings. Click a heading to go to it. The outline hides when the document has no heading.
+
+### Focus mode
+
+- Press `Mod+Shift+Enter`, or run **Enter focus mode**, to hide the list, the toolbar, the status rows, and the source pane.
+- Press Escape, press the same keys again, or click **Exit focus mode**, to leave it.
+- An Escape that closes a menu, the palette, or a form closes only that item.
+- The app remembers focus mode after a reload.
+
+### Themes
+
+The app has 14 themes:
+
+- Default, Serif large, Mono compact, High contrast dark, and Warm reading.
+- Technical wide, Compact dense, Generous legible, and High contrast.
+- Solarized light, Solarized dark, Nord, Gruvbox dark, and Sepia paper.
+
+The **Document theme** list in the toolbar also sets the theme.
+A theme that another machine chooses while the picker is open moves the
+"(current)" mark. Your preview stays until you close the picker.
+
+### Line numbers
+
+- Click **#** in the toolbar, or run **Toggle line numbers**, to show or hide the numbers. They are off by default.
+- The document gets one number for each block. A whole list, a table, or a code block counts as one block.
+- The source pane gets one number for each Markdown line, and each code block gets one number for each code line.
+- A copy and an export never hold the numbers.
+
+### Markdown source pane
+
+- Press `Mod+Shift+E`, click **M↓** in the toolbar, or run **Toggle Markdown source**, to show the Markdown of the open document on the right.
+- The pane shows the same text as **Export**. It is read-only, and it follows every edit about 0.2 seconds later.
+- **Copy** in the pane copies the whole Markdown text.
+- The pane goes below the document when the editor area is narrower than 640 pixels.
+
+### Code blocks and paste
+
+- Point at a code block to show its **Copy** button. The copy holds only the code, with no line numbers.
+- With the keyboard, put the cursor in the code block, press Escape, then press Tab, then press Enter.
+- Press `Mod+Shift+V`, or run **Paste as plain text**, to paste text with no format. Each line becomes one paragraph.
+
+### Status row
+
+- `Saving…` shows while you type. `Saved on this machine` shows when no edit came for 600 ms. The label covers the local copy only.
+- The connection control shows the state of the hub connection: `Offline`, `Connecting`, `Connected`, `Synced`, or `Error`.
+- Click the control, or press Enter or Space on it, to open the connection panel. It holds the explanation of the state, **Retry now**, the count of other machines, the hub address field, **Connect**, **Disconnect**, and **Show diagnostics**.
+- After 10 seconds with no answer from the hub, the panel shows how long it waited.
+
+### Window
+
+- The desktop app remembers the size and the position of its window.
+- On Ubuntu with Wayland, it keeps the size only, because Wayland does not let an app place its window.
+- If the saved position is off every screen, the window opens in the middle of the main screen.
+
+### Keep the connection stable
+
+- Give the hub machine a fixed address. Reserve a DHCP lease on your router, or use the `.local` name of the machine. On Ubuntu, a `.local` name needs the `avahi-daemon` package.
+- Stop the hub machine from sleeping. On macOS, `sudo pmset -a sleep 0` turns off system sleep. No edit is lost while the hub sleeps, but the edits wait until it wakes.
+- Allow TCP port 17017 through the firewall. On Ubuntu, run `sudo ufw allow 17017/tcp`. On macOS, allow the Node.js or x-editor prompt the first time.
+- Turn off client isolation (AP isolation) on the router, if the machines cannot reach each other on the same WiFi network.
+- Prefer a wired connection for the hub machine. WiFi roaming can drop an open connection.

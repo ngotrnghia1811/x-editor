@@ -1,0 +1,691 @@
+# x-editor development guide
+
+This guide covers the workspace, the commands, the checks, and the setup of
+the machines. [README.md](../README.md) is the user front page.
+[docs/tutorial.md](tutorial.md) is the user tutorial.
+[docs/adr/0001-x-editor-architecture.md](adr/0001-x-editor-architecture.md)
+records the architecture decisions.
+
+## Workspace
+
+x-editor is a pnpm workspace with TypeScript and Vite 8. Every package has
+the version 1.0.0. The root `package.json` has no version.
+
+| Package | What it holds |
+|---|---|
+| `packages/editor` | The web editor: Milkdown Crepe 7.22.1, the themes, the command palette, quick open with full-text search, the document list, the Trash dialog, and the offline count line. |
+| `packages/sync` | The Yjs 13 client: y-websocket 3.1.0, y-indexeddb, the unload journal, and the pull-only `replicate-room`. |
+| `packages/hub` | The hub: `ws` plus y-protocols, port 17017 by default, the trash, the room unload, the deleted room guard, the queued deletes, and the Drive tier. |
+| `packages/desktop` | The Electron 44.4.3 shell: the native clipboard, UDP discovery, **Act as hub**, and the window bounds memory. |
+
+`scripts/` holds the check scripts, the fleet scripts, and their pure parts
+in `scripts/lib/`. `scripts/test/` holds the harnesses with fake machines.
+
+## Requirements
+
+- Node.js 20.19.0 or newer. Older versions lack the `styleText` export of `node:util`, which the `rolldown` bundler of the editor needs.
+- pnpm 10 or newer.
+- "Machine setup" below lists the Node.js and pnpm versions that the checks use.
+
+Ubuntu 24.04 ships Node.js 18.19.1, which fails the check above. Install a
+newer Node.js with NodeSource, for one pinned system version:
+
+```sh
+curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash -
+sudo apt-get install -y nodejs
+```
+
+As an alternative, use nvm, to switch the Node.js version for each project:
+
+```sh
+curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.7/install.sh | bash
+nvm install 24 && nvm use 24
+```
+
+### If `pnpm dev` still fails with a missing native binding
+
+A Node.js upgrade on Ubuntu 24.04 can show this second, different error:
+
+```
+Error: Cannot find native binding. npm has a bug related to optional dependencies
+  cause: Error: Cannot find module '@rolldown/binding-wasm32-wasi'
+    cause: Error: Cannot find module '@rolldown/binding-linux-x64-gnu'
+      cause: Error: Cannot find module '../rolldown-binding.linux-x64-gnu.node'
+Node.js v24.21.0
+```
+
+1. Remove the stale install.
+2. Install again.
+3. Start the dev server.
+
+```sh
+rm -rf node_modules packages/*/node_modules
+pnpm install
+pnpm dev
+```
+
+The first `pnpm install` ran under the old Node.js 18.19.1, and it left
+`node_modules` with no working native binary for `rolldown`. A plain `pnpm
+install` then reports `Already up to date`, because pnpm does not make sure
+that every native binary exists on disk.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `pnpm install` | Installs the dependencies. A preinstall step checks the Node.js version. |
+| `pnpm dev` | Starts the Vite dev server of the editor. |
+| `pnpm build` | Builds the editor into `packages/editor/dist`. |
+| `pnpm hub` | Starts the hub on port 17017, with its data in `.x-editor-data/`. |
+| `pnpm typecheck` | Runs `tsc --noEmit` in every package. |
+| `pnpm test` | Runs Vitest in every package. |
+| `pnpm drive-login` | Asks Google for the Drive token of the hub. |
+| `pnpm drive-verify` | Writes, compacts, restores, and deletes real Drive chunks. |
+| `pnpm diagnostics` | Runs the webview diagnostics of ADR Decision 7. |
+| `pnpm verify-desktop` | Checks the Electron app on this machine (56 rows). |
+| `pnpm verify-fleet` | Checks all three machines (46 rows). |
+| `pnpm verify-fleet-sigint` | Tests Ctrl+C of `verify-fleet` with fake machines. |
+| `pnpm verify-appimage` | Builds and checks the AppImage on the Ubuntu machine (29 rows). |
+| `pnpm build-appimage` | Builds the AppImage on the Ubuntu machine itself. |
+| `pnpm install-fleet` | Builds and installs the packaged app on all three machines. |
+| `pnpm install-fleet-harness` | Tests `install-fleet` with fake machines (32 tests). |
+
+## Environment variables
+
+| Variable | Used by | Meaning |
+|---|---|---|
+| `X_EDITOR_HUB_PORT` | hub, desktop | The hub port. The default is 17017. |
+| `X_EDITOR_HUB_HOST` | hub | The address that the hub listens on. The default is `0.0.0.0`. |
+| `X_EDITOR_HUB_DATA_DIR` | hub, desktop | The hub data folder. The default is `.x-editor-data/` for `pnpm hub`, and `hub-data` in the `userData` folder for **Act as hub**. |
+| `X_EDITOR_DRIVE` | hub | `1` turns the Drive tier on. Any other value keeps it off. |
+| `X_EDITOR_GOOGLE_CLIENT_ID`, `X_EDITOR_GOOGLE_CLIENT_SECRET` | hub | The OAuth client for Drive. |
+| `X_EDITOR_ALLOWED_ORIGINS` | hub | More allowed origins, separated by commas. |
+| `X_EDITOR_DEV` | desktop | `1` loads the Vite dev server instead of the built editor. |
+| `X_EDITOR_DIAGNOSTICS` | desktop | `1` opens the window with the diagnostics panel. |
+| `X_EDITOR_VERIFY_ELECTRON_ARGS` | `verify-desktop`, `diagnose-text-reload` | Extra Electron arguments for a test run only. |
+| `X_EDITOR_INSTALL_RETRY_DELAY_MS` | `install-fleet` | The wait before the build retry. Only the harness sets it. The default is 10000. |
+
+## The `.env` file
+
+The hub reads `.env` at the repository root. Git ignores the file.
+
+```sh
+cp .env.example .env
+```
+
+Edit `.env` and fill in `X_EDITOR_GOOGLE_CLIENT_ID`,
+`X_EDITOR_GOOGLE_CLIENT_SECRET`, and `X_EDITOR_DRIVE`. A shell variable
+always overrides the value in `.env`. Do not print or commit the file.
+
+## Run the editor alone
+
+```sh
+pnpm dev
+```
+
+Open the address that the command prints, for example
+`http://localhost:5173/`. The editor works with no hub. It reads and writes
+its own IndexedDB copy.
+
+## Run the hub
+
+```sh
+pnpm hub
+```
+
+The hub prints one `Network:` line for each LAN address. Paste one of them
+into the hub address field of each other machine.
+
+### If the port is busy
+
+A second hub cannot bind a port that another hub holds. It prints the port,
+the PID that holds it, its start time and command, and the exact `kill`
+command to run. It never stops a process by itself.
+
+### Allowed origins
+
+The hub checks the `Origin` header of every WebSocket connection and of
+every `DELETE`, `POST`, and `OPTIONS` request. A browser sends this header,
+and a web page cannot change it. The hub refuses an origin that is not
+allowed with HTTP 403.
+
+The hub allows these origins with no configuration:
+
+- A request with no `Origin` header. Only a client that is not a browser omits it, for example the hub tests or `scripts/remote-sync-client.mjs`.
+- `file://`, the origin of the packaged desktop app.
+- `http://localhost`, `http://127.0.0.1`, and `http://[::1]`, with any port. `pnpm dev` serves the editor from one of these.
+
+To allow another origin, for example an editor page on a LAN address, list
+it in `X_EDITOR_ALLOWED_ORIGINS` before you start the hub. Separate two or
+more origins with commas. The hub compares each entry as an exact string.
+
+```sh
+X_EDITOR_ALLOWED_ORIGINS=http://<address>:5173 pnpm hub
+```
+
+The hub prints one `[hub] refused ...` line for each refused request. The
+line names the origin to add.
+
+The hub refuses the origin `null` by default. Every web page can make a
+sandboxed frame that sends `Origin: null`, so an allowed `null` lets any web
+page reach the hub. Add `null` only if a client of your own needs it.
+
+Residual risk: the hub still allows every page that a browser loads from
+loopback on the same machine. A local HTML file that a browser opens from
+disk can also send `Origin: file://`. Do not run an untrusted local web
+server or open an untrusted local HTML file while the hub runs.
+
+### Hub memory and deleted rooms
+
+The hub keeps a document in memory only while a machine has it open.
+
+- When the last machine closes a document, the hub waits 10 seconds. It then writes the document to its file, and to Drive when that tier is on, and drops it from memory.
+- A machine that opens the document again within the 10 seconds gets it from memory, with no file read.
+- The hub drops a document only after every storage tier has it. While a Drive write fails, the document stays in memory, and the hub tries again 10 seconds later.
+- A document that a machine only read makes no file write and no Drive chunk.
+
+The hub refuses a WebSocket to a document that it deleted, with close code
+4404. The editor and the offline copy do not try that document again. The
+hub keeps the deleted names in `deleted-rooms.jsonl` in its data folder, one
+line for each delete. It also reads the names of the items in its trash.
+
+Measure the memory of the hub before and after one pass of the offline copy
+of 240 documents:
+
+```sh
+node scripts/measure-hub-memory.mjs
+```
+
+The script starts a hub on a free loopback port with Drive off, and pulls
+every document one time. It prints the memory at start, right after the
+pass, and 20 seconds later. Unit 25A measured on this Mac, with 11.1 million
+characters in 240 documents:
+
+| Moment | Before the unload (heap used, RSS) | With the unload (heap used, RSS) |
+|---|---|---|
+| At start | 12.0 MiB, 99 to 100 MiB | 12.1 MiB, 97.5 MiB |
+| Right after the pass | 66.3 MiB, 199 to 211 MiB | 66.4 MiB, 205.6 MiB |
+| 20 seconds after the pass | 66.2 to 66.3 MiB, 119 to 122 MiB | 13.3 MiB, 73.6 MiB |
+
+The pass takes less than 1 second, so every document is still in memory
+right after it. The unload frees them within the 10 seconds of grace.
+
+### The hub trash
+
+- The trash lives in the `trash` folder of the hub data folder, as `<id>.ybin` and `<id>.json` for each item. Every machine that connects to the hub sees the same trash.
+- The hub answers `GET /trash` and `POST /trash/:id/restore`. A restore puts the state into a new room with a new name.
+- The hub removes an item 30 days after the delete. It checks when it starts, and then one time an hour.
+- A document that the hub never received does not go to the trash.
+- In the desktop app, the main process asks the hub for the list and the restore, because the window blocks a direct HTTP call. In a browser tab, the page asks the hub itself. The hub answers only an allowed origin.
+- With Drive on, a delete still removes the Drive copy at once. The hub reads the Drive copy into the trash first. A restore writes the new document to Drive again.
+
+### The queue of hub deletes
+
+The editor keeps each hub delete in the local storage of the browser, one
+key for each document (`x-editor.hub-delete.<room>`). The queue keeps the
+delete across a reload and a quit.
+
+- The queue sends a delete when the hub answers: at start, when the connection comes back, after the delete message closes, and every 5 minutes.
+- A delete keeps no queue entry when the editor has no hub address, because no hub had the document.
+- The delete names every change that this machine saw at the delete time (the Yjs state vector of the document).
+- The hub answers 409 and keeps the room when it holds a change that this machine did not see. The editor then puts the document back in the list, under its old name, and shows a message.
+- A change that only removes text adds no new Yjs item, so this rule does not see it. That delete runs.
+- A document with no local copy at the delete sends no state vector. The hub then deletes it.
+- After an **Undo**, the editor asks the hub to drop the old room with no trash item. The hub answers 412 until the restored room holds all the items of the old room.
+
+### The offline copy queue
+
+- The queue copies one document at a time. Each copy opens the document, gets the newest changes from the hub, and closes the document again. The window never holds every document in memory.
+- The queue pauses while you type, and goes on after 3 seconds with no key press. A copy that already runs finishes first.
+- The open document keeps its own connection to the hub. The queue never opens a second connection for it.
+- A new document, or a document with a new change time in the list, goes back into the queue. The machine that edits a document writes the change time 5 seconds after the last key.
+- When the connection to the hub comes back, and every 10 minutes, every document goes back into the queue.
+- A document that leaves the list is never copied. A copy that runs for it stops, and the local copy goes.
+- A copy only reads from the hub (`replicate-room` of `packages/sync`). It sends the state vector and never sends an update, so it cannot bring back a document that another machine deleted.
+- The search text of each document stays in the memory of the window. The queue reads it when it copies the document.
+
+## Google Drive tier
+
+The Drive tier stays off by default. The editor works fully with no Google
+account. Only `pnpm hub` can use Drive. The in-process hub of **Act as hub**
+starts with Drive off.
+
+### Create the OAuth client
+
+1. Open the Google Cloud console and create a project.
+2. Turn on the Google Drive API for that project.
+3. Configure the OAuth consent screen. Choose External, and keep the app in Testing mode.
+4. Add your own Google account as a test user.
+5. Create an OAuth client of type Desktop app.
+6. Copy the client ID and the client secret into `.env`.
+
+Testing mode with a few known test users needs no Google security
+assessment. The hub asks only for the `drive.appdata` scope, and Google
+classifies that scope as non-sensitive.
+
+### Grant access and start the hub with Drive on
+
+1. Run the login command one time. It opens a consent page in your browser.
+2. Start the hub.
+
+```sh
+pnpm drive-login
+pnpm hub
+```
+
+As an alternative, export the same three variables in the shell:
+
+```sh
+export X_EDITOR_GOOGLE_CLIENT_ID=<your-client-id>
+export X_EDITOR_GOOGLE_CLIENT_SECRET=<your-client-secret>
+export X_EDITOR_DRIVE=1
+```
+
+The login command writes the token file `google-token.json` into the hub
+data folder, by default `.x-editor-data/google-token.json`. This file is a
+credential. `.gitignore` excludes it. Never print it and never commit it.
+
+The hub writes three kinds of files to Drive:
+
+- One append-only log of Yjs update chunks for each document and each device.
+- A snapshot after each compaction.
+- Short lease files for the compaction.
+
+The chunks are not encrypted. Chunk encryption is designed but not built.
+
+Compaction takes a lease first, but Drive has no conditional write, so the
+lease is a courtesy and not a lock. Run one hub with Drive on at a time.
+
+### Check Google Drive end to end
+
+`pnpm drive-verify` writes real chunks to your Drive account, compacts them,
+restores from the result, and deletes everything that it made.
+
+```sh
+pnpm drive-verify
+```
+
+Each step prints `PASS` or `FAIL`, and a final line names the total.
+
+## Desktop app
+
+`packages/desktop` wraps the editor in an Electron window. It adds a native
+clipboard bridge and a list of hubs that it finds on the LAN. A plain
+browser tab cannot do either.
+
+### Run it in development
+
+```sh
+pnpm build
+pnpm --filter @x-editor/desktop start
+```
+
+Set `X_EDITOR_DEV=1` before the second command to load the Vite dev server
+(`pnpm dev`, started in another terminal) instead of the built editor.
+
+### Build a package
+
+```sh
+pnpm build
+pnpm --filter @x-editor/desktop build
+pnpm --filter @x-editor/desktop run package
+```
+
+- macOS builds a DMG for arm64. Ubuntu builds an AppImage for x64. The output goes to `packages/desktop/release`.
+- `electron-builder` needs several hundred MB of free disk space of its own, apart from the editor bundle.
+- No code signing is configured. This is a personal project for three known machines, not a public release.
+- The app icon is `packages/desktop/build-resources/icon.svg`. The file `icon.png` next to it is the same drawing at 512 x 512 pixels. `electron-builder` makes the macOS and the Linux icons from `icon.png`. On Linux, the window also shows this icon.
+- The Linux package holds the desktop entry `x-editor.desktop`, with a name, a comment, and the Office category. `desktopName` in `packages/desktop/package.json` names this file. Electron uses the same name as the window class, so the desktop links the open window to the entry.
+
+### The version
+
+The version of the app comes from the `version` field of each package. The
+command palette entry **About x-editor** shows the version of
+`packages/editor/package.json` and the hub state. The macOS bundle and the
+AppImage file name take the version of `packages/desktop/package.json`. Set
+the same version in all four packages.
+
+## Checks
+
+Run these three on every change:
+
+```sh
+pnpm typecheck
+pnpm test
+pnpm build
+```
+
+The unit tests at v1.0: 808 tests (sync 24, editor 459, hub 253, desktop 72).
+
+### Checks in a real browser
+
+Each script does these steps:
+
+1. Build the editor, and serve the build with `vite preview` on a loopback port.
+2. Start a test hub on a free port (never 17017), with Drive off and a temporary data folder.
+3. Drive headless Chromium with Playwright.
+4. Print one line for each check, then a `RESULT:` line.
+
+- `node scripts/verify-trash-browser.mjs` checks the Trash dialog. It also proves that **Undo** leaves no copy in the trash. It also proves that a delete while the page is disconnected keeps a document that another client changed later.
+- `node scripts/verify-offline-browser.mjs` checks the offline copy and the full-text search of quick open. It also measures a first copy of 200 documents of mixed size and the time of one search.
+- `node scripts/capture-docs-screenshots.mjs` makes the screenshots in `docs/images` again, with sample text only. Each image must be at most 1280 x 800 pixels and less than 200 KB, and all images together less than 3 MB. Pass `--out <dir>` to write them to another folder.
+
+Check that typed text survives a reload or a quit right after the last key,
+with no hub. The script runs 8 tries of each case by default:
+
+```sh
+node scripts/diagnose-text-reload.mjs --tries 8
+```
+
+### Webview diagnostics
+
+ADR Decision 7 names one trigger test for the desktop shell. The test opens
+the editor in Chrome and in Epiphany on Ubuntu 24.04. It records whether
+backspace, IME composition, and the clipboard work in both.
+`scripts/run-webview-diagnostics.mjs` runs the part of that test that a
+script can drive, through Playwright.
+
+```sh
+pnpm diagnostics
+pnpm diagnostics --engine chromium
+pnpm diagnostics --engine webkit
+```
+
+- `--engine` takes `chromium`, `webkit`, or `both`. The default is `both`.
+- The script starts its own dev server on a free port, never 5173 or 17017, and needs no hub.
+- Epiphany is not a Playwright browser. `webkit` is the closest Playwright engine to the WebKitGTK of Epiphany, and the script prints that substitution.
+- If a browser is not downloaded, the script prints the exact `pnpm exec playwright install <engine>` command and exits 1. It never downloads a browser itself.
+- The script prints a result table, a summary line, and a manual checklist for real Epiphany. The checklist covers the parts that a script cannot drive, for example a real IME.
+- It writes the same report to `webview-diagnostics-<engine>-<timestamp>.txt` in the temporary folder of the system, never into this repository, and prints that path.
+
+## Test all three machines
+
+Run one command on this Mac. It tests this Mac and the remote machines over
+SSH, and it puts every log into one local folder.
+
+```sh
+pnpm verify-fleet --bootstrap
+```
+
+- Options:
+  - `--hosts my-mini,my-linux` names the remote machines. These two are the default.
+  - `--bootstrap` allows an install of Node.js or pnpm for the user only, with no `sudo`.
+  - `--repo-path <path>` sets the remote clone. The default is `~/projects/x-editor`.
+  - `--skip-unit`, `--skip-desktop`, and `--out <dir>` skip a phase or move the logs.
+- Phases, in order:
+  1. Preflight: SSH reach, the platform, and the LAN address of this Mac.
+  2. Toolchain: Node.js 20.19.0 or newer, and pnpm, on each remote machine.
+  3. Code sync: a `git bundle` of HEAD over SSH, then `pnpm install --frozen-lockfile`.
+     - The sync does not use GitHub, so commits that are not pushed reach the remote machines.
+     - A remote clone with uncommitted changes is never reset. That machine stops.
+  4. Unit checks: `pnpm typecheck` and `pnpm test` on all machines at once.
+  5. Live sync: one hub on this Mac, and one headless client on each machine.
+     - A chain in one room proves that each machine reads the edits made before it.
+     - Concurrent writes in a second room prove that every machine ends with the same text.
+  6. Desktop: `pnpm verify-desktop` on each machine, one at a time.
+     - On Ubuntu 24.04, the test run turns the Chromium sandbox off. The app never does.
+- Logs:
+  - `.fleet-logs/<timestamp>/` holds `summary.txt`, `summary.json`, `run.log`, and one folder for each machine.
+  - Each machine folder holds one log for each phase, with the exact command and its full output.
+  - The script masks tokens and private keys before it writes any log.
+- First run on `my-mini`: `--bootstrap` installs pnpm into `~/.local`, and the clone goes to `~/projects/x-editor`. `summary.txt` lists every item that the run installed.
+- Stop the run with Ctrl+C:
+  - The running steps stop. A check that did not start reads SKIP.
+  - The cleanup then stops the remote steps of this run and removes its temporary folders.
+  - A second Ctrl+C does not stop the cleanup. Wait for the summary.
+
+To test remote machines over SSH, always use `pnpm verify-fleet` on this
+machine.
+
+### Test Ctrl+C with fake machines
+
+This test connects to no machine. It puts fake `ssh` and `scp` programs at
+the front of `PATH`, and it uses fake host names.
+
+```sh
+pnpm verify-fleet-sigint
+```
+
+- The test starts `verify-fleet` and presses Ctrl+C two times: one time during the toolchain phase, and one time during the cleanup.
+- It does this two times: with `node scripts/verify-fleet.mjs`, and with `pnpm verify-fleet`, where pnpm is the parent process.
+- The test makes sure that:
+  - the run stops with exit code 130, and no process of the run stays,
+  - every cleanup step runs to its end,
+  - the table has one row for each check, and the checks that did not start read SKIP,
+  - the toolchain rows only say that the run stopped during the check,
+  - the output has no install advice and no bootstrap line,
+  - the second Ctrl+C adds no row.
+
+## Ubuntu AppImage check
+
+Run one command on this Mac. It builds the Linux AppImage of HEAD on the
+Ubuntu machine, starts the packaged app there, and checks it.
+
+```sh
+pnpm verify-appimage
+```
+
+- Options:
+  - `--host <name>` names the Ubuntu machine. The default is `my-linux`.
+  - `--out <dir>` moves the logs.
+  - `--screenshot-out <file>` also copies the window screenshot to this file.
+- Phases, in order:
+  1. Preflight: the local git state, SSH reach, and a new folder `/tmp/x-editor-appimage.XXXXXX`.
+     - The script also finds the graphical session of the logged-in user.
+  2. Code sync: a `git bundle` of HEAD over scp, cloned into that folder.
+     - Then `pnpm install --frozen-lockfile` runs in the clone.
+     - Uncommitted edits do not reach the build. The first row names them.
+  3. Build: the editor, the desktop main process, then `electron-builder --linux AppImage --x64`.
+     - The table shows the file name, the size in MB, and the SHA-256.
+     - The script makes sure that the package holds no `.env`, `google-token.json`, or `.x-editor-data`.
+     - The build log must not say that the icon, `desktopName`, or the author is missing.
+     - The table shows the size of `app.asar`. The row fails when a file of the full `googleapis` package is in it.
+  4. Launch: the AppImage starts in the Wayland or X11 session of the user.
+     - With FUSE 2 (`libfuse.so.2`), the AppImage mounts its own file system, the normal way.
+       - A row proves that the app runs from a `.mount_*` FUSE mount, with no `APPIMAGE_EXTRACT_AND_RUN`.
+       - A row proves that the mount is gone after the app quits.
+     - With no FUSE 2, the image runs with `APPIMAGE_EXTRACT_AND_RUN=1` from an extracted folder.
+       - The same two rows then prove the extracted folder, and that it is gone after the quit.
+     - The check passes `--no-sandbox` only when the Chromium sandbox cannot start. The row names the reason.
+     - The profile, the configuration, the hub data, the mount, and the extracted image stay in the temporary folder.
+     - `X_EDITOR_DRIVE=0` is set. A new profile holds no **Act as hub** choice, so no hub starts.
+     - Before the start, the script takes two files out of the image:
+       - `x-editor.desktop` must hold Name, Comment, Categories, Icon, and StartupWMClass.
+       - The icon must be the committed `icon.png`, byte for byte, at 512 x 512 pixels.
+  5. Checks through the Chrome DevTools Protocol on 127.0.0.1 of the Ubuntu machine:
+     - The window title ends with "x-editor", and the editor mounts and takes typed text.
+     - The clipboard bridge of the preload script exists, and a round trip works. The check puts the earlier clipboard text back.
+     - The page is the `index.html` inside the package, not a dev server.
+     - A full page load gives no console error. Each error names its frame type (main frame, iframe, or worker), its world, and its page address.
+     - No TCP socket uses port 17017 while the app runs.
+     - The app quits within 10 s after its window closes, and no process stays.
+     - A screenshot of the window comes back to this Mac.
+  6. Cleanup: the temporary folder goes, with the clone, `node_modules`, and the build output. A FUSE mount of the run that is still there is unmounted first.
+- Logs:
+  - `.fleet-logs/<timestamp>-appimage/` holds `summary.txt`, `summary.json`, `run.log`, and one folder for each machine.
+  - The Ubuntu folder holds one log for each phase, `app.log` of the packaged app, and `appimage-window.png`.
+- The caches of electron-builder (`~/.cache/electron-builder`) and Electron (`~/.cache/electron`) stay on the Ubuntu machine, so the next build is faster.
+- Stop the run with Ctrl+C:
+  - The running steps stop, and the checks that did not start read SKIP.
+  - The cleanup stops the app of this run and removes the temporary folder.
+  - A second Ctrl+C does not stop the cleanup and adds no row.
+
+## Install the app on all three machines
+
+Run one command on this Mac. It builds the packaged app from the current
+commit on each machine, and installs it there.
+
+```sh
+pnpm install-fleet
+```
+
+- Where the app goes:
+  - macOS (this Mac and `my-mini`): `/Applications/x-editor.app`.
+  - Ubuntu (`my-linux`): `~/Applications/x-editor.AppImage`.
+    - The desktop entry goes to `~/.local/share/applications/x-editor.desktop`.
+    - The icon goes to `~/.local/share/icons/hicolor/512x512/apps/x-editor.png`.
+- Options:
+  - `--host <name>` installs on one machine only: `local` for this Mac, `my-mini`, or `my-linux`.
+  - `--dest <folder>` installs into another folder on every machine. Use it for a test.
+    - On Ubuntu, the desktop entry and the icon then go into `<folder>/share`.
+  - `--restart` quits a running x-editor, installs, and starts it again.
+  - `--out <dir>` moves the logs.
+- Phases, in order:
+  1. Preflight: the local git state, a `git bundle` of HEAD, and a new temporary folder on each machine.
+  2. Running app check: a machine where x-editor runs is skipped, with a message.
+     - With `--restart`, the script sends the app a normal quit signal just before the install.
+     - The script never stops the app by force. If the app does not quit within 20 s, that machine is skipped.
+  3. Code sync: the bundle goes to each machine over scp, the same way as `pnpm verify-fleet`.
+  4. Build, on all machines at once: `pnpm install --frozen-lockfile`, the editor, the desktop app, and `electron-builder`.
+     - macOS builds an unpacked `x-editor.app`. It needs no DMG.
+     - Ubuntu builds the AppImage.
+     - A build that fails with `ENOTFOUND`, `EAI_AGAIN`, or `ETIMEDOUT` in its output runs one more time after 10 s. The row then names the retry, for example `PASS after 1 retry: ENOTFOUND github.com`. Any other failure does not retry.
+  5. Install, one machine at a time:
+     - An app that is already at the target becomes one backup: `x-editor.app.previous` or `x-editor.AppImage.previous`. The install replaces an older backup.
+     - macOS copies the app with `ditto`.
+     - A table row makes sure that the installed app matches the build, with the same app id and product name. On macOS, the row names the version of the installed bundle.
+  6. Launch check, right after each install. With `--restart`, it runs before the real app starts again.
+     - The installed app starts with a temporary profile (`--user-data-dir` in the build folder).
+       - Your documents and settings stay untouched.
+       - A running x-editor does not block the check, because the profile folder differs.
+     - The check reads the window over the DevTools port on 127.0.0.1 (`scripts/appimage-cdp-probe.mjs --action launch`):
+       - The editor loads from the package, and a full page load gives no console error.
+       - The check types nothing and does not touch the clipboard.
+     - The app starts no hub and joins no hub:
+       - A new profile holds no **Act as hub** choice and no hub address.
+       - `X_EDITOR_HUB_PORT` is a free port, never 17017, and `X_EDITOR_DRIVE=0` is set.
+       - A row counts the TCP sockets of the app on port 17017. It must be 0.
+     - On Ubuntu, the app starts from the `Exec` line of the installed desktop entry, with no `--no-sandbox`.
+       - A row makes sure that each renderer process runs with the Chromium sandbox: seccomp mode 2 and a namespace of its own.
+       - The row is a WARN, not a FAIL, when the `AppRun` script of the AppImage added `--no-sandbox` because unprivileged user namespaces do not work. The row names the reason, for example `kernel.apparmor_restrict_unprivileged_userns=1`.
+       - Every other sandbox failure is a FAIL.
+     - SIGTERM quits the app. All its processes must end within 20 s, and the temporary profile goes.
+  7. Cleanup: the temporary folder goes, with the clone, `node_modules`, and the build output.
+- The `RESULT:` line counts WARN rows apart, for example `RESULT: 42 passed, 0 failed, 0 skipped, 1 warning`. A WARN row does not change the exit code. A run with no WARN row prints the line with no warning count.
+- Your documents stay. The install never touches the `userData` folder of the app. It never changes the app id (`com.x-editor.desktop`) or the product name (`x-editor`), so the new app reads the same folder.
+- The app is not signed. This is a personal project for three known machines.
+- Ubuntu 24.04 blocks the user namespaces that the Chromium sandbox can use:
+  - The desktop entry does not turn the sandbox off.
+  - The `AppRun` script inside the AppImage (from electron-builder) adds `--no-sandbox` by itself when `unshare -Ur true` fails. The app then starts, but with the Chromium sandbox off.
+  - On `my-linux`, `kernel.apparmor_restrict_unprivileged_userns` is 1, and `sudo` needs a password, so no AppArmor profile is installed.
+  - The summary prints two `sudo` commands that add an AppArmor profile for the installed path. The profile is not tested for x-editor.
+- Logs: `.fleet-logs/<timestamp>-install/` holds `summary.txt`, `summary.json`, `run.log`, and one folder for each machine.
+- Stop the run with Ctrl+C: the running steps stop, and the cleanup removes the temporary folders. An install that already started its final swap finishes it, so the target never stays empty.
+
+### Test the install script with a fake machine
+
+This test connects to no machine and installs nothing. It puts fake `ssh`
+and `scp` programs at the front of `PATH`.
+
+```sh
+pnpm install-fleet-harness
+```
+
+The test runs these cases:
+
+- A normal install, a skip for a running app, a `--restart`, and a Ctrl+C during the build.
+- A launch check with the sandbox off because of the `AppRun` fallback: a WARN row, and exit code 0.
+- A launch check with the sandbox off for another reason: a FAIL row, and exit code 1.
+- A launch check with an app that shows no editor.
+- A fake builder that fails one time with `getaddrinfo ENOTFOUND github.com`: one retry, and a PASS row that names it.
+- A fake builder that fails two times with `ENOTFOUND`: a FAIL row that names the retry.
+- A fake builder that fails with a compile error: no retry.
+
+## Machine setup
+
+The fleet scripts use the SSH aliases `my-mini` and `my-linux`.
+
+| Machine | System | Node.js and pnpm |
+|---|---|---|
+| This Mac (MacBook Pro) | macOS 15.7.3 | Node.js 26.7.0, pnpm 12.4.1 |
+| `my-mini` | macOS 15.6 | Homebrew Node.js 24.6.0, pnpm 12.4.1 in `~/.local/bin` |
+| `my-linux` | Ubuntu 24.04.5, Wayland | Node.js 24.21.0, pnpm 12.5.1 |
+
+- On `my-linux`, the test runs of `verify-desktop` pass `--no-sandbox` only through `X_EDITOR_VERIFY_ELECTRON_ARGS`.
+- Playwright Chromium is not installed on `my-mini`, so the browser checks run on this Mac.
+
+### Set up an Ubuntu machine
+
+After you pull this repository on the Ubuntu machine, run
+`scripts/setup-ubuntu.sh`. The script checks Node.js and pnpm, removes a
+stale `node_modules` tree, and installs the dependencies again. It then
+makes sure that the Linux native binding of the `rolldown` bundler exists.
+
+```sh
+scripts/setup-ubuntu.sh
+```
+
+Pass `--yes` to skip every confirmation prompt. Pass `--help` to print the
+usage. The script refuses to run on a machine that is not Linux. It never
+runs `sudo` itself. It only prints a `sudo` command for you to run by hand,
+for example the `epiphany-browser` install line at the end.
+
+### Build the Linux AppImage on the Ubuntu machine
+
+Run this on the Ubuntu machine itself, after you pull this repository.
+
+```sh
+pnpm build-appimage
+```
+
+The script checks Node.js, FUSE, and the system libraries that Electron
+needs. It warns about the Electron download of about 300 MB. It builds the
+editor and the desktop bundles, and runs `electron-builder` for the Linux
+AppImage x64 target. It prints the path and the size of the file.
+
+The app can stop with a message that names "The SUID sandbox helper binary
+was found". The cause is a known Ubuntu 24.04 defect, not a bug in this
+project. Ubuntu 23.10 and later restrict the unprivileged user namespace of
+the Chromium sandbox through AppArmor by default. The script prints an
+AppArmor profile at the end of the build, which grants this one file a
+`userns,` permission. It also prints a manual `--no-sandbox` flag, as a
+choice that you can make by hand. The code of this project never sets that
+flag for you. Neither printed fix is tested for x-editor.
+
+FUSE 2 must be present to run the AppImage. On Ubuntu 24.04, install it with
+`sudo apt install libfuse2t64`. Ubuntu renamed the package from `libfuse2`
+in that release. The script checks for it and prints the same command if it
+is missing.
+
+### Run the hub as a service on macOS
+
+`scripts/install-hub-service.sh` installs the hub as a `launchd` agent of
+your own user, at `~/Library/LaunchAgents/com.x-editor.hub.plist`.
+
+```sh
+scripts/install-hub-service.sh
+```
+
+An agent runs as the logged-in user and needs no `sudo`. It starts at login,
+not at boot, and the macOS local network privacy policy applies to it.
+
+The script finds `pnpm` on your `PATH`, writes the plist from
+`scripts/com.x-editor.hub.plist.template`, then loads and starts the
+service. It waits for the hub to bind port 17017. If the hub does not
+start, it fails and prints the log paths.
+
+Check the service:
+
+```sh
+launchctl print gui/501/com.x-editor.hub
+tail -f ~/Library/Logs/x-editor/hub.out.log
+tail -f ~/Library/Logs/x-editor/hub.err.log
+scripts/install-hub-service.sh --uninstall
+```
+
+If your user ID differs, replace `501` with the number that `id -u` prints.
+The uninstall step stops the agent and deletes the plist. It does not
+delete the log files or `.x-editor-data/`.
+
+### Run the hub as a root daemon instead
+
+A `launchd` daemon runs as root from `/Library/LaunchDaemons/`, starts at
+boot before any login, and needs `sudo` to install. The macOS local network
+privacy policy does not apply to a daemon. That policy applies only inside
+the login session of a user.
+
+This project does not install a daemon. The hub process reads this
+repository under your own home folder, and a root process that reads a user
+folder can hit file permission problems. Build a daemon variant only if the
+hub must run on a machine where no user logs in, for example a headless
+server.

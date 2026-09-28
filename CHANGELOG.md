@@ -1,0 +1,89 @@
+# Changelog
+
+## 1.0.0 - 2026-09-28
+
+The first release. It collects the work of more than 150 commits since
+2026-09-14.
+
+### Editor
+
+- Markdown editor on Milkdown Crepe, with a restricted toolbar and Markdown shortcuts.
+- Headings, bullet, ordered, and task lists, quotes, code blocks, tables, horizontal rules, highlight, links, and images from a web address.
+- Inline forms for a link and an image, in place of a browser prompt.
+- A pasted or dropped image file is refused with a message, because image files do not sync yet.
+- 14 document themes, and a theme picker with a live preview that never writes to the document. The chrome of the app follows the theme.
+- Find and replace, a live word count, and a document outline.
+- A line numbers toggle for the document, the source pane, and the code blocks.
+- A read-only Markdown source pane.
+- Focus mode.
+- A large title field above the text.
+- Paste as plain text, and a Copy button on each code block.
+- A save indicator for the local copy.
+
+### Documents
+
+- A document list with new, rename in place, pin, and delete.
+- A delete runs at once, with Undo in a message for 7 seconds.
+- A hub Trash that keeps a deleted document for 30 days, with a Trash dialog and a restore as a new document.
+- A command palette with every toolbar command and the app commands.
+- Quick open that searches the titles and the text of every document, with a snippet of the match.
+- **About x-editor** in the command palette, with the version and the hub state.
+- Import and export of `.md` files, with the theme in the frontmatter.
+- The whole title of a document shows on the first line of its row in the list.
+
+### Sync and hub
+
+- Real-time sync with Yjs through a WebSocket hub on the local network, with live cursors.
+- A connection panel that explains the state, with **Retry now**.
+- Hub discovery on the local network, and **Act as hub** in the desktop app.
+- An origin allowlist for every hub connection and request.
+- The hub unloads a room 10 seconds after its last client leaves.
+- The hub refuses a room name that it deleted (close code 4404).
+- A delete waits in a queue until the undo ends and the hub answers. The hub keeps a room that changed after the delete.
+
+### Storage
+
+- A local IndexedDB copy of each document, with a journal for edits that are not yet stored when the page reloads.
+- A background copy of every document to every machine, for work with no network.
+- An optional Google Drive `appDataFolder` tier with a per-device chunk log and compaction, off unless `X_EDITOR_DRIVE=1`.
+
+### Desktop
+
+- An Electron shell for macOS and Ubuntu, with the native clipboard.
+- An app icon and a Linux desktop entry.
+- The app remembers the size and the position of its window.
+- A macOS DMG for arm64 and a Linux AppImage for x64.
+
+### Tooling
+
+- `pnpm verify-desktop`: an end-to-end check of the Electron app (56 rows).
+- `pnpm verify-fleet`: a check of three machines over SSH, with gathered logs (46 rows).
+- `pnpm verify-appimage`: a build and launch check of the AppImage on Ubuntu (29 rows).
+- `pnpm install-fleet`: a build and install of the packaged app on each machine, with one backup and a launch check.
+  - The Ubuntu sandbox row is a WARN, not a FAIL, when the AppImage start script turned the sandbox off.
+  - A build that fails with a network error retries one time after 10 s.
+- Harnesses with fake machines for Ctrl+C and for `install-fleet`.
+- Real browser checks of the Trash, the offline copy, and the search, and a script that makes the documentation screenshots.
+- 808 unit tests.
+
+### Known limits
+
+- A pasted image file is refused, because image files do not sync yet.
+- The Ubuntu AppImage runs without the Chromium sandbox on Ubuntu 24.04 defaults.
+- A queued delete made offline does not see an offline edit that only removed text.
+- Offline edits in a document that is then deleted do not reach the Trash. The Trash holds the hub copy.
+- Drive compaction assumes a single writer.
+- The Drive copy is not encrypted.
+- The macOS app is not signed or notarized. The Ubuntu AppImage is not signed.
+- No auto-update. Use `pnpm install-fleet`, or build again.
+- A new machine adds one empty `Untitled` document to the shared list at its first start.
+
+## Roadmap
+
+- S4: hub version snapshots.
+- W3: document links and backlinks.
+- O3: tags.
+- W2: daily note and templates.
+- D3: open a `.md` file from Finder.
+- D4: PDF export.
+- D2: spellcheck menu.
