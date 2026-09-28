@@ -1,5 +1,12 @@
+import * as decoding from "lib0/decoding"
+import * as encoding from "lib0/encoding"
 import WS from "ws"
+import * as syncProtocol from "y-protocols/sync"
+import * as Y from "yjs"
 import type { ConnectionState, ConnectionStateStore } from "@x-editor/sync"
+
+// The message type of a Yjs sync message, the same value as `server.ts`.
+const MESSAGE_SYNC = 0
 
 // `y-websocket`'s `WebsocketProvider` defaults `WebSocketPolyfill` to the
 // browser global `WebSocket`, which does not exist under plain Node. `ws`'s
@@ -53,5 +60,45 @@ export function waitFor(predicate: () => boolean, timeoutMs = 5000, intervalMs =
       setTimeout(check, intervalMs)
     }
     check()
+  })
+}
+
+// Reads the state that the hub itself holds for one room: a plain `ws`
+// socket sends sync step 1 of an empty document, and the sync step 2
+// answer of the hub goes into a new `Y.Doc`. WHY no `createSyncClient`
+// here: that client also reads the IndexedDB copy of the room, and its
+// `y-websocket` provider also takes updates from a `BroadcastChannel`, which
+// Node has, from any other client of the same room in this process. Either
+// path can give the text with no help from the hub, so a test of what the
+// hub stores must not use them.
+export function readRoomFromHub(hubUrl: string, room: string, timeoutMs = 5000): Promise<Y.Doc> {
+  return new Promise((resolve, reject) => {
+    const doc = new Y.Doc()
+    const socket = new WS(`${hubUrl}/${encodeURIComponent(room)}`)
+    socket.binaryType = "arraybuffer"
+    const timer = setTimeout(() => {
+      socket.terminate()
+      reject(new Error(`Timed out after ${timeoutMs}ms waiting for the hub state of room "${room}"`))
+    }, timeoutMs)
+    socket.on("open", () => {
+      const encoder = encoding.createEncoder()
+      encoding.writeVarUint(encoder, MESSAGE_SYNC)
+      syncProtocol.writeSyncStep1(encoder, doc)
+      socket.send(encoding.toUint8Array(encoder))
+    })
+    socket.on("message", (data: ArrayBuffer) => {
+      const decoder = decoding.createDecoder(new Uint8Array(data))
+      if (decoding.readVarUint(decoder) !== MESSAGE_SYNC) return
+      const reply = encoding.createEncoder()
+      const type = syncProtocol.readSyncMessage(decoder, reply, doc, null)
+      if (type !== syncProtocol.messageYjsSyncStep2) return
+      clearTimeout(timer)
+      socket.close()
+      resolve(doc)
+    })
+    socket.on("error", (error) => {
+      clearTimeout(timer)
+      reject(error)
+    })
   })
 }
