@@ -67,6 +67,7 @@ import { createUndoToast } from "./undo-toast/undo-toast"
 import { createAppAlert } from "./workspace/app-alert"
 import { describeError } from "./workspace/describe-error"
 import { createDeleteUndo } from "./workspace/delete-undo"
+import { createHubDeleteQueue, HUB_DELETE_RETRY_MS, summaryOfQueuedDelete } from "./workspace/hub-delete-queue"
 import { deleteRoomOnHub, roomDeleteMetadata } from "./workspace/hub-http"
 import { nextDocumentIdAfter, startDocumentId } from "./workspace/start-document"
 import { listTrashOnHub, restoreTrashOnHub, type TrashListItem } from "./workspace/hub-trash"
@@ -75,6 +76,15 @@ import { openDocumentSession, type DocumentSession } from "./workspace/document-
 import { createSwitchQueue } from "./workspace/switch-queue"
 
 type InitialContent = { markdown: string; theme: ThemeName; frontmatterExtras?: FrontmatterExtras }
+
+// Unit 25A: `localStorage`, or null where the page cannot use it.
+function pageStorage(): Storage | null {
+  try {
+    return window.localStorage
+  } catch {
+    return null
+  }
+}
 
 function requireElement(id: string): HTMLElement {
   const element = document.getElementById(id)
@@ -278,6 +288,25 @@ async function main(): Promise<void> {
     await mountDocument(nextId, true)
   }
 
+  // Unit 25A: the hub deletes of this machine, kept in `localStorage` until
+  // the hub takes them (`workspace/hub-delete-queue.ts`).
+  const hubDeletes = createHubDeleteQueue({
+    storage: pageStorage(),
+    send: (entry) => deleteRoomOnHub(documentIndex.syncClient.getHubUrl(), entry.room, entry.body),
+    hasDocument: (id) => documentIndex.documents.has(id),
+    canSend: () => indexConnection.getState() === "synced",
+    onKept: (entry) => {
+      // The room holds a change from another machine after this delete, so
+      // the document comes back to the list under its old id.
+      if (!documentIndex.documents.has(entry.room)) documentIndex.restoreDocument(summaryOfQueuedDelete(entry), entry.room)
+      appAlert.show(`"${entry.body.title}" is back in the list, because another machine changed it after your delete.`)
+    },
+  })
+  indexConnection.subscribe((state) => {
+    if (state === "synced") void hubDeletes.flush()
+  })
+  setInterval(() => void hubDeletes.flush(), HUB_DELETE_RETRY_MS)
+
   // Round 22: one undo toast for the whole page. When the toast closes
   // with the focus inside it, the focus goes back to the open document.
   const undoToast = createUndoToast(() => currentSession?.focusEditor())
@@ -295,13 +324,20 @@ async function main(): Promise<void> {
     captureState: (id) => captureRoomState(id),
     switchAway: (id) => mountNextDocumentAfter(id),
     removeEntry: (id) => documentIndex.deleteDocument(id),
-    // Best-effort: offline-first (part 3) requires that an unreachable hub
-    // never blocks the local removal. See `workspace/hub-http.ts` for the
-    // known gap this leaves when the hub is offline at the moment of
-    // deletion.
+    // Unit 25A: the hub delete goes through the persisted queue, so an
+    // unreachable hub never blocks the local removal, and the delete still
+    // reaches the hub trash when the hub is back.
     // Unit 24B: the index fields go with the delete, so the hub trash can
     // show the title.
-    deleteOnHub: (id, snapshot) => void deleteRoomOnHub(documentIndex.syncClient.getHubUrl(), id, roomDeleteMetadata(snapshot)),
+    // With no hub address, no hub ever had the room, so nothing is queued.
+    queueHubDelete: (id, snapshot, state) => {
+      if (documentIndex.syncClient.getHubUrl() !== null) hubDeletes.add(id, roomDeleteMetadata(snapshot), state)
+    },
+    releaseHubDelete: (id) => {
+      hubDeletes.release(id)
+      void hubDeletes.flush()
+    },
+    cancelHubDelete: (id) => hubDeletes.cancel(id),
     newId: () => crypto.randomUUID(),
     seedState: (id, state) => seedRoomState(id, state),
     restoreEntry: (snapshot, id) => {
@@ -615,6 +651,9 @@ async function main(): Promise<void> {
   // Unit 24C, S1: the first pass starts after the first document opened,
   // so it never delays the first render.
   replication.start()
+  // Unit 25A: a delete that an earlier page queued goes out now, when the
+  // hub answers already.
+  void hubDeletes.flush()
   // `replaceState`, not `pushState`: the page has not navigated yet, so
   // recording a new Back-button entry here would let Back do nothing on
   // its first press. This only keeps a reload or a copied link pointed at

@@ -69,7 +69,7 @@ describe("hub trash from the main process against a real hub (Unit 24B, S2)", ()
     const room = randomUUID()
     await writeFile(path.join(dataDir, `${room}.ybin`), Buffer.from(TEXT_UPDATE_BASE64, "base64"))
 
-    await expect(deleteRoomFromMain(hubUrl, room, { title: "Desktop Trash", pinned: true })).resolves.toBe(true)
+    await expect(deleteRoomFromMain(hubUrl, room, { title: "Desktop Trash", pinned: true })).resolves.toEqual({ status: 204 })
     const listed = await listTrashFromMain(hubUrl)
     expect(listed?.status).toBe(200)
     const items = (listed?.body as { items: Array<{ id: string; title: string }> }).items

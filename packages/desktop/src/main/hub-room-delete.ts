@@ -64,30 +64,47 @@ export function buildRoomDeleteUrl(hubUrl: unknown, room: unknown): string | nul
   return `${origin}/rooms/${encodeURIComponent(room)}`
 }
 
+// Unit 25A: the longest state vector text that the main process passes on.
+// The hub itself reads at most 1 MiB of body.
+const MAX_STATE_VECTOR_TEXT_LENGTH = 900 * 1024
+const BASE64_PATTERN = /^[A-Za-z0-9+/]*={0,2}$/
+
 // Unit 24B: the index fields that the hub keeps with a trash item. They
-// arrive from the renderer, so only these five fields, with these types,
-// go on to the hub. Returns null for a value that is not an object.
+// arrive from the renderer, so only these fields, with these types, go on
+// to the hub. Returns null for a value that is not an object.
+// Unit 25A: plus `seenStateVector`, the base64 state vector of the document
+// that a queued delete names (`packages/hub/src/server.ts`).
 export function roomDeleteBody(metadata: unknown): string | null {
   if (typeof metadata !== "object" || metadata === null) return null
   const record = metadata as Record<string, unknown>
   const number = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) ? value : null)
+  const vector = record["seenStateVector"]
+  const seenStateVector = typeof vector === "string" && vector.length <= MAX_STATE_VECTOR_TEXT_LENGTH && BASE64_PATTERN.test(vector) ? vector : null
   return JSON.stringify({
     title: typeof record["title"] === "string" ? record["title"].slice(0, 1000) : null,
     titleIsExplicit: record["titleIsExplicit"] === true,
     createdAt: number(record["createdAt"]),
     updatedAt: number(record["updatedAt"]),
     pinned: record["pinned"] === true,
+    ...(seenStateVector === null ? {} : { seenStateVector }),
   })
 }
 
-// Never throws: returns `true` when the hub answered with a 2xx status, and
-// `false` for a refused request, a network failure, or a timeout. A
-// failure is logged with `describeError`, never the raw error object.
-export async function deleteRoomFromMain(hubUrl: unknown, room: unknown, metadata?: unknown): Promise<boolean> {
+// Unit 25A: the answer of the hub to a delete. The renderer decides from the
+// status whether the delete stays in its queue (`packages/editor/src/
+// workspace/hub-delete-queue.ts`).
+export interface HubStatusAnswer {
+  status: number
+}
+
+// Never throws: resolves to the HTTP status of the hub, or `null` for a
+// refused request, a network failure, or a timeout. A failure is logged
+// with `describeError`, never the raw error object.
+export async function deleteRoomFromMain(hubUrl: unknown, room: unknown, metadata?: unknown): Promise<HubStatusAnswer | null> {
   const endpoint = buildRoomDeleteUrl(hubUrl, room)
   if (endpoint === null) {
     console.warn("[desktop] refused a hub room delete request with an invalid hub address or room name.")
-    return false
+    return null
   }
   // Unit 24B: the title and the other index fields go to the hub trash.
   const body = roomDeleteBody(metadata)
@@ -97,9 +114,9 @@ export async function deleteRoomFromMain(hubUrl: unknown, room: unknown, metadat
       signal: AbortSignal.timeout(DELETE_TIMEOUT_MS),
       ...(body === null ? {} : { headers: { "content-type": "application/json" }, body }),
     })
-    return response.ok
+    return { status: response.status }
   } catch (error) {
     console.error(`[desktop] failed to delete room ${JSON.stringify(room)} on the hub: ${describeError(error)}`)
-    return false
+    return null
   }
 }

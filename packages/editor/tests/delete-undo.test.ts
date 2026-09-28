@@ -38,7 +38,9 @@ function createWorld(openId: string | null) {
       log.push(`remove ${id}`)
       index.delete(id)
     },
-    deleteOnHub: (id, snapshot) => log.push(`hub delete ${id} (${snapshot.title})`),
+    queueHubDelete: (id, snapshot, state) => log.push(`queue hub delete ${id} (${snapshot.title}, ${state === null ? "no state" : `${state.byteLength} bytes`})`),
+    releaseHubDelete: (id) => log.push(`release hub delete ${id}`),
+    cancelHubDelete: (id) => log.push(`cancel hub delete ${id}`),
     newId: () => `restored-${++nextId}`,
     seedState: async (id, state) => {
       log.push(`seed ${id}`)
@@ -63,7 +65,7 @@ function createWorld(openId: string | null) {
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 describe("createDeleteUndo", () => {
-  it("removes a closed document at once, and deletes it on the hub only after its state is saved", async () => {
+  it("removes a closed document at once, and queues its hub delete only after its state is saved", async () => {
     const world = createWorld("b")
     const controller = createDeleteUndo(world.deps)
     await controller.deleteDocument("a")
@@ -72,8 +74,9 @@ describe("createDeleteUndo", () => {
 
     world.resolveCapture(new Uint8Array([9]))
     await flush()
-    // Unit 24B: the hub delete gets the title for the hub trash.
-    expect(world.log.at(-1)).toBe("hub delete a (Alpha)")
+    // Unit 24B: the hub delete gets the title for the hub trash. Unit 25A:
+    // the queue holds it while the undo is still possible.
+    expect(world.log.at(-1)).toBe("queue hub delete a (Alpha, 1 bytes)")
   })
 
   it("saves the state of the open document before it switches away", async () => {
@@ -81,7 +84,43 @@ describe("createDeleteUndo", () => {
     const controller = createDeleteUndo(world.deps)
     await controller.deleteDocument("a")
     await flush()
-    expect(world.log).toEqual(["encode a", "switch away from a", "remove a", "deleted Alpha", "hub delete a (Alpha)"])
+    expect(world.log).toEqual(["encode a", "switch away from a", "remove a", "deleted Alpha", "queue hub delete a (Alpha, 3 bytes)"])
+  })
+
+  // Unit 25A, the undo toast trash copy: an undo cancels the queued hub
+  // delete, so the hub trash never gets a copy of the restored document.
+  it("cancels the queued hub delete on undo, after the delete was queued, and never releases it", async () => {
+    const world = createWorld("b")
+    const controller = createDeleteUndo(world.deps)
+    await controller.deleteDocument("a")
+    const undo = controller.undo()
+    world.resolveCapture(new Uint8Array([4]))
+    await undo
+    const hubSteps = world.log.filter((line) => line.includes("hub delete"))
+    expect(hubSteps).toEqual(["queue hub delete a (Alpha, 1 bytes)", "cancel hub delete a"])
+  })
+
+  it("releases the hub delete when the toast ends with no undo, also before the state is saved", async () => {
+    const world = createWorld("b")
+    const controller = createDeleteUndo(world.deps)
+    await controller.deleteDocument("a")
+    controller.discard()
+    await flush()
+    expect(world.log.some((line) => line.startsWith("release"))).toBe(false)
+    world.resolveCapture(new Uint8Array([5]))
+    await flush()
+    expect(world.log.filter((line) => line.includes("hub delete"))).toEqual(["queue hub delete a (Alpha, 1 bytes)", "release hub delete a"])
+  })
+
+  it("releases the older hub delete when a newer delete replaces its toast", async () => {
+    const world = createWorld(null)
+    const controller = createDeleteUndo(world.deps)
+    await controller.deleteDocument("a")
+    world.resolveCapture(new Uint8Array([1]))
+    await controller.deleteDocument("b")
+    await flush()
+    expect(world.log).toContain("release hub delete a")
+    expect(world.log).not.toContain("release hub delete b")
   })
 
   it("restores the title, the times, and the state under a new id, state first", async () => {

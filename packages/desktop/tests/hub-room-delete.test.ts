@@ -5,7 +5,7 @@ import os from "node:os"
 import path from "node:path"
 import { startHub, type Hub } from "@x-editor/hub"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { buildRoomDeleteUrl, deleteRoomFromMain } from "../src/main/hub-room-delete"
+import { buildRoomDeleteUrl, deleteRoomFromMain, roomDeleteBody } from "../src/main/hub-room-delete"
 
 describe("buildRoomDeleteUrl (round 19, L1)", () => {
   it("maps a ws: or wss: hub address to the HTTP delete endpoint, with the room name encoded", () => {
@@ -53,11 +53,18 @@ describe("deleteRoomFromMain against a real hub (round 19, L1)", () => {
     await writeFile(roomFile, new Uint8Array([0]))
     expect(existsSync(roomFile)).toBe(true)
 
-    await expect(deleteRoomFromMain(`ws://127.0.0.1:${hub.port}`, room)).resolves.toBe(true)
+    await expect(deleteRoomFromMain(`ws://127.0.0.1:${hub.port}`, room)).resolves.toEqual({ status: 204 })
     expect(existsSync(roomFile)).toBe(false)
   })
 
-  it("resolves to false, and does not throw, for a hub that is not running", async () => {
+  // Unit 25A: the renderer queue reads the status, so the main process passes
+  // a 409 of the hub on as it is.
+  it("passes the status of a refused delete on: 400 for a state vector that is not valid", async () => {
+    const answer = await deleteRoomFromMain(`ws://127.0.0.1:${hub.port}`, "desktop-delete-bad-vector", { title: "x", seenStateVector: "/w==" })
+    expect(answer).toEqual({ status: 400 })
+  })
+
+  it("resolves to null, and does not throw, for a hub that is not running", async () => {
     const closedPort = await new Promise<number>((resolve, reject) => {
       const server = net.createServer()
       server.on("error", reject)
@@ -67,10 +74,24 @@ describe("deleteRoomFromMain against a real hub (round 19, L1)", () => {
         server.close(() => resolve(port))
       })
     })
-    await expect(deleteRoomFromMain(`ws://127.0.0.1:${closedPort}`, "any-room")).resolves.toBe(false)
+    await expect(deleteRoomFromMain(`ws://127.0.0.1:${closedPort}`, "any-room")).resolves.toBeNull()
   })
 
   it("sends nothing for a refused request", async () => {
-    await expect(deleteRoomFromMain("http://127.0.0.1:1", "room")).resolves.toBe(false)
+    await expect(deleteRoomFromMain("http://127.0.0.1:1", "room")).resolves.toBeNull()
+  })
+})
+
+describe("roomDeleteBody (Unit 24B, Unit 25A)", () => {
+  it("passes on the index fields and a base64 state vector, and drops every other field", () => {
+    const body = JSON.parse(roomDeleteBody({ title: "T", pinned: true, seenStateVector: "AQID", extra: "no" }) ?? "null") as Record<string, unknown>
+    expect(body).toEqual({ title: "T", titleIsExplicit: false, createdAt: null, updatedAt: null, pinned: true, seenStateVector: "AQID" })
+  })
+
+  it("drops a state vector that is not base64 text", () => {
+    for (const seenStateVector of [42, "not base64!", "A".repeat(900 * 1024 + 4)]) {
+      const body = JSON.parse(roomDeleteBody({ title: "T", seenStateVector }) ?? "null") as Record<string, unknown>
+      expect(body["seenStateVector"]).toBeUndefined()
+    }
   })
 })

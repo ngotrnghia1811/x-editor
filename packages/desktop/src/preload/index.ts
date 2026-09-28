@@ -74,7 +74,8 @@ contextBridge.exposeInMainWorld("xEditorHostHub", {
   // Content-Security-Policy blocks a renderer `fetch` to an `http:` address.
   // Unit 24B: `metadata` holds the index fields (the title, for example)
   // that the hub keeps with the trash item.
-  deleteRoom: (hubUrl: string, room: string, metadata?: unknown): Promise<boolean> =>
+  // Unit 25A: resolves to `{ status }`, the HTTP status of the hub, or null.
+  deleteRoom: (hubUrl: string, room: string, metadata?: unknown): Promise<unknown> =>
     ipcRenderer.invoke(IPC_HUB_DELETE_ROOM, hubUrl, room, metadata),
   // Unit 24B, S2: the hub trash, through the main process for the same
   // reason as the delete (`../main/hub-trash.ts`). Each call resolves to

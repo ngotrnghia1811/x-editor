@@ -31,13 +31,15 @@ export interface HostHubBridge {
   // same way it cleans up every other subscription.
   onStateChanged: (callback: (state: HubToggleState) => void) => () => void
   // Round 19, L1: sends `DELETE /rooms/<room>` from the desktop main
-  // process (`packages/desktop/src/main/hub-room-delete.ts`). Resolves to
-  // `true` when the hub answered with a 2xx status. Optional, so an editor
+  // process (`packages/desktop/src/main/hub-room-delete.ts`). Optional, so an editor
   // bundle served to a desktop build without this method still falls back
   // to a plain `fetch` (`workspace/hub-http.ts`).
   // Unit 24B: the optional third value holds the index fields that the hub
   // keeps with the trash item.
-  deleteRoom?: (hubUrl: string, room: string, metadata?: unknown) => Promise<boolean>
+  // Unit 25A: resolves to `{ status }`, the HTTP status of the hub, or null
+  // when the request did not reach the hub. `workspace/hub-http.ts` checks
+  // the value.
+  deleteRoom?: (hubUrl: string, room: string, metadata?: unknown) => Promise<unknown>
   // Unit 24B, S2: `GET /trash` and `POST /trash/<id>/restore` from the
   // desktop main process (`packages/desktop/src/main/hub-trash.ts`). Each
   // resolves to `{ status, body }`, or null when the request did not run.

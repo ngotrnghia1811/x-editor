@@ -6,7 +6,7 @@ import { createMainWindow } from "./create-window"
 import type { DiscoveredHub } from "./discovery-packet"
 import { startHubDiscoveryListener, type HubDiscoveryListener } from "./hub-discovery"
 import { resolveHubAutoStart, type HubAutoStartOutcome } from "./hub-auto-start"
-import { deleteRoomFromMain } from "./hub-room-delete"
+import { deleteRoomFromMain, type HubStatusAnswer } from "./hub-room-delete"
 import { listTrashFromMain, restoreTrashFromMain, type HubJsonAnswer } from "./hub-trash"
 import { loadHubSettings, saveHubSettings } from "./hub-settings"
 import { InProcessHubController, type HubToggleState } from "./in-process-hub"
@@ -58,7 +58,8 @@ ipcMain.handle(IPC_DISCOVERY_LIST_HUBS, (): DiscoveredHub[] => {
 
 // Round 19, L1: the renderer's document delete reaches the hub through
 // here. `deleteRoomFromMain` checks both values and never throws.
-ipcMain.handle(IPC_HUB_DELETE_ROOM, (_event, hubUrl: unknown, room: unknown, metadata: unknown): Promise<boolean> => {
+// Unit 25A: the answer is the HTTP status of the hub, or null.
+ipcMain.handle(IPC_HUB_DELETE_ROOM, (_event, hubUrl: unknown, room: unknown, metadata: unknown): Promise<HubStatusAnswer | null> => {
   return deleteRoomFromMain(hubUrl, room, metadata)
 })
 

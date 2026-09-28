@@ -21,12 +21,6 @@ export function httpOriginFromHubUrl(hubUrl: string): string | null {
   return url.origin
 }
 
-// Best-effort by design: section 2.5 requires deleting the index entry
-// first and reaching the hub second, and offline-first (part 3 of the
-// brief) requires that an unreachable hub never blocks a local action. A
-// hub that is offline when this call runs keeps the room's file on disk
-// until a later delete call reaches it. `main.ts`'s Phase 3 report lists
-// this as a known gap, not a silent bug.
 // Unit 24B: the index fields that the hub keeps with the trash item, so
 // the trash can show the title of the document.
 export type RoomDeleteMetadata = Pick<DocumentSummary, "title" | "titleIsExplicit" | "createdAt" | "updatedAt" | "pinned">
@@ -36,8 +30,31 @@ export function roomDeleteMetadata(snapshot: DocumentSummary): RoomDeleteMetadat
   return { title, titleIsExplicit, createdAt, updatedAt, pinned }
 }
 
-export async function deleteRoomOnHub(hubUrl: string | null, room: string, metadata?: RoomDeleteMetadata): Promise<boolean> {
-  if (!hubUrl) return false
+// Unit 25A: the body of a delete. `seenStateVector` is the base64 state
+// vector of the document as this machine knew it at the delete. The hub
+// keeps the room when it holds a change that this vector does not cover
+// (`packages/hub/src/server.ts`).
+export interface RoomDeleteBody extends RoomDeleteMetadata {
+  seenStateVector?: string
+}
+
+// Unit 25A: the HTTP status of the hub, or null when the request did not
+// reach the hub (no hub address, a network failure, a timeout).
+export type HubDeleteAnswer = { status: number } | null
+
+// The bridge answers with an object from another process. A value of any
+// other shape counts as no answer.
+function asStatusAnswer(value: unknown): HubDeleteAnswer {
+  if (typeof value !== "object" || value === null) return null
+  const status = (value as Record<string, unknown>)["status"]
+  return typeof status === "number" ? { status } : null
+}
+
+// Never rejects. Unit 25A: `workspace/hub-delete-queue.ts` is the only
+// caller. It keeps a delete that did not reach the hub and sends it again
+// when the hub is back, so an unreachable hub never blocks a local delete.
+export async function deleteRoomOnHub(hubUrl: string | null, room: string, body?: RoomDeleteBody): Promise<HubDeleteAnswer> {
+  if (!hubUrl) return null
 
   // Round 19, L1: in the desktop app, the window's Content-Security-Policy
   // blocks a renderer `fetch` to the hub's `http:` address, so the delete
@@ -47,24 +64,24 @@ export async function deleteRoomOnHub(hubUrl: string | null, room: string, metad
   const bridge = getHostHubBridge()
   if (bridge?.deleteRoom) {
     try {
-      return await bridge.deleteRoom(hubUrl, room, metadata)
+      return asStatusAnswer(await bridge.deleteRoom(hubUrl, room, body))
     } catch (error) {
       console.error(`[x-editor] failed to delete room "${room}" on the hub: ${describeError(error)}`)
-      return false
+      return null
     }
   }
 
   const origin = httpOriginFromHubUrl(hubUrl)
-  if (!origin) return false
+  if (!origin) return null
 
   try {
     const response = await fetch(`${origin}/rooms/${encodeURIComponent(room)}`, {
       method: "DELETE",
-      ...(metadata ? { headers: { "content-type": "application/json" }, body: JSON.stringify(metadata) } : {}),
+      ...(body ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}),
     })
-    return response.ok
+    return { status: response.status }
   } catch (error) {
     console.error(`[x-editor] failed to delete room "${room}" on the hub: ${describeError(error)}`)
-    return false
+    return null
   }
 }

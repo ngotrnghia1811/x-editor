@@ -1,0 +1,247 @@
+import * as Y from "yjs"
+import type { DocumentSummary } from "../documents/document-index"
+import type { HubDeleteAnswer, RoomDeleteBody, RoomDeleteMetadata } from "./hub-http"
+
+// Unit 25A: the queue of the hub deletes of this machine. Each delete of a
+// document ends in `DELETE /rooms/<room>` on the hub, which moves the room
+// into the hub trash (`packages/hub/src/server.ts`). Before Unit 25A, the
+// editor sent that request once, at the delete, and a delete while the hub
+// was away never reached the hub trash. Now:
+// - The queue keeps each delete in `localStorage`, one key for each room
+//   (`x-editor.hub-delete.<room>`), so a quit or a reload keeps it. WHY one
+//   key for each room: two browser tabs share `localStorage`, and a list
+//   under one key that each tab writes whole loses the entries of the other
+//   tab.
+// - A delete waits while its undo is still possible (`workspace/
+//   delete-undo.ts`): the queue sends only a released delete. After a
+//   restart, every stored delete counts as released, because the undo of a
+//   closed page is gone.
+// - `flush` sends the released deletes, one at a time, while the hub
+//   answers. `main.ts` calls it at start, when the index connection reaches
+//   the hub again, after each release, and every 5 minutes.
+//
+// The rule that protects a later change on another machine:
+// - The delete carries the state vector of the document as this machine
+//   knew it at the delete (`seenStateVector`). The hub keeps the room and
+//   answers 409 when the room holds a change that this vector does not
+//   cover. The queue then drops the delete, and `onKept` puts the document
+//   back in the list, so the later change stays visible.
+// - The queue drops a delete when the index holds the document again.
+// - A document with no local state at the delete (this machine never had
+//   its text) sends no vector. The hub then deletes it as before Unit 25A.
+
+export const HUB_DELETE_KEY_PREFIX = "x-editor.hub-delete."
+
+// WHY 5 minutes: a hub that answers with a server error (a full disk, for
+// example) gets a new try without a reconnect. The queue is empty almost
+// always, and a flush of an empty queue sends nothing.
+export const HUB_DELETE_RETRY_MS = 5 * 60 * 1000
+
+export interface QueueStorage {
+  readonly length: number
+  key(index: number): string | null
+  getItem(key: string): string | null
+  setItem(key: string, value: string): void
+  removeItem(key: string): void
+}
+
+export interface QueuedHubDelete {
+  room: string
+  body: RoomDeleteBody
+  queuedAt: number
+  // False while the undo of this delete is still possible.
+  released: boolean
+}
+
+// What the queue does with one answer of the hub.
+// - "done": the hub deleted the room, or never had it.
+// - "kept": 409, the room holds a later change, so it stays.
+// - "drop": the hub refused a request that can never work, for example a
+//   bad room name.
+// - "retry": the hub did not answer, or answered with a passing error.
+export type HubDeleteOutcome = "done" | "kept" | "drop" | "retry"
+
+export function classifyHubDeleteAnswer(answer: HubDeleteAnswer): HubDeleteOutcome {
+  if (answer === null) return "retry"
+  const { status } = answer
+  if (status >= 200 && status < 300) return "done"
+  if (status === 409) return "kept"
+  // WHY 403 is a retry: the hub refuses a page origin that is not allowed
+  // yet. The user can add it (`X_EDITOR_ALLOWED_ORIGINS`), and the next
+  // flush works.
+  if (status === 403 || status === 408 || status === 429 || status >= 500) return "retry"
+  return "drop"
+}
+
+// The base64 state vector of `state`, or null for no state or a state with
+// no item.
+export function seenStateVectorOf(state: Uint8Array | null): string | null {
+  if (state === null || state.byteLength === 0) return null
+  let vector: Uint8Array
+  try {
+    vector = Y.encodeStateVectorFromUpdate(state)
+  } catch {
+    return null
+  }
+  if (Y.decodeStateVector(vector).size === 0) return null
+  let binary = ""
+  for (const byte of vector) binary += String.fromCharCode(byte)
+  return btoa(binary)
+}
+
+// The index fields of a kept delete, for the entry that `onKept` adds back.
+export function summaryOfQueuedDelete(entry: QueuedHubDelete): DocumentSummary {
+  const { title, titleIsExplicit, createdAt, updatedAt, pinned } = entry.body
+  return { id: entry.room, title, titleIsExplicit, createdAt, updatedAt, pinned }
+}
+
+export interface HubDeleteQueueOptions {
+  storage: QueueStorage | null
+  send(entry: QueuedHubDelete): Promise<HubDeleteAnswer>
+  // `true` when the index holds the document again.
+  hasDocument(room: string): boolean
+  // `true` while the hub answers, and the index merged with the hub copy.
+  canSend(): boolean
+  onKept(entry: QueuedHubDelete): void
+  now?: () => number
+}
+
+export interface HubDeleteQueue {
+  add(room: string, metadata: RoomDeleteMetadata, state: Uint8Array | null): void
+  release(room: string): void
+  cancel(room: string): void
+  // Sends every released delete. Resolves after the pass. Never rejects.
+  flush(): Promise<void>
+  entries(): QueuedHubDelete[]
+}
+
+function parseEntry(text: string | null): QueuedHubDelete | null {
+  if (text === null) return null
+  try {
+    const value = JSON.parse(text) as Record<string, unknown>
+    const body = value["body"] as Record<string, unknown> | undefined
+    if (typeof value["room"] !== "string" || typeof body !== "object" || body === null || typeof body["title"] !== "string") return null
+    const vector = body["seenStateVector"]
+    return {
+      room: value["room"],
+      queuedAt: typeof value["queuedAt"] === "number" ? value["queuedAt"] : 0,
+      // A stored delete counts as released: see the top of this file.
+      released: true,
+      body: {
+        title: body["title"],
+        titleIsExplicit: body["titleIsExplicit"] === true,
+        createdAt: typeof body["createdAt"] === "number" ? body["createdAt"] : 0,
+        updatedAt: typeof body["updatedAt"] === "number" ? body["updatedAt"] : 0,
+        pinned: body["pinned"] === true,
+        ...(typeof vector === "string" ? { seenStateVector: vector } : {}),
+      },
+    }
+  } catch {
+    return null
+  }
+}
+
+export function createHubDeleteQueue(options: HubDeleteQueueOptions): HubDeleteQueue {
+  const now = options.now ?? (() => Date.now())
+  const entries = new Map<string, QueuedHubDelete>()
+
+  function storeEntry(entry: QueuedHubDelete): void {
+    try {
+      options.storage?.setItem(`${HUB_DELETE_KEY_PREFIX}${entry.room}`, JSON.stringify({ room: entry.room, queuedAt: entry.queuedAt, body: entry.body }))
+    } catch (error) {
+      // The delete stays in memory. A quit before it reaches the hub loses
+      // it, which is the behavior from before Unit 25A.
+      console.error(`[x-editor] could not store the hub delete of "${entry.room}": ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  function forget(room: string): void {
+    entries.delete(room)
+    try {
+      options.storage?.removeItem(`${HUB_DELETE_KEY_PREFIX}${room}`)
+    } catch {
+      // A key that stays sends one more delete at the next start. The hub
+      // answers it with 204, because the room is gone already.
+    }
+  }
+
+  if (options.storage) {
+    const keys: string[] = []
+    for (let index = 0; index < options.storage.length; index += 1) {
+      const key = options.storage.key(index)
+      if (key?.startsWith(HUB_DELETE_KEY_PREFIX)) keys.push(key)
+    }
+    for (const key of keys) {
+      const entry = parseEntry(options.storage.getItem(key))
+      if (entry) entries.set(entry.room, entry)
+      else options.storage.removeItem(key)
+    }
+  }
+
+  let running: Promise<void> | null = null
+  let again = false
+
+  async function sendReleased(): Promise<void> {
+    for (const entry of [...entries.values()]) {
+      if (!entry.released || entries.get(entry.room) !== entry) continue
+      if (!options.canSend()) return
+      if (options.hasDocument(entry.room)) {
+        console.warn(`[x-editor] the hub delete of "${entry.room}" was dropped: the document is in the list again`)
+        forget(entry.room)
+        continue
+      }
+      const outcome = classifyHubDeleteAnswer(await options.send(entry))
+      if (outcome === "retry") continue
+      if (entries.get(entry.room) === entry) forget(entry.room)
+      if (outcome === "kept") options.onKept(entry)
+      else if (outcome === "drop") console.warn(`[x-editor] the hub refused the delete of "${entry.room}", and the delete was dropped`)
+    }
+  }
+
+  return {
+    add(room, metadata, state): void {
+      const seenStateVector = seenStateVectorOf(state)
+      const entry: QueuedHubDelete = {
+        room,
+        queuedAt: now(),
+        released: false,
+        body: { ...metadata, ...(seenStateVector === null ? {} : { seenStateVector }) },
+      }
+      entries.set(room, entry)
+      storeEntry(entry)
+    },
+
+    release(room): void {
+      const entry = entries.get(room)
+      if (entry) entry.released = true
+    },
+
+    cancel(room): void {
+      forget(room)
+    },
+
+    flush(): Promise<void> {
+      if (running) {
+        again = true
+        return running
+      }
+      running = (async () => {
+        try {
+          do {
+            again = false
+            await sendReleased()
+          } while (again)
+        } catch (error) {
+          console.error(`[x-editor] the hub delete queue failed: ${error instanceof Error ? error.message : String(error)}`)
+        } finally {
+          running = null
+        }
+      })()
+      return running
+    },
+
+    entries(): QueuedHubDelete[] {
+      return [...entries.values()]
+    },
+  }
+}
