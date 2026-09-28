@@ -139,7 +139,10 @@ function withMirroredHubUrl(client: SyncClient, indexClient: SyncClient): SyncCl
 // `Y.Doc`, a ghost awareness cursor, a doubled `WebsocketProvider`, and an
 // `IndexedDB` connection left open past its use.
 export async function openDocumentSession(options: DocumentSessionOptions): Promise<DocumentSession> {
-  const syncClient = createSyncClient({ room: options.room })
+  // Unit 24B: the unload journal keeps typed text that is less than one
+  // IndexedDB commit old when the page reloads or closes
+  // (`@x-editor/sync`, `unload-journal.ts`).
+  const syncClient = createSyncClient({ room: options.room, unloadJournal: true })
   try {
     return await buildSession(options, syncClient)
   } catch (error) {

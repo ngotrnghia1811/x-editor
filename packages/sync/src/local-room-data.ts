@@ -1,4 +1,6 @@
 import { clearDocument } from "y-indexeddb"
+import type { StorageLike } from "./storage"
+import { unloadJournalKey } from "./unload-journal"
 
 // The IndexedDB database name of one room's local copy. WHY one exported
 // function: `createSyncClient` opens this database and
@@ -34,4 +36,13 @@ export async function clearLocalRoomData(room: string): Promise<void> {
     throw new Error(`"${room}" is a reserved room. Its local data is never cleared.`)
   }
   await clearDocument(roomDatabaseName(room))
+  // Unit 24B: an unload journal of the deleted document is never applied,
+  // because the document never opens again. Remove it with the local copy.
+  try {
+    // WHY `window` and not the global `localStorage`: Node.js 26 prints a
+    // warning when a test reads its own global `localStorage`.
+    ;(globalThis as { window?: { localStorage?: StorageLike } }).window?.localStorage?.removeItem(unloadJournalKey(room))
+  } catch {
+    // A blocked storage keeps a small leftover entry only.
+  }
 }

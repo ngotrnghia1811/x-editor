@@ -12,6 +12,7 @@ import {
   decodeJournal,
   encodeJournal,
   pageUnloadJournalEnvironment,
+  UNLOAD_JOURNAL_MAX_BYTES,
   unloadJournalKey,
   type UnloadJournalEnvironment,
 } from "./unload-journal"
@@ -43,7 +44,8 @@ export interface SyncClientOptions {
   initialUpdate?: Uint8Array
   // Unit 24A fix: keeps a change that is less than one IndexedDB commit old
   // when the page unloads (`./unload-journal.ts`). `true` uses the page
-  // itself. Tests pass their own environment. Off by default.
+  // itself. Tests pass their own environment. Off by default. Unit 24B
+  // turns it on for the open document too.
   unloadJournal?: boolean | UnloadJournalEnvironment
 }
 
@@ -233,18 +235,30 @@ function startUnloadJournal(room: string, doc: Y.Doc, indexeddb: IndexeddbPersis
     )
   }
 
-  const onUpdate = (_update: Uint8Array, origin: unknown): void => {
+  const onUpdate = (update: Uint8Array, origin: unknown): void => {
     // An update that the IndexedDB copy itself loaded is stored already.
     if (origin === indexeddb) return
-    const sequence = tracker.noteWrite()
+    const sequence = tracker.noteWrite(update)
     void whenCommitted().then(() => tracker.noteCommitted(sequence))
   }
   doc.on("update", onUpdate)
 
+  const maxBytes = environment.maxBytes ?? UNLOAD_JOURNAL_MAX_BYTES
+
   const onPageHide = (): void => {
     if (stopped || !tracker.hasUncommitted()) return
     try {
-      environment.storage.setItem(key, encodeJournal(Y.encodeStateAsUpdate(doc)))
+      // Unit 24B: only the updates that IndexedDB has not confirmed, merged
+      // into one. See `./unload-journal.ts` for the reason.
+      const update = Y.mergeUpdates(tracker.uncommitted())
+      if (update.byteLength > maxBytes) {
+        console.error(
+          `[x-editor] the unsaved change of "${room}" is ${update.byteLength} bytes, above the journal cap of ${maxBytes} bytes. ` +
+            "No journal was saved, so this change depends on IndexedDB alone.",
+        )
+        return
+      }
+      environment.storage.setItem(key, encodeJournal(update))
     } catch (error) {
       console.error(`[x-editor] could not save the unload journal of "${room}": ${error instanceof Error ? error.message : String(error)}`)
     }

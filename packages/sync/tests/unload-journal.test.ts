@@ -45,22 +45,27 @@ describe("unload journal helpers (Unit 24A fix)", () => {
     expect(decodeJournal("")).toBeNull()
   })
 
-  it("counts the writes that IndexedDB has not confirmed", () => {
+  it("keeps the writes that IndexedDB has not confirmed, and drops the confirmed ones", () => {
     const tracker = createWriteTracker()
     expect(tracker.hasUncommitted()).toBe(false)
-    const first = tracker.noteWrite()
-    const second = tracker.noteWrite()
+    const one = new Uint8Array([1])
+    const two = new Uint8Array([2])
+    const first = tracker.noteWrite(one)
+    const second = tracker.noteWrite(two)
+    expect(tracker.uncommitted()).toEqual([one, two])
     tracker.noteCommitted(first)
     expect(tracker.hasUncommitted()).toBe(true)
+    expect(tracker.uncommitted()).toEqual([two])
     tracker.noteCommitted(second)
     expect(tracker.hasUncommitted()).toBe(false)
+    expect(tracker.uncommitted()).toEqual([])
     tracker.noteCommitted(first)
     expect(tracker.hasUncommitted()).toBe(false)
   })
 })
 
 describe("createSyncClient unloadJournal", () => {
-  it("saves the whole state on pagehide while a write is not committed", async () => {
+  it("saves the unconfirmed change on pagehide while a write is not committed", async () => {
     const env = environment()
     const room = `journal-save-${Date.now()}`
     const client = createSyncClient({ room, initialHubUrl: null, storage: null, unloadJournal: env })
@@ -72,6 +77,53 @@ describe("createSyncClient unloadJournal", () => {
     const copy = new Y.Doc()
     Y.applyUpdate(copy, saved ?? new Uint8Array())
     expect(copy.getMap("documents").get("a")).toBe("pinned")
+    await client.destroy()
+  })
+
+  // Unit 24B: the journal holds only what IndexedDB has not confirmed, so a
+  // large document with a small new change gives a small journal.
+  it("saves only the updates after the last commit, not the whole document", async () => {
+    const env = environment()
+    const room = `journal-small-${Date.now()}`
+    const client = createSyncClient({ room, initialHubUrl: null, storage: null, unloadJournal: env })
+    await client.whenIndexedDbSynced
+    const body = client.doc.getText("body")
+    body.insert(0, "committed text ".repeat(2000))
+    // A read-only transaction completes after the write commits.
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    const committed = Y.encodeStateAsUpdate(client.doc)
+    body.insert(body.length, "typed at once")
+    env.hide()
+    const saved = decodeJournal(env.storage.getItem(unloadJournalKey(room)))
+    expect(saved).not.toBeNull()
+    const whole = Y.encodeStateAsUpdate(client.doc)
+    expect(saved?.byteLength ?? 0).toBeLessThan(whole.byteLength / 10)
+    await client.destroy()
+
+    // The committed copy plus the journal give the whole text back, the
+    // way a start after an aborted write rebuilds the document.
+    const copy = new Y.Doc()
+    Y.applyUpdate(copy, committed)
+    Y.applyUpdate(copy, saved ?? new Uint8Array())
+    expect(copy.getText("body").toString()).toBe(`${"committed text ".repeat(2000)}typed at once`)
+  })
+
+  it("saves no journal and logs the reason when the change is above the cap", async () => {
+    const env = { ...environment(), maxBytes: 64 }
+    const room = `journal-cap-${Date.now()}`
+    const client = createSyncClient({ room, initialHubUrl: null, storage: null, unloadJournal: env })
+    await client.whenIndexedDbSynced
+    const errors: string[] = []
+    const original = console.error
+    console.error = (message: string) => void errors.push(message)
+    try {
+      client.doc.getText("body").insert(0, "x".repeat(500))
+      env.hide()
+    } finally {
+      console.error = original
+    }
+    expect(env.storage.getItem(unloadJournalKey(room))).toBeNull()
+    expect(errors.some((message) => message.includes("above the journal cap of 64 bytes"))).toBe(true)
     await client.destroy()
   })
 
