@@ -73,13 +73,16 @@ const BASE64_PATTERN = /^[A-Za-z0-9+/]*={0,2}$/
 // arrive from the renderer, so only these fields, with these types, go on
 // to the hub. Returns null for a value that is not an object.
 // Unit 25A: plus `seenStateVector`, the base64 state vector of the document
-// that a queued delete names (`packages/hub/src/server.ts`).
+// that a queued delete names, and `copiedTo`, the new room of an undo
+// (`packages/hub/src/server.ts`).
 export function roomDeleteBody(metadata: unknown): string | null {
   if (typeof metadata !== "object" || metadata === null) return null
   const record = metadata as Record<string, unknown>
   const number = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) ? value : null)
   const vector = record["seenStateVector"]
   const seenStateVector = typeof vector === "string" && vector.length <= MAX_STATE_VECTOR_TEXT_LENGTH && BASE64_PATTERN.test(vector) ? vector : null
+  const copy = record["copiedTo"]
+  const copiedTo = typeof copy === "string" && validateRoomName(copy).valid && !copy.startsWith("__") ? copy : null
   return JSON.stringify({
     title: typeof record["title"] === "string" ? record["title"].slice(0, 1000) : null,
     titleIsExplicit: record["titleIsExplicit"] === true,
@@ -87,6 +90,7 @@ export function roomDeleteBody(metadata: unknown): string | null {
     updatedAt: number(record["updatedAt"]),
     pinned: record["pinned"] === true,
     ...(seenStateVector === null ? {} : { seenStateVector }),
+    ...(copiedTo === null ? {} : { copiedTo }),
   })
 }
 

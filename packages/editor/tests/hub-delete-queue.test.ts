@@ -60,7 +60,7 @@ describe("classifyHubDeleteAnswer", () => {
   it("maps each hub answer to what the queue does", () => {
     expect(classifyHubDeleteAnswer({ status: 204 })).toBe("done")
     expect(classifyHubDeleteAnswer({ status: 409 })).toBe("kept")
-    for (const status of [403, 408, 429, 500, 503]) expect(classifyHubDeleteAnswer({ status })).toBe("retry")
+    for (const status of [403, 408, 412, 429, 500, 503]) expect(classifyHubDeleteAnswer({ status })).toBe("retry")
     expect(classifyHubDeleteAnswer(null)).toBe("retry")
     for (const status of [400, 404, 413]) expect(classifyHubDeleteAnswer({ status })).toBe("drop")
   })
@@ -94,15 +94,28 @@ describe("createHubDeleteQueue", () => {
     expect(world.storage.data.size).toBe(0)
   })
 
-  it("sends nothing for a cancelled delete, and removes its stored key (the undo)", async () => {
+  it("turns a delete into a drop with copiedTo on undo, with no state vector, and keeps it stored across 412 until the hub takes it", async () => {
+    const storage = createStorage()
+    const world = setup([{ status: 412 }], {}, storage)
+    world.queue.add("room-a", META, stateWithText("undone"))
+    expect(storage.data.has(`${HUB_DELETE_KEY_PREFIX}room-a`)).toBe(true)
+    world.queue.discard("room-a", "room-new")
+    await world.queue.flush()
+    expect(world.sent[0]?.body).toEqual({ ...META, copiedTo: "room-new" })
+    expect(world.queue.entries()).toHaveLength(1)
+    // A restart keeps the drop.
+    const later = setup([], {}, storage)
+    expect(later.queue.entries()[0]?.body.copiedTo).toBe("room-new")
+    await later.queue.flush()
+    expect(later.sent).toHaveLength(1)
+    expect(storage.data.size).toBe(0)
+  })
+
+  it("ignores a discard of a room that has no queued delete (no hub address at the delete)", async () => {
     const world = setup([])
-    world.queue.add("room-a", META, null)
-    expect(world.storage.data.has(`${HUB_DELETE_KEY_PREFIX}room-a`)).toBe(true)
-    world.queue.cancel("room-a")
-    world.queue.release("room-a")
+    world.queue.discard("room-a", "room-new")
     await world.queue.flush()
     expect(world.sent).toHaveLength(0)
-    expect(world.storage.data.size).toBe(0)
   })
 
   it("keeps a delete while the hub is away, and sends it when the hub is back", async () => {
@@ -141,7 +154,6 @@ describe("createHubDeleteQueue", () => {
     const tabB = setup([], {}, storage)
     tabA.queue.add("room-a", META, null)
     tabB.queue.add("room-b", META, null)
-    tabA.queue.cancel("room-c")
     const later = setup([], {}, storage)
     expect(later.queue.entries().map((entry) => entry.room).sort()).toEqual(["room-a", "room-b"])
   })

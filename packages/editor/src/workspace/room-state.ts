@@ -34,8 +34,10 @@ export async function captureRoomState(room: string, hubWaitMs: number = CAPTURE
 
 // Writes `update` into the local copy of a new room, and resolves when the
 // local copy holds it. The client then stays open in the background until
-// the hub has the state or `hubWaitMs` passes, and closes itself.
-export async function seedRoomState(room: string, update: Uint8Array, hubWaitMs: number = SEED_HUB_WAIT_MS): Promise<void> {
+// the hub has the state or `hubWaitMs` passes, and closes itself. Unit 25A:
+// `onHubWaitEnd` runs after that, for example to ask the hub to drop the
+// old room of an undo.
+export async function seedRoomState(room: string, update: Uint8Array, hubWaitMs: number = SEED_HUB_WAIT_MS, onHubWaitEnd?: () => void): Promise<void> {
   const client = createSyncClient({ room, initialUpdate: update })
   try {
     await client.whenIndexedDbSynced
@@ -50,6 +52,7 @@ export async function seedRoomState(room: string, update: Uint8Array, hubWaitMs:
       await client.destroy().catch((error: unknown) => {
         console.error(`[x-editor] failed to close the sync client of restored document "${room}": ${describeError(error)}`)
       })
+      onHubWaitEnd?.()
     }
   })()
 }

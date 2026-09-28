@@ -175,6 +175,36 @@ describe("deleted room guard", () => {
     })
   })
 
+  describe("the drop of an old room after an undo (copiedTo)", () => {
+    it("answers 412 and keeps the old room until the copy room on the hub holds every item of it", async () => {
+      const oldRoom = randomUUID()
+      const copyRoom = randomUUID()
+      const doc = new Y.Doc()
+      doc.getText("body").insert(0, "undone text")
+      const state = Y.encodeStateAsUpdate(doc)
+      await push(oldRoom, state)
+
+      expect((await deleteRoom(oldRoom, { title: "Undone", copiedTo: copyRoom })).status).toBe(412)
+      expect(await read(oldRoom)).toBe("undone text")
+
+      // The undo seeds the copy room, and the copy reaches the hub.
+      await push(copyRoom, state)
+      expect((await deleteRoom(oldRoom, { title: "Undone", copiedTo: copyRoom })).status).toBe(204)
+      expect(existsSync(roomFilePath(dataDir, oldRoom))).toBe(false)
+      expect(await closeCodeOf(oldRoom)).toBe(DELETED_ROOM_CLOSE_CODE)
+      // No trash item, so a later restore cannot make a second document.
+      const trash = (await (await fetch(`${base()}/trash`)).json()) as { items: unknown[] }
+      expect(trash.items).toHaveLength(0)
+      expect(await read(copyRoom)).toBe("undone text")
+    })
+
+    it("refuses a copy room name that is not valid, or the same name, with 400", async () => {
+      const room = randomUUID()
+      expect((await deleteRoom(room, { copiedTo: "a/b" })).status).toBe(400)
+      expect((await deleteRoom(room, { copiedTo: room })).status).toBe(400)
+    })
+  })
+
   it("hasUnseenChange compares the items of a state with a state vector", () => {
     const a = new Y.Doc()
     a.getText("body").insert(0, "one")

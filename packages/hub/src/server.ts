@@ -257,6 +257,16 @@ function readSeenStateVector(body: unknown): Map<number, number> | null | "inval
   }
 }
 
+// Unit 25A: the room that an undo copied this room to, or null. The undo of
+// a delete in the editor puts the state of the deleted room into a new room
+// and then asks the hub to drop the old room with no trash item.
+function readCopiedTo(body: unknown): string | null | "invalid" {
+  if (typeof body !== "object" || body === null) return null
+  const raw = (body as Record<string, unknown>)["copiedTo"]
+  if (raw === undefined || raw === null) return null
+  return typeof raw === "string" && validateRoomName(raw).valid ? raw : "invalid"
+}
+
 // Unit 25A: `true` when `state` holds an item that `seen` does not cover,
 // that is, a change that the deleting machine did not have. A change that
 // only removes text adds no item, so this rule does not see it.
@@ -500,17 +510,31 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     }
     const metadata = parseTrashMetadata(body.value)
     const seen = readSeenStateVector(body.value)
-    if (seen === "invalid") {
-      sendJson(response, 400, { error: "The state vector of the delete request is not valid." })
+    const copiedTo = readCopiedTo(body.value)
+    if (seen === "invalid" || copiedTo === "invalid" || copiedTo === roomName) {
+      sendJson(response, 400, { error: "The state vector or the copy room of the delete request is not valid." })
       return
     }
 
     // Unit 25A: the delete runs under the lock of the room name, so an
     // unload or a load of the same room cannot run in the middle of it.
-    await withRoomLock(roomName, () => deleteRoomLocked(roomName, metadata, seen, response))
+    await withRoomLock(roomName, () => deleteRoomLocked(roomName, metadata, seen, copiedTo, response))
   }
 
-  async function deleteRoomLocked(roomName: string, metadata: TrashMetadata, seen: Map<number, number> | null, response: ServerResponse): Promise<void> {
+  // Unit 25A: the whole state of a room from memory, or else from disk and
+  // Drive, or null for a room with no data.
+  async function currentRoomState(name: string): Promise<Uint8Array | null> {
+    const room = rooms.get(name)
+    return room ? encodeNonEmptyState(room.doc) : loadRoomState(name)
+  }
+
+  async function deleteRoomLocked(
+    roomName: string,
+    metadata: TrashMetadata,
+    seen: Map<number, number> | null,
+    copiedTo: string | null,
+    response: ServerResponse,
+  ): Promise<void> {
     // Unit 24B, S2: the room goes into the trash before its file goes.
     // The state comes from the open room, or else from the same load path
     // as a room open (`persistence.ts`, `load`): the local file, and the
@@ -524,10 +548,24 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     // vector came from another machine, and the delete does not remove it.
     // The room stays, and the editor puts the document back in its list.
     const currentState = room ? encodeNonEmptyState(room.doc) : loadedState
-    if (seen !== null && currentState !== null && hasUnseenChange(currentState, seen)) {
+    if (copiedTo === null && seen !== null && currentState !== null && hasUnseenChange(currentState, seen)) {
       console.log(`[hub] kept room "${roomName}": it holds a change that the deleting machine did not see`)
       sendJson(response, 409, { error: "The room holds a change that the delete did not see. The room was not deleted.", reason: "unseen-change" })
       return
+    }
+
+    // Unit 25A: the undo of a delete names the new room that holds the
+    // state now. The old room then leaves with no trash item, so a restore
+    // from the trash can never make a second document. WHY the check: the
+    // old room goes only when the new room on this hub holds every item of
+    // it. Until the new room reaches the hub, the answer is 412, and the
+    // editor asks again later.
+    if (copiedTo !== null && currentState !== null) {
+      const copyState = await currentRoomState(copiedTo)
+      if (copyState === null || hasUnseenChange(currentState, Y.decodeStateVector(Y.encodeStateVectorFromUpdate(copyState)))) {
+        sendJson(response, 412, { error: "The copy room does not hold the whole room yet. The room was not deleted.", reason: "copy-missing" })
+        return
+      }
     }
 
     // A room already open in this process must stop writing to disk and
@@ -544,7 +582,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       rooms.delete(roomName)
     }
 
-    const state = currentState
+    const state = copiedTo === null ? currentState : null
     if (state !== null) {
       try {
         await writeTrashItem(options.dataDir, { room: roomName, state, deletedAt: now(), metadata })

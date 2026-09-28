@@ -71,7 +71,7 @@ import { createHubDeleteQueue, HUB_DELETE_RETRY_MS, summaryOfQueuedDelete } from
 import { deleteRoomOnHub, roomDeleteMetadata } from "./workspace/hub-http"
 import { nextDocumentIdAfter, startDocumentId } from "./workspace/start-document"
 import { listTrashOnHub, restoreTrashOnHub, type TrashListItem } from "./workspace/hub-trash"
-import { captureRoomState, seedRoomState } from "./workspace/room-state"
+import { captureRoomState, SEED_HUB_WAIT_MS, seedRoomState } from "./workspace/room-state"
 import { openDocumentSession, type DocumentSession } from "./workspace/document-session"
 import { createSwitchQueue } from "./workspace/switch-queue"
 
@@ -337,9 +337,14 @@ async function main(): Promise<void> {
       hubDeletes.release(id)
       void hubDeletes.flush()
     },
-    cancelHubDelete: (id) => hubDeletes.cancel(id),
+    discardHubDelete: (id, copiedTo) => {
+      hubDeletes.discard(id, copiedTo)
+      void hubDeletes.flush()
+    },
     newId: () => crypto.randomUUID(),
-    seedState: (id, state) => seedRoomState(id, state),
+    // Unit 25A: the queue asks the hub again once the restored copy reached
+    // it, for the drop of the old room after an undo.
+    seedState: (id, state) => seedRoomState(id, state, SEED_HUB_WAIT_MS, () => void hubDeletes.flush()),
     restoreEntry: (snapshot, id) => {
       documentIndex.restoreDocument(snapshot, id)
     },

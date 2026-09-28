@@ -131,6 +131,7 @@ describe("InProcessHubController", () => {
         return {
           port: hub.port,
           host: hub.host,
+          loadedRooms: () => hub.loadedRooms(),
           async close(): Promise<void> {
             await hub.close()
             throw new Error("simulated close failure")

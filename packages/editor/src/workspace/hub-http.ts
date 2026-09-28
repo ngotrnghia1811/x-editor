@@ -34,8 +34,11 @@ export function roomDeleteMetadata(snapshot: DocumentSummary): RoomDeleteMetadat
 // vector of the document as this machine knew it at the delete. The hub
 // keeps the room when it holds a change that this vector does not cover
 // (`packages/hub/src/server.ts`).
+// `copiedTo` names the new room of an undo: the hub then drops the old room
+// with no trash item, once the new room holds every item of it.
 export interface RoomDeleteBody extends RoomDeleteMetadata {
   seenStateVector?: string
+  copiedTo?: string
 }
 
 // Unit 25A: the HTTP status of the hub, or null when the request did not

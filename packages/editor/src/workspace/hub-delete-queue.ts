@@ -27,6 +27,11 @@ import type { HubDeleteAnswer, RoomDeleteBody, RoomDeleteMetadata } from "./hub-
 //   cover. The queue then drops the delete, and `onKept` puts the document
 //   back in the list, so the later change stays visible.
 // - The queue drops a delete when the index holds the document again.
+// - The undo of a delete (`discard`) turns the delete into a drop of the old
+//   room with no trash item (`copiedTo`), because the state lives in the new
+//   room now. The hub drops the old room only when the new room on the hub
+//   holds every item of it, and answers 412 until then, so the queue keeps
+//   the request and asks again.
 // - A document with no local state at the delete (this machine never had
 //   its text) sends no vector. The hub then deletes it as before Unit 25A.
 
@@ -69,7 +74,9 @@ export function classifyHubDeleteAnswer(answer: HubDeleteAnswer): HubDeleteOutco
   // WHY 403 is a retry: the hub refuses a page origin that is not allowed
   // yet. The user can add it (`X_EDITOR_ALLOWED_ORIGINS`), and the next
   // flush works.
-  if (status === 403 || status === 408 || status === 429 || status >= 500) return "retry"
+  // WHY 412 is a retry: after an undo, the new room reaches the hub a moment
+  // later (`workspace/room-state.ts`, `seedRoomState`).
+  if (status === 403 || status === 408 || status === 412 || status === 429 || status >= 500) return "retry"
   return "drop"
 }
 
@@ -109,7 +116,8 @@ export interface HubDeleteQueueOptions {
 export interface HubDeleteQueue {
   add(room: string, metadata: RoomDeleteMetadata, state: Uint8Array | null): void
   release(room: string): void
-  cancel(room: string): void
+  // The undo of the delete of `room` put its state into `copiedTo`.
+  discard(room: string, copiedTo: string): void
   // Sends every released delete. Resolves after the pass. Never rejects.
   flush(): Promise<void>
   entries(): QueuedHubDelete[]
@@ -122,6 +130,7 @@ function parseEntry(text: string | null): QueuedHubDelete | null {
     const body = value["body"] as Record<string, unknown> | undefined
     if (typeof value["room"] !== "string" || typeof body !== "object" || body === null || typeof body["title"] !== "string") return null
     const vector = body["seenStateVector"]
+    const copiedTo = body["copiedTo"]
     return {
       room: value["room"],
       queuedAt: typeof value["queuedAt"] === "number" ? value["queuedAt"] : 0,
@@ -134,6 +143,7 @@ function parseEntry(text: string | null): QueuedHubDelete | null {
         updatedAt: typeof body["updatedAt"] === "number" ? body["updatedAt"] : 0,
         pinned: body["pinned"] === true,
         ...(typeof vector === "string" ? { seenStateVector: vector } : {}),
+        ...(typeof copiedTo === "string" ? { copiedTo } : {}),
       },
     }
   } catch {
@@ -216,8 +226,13 @@ export function createHubDeleteQueue(options: HubDeleteQueueOptions): HubDeleteQ
       if (entry) entry.released = true
     },
 
-    cancel(room): void {
-      forget(room)
+    discard(room, copiedTo): void {
+      const entry = entries.get(room)
+      if (!entry) return
+      const { seenStateVector: _unused, ...fields } = entry.body
+      const discarded: QueuedHubDelete = { ...entry, released: true, body: { ...fields, copiedTo } }
+      entries.set(room, discarded)
+      storeEntry(discarded)
     },
 
     flush(): Promise<void> {

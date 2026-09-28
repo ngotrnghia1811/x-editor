@@ -20,11 +20,13 @@ import type { DocumentSummary } from "../documents/document-index"
 //    holds it and does not send it yet.
 // 2. `releaseHubDelete` lets the queue send it, when the undo is no longer
 //    possible: the toast closed with no undo, or a newer delete replaced it.
-// 3. `cancelHubDelete` removes it, for an undo.
+// 3. `discardHubDelete` turns it into a drop of the old room with no trash
+//    item, for an undo. The undo restores the state under a new id.
 // WHY the hub delete waits for the end of the undo: before, an undo left a
 // copy of the document in the hub trash, and a later restore of that copy
 // made a second document. A delete that never reached the hub makes no
-// trash item, so an undo leaves nothing behind, also when the hub is away.
+// trash item, and the drop after the undo makes none either, also when the
+// hub is away at the undo.
 //
 // Every effect is a dependency, so `tests/delete-undo.test.ts` checks the
 // order of the steps under plain Node, with no editor and no IndexedDB.
@@ -45,7 +47,7 @@ export interface DeleteUndoDependencies {
   // Unit 25A: `state` gives the state vector that the queued delete sends.
   queueHubDelete(id: string, snapshot: DocumentSummary, state: Uint8Array | null): void
   releaseHubDelete(id: string): void
-  cancelHubDelete(id: string): void
+  discardHubDelete(id: string, copiedTo: string): void
   newId(): string
   // Resolves when the local copy of `id` holds `state`.
   seedState(id: string, state: Uint8Array): Promise<void>
@@ -121,14 +123,14 @@ export function createDeleteUndo(deps: DeleteUndoDependencies): DeleteUndo {
       pending = null
       const state = await current.state
       await current.queued
-      // Unit 25A: the hub delete never went out, so the hub trash gets no
-      // copy of this document.
-      deps.cancelHubDelete(current.snapshot.id)
       const id = deps.newId()
       // WHY the state first: a click on the restored entry must never open
       // an empty local copy.
       await deps.seedState(id, state)
       deps.restoreEntry(current.snapshot, id)
+      // Unit 25A: the hub delete never went out as a trash delete. The old
+      // room now leaves the hub with no trash item.
+      deps.discardHubDelete(current.snapshot.id, id)
       return { id, wasOpen: current.wasOpen }
     },
 

@@ -40,7 +40,7 @@ function createWorld(openId: string | null) {
     },
     queueHubDelete: (id, snapshot, state) => log.push(`queue hub delete ${id} (${snapshot.title}, ${state === null ? "no state" : `${state.byteLength} bytes`})`),
     releaseHubDelete: (id) => log.push(`release hub delete ${id}`),
-    cancelHubDelete: (id) => log.push(`cancel hub delete ${id}`),
+    discardHubDelete: (id, copiedTo) => log.push(`discard hub delete ${id} -> ${copiedTo}`),
     newId: () => `restored-${++nextId}`,
     seedState: async (id, state) => {
       log.push(`seed ${id}`)
@@ -87,9 +87,11 @@ describe("createDeleteUndo", () => {
     expect(world.log).toEqual(["encode a", "switch away from a", "remove a", "deleted Alpha", "queue hub delete a (Alpha, 3 bytes)"])
   })
 
-  // Unit 25A, the undo toast trash copy: an undo cancels the queued hub
-  // delete, so the hub trash never gets a copy of the restored document.
-  it("cancels the queued hub delete on undo, after the delete was queued, and never releases it", async () => {
+  // Unit 25A, the undo toast trash copy: an undo turns the queued hub
+  // delete into a drop of the old room with no trash item, after the new
+  // room holds the state, so the hub trash never gets a copy of the
+  // restored document.
+  it("turns the queued hub delete into a drop of the old room on undo, after the restore, and never releases it", async () => {
     const world = createWorld("b")
     const controller = createDeleteUndo(world.deps)
     await controller.deleteDocument("a")
@@ -97,7 +99,8 @@ describe("createDeleteUndo", () => {
     world.resolveCapture(new Uint8Array([4]))
     await undo
     const hubSteps = world.log.filter((line) => line.includes("hub delete"))
-    expect(hubSteps).toEqual(["queue hub delete a (Alpha, 1 bytes)", "cancel hub delete a"])
+    expect(hubSteps).toEqual(["queue hub delete a (Alpha, 1 bytes)", "discard hub delete a -> restored-1"])
+    expect(world.log.indexOf("restore restored-1")).toBeLessThan(world.log.indexOf("discard hub delete a -> restored-1"))
   })
 
   it("releases the hub delete when the toast ends with no undo, also before the state is saved", async () => {

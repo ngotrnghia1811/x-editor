@@ -88,6 +88,15 @@ describe("roomDeleteBody (Unit 24B, Unit 25A)", () => {
     expect(body).toEqual({ title: "T", titleIsExplicit: false, createdAt: null, updatedAt: null, pinned: true, seenStateVector: "AQID" })
   })
 
+  it("passes on the copy room of an undo only when the hub would accept its name", () => {
+    const good = JSON.parse(roomDeleteBody({ title: "T", copiedTo: "room-new" }) ?? "null") as Record<string, unknown>
+    expect(good["copiedTo"]).toBe("room-new")
+    for (const copiedTo of ["a/b", "", "__index", 7]) {
+      const body = JSON.parse(roomDeleteBody({ title: "T", copiedTo }) ?? "null") as Record<string, unknown>
+      expect(body["copiedTo"]).toBeUndefined()
+    }
+  })
+
   it("drops a state vector that is not base64 text", () => {
     for (const seenStateVector of [42, "not base64!", "A".repeat(900 * 1024 + 4)]) {
       const body = JSON.parse(roomDeleteBody({ title: "T", seenStateVector }) ?? "null") as Record<string, unknown>
