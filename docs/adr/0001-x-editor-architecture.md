@@ -1,7 +1,7 @@
 # ADR 0001: x-editor Architecture
 
 **Date:** 2026-09-14
-**Status:** Accepted for Decision 1 through Decision 8. Decision 7 accepted 2026-09-21. Decision 8 accepted 2026-09-28.
+**Status:** Accepted for Decision 1 through Decision 9. Decision 7 accepted 2026-09-21. Decision 8 and Decision 9 accepted 2026-09-28.
 
 ## Context
 
@@ -221,6 +221,35 @@
   - An edit that a machine made while the hub was away, in a document that is closed now, reaches the hub only when the document opens again. That is the behavior from before this decision.
   - A search right after the start can miss a document that the first pass did not reach yet. Quick open says how many documents are not ready.
   - The page memory grows with the text of all documents: 7.2 MB and 9.2 MB in two runs for 2.8 MB of text, because the page keeps a lower-case copy too.
+
+## Decision 9: Hub room unload, the deleted room guard, and the queued hub delete
+
+- **Status:** Accepted, 2026-09-28 (Unit 25A).
+- **Decision:**
+  - The hub drops a room from memory 10 seconds after its last client left, after it wrote the room to its file, and to Drive when that tier is on (`packages/hub/src/server.ts`, `ROOM_UNLOAD_GRACE_MS`).
+    - A room stays in memory while a tier does not take its state, and the hub tries again after the next grace.
+    - The load, the unload, and the delete of one room name run one at a time.
+  - The hub keeps the name of each room that it deleted (`deleted-rooms.jsonl` in the data folder, plus the old names of the trash items). It refuses a WebSocket to such a name with close code 4404, before it loads anything.
+  - The editor keeps each hub delete in a persisted queue (`packages/editor/src/workspace/hub-delete-queue.ts`), one `localStorage` key for each room.
+    - The queue sends a delete only after its undo is no longer possible, and whenever the hub answers again.
+    - The delete carries the state vector of the document as the deleting machine knew it. The hub keeps the room, and answers 409, when the room holds an item outside that vector. The editor then puts the document back in its list.
+    - An undo turns the queued delete into a drop of the old room with no trash item (`copiedTo`). The hub runs it only when the new room on the hub holds every item of the old room, and answers 412 until then.
+- **Reasons:**
+  - Since Decision 8, every machine pulls every document once each 10 minutes. With no unload, one pass left every document in hub memory. `scripts/measure-hub-memory.mjs` measured 240 documents with 11.1 million characters: the heap used grew from 12.0 MiB to 66.3 MiB and stayed there. With the unload, it went back to 13.3 MiB within 20 seconds.
+  - 10 seconds covers a reconnect of `y-websocket` after a short drop and a switch back to the same document, so neither reads the file again. The replication queue closes each room at once and comes back only after 10 minutes, so a longer grace keeps rooms for no reader.
+  - A refusal, not an open and a drop: an open reads the disk and Drive, and a `WebsocketProvider` answers the sync of an empty room with its own copy of the old text. The refusal happens before any message. Close code 4404 is in the range where `y-websocket` does not reconnect, and the pull of Decision 8 ends with an error and no retry.
+  - A persisted queue: a delete while the hub was away never reached the hub trash, and a reload lost it. The state vector rule keeps a later edit of another machine: a delete cannot remove text that the deleting machine never saw.
+  - The delete after the undo ends: before, an undo left a copy in the hub trash, and a later restore of that copy made a second document.
+- **Rejected alternatives:**
+  - No grace, an unload at once: every reconnect and every quick switch reads the file again.
+  - A delete that goes to the hub at once, and an undo that removes the trash item later: the undo then needs the hub, and a hub that is away at the undo leaves the copy.
+  - A delete by time, the last delete wins: the clocks of the three machines differ, and a later edit on another machine is lost.
+- **Consequences:**
+  - Right after one pass, every document is still in memory, because the pass takes less than 1 second. The peak stays the same. The unload lowers the memory after the pass.
+  - A change that only removes text adds no Yjs item, so the state vector rule does not see it, and the queued delete runs.
+  - The hub delete of a document arrives up to about 7 seconds after the delete, or later while the pointer rests on the message.
+  - The hub keeps one line for each deleted room name, with no purge. The editor names each document with a new random UUID, so a name never comes back.
+  - An old room of an undo stays on the hub until the new room reaches the hub. A new room that never reaches the hub keeps the old room on the hub, and the queue asks again every 5 minutes.
 
 ## Markdown fidelity contract
 

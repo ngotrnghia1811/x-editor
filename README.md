@@ -120,6 +120,10 @@ The editor keeps every document in a left sidebar.
      machines as a new document.
    - When the editor is connected to a hub, the hub keeps the deleted
      document in its trash for 30 days. See "Trash" below.
+   - The delete reaches the hub only after the message closes with no
+     undo: the time ran out, you pressed Escape or **Dismiss**, or a newer
+     delete replaced the message. Until then, the hub keeps the room as it
+     is. See "Delete while the hub is away" below.
 5. Click **Pin** next to a document to keep it at the top of the list.
    Click **Unpin** to put it back in time order. The pin syncs to every
    machine. The command palette also offers **Pin this document** and
@@ -161,10 +165,16 @@ machine that connects to the hub sees the same trash.
   when it starts and then once an hour. No command empties the trash or
   deletes an item at once.
 - The trash needs a hub. With no hub address, the dialog says so. A delete
-  while the hub is away does not reach the trash.
+  while the hub is away reaches the trash when the hub is back. See "Delete
+  while the hub is away" below.
 - A document that the hub never received does not go to the trash.
-- **Undo** in the delete message still works as before. The hub trash also
-  keeps a copy of a delete that you undid, until the 30 days end.
+- **Undo** in the delete message leaves no copy in the trash. The old room
+  leaves the hub with no trash item, after the restored document reached
+  the hub. So a later restore from the trash cannot make a second document.
+- The hub refuses a room name that it deleted, also after a restart. A
+  machine that still knows the old name cannot bring the room back, and the
+  hub makes no empty room and no room file for it. See "Hub memory and
+  deleted rooms" below.
 - In the desktop app, the main process asks the hub for the list and the
   restore, because the window blocks a direct HTTP call. In a browser tab,
   the page asks the hub itself. The hub answers only an allowed origin (see
@@ -173,6 +183,33 @@ machine that connects to the hub sees the same trash.
   document at once. The trash holds the text, because the hub reads the
   Drive copy into the trash first. A restore writes the new document to
   Drive again.
+
+### Delete while the hub is away
+
+The editor keeps each hub delete in a queue in the browser's own local
+storage, one key for each document (`x-editor.hub-delete.<room>`). The
+queue keeps the delete across a reload and a quit.
+
+- The queue sends a delete when the hub answers: at start, when the
+  connection to the hub comes back, after the delete message closes, and
+  every 5 minutes.
+- The delete then reaches the hub trash, the same as a delete while the hub
+  answers.
+- A delete keeps no queue entry when the editor has no hub address, because
+  no hub had the document.
+
+The rule that protects a later change on another machine:
+
+- The delete names every change that this machine had seen when you deleted
+  the document (the Yjs state vector of the document).
+- The hub keeps the room when it holds a change that this machine had not
+  seen, for example a paragraph that another machine typed later. The
+  editor then puts the document back in the list, under its old name, and
+  shows a message.
+- A change that only removes text adds no new Yjs item, so this rule does
+  not see it. That delete runs.
+- A document with no local copy at the delete sends no state vector. The hub
+  then deletes it, the same as before.
 
 ### Offline copy of every document
 
@@ -476,6 +513,48 @@ Two machines share one document by opening the same sidebar entry. See
 "Multiple documents" above for the sidebar controls, and for how the
 `?room=` address in the URL now follows the open document automatically.
 
+### Hub memory and deleted rooms
+
+The hub keeps a document in memory only while a machine has it open.
+
+- When the last machine closes a document, the hub waits 10 seconds, writes
+  the document to its file (and to Google Drive, when that tier is on), and
+  then drops it from memory. The next open reads the file again.
+- A machine that opens the document again within the 10 seconds gets it
+  from memory, with no file read. That covers a short network drop and a
+  switch back to the same document.
+- The hub drops a document only after every storage tier has it. While a
+  Google Drive write fails, the document stays in memory, and the hub tries
+  again 10 seconds later.
+- A document that a machine only read makes no file write and no Drive
+  chunk.
+
+The hub refuses a WebSocket to a document that it deleted, with close code
+4404. The editor and the offline copy do not try that document again. The
+hub keeps the deleted names in `deleted-rooms.jsonl` in its data folder, one
+line for each delete, and also reads the names of the items in its trash.
+
+Measure the memory of the hub before and after one pass of the offline copy
+of 240 documents:
+
+```sh
+node scripts/measure-hub-memory.mjs
+```
+
+The script starts a hub on a free loopback port with Drive off, pulls every
+document once, and prints the memory at start, right after the pass, and
+20 seconds later. Unit 25A measured on this Mac, with 11.1 million
+characters in 240 documents:
+
+| Moment | Before the unload (heap used, RSS) | With the unload (heap used, RSS) |
+|---|---|---|
+| At start | 12.0 MiB, 99 to 100 MiB | 12.1 MiB, 97.5 MiB |
+| Right after the pass | 66.3 MiB, 199 to 211 MiB | 66.4 MiB, 205.6 MiB |
+| 20 seconds after the pass | 66.2 to 66.3 MiB, 119 to 122 MiB | 13.3 MiB, 73.6 MiB |
+
+The pass takes less than 1 second, so every document is still in memory
+right after it. The unload frees them within the 10 seconds of grace.
+
 ### If the hub does not answer
 
 The connection panel explains the state in plain words. After 10
@@ -737,6 +816,10 @@ build and a test hub with Drive off:
 node scripts/verify-trash-browser.mjs
 ```
 
+The trash check also proves that **Undo** leaves no copy in the trash, and
+that a delete while the page is disconnected keeps a document that another
+client changed after the delete.
+
 Check the offline copy and the full-text search of quick open in a real
 browser, against `vite preview` of the build and a test hub with Drive off.
 The script also measures a first copy of 200 documents of mixed size and the
@@ -902,14 +985,31 @@ pnpm install-fleet
        The install replaces an older backup.
      - macOS copies the app with `ditto`.
      - A table row checks that the installed app matches the build, with the same app id and product name.
-  6. Cleanup: the temporary folder goes, with the clone, `node_modules`, and the build output.
+  6. Launch check, right after each install. With `--restart`, it runs before the real app starts again.
+     - The installed app starts with a temporary profile (`--user-data-dir` in the build folder).
+       - Your documents and settings stay untouched.
+       - A running x-editor does not block the check, because the profile folder differs.
+     - The check reads the window over the DevTools port on 127.0.0.1 (`scripts/appimage-cdp-probe.mjs --action launch`):
+       - The editor loads from the package, and a full page load gives no console error.
+       - The check types nothing and does not touch the clipboard.
+     - The app starts no hub and joins no hub:
+       - A new profile holds no "Act as hub" choice and no hub address.
+       - `X_EDITOR_HUB_PORT` is a free port, never 17017, and `X_EDITOR_DRIVE=0` is set.
+       - A row counts the TCP sockets of the app on port 17017. It must be 0.
+     - On Ubuntu, the app starts from the `Exec` line of the installed desktop entry, with no `--no-sandbox`.
+       - A row checks that each renderer process runs with the Chromium sandbox: seccomp mode 2 and a namespace of its own.
+     - SIGTERM quits the app. All its processes must end within 20 s, and the temporary profile goes.
+  7. Cleanup: the temporary folder goes, with the clone, `node_modules`, and the build output.
 - Your documents stay. The install never touches the `userData` folder of the app, and it never changes the
   app id (`com.x-editor.desktop`) or the product name (`x-editor`), so the new app reads the same folder.
 - The app is not signed. This is a personal project for 3 known machines.
 - Ubuntu 24.04 blocks the user namespaces that the Chromium sandbox can use.
   - The desktop entry does not turn the sandbox off.
+  - The `AppRun` script inside the AppImage (from electron-builder) adds `--no-sandbox` by itself when
+    `unshare -Ur true` fails. The app then starts, but with the Chromium sandbox off.
+    On `my-linux`, the launch check of Unit 25A showed this: its sandbox row fails.
   - The summary then prints two `sudo` commands that add an AppArmor profile for the installed path.
-    Use them only if the app does not start and its output names the sandbox.
+    Not verified: that this profile turns the sandbox on.
 - Logs: `.fleet-logs/<timestamp>-install/` holds `summary.txt`, `summary.json`, `run.log`, and one folder per machine.
 - Stop the run with Ctrl+C: the running steps stop, and the cleanup removes the temporary folders.
   An install that already started its final swap finishes it, so the target never stays empty.
@@ -924,7 +1024,8 @@ pnpm install-fleet-harness
 ```
 
 The test runs a normal install, a skip for a running app, a `--restart`, and a
-Ctrl+C during the build.
+Ctrl+C during the build. It also runs the launch check with an app that runs
+with the sandbox off, and with an app that shows no editor.
 
 ## What does not work yet
 
