@@ -8,6 +8,12 @@
 // 3. open the sidebar Trash dialog and find the row,
 // 4. press Restore, and check the new document, its title and text, and
 //    the hub trash folder.
+// Unit 25A adds:
+// 5. Undo from the delete toast leaves no copy in the hub trash, and the old
+//    room leaves the hub.
+// 6. A delete while the page is disconnected waits in the queue. Another
+//    client edits the room on the hub first. At the reconnect, the hub keeps
+//    the room (409), and the document comes back to the list with the edit.
 // The page origin is `http://localhost:<port>`, a loopback origin that the
 // hub origin policy allows, so the browser `fetch` path runs, not the
 // desktop main process path.
@@ -22,6 +28,7 @@ import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { chromium } from "playwright"
+import { editRoom } from "./lib/remote-documents.mjs"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, "..")
@@ -100,6 +107,19 @@ function roomOf(page) {
   return page.evaluate(() => new URL(location.href).searchParams.get("room"))
 }
 
+// A new document with a title and body text. Resolves its room name.
+async function makeDocument(page, title, body) {
+  const before = await roomOf(page)
+  await page.getByRole("button", { name: "New document", exact: true }).click()
+  await page.waitForFunction((previous) => new URL(location.href).searchParams.get("room") !== previous, before, { timeout: TIMEOUT_MS })
+  await page.locator("#editor-root .milkdown").first().waitFor({ timeout: TIMEOUT_MS })
+  await page.locator(".x-title-input").click()
+  await page.locator(".x-title-input").fill(title)
+  await page.locator(".x-title-input").press("Enter")
+  await page.keyboard.type(body)
+  return roomOf(page)
+}
+
 async function main() {
   if (!process.argv.includes("--skip-build")) {
     const build = spawnSync("pnpm", ["--filter", "@x-editor/editor", "build"], { cwd: REPO_ROOT, stdio: "inherit" })
@@ -170,6 +190,8 @@ async function main() {
     const roomFile = path.join(dataDir, `${room}.ybin`)
     const saved = await poll(() => existsSync(roomFile), TIMEOUT_MS)
     await page.locator(".x-sidebar-item.is-current .x-sidebar-item-delete").click()
+    // Unit 25A: the hub delete waits until the undo ends. Dismiss ends it.
+    await page.locator(".x-undo-toast-dismiss").click({ timeout: TIMEOUT_MS })
     const trashed = await poll(async () => (await hubTrash(dataDir)).some((item) => item.title === title && item.room === room), TIMEOUT_MS)
     record("Delete moves the document into the hub trash with its title", saved && trashed && !existsSync(roomFile), `room=${room}, hub room file saved=${saved}, in hub trash=${trashed}, room file gone=${!existsSync(roomFile)}`)
 
@@ -223,6 +245,88 @@ async function main() {
     const afterReload = await page.locator(".x-sidebar-item-title", { hasText: title }).count()
     record("The restored document stays in the list after a reload", afterReload === 1, `rows with the title after reload=${afterReload}`)
     record("No console error in the page", consoleErrors.length === 0, consoleErrors.length === 0 ? "no console errors" : JSON.stringify(consoleErrors))
+    const errorsBeforeQueue = consoleErrors.length
+
+    // 5. Unit 25A: Undo leaves no copy in the hub trash.
+    const undoTitle = "Browser Undo Target"
+    const undoRoom = await makeDocument(page, undoTitle, "Browser undo body text")
+    const undoFile = path.join(dataDir, `${undoRoom}.ybin`)
+    const undoSaved = await poll(() => existsSync(undoFile), TIMEOUT_MS)
+    await page.locator(".x-sidebar-item.is-current .x-sidebar-item-delete").click()
+    await page.locator(".x-undo-toast-action").click({ timeout: TIMEOUT_MS })
+    const restoredRows = await page
+      .waitForFunction((want) => [...document.querySelectorAll(".x-sidebar-item-title")].filter((element) => element.textContent === want).length === 1, undoTitle, { timeout: TIMEOUT_MS })
+      .then(
+        () => true,
+        () => false,
+      )
+    // The drop of the old room waits until the restored room is on the hub.
+    const oldGone = await poll(() => !existsSync(undoFile), 3 * TIMEOUT_MS)
+    const undoTrash = (await hubTrash(dataDir)).filter((item) => item.room === undoRoom || item.title === undoTitle).length
+    await page.getByRole("button", { name: "Trash", exact: true }).click()
+    await page
+      .waitForFunction(() => document.querySelector(".x-trash-item") !== null || !["", "Loading the trash."].includes(document.querySelector(".x-trash-status")?.textContent ?? ""), null, { timeout: TIMEOUT_MS })
+      .catch(() => {})
+    const undoListed = await page.locator(".x-trash-item", { hasText: undoTitle }).count()
+    await page.keyboard.press("Escape")
+    record(
+      "Undo restores the document once, and leaves no copy in the hub trash, and the old room leaves the hub",
+      undoSaved && restoredRows && oldGone && undoTrash === 0 && undoListed === 0,
+      `old room=${undoRoom}, hub room file saved=${undoSaved}, one row with the title after the undo=${restoredRows}, old room file gone=${oldGone}, hub trash items for it=${undoTrash}, Trash dialog rows for it=${undoListed}`,
+    )
+
+    // 6. Unit 25A: a queued delete does not remove a room that another
+    // client changed after the delete.
+    const keptTitle = "Browser Kept Target"
+    const keptRoom = await makeDocument(page, keptTitle, "Browser kept first text")
+    const keptFile = path.join(dataDir, `${keptRoom}.ybin`)
+    const keptSaved = await poll(() => existsSync(keptFile), TIMEOUT_MS)
+    // The index holds the title on the hub before the page goes offline.
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+    await page.locator(".x-connection-toggle").click()
+    await page.getByRole("button", { name: "Disconnect", exact: true }).click()
+    await page.keyboard.press("Escape")
+    await page.locator(".x-sidebar-item.is-current .x-sidebar-item-delete").click()
+    await page.locator(".x-undo-toast-dismiss").click({ timeout: TIMEOUT_MS })
+    const queued = await page.evaluate((room) => localStorage.getItem(`x-editor.hub-delete.${room}`) !== null, keptRoom)
+    const leftList = (await page.locator(".x-sidebar-item-title", { hasText: keptTitle }).count()) === 0
+    const laterEdit = "later edit from another machine"
+    await editRoom(`ws://127.0.0.1:${hubPort}`, keptRoom, (doc, Y) => {
+      const element = new Y.XmlElement("paragraph")
+      element.insert(0, [new Y.XmlText(laterEdit)])
+      const fragment = doc.getXmlFragment("prosemirror")
+      fragment.insert(fragment.length, [element])
+    })
+    await page.locator(".x-connection-toggle").click()
+    await page.getByRole("button", { name: "Connect", exact: true }).click()
+    await page.keyboard.press("Escape")
+    const back = await page
+      .waitForFunction((id) => document.querySelector(`.x-sidebar-item[data-document-id="${id}"]`) !== null, keptRoom, { timeout: TIMEOUT_MS })
+      .then(
+        () => true,
+        () => false,
+      )
+    const alertText = (await page.locator(".x-app-alert").textContent().catch(() => "")) ?? ""
+    const queueEmpty = await poll(() => page.evaluate((room) => localStorage.getItem(`x-editor.hub-delete.${room}`) === null, keptRoom), TIMEOUT_MS)
+    if (back) await page.locator(`.x-sidebar-item[data-document-id="${keptRoom}"] .x-sidebar-item-title`).click()
+    const showsEdit = await page
+      .waitForFunction((text) => (document.querySelector("#editor-root")?.textContent ?? "").includes(text), laterEdit, { timeout: TIMEOUT_MS })
+      .then(
+        () => true,
+        () => false,
+      )
+    const keptTrash = (await hubTrash(dataDir)).filter((item) => item.room === keptRoom).length
+    record(
+      "A delete while disconnected waits in the queue, and does not remove a room that another client changed after it: the document comes back with the change",
+      keptSaved && queued && leftList && back && queueEmpty && showsEdit && existsSync(keptFile) && keptTrash === 0,
+      `room=${keptRoom}, saved=${keptSaved}, queued while disconnected=${queued}, left the list=${leftList}, back in the list after the reconnect=${back}, alert="${alertText}", queue empty=${queueEmpty}, shows the later edit=${showsEdit}, hub room file kept=${existsSync(keptFile)}, hub trash items for it=${keptTrash}`,
+    )
+
+    // The browser logs each 4xx answer of a fetch as a console error. The
+    // hub answers 409 for the kept room, and can answer 412 for the undo
+    // drop before the restored room reaches it. Every other error fails.
+    const unexpected = consoleErrors.slice(errorsBeforeQueue).filter((text) => !/the server responded with a status of (409|412)/.test(text))
+    record("No other console error during the queue checks", unexpected.length === 0, `errors=${JSON.stringify(consoleErrors.slice(errorsBeforeQueue))}`)
   } finally {
     await browser?.close().catch(() => {})
     await stop(preview)
