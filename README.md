@@ -174,6 +174,40 @@ machine that connects to the hub sees the same trash.
   Drive copy into the trash first. A restore writes the new document to
   Drive again.
 
+### Offline copy of every document
+
+Each machine keeps a copy of every document in the list, also of a document
+that it never opened. A background queue copies each document from the hub
+into the browser's own IndexedDB storage. You can then open and search every
+document while the hub is away.
+
+- A line below the document list says how many documents this machine can
+  show with no hub, for example `180 of 200 documents available offline` or
+  `All 200 documents available offline`. Point at the line for more detail.
+  The line shows only when a hub address is set.
+- The queue copies one document at a time. Each copy opens the document, gets
+  the newest changes from the hub, and closes the document again, so the
+  window never holds every document in memory.
+- The queue pauses while you type. It goes on after 3 seconds with no key
+  press. A copy that already runs finishes first, because one copy takes a
+  few milliseconds.
+- The open document keeps its own connection to the hub. The queue never
+  opens a second connection for it.
+- The queue stays current:
+  - A new document, or a document with a new change time in the list, goes
+    back into the queue. The machine that edits a document writes the change
+    time 5 seconds after the last key.
+  - When the connection to the hub comes back, every document goes back into
+    the queue.
+  - Every 10 minutes, every document goes back into the queue, for a change
+    that the list did not show.
+- A document that leaves the list is never copied. A copy that runs for it
+  stops, and the local copy goes.
+- A copy only reads from the hub. It never sends text to the hub, so it
+  cannot bring back a document that another machine deleted. An edit that
+  this machine made while the hub was away still reaches the hub when you
+  open that document again, the same as before.
+
 ### Title above the editor
 
 A large title field sits above the document text. It shows the same
@@ -260,8 +294,21 @@ Press Ctrl+Shift+P (Cmd+Shift+P on macOS) to open the command palette.
   and the Markdown source pane.
 
 Press Ctrl+P (Cmd+P on macOS) to open quick open. Type part of a document
-title, then press Enter to open that document. In a browser, this
-shortcut opens quick open instead of the print dialog.
+title, or a word from the text of a document, then press Enter to open that
+document. In a browser, this shortcut opens quick open instead of the print
+dialog.
+
+- The documents whose title matches come first. The documents whose text
+  matches come below them, with a short piece of the text around the match.
+  The search ignores case.
+- Enter on a text match opens the document, scrolls to the first match, and
+  selects it.
+- The search reads the local copies (see "Offline copy of every document"),
+  so it works with no hub. It shows at most 50 text matches.
+- The search text of each document stays in the memory of the window. The
+  queue reads it when it copies the document, so a search right after the
+  start can miss a document that the queue did not reach yet. Quick open
+  then says how many documents are not ready for search.
 
 ### Focus mode
 
@@ -688,6 +735,15 @@ build and a test hub with Drive off:
 
 ```sh
 node scripts/verify-trash-browser.mjs
+```
+
+Check the offline copy and the full-text search of quick open in a real
+browser, against `vite preview` of the build and a test hub with Drive off.
+The script also measures a first copy of 200 documents of mixed size and the
+time of one search:
+
+```sh
+node scripts/verify-offline-browser.mjs
 ```
 
 Check that typed text survives a reload or a quit at once after the last

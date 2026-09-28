@@ -1,7 +1,7 @@
 # ADR 0001: x-editor Architecture
 
 **Date:** 2026-09-14
-**Status:** Accepted for Decision 1 through Decision 7. Decision 7 accepted 2026-09-21.
+**Status:** Accepted for Decision 1 through Decision 8. Decision 7 accepted 2026-09-21. Decision 8 accepted 2026-09-28.
 
 ## Context
 
@@ -200,6 +200,27 @@
     - If Epiphany shows none of these 3 defects on the target Ubuntu release, treat this as evidence that Tauri stays viable. Weigh its memory and install-size margins against the other defects in the documented list, for example the shadow-DOM defect and the graphics defects.
   - The trigger test above never ran. The user's direct instruction on 2026-09-21 settled Decision 7 ahead of it, so this record stays for history, not as an open gate.
   - This choice can still reopen later, for example if a future Ubuntu release changes the WebKitGTK picture enough to revisit Tauri.
+
+## Decision 8: Offline copy of every document, and an in-memory search text
+
+- **Status:** Accepted, 2026-09-28 (Unit 24C, items S1 and O1).
+- **Decision:**
+  - Each machine keeps a local IndexedDB copy of every document in the synced index, not only of the documents it opened.
+  - A background queue in the editor page (`packages/editor/src/offline/replication-queue.ts`) copies one document at a time. It skips the open document and every document that left the index, and it pauses while the user types.
+  - A copy is a pull only (`packages/sync/src/replicate-room.ts`). The client sends its state vector on the hub WebSocket and applies the answer. It never answers the sync step 1 of the hub, so it never sends an update.
+  - The copy job also reads the plain text of the document. The page keeps that text in memory, and the full-text search of quick open scans it. No search text goes to disk.
+- **Reasons:**
+  - The user asked for every document on every machine, and for a search of the document text that works offline.
+  - A `WebsocketProvider` answers the sync step 1 of the hub with the whole local state. After a delete on another machine, that answer writes the deleted text into a new room of the same name, and the hub saves it. `packages/hub/tests/replicate-room.test.ts` shows this, and shows that the pull does not do it.
+  - The copy job opens every document once per pass anyway, so the search text costs no second read. A quick open search of 200 documents with about 2.8 MB of text, with the render of the list, took 1.5 ms (median) and 2.9 ms (worst) in headless Chromium on this Mac, so an index structure or a search library adds no value at this size.
+- **Rejected alternatives:**
+  - A provider for each document, kept open: one socket and one `Y.Doc` in memory for each document, and the delete hazard above.
+  - A search text store on disk: a second copy of every text that must follow every delete, for a start that the local pass already makes fast (204 documents in about 0.4 s).
+  - A search library, for example a token index: a new dependency for a list of about 200 documents.
+- **Consequences:**
+  - An edit that a machine made while the hub was away, in a document that is closed now, reaches the hub only when the document opens again. That is the behavior from before this decision.
+  - A search right after the start can miss a document that the first pass did not reach yet. Quick open says how many documents are not ready.
+  - The page memory grows with the text of all documents: about 7 MB for 2.8 MB of text in the measured case, because the page keeps a lower-case copy too.
 
 ## Markdown fidelity contract
 
