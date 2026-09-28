@@ -11,7 +11,7 @@
 // packaged-shape app through Playwright's Electron support, not a mock.
 import { spawn, spawnSync } from "node:child_process"
 import { existsSync } from "node:fs"
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import net from "node:net"
 import os from "node:os"
@@ -1296,6 +1296,139 @@ async function runDesktopDeleteCheck(rows, page, hub) {
   }
 }
 
+// Unit 24B, S2: the items of the hub trash, read from the JSON files of
+// the test hub (`packages/hub/src/trash.ts`).
+async function readHubTrash(hub) {
+  const dir = path.join(hub.dataDir, "trash")
+  if (!existsSync(dir)) return []
+  const names = (await readdir(dir)).filter((name) => name.endsWith(".json"))
+  const items = []
+  for (const name of names) {
+    try {
+      items.push({ id: name.slice(0, -".json".length), ...JSON.parse(await readFile(path.join(dir, name), "utf-8")) })
+    } catch {
+      // A file that a delete writes at this moment. The next poll reads it.
+    }
+  }
+  return items
+}
+
+async function waitForAsync(check, timeoutMs) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (await check()) return true
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+  return check()
+}
+
+// Unit 24B, S2: a deleted document goes to the hub trash. The sidebar
+// "Trash" button lists it with its title and delete date, and Restore makes
+// a new document with the old title and text. The item then leaves the hub
+// trash. The list and the restore run through the main process, because
+// the window's Content-Security-Policy blocks a renderer `fetch` to the hub.
+async function runTrashCheck(rows, page, hub) {
+  const listLabel = "Trash list: a deleted document shows in the Trash dialog with its title and delete date"
+  const restoreLabel = "Trash restore: Restore makes a new document with the old title and text, and the item leaves the hub trash"
+  const title = "Verify Trash Target"
+  const body = "Verify trash body text"
+  const synced = await waitForConnectionLabel(page, "Synced", SYNC_TIMEOUT_MS)
+  const startRoom = await currentRoom(page)
+  await page.getByRole("button", { name: "New document", exact: true }).click()
+  await waitForRoomChange(page, startRoom)
+  const room = await currentRoom(page)
+  await page.locator("#editor-root .milkdown").first().waitFor({ timeout: WINDOW_READY_TIMEOUT_MS })
+  const field = page.locator(".x-title-input")
+  await field.click()
+  await field.fill(title)
+  // Enter saves the title and moves the caret into the body.
+  await field.press("Enter")
+  await page.keyboard.type(body)
+  const roomFile = path.join(hub.dataDir, `${encodeURIComponent(room ?? "")}.ybin`)
+  const fileCreated = await waitForCondition(() => existsSync(roomFile), SYNC_TIMEOUT_MS)
+
+  await page.locator(".x-sidebar-item.is-current .x-sidebar-item-delete").click()
+  const inHubTrash = await waitForAsync(async () => (await readHubTrash(hub)).some((item) => item.title === title && item.room === room), SYNC_TIMEOUT_MS)
+  const roomFileGone = !existsSync(roomFile)
+
+  await page.locator(".x-sidebar-trash-button").click()
+  const dialogShown = await page
+    .locator(".x-trash-backdrop:not([hidden])")
+    .waitFor({ timeout: 5000 })
+    .then(
+      () => true,
+      () => false,
+    )
+  const row = page.locator(".x-trash-item", { hasText: title })
+  const rowShown = await row
+    .first()
+    .waitFor({ timeout: SYNC_TIMEOUT_MS })
+    .then(
+      () => true,
+      () => false,
+    )
+  const dateText = rowShown ? ((await row.first().locator(".x-trash-item-date").textContent()) ?? "") : ""
+  const restoreButtons = rowShown ? await row.first().getByRole("button", { name: `Restore ${title}`, exact: true }).count() : 0
+  const dangerButtons = await page.locator(".x-trash").getByRole("button", { name: /empty|forever/i }).count()
+  const statusText = (await page.locator(".x-trash-status").textContent().catch(() => "")) ?? ""
+  addResult(
+    rows,
+    listLabel,
+    synced && fileCreated && inHubTrash && roomFileGone && dialogShown && rowShown && dateText.startsWith("Deleted ") && restoreButtons === 1 && dangerButtons === 0,
+    `synced=${synced}, deleted room="${room}", hub room file existed=${fileCreated}, hub trash has the title=${inHubTrash}, hub room file gone=${roomFileGone}, dialog shown=${dialogShown}, row shown=${rowShown}, date="${dateText}", Restore buttons on the row=${restoreButtons}, Empty or Delete forever buttons=${dangerButtons}, status="${statusText}"`,
+  )
+
+  if (!rowShown) {
+    addResult(rows, restoreLabel, false, "no trash row, so no Restore button")
+    if (await page.locator(".x-trash-backdrop").isVisible()) await page.keyboard.press("Escape")
+    await reopenRoom(page, startRoom)
+    return
+  }
+  const roomBeforeRestore = await currentRoom(page)
+  await row.first().getByRole("button", { name: `Restore ${title}`, exact: true }).click()
+  const restoredRoom = await page
+    .waitForFunction(
+      (skip) => {
+        const current = new URL(location.href).searchParams.get("room")
+        return current !== null && !skip.includes(current) ? current : null
+      },
+      [roomBeforeRestore, room],
+      { timeout: SYNC_TIMEOUT_MS },
+    )
+    .then(
+      (handle) => handle.jsonValue(),
+      () => null,
+    )
+  const textBack = await page
+    .waitForFunction((text) => (document.querySelector("#editor-root")?.textContent ?? "").includes(text), body, { timeout: SYNC_TIMEOUT_MS })
+    .then(
+      () => true,
+      () => false,
+    )
+  const currentTitle = (await page.locator(".x-sidebar-item.is-current .x-sidebar-item-title").textContent().catch(() => "")) ?? ""
+  const dialogClosed = (await page.locator(".x-trash-backdrop:not([hidden])").count()) === 0
+  const leftTrash = await waitForAsync(async () => !(await readHubTrash(hub)).some((item) => item.title === title), SYNC_TIMEOUT_MS)
+  const restoredFile = path.join(hub.dataDir, `${encodeURIComponent(restoredRoom ?? "")}.ybin`)
+  const restoredFileExists = restoredRoom !== null && existsSync(restoredFile)
+  addResult(
+    rows,
+    restoreLabel,
+    restoredRoom !== null && restoredRoom !== room && textBack && currentTitle === title && dialogClosed && leftTrash && restoredFileExists,
+    `restored room="${restoredRoom}" (deleted room="${room}"), text back=${textBack}, title="${currentTitle}" (want "${title}"), dialog closed=${dialogClosed}, item left the hub trash=${leftTrash}, hub room file of the new room=${restoredFileExists}`,
+  )
+  if (await page.locator(".x-trash-backdrop").isVisible()) await page.keyboard.press("Escape")
+  await reopenRoom(page, startRoom)
+}
+
+// The later checks type after text in the document that was open before
+// the trash check, so this opens that document again.
+async function reopenRoom(page, room) {
+  if (!room || (await currentRoom(page)) === room) return
+  await page.locator(`.x-sidebar-item[data-document-id="${room}"] .x-sidebar-item-title`).click()
+  await page.waitForFunction((want) => new URL(location.href).searchParams.get("room") === want, room, { timeout: SYNC_TIMEOUT_MS }).catch(() => {})
+  await page.locator("#editor-root .milkdown").first().waitFor({ timeout: WINDOW_READY_TIMEOUT_MS })
+}
+
 // Round 19, I1: `Mod-Shift-p` opens the palette, a typed filter narrows
 // it, and Enter runs a formatting command against the editor. The check
 // types a marker after the command and looks for it inside `<strong>`.
@@ -1766,6 +1899,79 @@ async function runPinCheck(rows, page) {
   )
 }
 
+// Unit 24B: typed text survives a reload that comes at once after the last
+// key. The hub address at this point names the in-process hub, which the
+// toggle check stopped, so the local IndexedDB copy is the only copy.
+// Before the unload journal of the open document, my-mini lost the text
+// in 8 of 8 tries (`scripts/diagnose-text-reload.mjs`). Three tries, each
+// in a new document. Do not add a wait before the reload.
+async function runTextReloadCheck(rows, page) {
+  const label = "Text reload: typed text survives a reload at once after the last key, with no hub (3 tries)"
+  const tries = []
+  for (let index = 1; index <= 3; index += 1) {
+    const text = `Verify reload text ${index} ${Math.random().toString(36).slice(2, 8)}`
+    const before = await currentRoom(page)
+    await page.getByRole("button", { name: "New document", exact: true }).click()
+    await waitForRoomChange(page, before)
+    const room = await currentRoom(page)
+    await page.locator("#editor-root .milkdown [contenteditable='true']").first().click()
+    await page.keyboard.type(text)
+    await page.reload()
+    await page.locator("#editor-root .milkdown").first().waitFor({ timeout: WINDOW_READY_TIMEOUT_MS })
+    const sameRoom = (await currentRoom(page)) === room
+    const kept = await page
+      .waitForFunction((want) => (document.querySelector("#editor-root")?.textContent ?? "").includes(want), text, { timeout: 3000 })
+      .then(
+        () => true,
+        () => false,
+      )
+    tries.push({ index, sameRoom, kept })
+  }
+  const connection = (await page.locator(".x-connection-label").textContent().catch(() => "")) ?? ""
+  addResult(
+    rows,
+    label,
+    tries.every((entry) => entry.sameRoom && entry.kept) && connection !== "Synced",
+    `${tries.map((entry) => `try ${entry.index}: room kept=${entry.sameRoom}, text kept=${entry.kept}`).join("; ")}, connection label="${connection}" (must not be Synced)`,
+  )
+}
+
+// Unit 24B: a pinned document opens at start. The check pins the second
+// row of the list, then loads the page with no `?room=` in the address,
+// which is how the app starts. The first row is the pinned one, and that
+// document opens (`startDocumentId` in `packages/editor/src/workspace/
+// start-document.ts`). Unpin then leaves no pin for the checks after this.
+async function runPinnedStartCheck(rows, page) {
+  const label = "Start document: with no room in the address, the pinned document opens first"
+  const ids = await page.locator(".x-sidebar-item").evaluateAll((items) => items.map((item) => item.dataset.documentId ?? ""))
+  const target = ids[1] ?? null
+  if (target === null) {
+    addResult(rows, label, false, `the list has ${ids.length} rows, and the check needs 2`)
+    return
+  }
+  const targetTitle = (await page.locator(`.x-sidebar-item[data-document-id="${target}"] .x-sidebar-item-title`).textContent()) ?? ""
+  const newest = ids[0]
+  await page.locator(`.x-sidebar-item[data-document-id="${target}"] .x-sidebar-item-pin`).click()
+  await page.evaluate(() => {
+    const url = new URL(location.href)
+    url.searchParams.delete("room")
+    location.replace(url.toString())
+  })
+  await page.waitForFunction(() => new URL(location.href).searchParams.get("room") !== null, null, { timeout: WINDOW_READY_TIMEOUT_MS }).catch(() => {})
+  await page.locator("#editor-root .milkdown").first().waitFor({ timeout: WINDOW_READY_TIMEOUT_MS })
+  const opened = await currentRoom(page)
+  const currentRow = await page.locator(".x-sidebar-item.is-current").getAttribute("data-document-id").catch(() => null)
+  const firstRowPinned = await page.locator(".x-sidebar-item").first().evaluate((item) => item.classList.contains("is-pinned")).catch(() => false)
+  await page.locator(`.x-sidebar-item[data-document-id="${target}"] .x-sidebar-item-pin`).click().catch(() => {})
+  const pinsLeft = await page.locator(".x-sidebar-item.is-pinned").count()
+  addResult(
+    rows,
+    label,
+    target !== newest && opened === target && currentRow === target && firstRowPinned && pinsLeft === 0,
+    `pinned row 2 "${targetTitle}" (${target}), newest row was ${newest}, opened at start=${opened}, current row=${currentRow}, first row pinned=${firstRowPinned}, pins left after Unpin=${pinsLeft}`,
+  )
+}
+
 function waitForRoomChange(page, previousRoom) {
   return page
     .waitForFunction((previous) => new URL(location.href).searchParams.get("room") !== previous, previousRoom, { timeout: SYNC_TIMEOUT_MS })
@@ -2219,6 +2425,9 @@ async function main() {
     await runArrowKeyInHubFieldCheck(rows, page)
     await runOriginProbeCheck(rows, page)
     await runDesktopDeleteCheck(rows, page, hub)
+    // Unit 24B, S2: needs the test hub, so it runs while the window is
+    // still connected to it.
+    await runTrashCheck(rows, page, hub)
     await runCommandPaletteCheck(rows, page)
     await runInlineLinkCheck(rows, page)
     await runInlineRenameCheck(rows, page)
@@ -2244,6 +2453,10 @@ async function main() {
     await runSidebarResizeCheck(rows, page)
     await runFocusModeCheck(rows, page)
     await runPinCheck(rows, page)
+    // Unit 24B: after the toggle check stopped the in-process hub, so no
+    // hub keeps a copy of the typed text.
+    await runTextReloadCheck(rows, page)
+    await runPinnedStartCheck(rows, page)
     await runBlockHandleCheck(rows, page)
     // Unit 24A, D1: last, because it quits the app and starts it again.
     electronApp = await runWindowBoundsCheck(rows, electronApp, launchApp, electronUserDataDir)
