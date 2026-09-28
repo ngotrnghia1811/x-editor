@@ -115,6 +115,19 @@
   font-size: 0.8rem;
 }
 
+/* Unit 24C, S1: the offline count below the document list
+   (`offline/offline-status.ts`). Small and muted, like the row times. */
+.x-sidebar-offline {
+  margin: 0;
+  padding: 0.35rem 0.5rem;
+  color: var(--x-chrome-muted-color, #666666);
+  font-size: 0.7rem;
+}
+
+.x-sidebar-offline[hidden] {
+  display: none;
+}
+
 .x-sidebar-item-time {
   flex: none;
   color: var(--x-chrome-muted-color, #666666);
@@ -149,7 +162,8 @@
 
 .x-sidebar.is-collapsed .x-sidebar-new-button,
 .x-sidebar.is-collapsed .x-sidebar-trash-button,
-.x-sidebar.is-collapsed .x-sidebar-list {
+.x-sidebar.is-collapsed .x-sidebar-list,
+.x-sidebar.is-collapsed .x-sidebar-offline {
   display: none;
 }
 
