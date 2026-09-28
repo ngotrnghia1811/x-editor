@@ -1208,7 +1208,9 @@ async function runArrowKeyInHubFieldCheck(rows, page) {
 // toast with Undo. The Undo row then restores the document under a new room
 // and checks its text, its title, and its new room file on the hub.
 async function runDesktopDeleteCheck(rows, page, hub) {
-  const label = "Desktop delete: no dialog, a toast, and the hub room file is removed"
+  // Unit 25A: the hub delete waits until the undo is no longer possible, so
+  // the hub room file stays while the toast shows.
+  const label = "Desktop delete: no dialog, a toast, and the hub room file stays while the undo is possible"
   const roomBefore = await currentRoom(page)
   await page.getByRole("button", { name: "New document", exact: true }).click()
   await page
@@ -1241,15 +1243,18 @@ async function runDesktopDeleteCheck(rows, page, hub) {
     )
   const toastText = (await page.locator(".x-undo-toast-text").textContent().catch(() => "")) ?? ""
   const rowsAfterDelete = await page.locator(".x-sidebar-item").count()
-  const fileRemoved = await waitForCondition(() => !existsSync(roomFile), SYNC_TIMEOUT_MS)
+  // Longer than the save debounce of the hub (1000 ms).
+  await new Promise((resolve) => setTimeout(resolve, 1500))
+  const fileKept = existsSync(roomFile)
+  const queued = await readQueuedHubDeletes(page)
   const roomAfter = await currentRoom(page)
   page.off("dialog", onDialog)
 
   addResult(
     rows,
     label,
-    room !== roomBefore && synced && fileCreated && dialogs.length === 0 && toastShown && toastText === `Deleted ${title}` && rowsAfterDelete === rowCount - 1 && fileRemoved,
-    `new room="${room}", synced before delete=${synced}, room file existed=${fileCreated}, native dialogs=${JSON.stringify(dialogs)}, toast="${toastText}", rows ${rowCount} -> ${rowsAfterDelete}, room file gone after delete=${fileRemoved}, open room after delete="${roomAfter}"`,
+    room !== roomBefore && synced && fileCreated && dialogs.length === 0 && toastShown && toastText === `Deleted ${title}` && rowsAfterDelete === rowCount - 1 && fileKept && queued.includes(room),
+    `new room="${room}", synced before delete=${synced}, room file existed=${fileCreated}, native dialogs=${JSON.stringify(dialogs)}, toast="${toastText}", rows ${rowCount} -> ${rowsAfterDelete}, hub room file still there 1.5 s after the delete=${fileKept}, queued hub deletes=${JSON.stringify(queued)}, open room after delete="${roomAfter}"`,
   )
 
   // Undo: the toast button restores the open document under a new room.
@@ -1286,6 +1291,30 @@ async function runDesktopDeleteCheck(rows, page, hub) {
     `restored room="${restoredRoom}" (deleted room="${room}"), text back=${textBack}, title="${currentTitle}" (want "${title}"), rows=${rowsAfterUndo} (want ${rowCount}), hub room file of the restored room=${restoredFileCreated}, toast closed=${toastGone}`,
   )
 
+  // Unit 25A, the undo toast trash copy: after an undo, the old room leaves
+  // the hub with no trash item, so a later restore from the trash cannot
+  // make a second document. The drop waits until the restored room is on
+  // the hub (`seedRoomState` waits up to 10 s for it).
+  const noCopyLabel = "Undo delete: the old room leaves the hub with no trash item, and the Trash dialog does not list it"
+  const oldRoomGone = await waitForCondition(() => !existsSync(roomFile), 3 * SYNC_TIMEOUT_MS)
+  const trashOfOldRoom = (await readHubTrash(hub)).filter((item) => item.room === room).length
+  const deletedNames = await readFile(path.join(hub.dataDir, "deleted-rooms.jsonl"), "utf-8").catch(() => "")
+  const queueEmpty = await waitForAsync(async () => !(await readQueuedHubDeletes(page)).includes(room), SYNC_TIMEOUT_MS)
+  await page.locator(".x-sidebar-trash-button").click()
+  await page.locator(".x-trash-backdrop:not([hidden])").waitFor({ timeout: 5000 }).catch(() => {})
+  // The list loaded: it shows rows, or a status other than the load text.
+  await page
+    .waitForFunction(() => document.querySelector(".x-trash-item") !== null || !["", "Loading the trash."].includes(document.querySelector(".x-trash-status")?.textContent ?? ""), null, { timeout: SYNC_TIMEOUT_MS })
+    .catch(() => {})
+  const listedTitles = await page.locator(".x-trash-item-title").allTextContents()
+  if (await page.locator(".x-trash-backdrop").isVisible()) await page.keyboard.press("Escape")
+  addResult(
+    rows,
+    noCopyLabel,
+    oldRoomGone && trashOfOldRoom === 0 && deletedNames.includes(`"room":"${room}"`) && queueEmpty && !listedTitles.includes(title),
+    `old room file gone=${oldRoomGone}, hub trash items of the old room=${trashOfOldRoom}, old room in deleted-rooms.jsonl=${deletedNames.includes(`"room":"${room}"`)}, queued hub delete gone=${queueEmpty}, Trash dialog titles=${JSON.stringify(listedTitles)}`,
+  )
+
   // The later checks type after text in the document that the delete
   // opened, so this opens that document again.
   if (roomAfter && (await currentRoom(page)) !== roomAfter) {
@@ -1295,6 +1324,16 @@ async function runDesktopDeleteCheck(rows, page, hub) {
       .catch(() => {})
     await page.locator("#editor-root .milkdown").first().waitFor({ timeout: WINDOW_READY_TIMEOUT_MS })
   }
+}
+
+// Unit 25A: the rooms of the queued hub deletes of the page
+// (`packages/editor/src/workspace/hub-delete-queue.ts`).
+function readQueuedHubDeletes(page) {
+  return page.evaluate(() =>
+    Object.keys(localStorage)
+      .filter((key) => key.startsWith("x-editor.hub-delete."))
+      .map((key) => key.slice("x-editor.hub-delete.".length)),
+  )
 }
 
 // Unit 24B, S2: the items of the hub trash, read from the JSON files of
@@ -1349,6 +1388,8 @@ async function runTrashCheck(rows, page, hub) {
   const fileCreated = await waitForCondition(() => existsSync(roomFile), SYNC_TIMEOUT_MS)
 
   await page.locator(".x-sidebar-item.is-current .x-sidebar-item-delete").click()
+  // Unit 25A: Dismiss ends the undo, so the queue sends the hub delete now.
+  await page.locator(".x-undo-toast-dismiss").click({ timeout: 5000 }).catch(() => {})
   const inHubTrash = await waitForAsync(async () => (await readHubTrash(hub)).some((item) => item.title === title && item.room === room), SYNC_TIMEOUT_MS)
   const roomFileGone = !existsSync(roomFile)
 
@@ -1418,6 +1459,59 @@ async function runTrashCheck(rows, page, hub) {
     `restored room="${restoredRoom}" (deleted room="${room}"), text back=${textBack}, title="${currentTitle}" (want "${title}"), dialog closed=${dialogClosed}, item left the hub trash=${leftTrash}, hub room file of the new room=${restoredFileExists}`,
   )
   if (await page.locator(".x-trash-backdrop").isVisible()) await page.keyboard.press("Escape")
+  await reopenRoom(page, startRoom)
+}
+
+// Unit 25A: a delete while the hub is away waits in the queue of the page,
+// stays there across a reload, and reaches the hub trash when the hub is
+// back. The row stops the test hub, deletes, reloads the window, and starts
+// the hub again on the same port and data folder.
+async function runOfflineDeleteCheck(rows, page, hub) {
+  const label = "Delete while the hub is away: the queued delete survives a reload, and the room reaches the hub trash when the hub is back"
+  const title = "Verify Offline Delete"
+  const synced = await waitForConnectionLabel(page, "Synced", SYNC_TIMEOUT_MS)
+  const startRoom = await currentRoom(page)
+  await page.getByRole("button", { name: "New document", exact: true }).click()
+  await waitForRoomChange(page, startRoom)
+  const room = await currentRoom(page)
+  await page.locator("#editor-root .milkdown").first().waitFor({ timeout: WINDOW_READY_TIMEOUT_MS })
+  const field = page.locator(".x-title-input")
+  await field.click()
+  await field.fill(title)
+  await field.press("Enter")
+  await page.keyboard.type("Text of a document deleted while the hub is away")
+  const roomFile = path.join(hub.dataDir, `${encodeURIComponent(room ?? "")}.ybin`)
+  const fileCreated = await waitForCondition(() => existsSync(roomFile), SYNC_TIMEOUT_MS)
+  // The index must hold the title on the hub before it stops.
+  await new Promise((resolve) => setTimeout(resolve, 1500))
+
+  await stopHubProcess(hub.child)
+  await page.locator(".x-sidebar-item.is-current .x-sidebar-item-delete").click()
+  await page.locator(".x-undo-toast-dismiss").click({ timeout: 5000 }).catch(() => {})
+  await new Promise((resolve) => setTimeout(resolve, 500))
+  const queuedBefore = (await readQueuedHubDeletes(page)).includes(room)
+  await page.reload()
+  await page.locator("#editor-root .milkdown").first().waitFor({ timeout: WINDOW_READY_TIMEOUT_MS })
+  const queuedAfterReload = (await readQueuedHubDeletes(page)).includes(room)
+  const fileWhileAway = existsSync(roomFile)
+
+  await restartTestHub(hub)
+  let syncedAgain = await waitForConnectionLabel(page, "Synced", SYNC_TIMEOUT_MS)
+  if (!syncedAgain) {
+    await openConnectionPopover(page)
+    await page.getByRole("button", { name: "Retry now", exact: true }).click({ timeout: 5000 }).catch(() => {})
+    syncedAgain = await waitForConnectionLabel(page, "Synced", SYNC_TIMEOUT_MS)
+    if (await page.locator("#x-connection-popover").isVisible()) await page.keyboard.press("Escape")
+  }
+  const inTrash = await waitForAsync(async () => (await readHubTrash(hub)).some((item) => item.room === room && item.title === title), SYNC_TIMEOUT_MS)
+  const fileGone = await waitForCondition(() => !existsSync(roomFile), SYNC_TIMEOUT_MS)
+  const queueEmpty = await waitForAsync(async () => !(await readQueuedHubDeletes(page)).includes(room), SYNC_TIMEOUT_MS)
+  addResult(
+    rows,
+    label,
+    synced && fileCreated && queuedBefore && queuedAfterReload && fileWhileAway && syncedAgain && inTrash && fileGone && queueEmpty,
+    `synced=${synced}, room="${room}", hub room file existed=${fileCreated}, queued while the hub was away=${queuedBefore}, still queued after a reload=${queuedAfterReload}, hub room file kept while away=${fileWhileAway}, synced after the hub came back=${syncedAgain}, hub trash has the room with its title=${inTrash}, hub room file gone=${fileGone}, queue empty after=${queueEmpty}`,
+  )
   await reopenRoom(page, startRoom)
 }
 
@@ -2607,6 +2701,8 @@ async function main() {
     await runTrashCheck(rows, page, hub)
     // Unit 24C, S1 and O1: need the test hub too.
     await runOfflineCopyChecks(rows, page, hub)
+    // Unit 25A: stops the test hub and starts it again.
+    await runOfflineDeleteCheck(rows, page, hub)
     await runCommandPaletteCheck(rows, page)
     await runInlineLinkCheck(rows, page)
     await runInlineRenameCheck(rows, page)
