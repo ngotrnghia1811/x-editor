@@ -146,6 +146,9 @@ if (kind === "preflight") {
     "MAIN_USERNS=user:[4026531837]",
     sandboxOff ? "RENDERER=7002 seccomp=0 pidns=pid:[4026531836] userns=user:[4026531837]" : "RENDERER=7002 seccomp=2 pidns=pid:[4026532900] userns=user:[4026532901]",
     "NO_SANDBOX_ARG=" + (sandboxOff ? "yes" : "no"),
+    "NO_SANDBOX_PIDS=" + (sandboxOff ? "7001 7002" : ""),
+    "USERNS_WORKS=" + (sandboxOff ? "no" : "yes"),
+    "APPRUN_ADDS_NO_SANDBOX=yes",
     ...(sandboxOff ? ["SANDBOX_LOG=[7000:FATAL:setuid_sandbox_host.cc] No usable sandbox"] : []),
     ...(noEditor ? ["APP_LOG=[7001:ERROR:fake] the window did not open"] : []),
     "SENT_TERM=7001",
@@ -309,7 +312,8 @@ describeRun("a normal install", {}, ({ state, rows, kinds }) => {
       ],
     )
     assert.ok(launch.every((row) => row.status === "PASS"), JSON.stringify(launch))
-    assert.match(launch[3].evidence, /--no-sandbox in a process command line=no, renderers 1, with seccomp mode 2 and a namespace of their own 1/)
+    assert.match(launch[3].evidence, /--no-sandbox in a process command line=no, unprivileged user namespaces work=yes/)
+    assert.match(launch[3].evidence, /renderers 1, with seccomp mode 2 and a namespace of their own 1/)
     assert.match(launch[2].evidence, /^0 TCP sockets of the app on port 17017/)
   })
 })
@@ -353,7 +357,7 @@ describeRun("the launched app runs with the sandbox off", { launch: "sandbox-off
     assert.deepEqual(state().exit, { code: 1, signal: null }, state().output)
     const sandbox = rows().find((row) => row.check === "Started like the desktop entry, with no --no-sandbox, and the Chromium sandbox is on")
     assert.equal(sandbox?.status, "FAIL")
-    assert.match(sandbox?.evidence ?? "", /--no-sandbox in a process command line=yes/)
+    assert.match(sandbox?.evidence ?? "", /--no-sandbox in a process command line=yes \(pid 7001 7002\), unprivileged user namespaces work=no, AppRun adds --no-sandbox when they do not=yes/)
     assert.match(sandbox?.evidence ?? "", /No usable sandbox/)
     const others = rows().filter((row) => row.phase === "launch" && row !== sandbox)
     assert.ok(others.every((row) => row.status === "PASS"), JSON.stringify(others))

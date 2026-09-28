@@ -460,17 +460,20 @@ export function evaluateDesktopEntryInstall(stdout, values, { expectedIconSha256
  * boundary for every launch. The user decides. An AppArmor profile for the
  * installed path lets the sandbox use a user namespace.
  *
- * On 2026-09-27, the AppImage that this script installed on my-linux
- * started with no `--no-sandbox` and loaded the editor, although that
- * machine blocks unprivileged user namespaces. So the note is advice for a
- * start that fails, not a claim that the start fails.
+ * Unit 25A, measured by the launch check on my-linux on 2026-09-28: the
+ * app starts, but with the sandbox off. The `AppRun` script inside the
+ * AppImage (from electron-builder) runs `unshare -Ur true`, and when that
+ * fails, it adds `--no-sandbox` to the command line itself. The renderer then
+ * ran with seccomp mode 0, in the namespaces of the main process. Not
+ * verified: that the AppArmor profile below makes `unshare` work inside
+ * `AppRun`, and so turns the sandbox on.
  */
 export function sandboxNote(values, host) {
   if (values["USERNS_WORKS"] === "yes" || values["APPARMOR_PROFILE"] === "yes") return null
   const target = values["INSTALLED_PATH"] ?? "<installed AppImage>"
   return [
     `${host}: this Ubuntu blocks unprivileged user namespaces, and no AppArmor profile names ${target}.`,
-    "If the app does not start and its output names the sandbox, add a profile for that path, once, with sudo:",
+    "The AppRun script of the AppImage then starts the app with the Chromium sandbox off. A profile for that path can allow a user namespace. Add it once, with sudo:",
     `  printf 'abi <abi/4.0>,\\ninclude <tunables/global>\\nprofile x-editor-appimage "${target}" flags=(unconfined) {\\n  userns,\\n}\\n' | sudo tee /etc/apparmor.d/x-editor-appimage`,
     "  sudo apparmor_parser -r /etc/apparmor.d/x-editor-appimage",
   ].join("\n")
@@ -629,8 +632,15 @@ export function buildLaunchCheckScript({ plan, tmp, guiExports }) {
           'echo "MAIN_PIDNS=$(readlink "/proc/$MAIN_PID/ns/pid" 2>/dev/null)"',
           'echo "MAIN_USERNS=$(readlink "/proc/$MAIN_PID/ns/user" 2>/dev/null)"',
           'NO_SANDBOX=no',
-          String.raw`for PID in $GROUP; do CMD="$(tr "\0" " " < "/proc/$PID/cmdline" 2>/dev/null)"; case "$CMD" in *--no-sandbox*) NO_SANDBOX=yes;; esac; case "$CMD" in *--type=renderer*) echo "RENDERER=$PID seccomp=$(awk '/^Seccomp:/ { print $2 }' "/proc/$PID/status" 2>/dev/null) pidns=$(readlink "/proc/$PID/ns/pid" 2>/dev/null) userns=$(readlink "/proc/$PID/ns/user" 2>/dev/null)";; esac; done`,
+          'NO_SANDBOX_PIDS=""',
+          String.raw`for PID in $GROUP; do CMD="$(tr "\0" " " < "/proc/$PID/cmdline" 2>/dev/null)"; case "$CMD" in *--no-sandbox*) NO_SANDBOX=yes; NO_SANDBOX_PIDS="$NO_SANDBOX_PIDS $PID";; esac; case "$CMD" in *--type=renderer*) echo "RENDERER=$PID seccomp=$(awk '/^Seccomp:/ { print $2 }' "/proc/$PID/status" 2>/dev/null) pidns=$(readlink "/proc/$PID/ns/pid" 2>/dev/null) userns=$(readlink "/proc/$PID/ns/user" 2>/dev/null)";; esac; done`,
           'echo "NO_SANDBOX_ARG=$NO_SANDBOX"',
+          'echo "NO_SANDBOX_PIDS=${NO_SANDBOX_PIDS# }"',
+          // Why the flag can appear with no flag in the desktop entry: the
+          // `AppRun` script of an electron-builder AppImage adds
+          // `--no-sandbox` when `unshare -Ur true` fails.
+          'if unshare -Ur true 2>/dev/null; then echo "USERNS_WORKS=yes"; else echo "USERNS_WORKS=no"; fi',
+          String.raw`APPRUN="$(ls -d "$LAUNCH"/run/.mount_*/AppRun 2>/dev/null | head -n 1)"; if [ -n "$APPRUN" ] && grep -q "NO_SANDBOX=(--no-sandbox)" "$APPRUN"; then echo "APPRUN_ADDS_NO_SANDBOX=yes"; elif [ -n "$APPRUN" ]; then echo "APPRUN_ADDS_NO_SANDBOX=no"; fi`,
           `grep -i -m 5 "sandbox" "$LAUNCH/app.log" 2>/dev/null | cut -c 1-300 | sed 's/^/SANDBOX_LOG=/'`,
         ]
   const quit = [
@@ -747,7 +757,7 @@ export function evaluateLaunchCheck({ stdout, values, probe, platform }) {
       launchRow(
         LAUNCH_CHECKS.sandbox,
         passed,
-        `desktop entry ${exec || "(no Exec line)"}, --no-sandbox in a process command line=${noSandbox ? "yes" : values["NO_SANDBOX_ARG"] === "no" ? "no" : "?"}, renderers ${renderers.length}, with seccomp mode 2 and a namespace of their own ${sandboxedCount}: ${renderers.map((renderer) => `${renderer.pid} seccomp=${renderer.seccomp} pidns=${renderer.pidns} userns=${renderer.userns}`).join("; ") || "none"}, main pidns=${values["MAIN_PIDNS"] ?? "?"} userns=${values["MAIN_USERNS"] ?? "?"}${passed ? "" : logNote}`,
+        `desktop entry ${exec || "(no Exec line)"}, --no-sandbox in a process command line=${noSandbox ? `yes (pid ${values["NO_SANDBOX_PIDS"] || "?"})` : values["NO_SANDBOX_ARG"] === "no" ? "no" : "?"}, unprivileged user namespaces work=${values["USERNS_WORKS"] ?? "?"}, AppRun adds --no-sandbox when they do not=${values["APPRUN_ADDS_NO_SANDBOX"] ?? "?"}, renderers ${renderers.length}, with seccomp mode 2 and a namespace of their own ${sandboxedCount}: ${renderers.map((renderer) => `${renderer.pid} seccomp=${renderer.seccomp} pidns=${renderer.pidns} userns=${renderer.userns}`).join("; ") || "none"}, main pidns=${values["MAIN_PIDNS"] ?? "?"} userns=${values["MAIN_USERNS"] ?? "?"}${passed ? "" : logNote}`,
       ),
     )
   }
