@@ -30,6 +30,7 @@ import "./line-numbers/line-numbers.css"
 import "./trash/trash.css"
 
 import { clearLocalRoomData, replicateRoom } from "@x-editor/sync"
+import { aboutLines, APP_VERSION } from "./about/about"
 import { getRoomParamFromUrl, isReservedRoomName, urlWithRoom } from "./collab/room"
 import { isDiagnosticsRequested } from "./diagnostics/diagnostics-flag"
 import { UNTITLED } from "./documents/derive-title"
@@ -570,6 +571,22 @@ async function main(): Promise<void> {
         },
       })
     }
+    // v1.0: a read-only list with the version and the hub state. A pick of
+    // a line only closes the palette.
+    appCommands.push({
+      id: "app:about",
+      label: "About x-editor",
+      run: () => {
+        const lines = aboutLines({ version: APP_VERSION, hubUrl: documentIndex.syncClient.getHubUrl(), state: indexConnection.getState() })
+        palette.open({
+          title: "About x-editor",
+          inputLabel: "About x-editor",
+          placeholder: "",
+          emptyText: "",
+          items: lines.map((line, index) => ({ id: `about:${index}`, label: line, run: () => {} })),
+        })
+      },
+    })
     return [...(currentSession?.paletteCommands() ?? []), ...appCommands]
   }
 
