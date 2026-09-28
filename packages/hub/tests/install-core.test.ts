@@ -11,6 +11,7 @@ import {
   buildInstallBuildScript,
   buildInstallCleanupScript,
   buildInstallScript,
+  buildLaunchCheckScript,
   buildQuitScript,
   buildStartScript,
   decideRunningAction,
@@ -19,11 +20,16 @@ import {
   evaluateBackup,
   evaluateDesktopEntryInstall,
   evaluateInstall,
+  evaluateLaunchCheck,
   INSTALL_PREFLIGHT_SCRIPT,
   installPlan,
+  isPackagedEditorUrl,
+  LAUNCH_CHECKS,
+  launchCheckNames,
   parseBuildLines,
   parseInstallArgs,
   parseRunningLines,
+  readRendererSandbox,
   RUNNING_PROBE_SCRIPT,
   sandboxNote,
 } from "../../../scripts/lib/install-core.mjs"
@@ -335,5 +341,120 @@ describe("result rows", () => {
     const note = sandboxNote({ USERNS_WORKS: "no", APPARMOR_PROFILE: "no", INSTALLED_PATH: "/home/u/Applications/x-editor.AppImage" }, "my-linux")
     expect(note).toContain('profile x-editor-appimage "/home/u/Applications/x-editor.AppImage"')
     expect(note).not.toContain("--no-sandbox")
+  })
+})
+
+describe("launch check (Unit 25A)", () => {
+  const macPlan = installPlan({ unameS: "Darwin", dest: "/tmp/xe-install-test" })
+  const linuxPlan = installPlan({ unameS: "Linux", dest: null })
+  const goodProbe = {
+    ok: true,
+    stage: "done",
+    consoleErrors: [],
+    title: "Untitled - x-editor",
+    href: "file:///tmp/xe-install-test/x-editor.app/Contents/Resources/editor/index.html?room=r",
+    milkdown: true,
+    connectionLabel: "Offline",
+    hubUrl: null,
+  }
+  const quitLines = { SENT_TERM: "7001", EXITED_IN_TIME: "yes", EXIT_WAIT_MS: "800", PROFILE_REMOVED: "yes" }
+
+  it("starts the app with a temporary profile, a free DevTools port, Drive off, and a hub port that is never 17017", () => {
+    if (!macPlan || !linuxPlan) throw new Error("no plan")
+    for (const plan of [macPlan, linuxPlan]) {
+      const script = buildLaunchCheckScript({ plan, tmp: "/tmp/x-editor-install.abc", guiExports: "" })
+      expect(script).toContain('--user-data-dir="$LAUNCH/p"')
+      expect(script).toContain('--remote-debugging-port="$CDP_PORT"')
+      expect(script).toContain("export X_EDITOR_DRIVE=0")
+      expect(script).toContain('export X_EDITOR_HUB_PORT="$HUB_PORT"')
+      expect(script).toContain("while(b===17017||b===a)")
+      expect(script).toContain('--action launch')
+      expect(script).toContain('kill -TERM "$MAIN_PID"')
+      expect(script).toContain('rm -rf "$LAUNCH"')
+      expect(script).not.toContain("--no-sandbox\"")
+      expect(spawnSync("bash", ["-n"], { input: script }).status).toBe(0)
+    }
+    const mac = buildLaunchCheckScript({ plan: macPlan, tmp: "/tmp/x-editor-install.abc" })
+    expect(mac).toContain("APP_EXE='/tmp/xe-install-test/x-editor.app'/Contents/MacOS/x-editor")
+    expect(mac).toContain("POSIX::setsid()")
+    const linux = buildLaunchCheckScript({ plan: linuxPlan, tmp: "/tmp/x-editor-install.abc" })
+    // Ubuntu: the program comes from the Exec line of the installed desktop entry.
+    expect(linux).toContain(`ENTRY_FILE="$HOME"'/.local/share/applications/x-editor.desktop'`)
+    expect(linux).toContain('setsid "$APP_EXE" --user-data-dir="$LAUNCH/p"')
+  })
+
+  it("reads the Exec path of a desktop entry the same way as the script, with a real shell", () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "x-editor-launch-exec-"))
+    try {
+      const entry = path.join(dir, "x-editor.desktop")
+      writeFileSync(entry, '[Desktop Entry]\nName=x-editor\nExec="/home/u/Applications/x-editor.AppImage" %U\n')
+      const out = execFileSync("bash", ["-c", `EXEC_LINE="$(grep -m 1 '^Exec=' "$1")"; printf '%s' "$EXEC_LINE" | sed -n 's/^Exec="\\([^"]*\\)".*/\\1/p'; echo; printf '%s' "$EXEC_LINE" | sed -n 's/^Exec="[^"]*" *//p'`, "bash", entry], { encoding: "utf-8" })
+      expect(out.split("\n").slice(0, 2)).toEqual(["/home/u/Applications/x-editor.AppImage", "%U"])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("accepts only the editor page inside a packaged app", () => {
+    expect(isPackagedEditorUrl("file:///Applications/x-editor.app/Contents/Resources/editor/index.html?room=a")).toBe(true)
+    expect(isPackagedEditorUrl("file:///tmp/.mount_x-ediAB/resources/editor/index.html")).toBe(true)
+    expect(isPackagedEditorUrl("http://localhost:5173/index.html")).toBe(false)
+    expect(isPackagedEditorUrl("file:///tmp/other/index.html")).toBe(false)
+    expect(isPackagedEditorUrl(null)).toBe(false)
+  })
+
+  it("passes a macOS launch with four rows, and names the socket count and the hub address", () => {
+    const rows = evaluateLaunchCheck({ stdout: "", values: { LAUNCH_COMMAND: "x", PORT_17017_SOCKETS: "0", LISTEN_BY_APP: "127.0.0.1:40001", ...quitLines }, probe: goodProbe, platform: "mac" })
+    expect(rows.map((row) => row.check)).toEqual(launchCheckNames("mac"))
+    expect(rows.every((row) => row.status === "PASS")).toBe(true)
+    expect(rows[2]?.evidence).toContain("hub address in the profile: none")
+  })
+
+  it("fails the hub row for a socket on 17017, a listen on 17017, or a hub address in the profile", () => {
+    const base = { PORT_17017_SOCKETS: "0", ...quitLines }
+    const hubRow = (values: Record<string, string>, probe: Record<string, unknown>) => evaluateLaunchCheck({ stdout: "", values, probe, platform: "mac" })[2]
+    expect(hubRow({ ...base, PORT_17017_SOCKETS: "1" }, goodProbe)?.status).toBe("FAIL")
+    expect(hubRow({ ...base, LISTEN_BY_APP: "*:17017" }, goodProbe)?.status).toBe("FAIL")
+    expect(hubRow(base, { ...goodProbe, hubUrl: "ws://192.0.2.2:17017" })?.status).toBe("FAIL")
+  })
+
+  it("fails the console row for an error, and every page row when the probe failed", () => {
+    const withError = evaluateLaunchCheck({ stdout: "", values: { PORT_17017_SOCKETS: "0", ...quitLines }, probe: { ...goodProbe, consoleErrors: ["exception: boom"] }, platform: "mac" })
+    expect(withError[1]).toMatchObject({ status: "FAIL", evidence: '["exception: boom"]' })
+    const noProbe = evaluateLaunchCheck({ stdout: "APP_LOG=[1:FATAL] boom", values: quitLines, probe: null, platform: "mac" })
+    expect(noProbe.slice(0, 3).every((row) => row.status === "FAIL")).toBe(true)
+    expect(noProbe[0]?.evidence).toContain("App output: [1:FATAL] boom")
+  })
+
+  it("passes the Ubuntu sandbox row only for renderers with seccomp mode 2 in a namespace of their own, and no --no-sandbox", () => {
+    const linuxProbe = { ...goodProbe, href: "file:///tmp/l/run/.mount_x-ediAB/resources/editor/index.html" }
+    const values = {
+      DESKTOP_EXEC: 'Exec="/home/u/Applications/x-editor.AppImage" %U',
+      DESKTOP_EXEC_ARGS: "%U",
+      NO_SANDBOX_ARG: "no",
+      MAIN_PIDNS: "pid:[1]",
+      MAIN_USERNS: "user:[1]",
+      PORT_17017_SOCKETS: "0",
+      ...quitLines,
+    }
+    const on = "RENDERER=10 seccomp=2 pidns=pid:[2] userns=user:[2]\nRENDERER=11 seccomp=2 pidns=pid:[3] userns=user:[1]"
+    const rows = evaluateLaunchCheck({ stdout: on, values, probe: linuxProbe, platform: "linux" })
+    expect(rows.map((row) => row.check)).toEqual(launchCheckNames("linux"))
+    expect(rows.find((row) => row.check === LAUNCH_CHECKS.sandbox)?.status).toBe("PASS")
+    expect(readRendererSandbox(on, values)).toMatchObject({ sandboxedCount: 2 })
+
+    const sandboxRow = (stdout: string, extra: Record<string, string>) => evaluateLaunchCheck({ stdout, values: { ...values, ...extra }, probe: linuxProbe, platform: "linux" }).find((row) => row.check === LAUNCH_CHECKS.sandbox)
+    expect(sandboxRow(on, { NO_SANDBOX_ARG: "yes" })?.status).toBe("FAIL")
+    expect(sandboxRow("RENDERER=10 seccomp=0 pidns=pid:[2] userns=user:[2]", {})?.status).toBe("FAIL")
+    expect(sandboxRow("RENDERER=10 seccomp=2 pidns=pid:[1] userns=user:[1]", {})?.status).toBe("FAIL")
+    expect(sandboxRow("", {})?.status).toBe("FAIL")
+    expect(sandboxRow(on, { DESKTOP_EXEC: 'Exec="/a" --no-sandbox %U', DESKTOP_EXEC_ARGS: "--no-sandbox %U" })?.status).toBe("FAIL")
+  })
+
+  it("fails the quit row after a stop by force, or with the profile still there", () => {
+    const quitRow = (extra: Record<string, string>) => evaluateLaunchCheck({ stdout: "", values: { PORT_17017_SOCKETS: "0", ...quitLines, ...extra }, probe: goodProbe, platform: "mac" }).at(-1)
+    expect(quitRow({})?.status).toBe("PASS")
+    expect(quitRow({ EXITED_IN_TIME: "no", FORCED_STOP: "yes", LEFTOVER_PIDS: "7001" })).toMatchObject({ status: "FAIL" })
+    expect(quitRow({ PROFILE_REMOVED: "no" })?.status).toBe("FAIL")
   })
 })

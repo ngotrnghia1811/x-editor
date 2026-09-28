@@ -509,6 +509,260 @@ export function buildStartScript({ plan, guiExports }) {
   return [start, "sleep 5", RUNNING_PROBE_SCRIPT].join("\n")
 }
 
+// ---------------------------------------------------------------------------
+// Unit 25A: the launch check after each install
+// ---------------------------------------------------------------------------
+
+// The port of the real hub. The launch check fails when the app opens a
+// socket on it.
+export const REAL_HUB_PORT = 17017
+
+// The folder of the launch check, inside the build folder of the run, so
+// the cleanup of the run removes whatever the check leaves.
+export const LAUNCH_FOLDER_NAME = "launch"
+
+// The PID file of the started app. The cleanup of the run stops the process
+// group of every `*.pid` file in the build folder, so a Ctrl+C during the
+// check stops the app too.
+export const LAUNCH_PID_FILE_NAME = "launch-app.pid"
+
+/**
+ * The launch check on one machine, right after the install. It starts the
+ * installed app with a temporary profile, lets `appimage-cdp-probe.mjs
+ * --action launch` read the window over the DevTools port, quits the app
+ * with SIGTERM, and removes the profile. It prints `KEY=value` lines for
+ * `evaluateLaunchCheck`, and one `APPIMAGE_PROBE_RESULT {json}` line.
+ *
+ * How the check keeps the real app, its data, and the real hub safe:
+ * - `--user-data-dir` points at a new folder, so the real documents and
+ *   settings stay untouched. A new profile has no "Act as hub" choice and no
+ *   hub address, so the app starts no hub and joins no hub.
+ * - `X_EDITOR_HUB_PORT` is a free port other than 17017, and
+ *   `X_EDITOR_HUB_DATA_DIR` is in the temporary folder, for a hub that the
+ *   app starts anyway. `X_EDITOR_DRIVE=0` keeps Google Drive off.
+ * - A different profile folder means a different Chromium single-instance
+ *   lock, so a running real app does not block the check.
+ * - The app starts in a session of its own. The check quits only the main
+ *   process of that session with SIGTERM, waits up to `QUIT_LIMIT_SECONDS`,
+ *   and stops the session by force only when it is still there, which the
+ *   check reports as a failure.
+ * On Ubuntu, the app starts from the `Exec` line of the installed desktop
+ * entry, with the same program and no extra flag besides the profile and
+ * the DevTools port. The check reads the Chromium sandbox of each renderer
+ * process from `/proc`: seccomp mode 2, and its own PID or user namespace.
+ */
+export function buildLaunchCheckScript({ plan, tmp, guiExports }) {
+  const launchVariables = [
+    "set -u",
+    "echo LAUNCH_CHECK=1",
+    `TMP=${quoteForShell(tmp)}`,
+    `LAUNCH="$TMP/${LAUNCH_FOLDER_NAME}"`,
+    `PIDFILE="$TMP/${LAUNCH_PID_FILE_NAME}"`,
+    'PROBE="$TMP/repo/scripts/appimage-cdp-probe.mjs"',
+    'rm -rf "$LAUNCH"',
+    'mkdir -p "$LAUNCH/p" "$LAUNCH/hub-data" "$LAUNCH/config" "$LAUNCH/run" || exit 80',
+    guiExports ?? "",
+    // Two free ports on 127.0.0.1: the DevTools port and a hub port. Neither is 17017.
+    `PORTS="$(node -e 'const net=require("net");const take=()=>new Promise(r=>{const s=net.createServer().listen(0,"127.0.0.1",()=>{const p=s.address().port;s.close(()=>r(p))})});(async()=>{let a,b;do{a=await take()}while(a===${REAL_HUB_PORT});do{b=await take()}while(b===${REAL_HUB_PORT}||b===a);console.log(a+" "+b)})()')"`,
+    'CDP_PORT="${PORTS% *}"',
+    'HUB_PORT="${PORTS#* }"',
+    '[ -n "$CDP_PORT" ] && [ -n "$HUB_PORT" ] || { echo "LAUNCH_ERROR=no free port"; exit 81; }',
+    'echo "CDP_PORT=$CDP_PORT"',
+    "export X_EDITOR_DRIVE=0",
+    'export X_EDITOR_HUB_PORT="$HUB_PORT"',
+    'export X_EDITOR_HUB_DATA_DIR="$LAUNCH/hub-data"',
+    "unset X_EDITOR_DEV ELECTRON_RUN_AS_NODE",
+  ]
+  const start =
+    plan.platform === "mac"
+      ? [
+          `APP_EXE=${plan.targetExpr}/Contents/MacOS/x-editor`,
+          'echo "LAUNCH_COMMAND=$APP_EXE --user-data-dir=<temporary profile> --remote-debugging-port=$CDP_PORT"',
+          // WHY perl: macOS has no `setsid` command. The app gets a session
+          // and a process group of its own, with its PID as the group id.
+          `perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or exit 127' "$APP_EXE" --user-data-dir="$LAUNCH/p" --remote-debugging-port="$CDP_PORT" >"$LAUNCH/app.log" 2>&1 </dev/null &`,
+        ]
+      : [
+          'export XDG_CONFIG_HOME="$LAUNCH/config" TMPDIR="$LAUNCH/run"',
+          `ENTRY_FILE=${plan.desktopEntry.fileExpr}`,
+          `EXEC_LINE="$(grep -m 1 '^Exec=' "$ENTRY_FILE")"`,
+          'echo "DESKTOP_EXEC=$EXEC_LINE"',
+          String.raw`APP_EXE="$(printf '%s' "$EXEC_LINE" | sed -n 's/^Exec="\([^"]*\)".*/\1/p')"`,
+          `echo "DESKTOP_EXEC_ARGS=$(printf '%s' "$EXEC_LINE" | sed -n 's/^Exec="[^"]*" *//p')"`,
+          '[ -n "$APP_EXE" ] || { echo "LAUNCH_ERROR=the desktop entry has no quoted Exec path"; exit 82; }',
+          'echo "LAUNCH_COMMAND=$APP_EXE --user-data-dir=<temporary profile> --remote-debugging-port=$CDP_PORT"',
+          // The field code `%U` of the entry stands for files to open. The
+          // check opens none, so it passes no argument for it.
+          'setsid "$APP_EXE" --user-data-dir="$LAUNCH/p" --remote-debugging-port="$CDP_PORT" >"$LAUNCH/app.log" 2>&1 </dev/null &',
+        ]
+  const group = [
+    "APP_PID=$!",
+    'echo "$APP_PID" > "$PIDFILE"',
+    'echo "APP_PID=$APP_PID"',
+    'node "$PROBE" --port "$CDP_PORT" --action launch --timeout-ms 60000',
+    'echo "PROBE_EXIT=$?"',
+    // Every process of the app: its process group, and every process that
+    // names the temporary folder (a helper that left the group).
+    'app_pids() { { pgrep -g "$APP_PID" 2>/dev/null; pgrep -f -- "$LAUNCH/" 2>/dev/null; } | sort -un | paste -s -d " " -; }',
+    'GROUP="$(app_pids)"',
+    'echo "APP_PIDS=$GROUP"',
+  ]
+  const sockets =
+    plan.platform === "mac"
+      ? [
+          `echo "PORT_${REAL_HUB_PORT}_SOCKETS=$([ -n "$GROUP" ] && lsof -nP -a -p "$(echo $GROUP | tr ' ' ',')" -iTCP:${REAL_HUB_PORT} 2>/dev/null | tail -n +2 | wc -l | tr -d ' ')"`,
+          `echo "LISTEN_BY_APP=$([ -n "$GROUP" ] && lsof -nP -a -p "$(echo $GROUP | tr ' ' ',')" -iTCP -sTCP:LISTEN 2>/dev/null | awk 'NR > 1 { print $9 }' | paste -s -d ';' -)"`,
+          'MAIN_PID="$APP_PID"',
+        ]
+      : [
+          'PIDS_RE="$(echo $GROUP | tr " " "|")"',
+          `echo "PORT_${REAL_HUB_PORT}_SOCKETS=$([ -n "$PIDS_RE" ] && ss -Htanp 2>/dev/null | grep -E "pid=($PIDS_RE)," | awk '$4 ~ /:${REAL_HUB_PORT}$/ || $5 ~ /:${REAL_HUB_PORT}$/' | wc -l)"`,
+          `echo "LISTEN_BY_APP=$([ -n "$PIDS_RE" ] && ss -Htlnp 2>/dev/null | grep -E "pid=($PIDS_RE)," | awk '{ print $4 }' | paste -s -d ';' -)"`,
+          // The main process: the `x-editor` program of the image, with no
+          // `--type=` in its command line. WHY the program name: the FUSE
+          // process of the AppImage runtime has the same command line, and
+          // its program is the AppImage file.
+          'MAIN_PID=""',
+          String.raw`for PID in $GROUP; do CMD="$(tr "\0" " " < "/proc/$PID/cmdline" 2>/dev/null)"; EXE="$(readlink "/proc/$PID/exe" 2>/dev/null)"; case "$CMD" in *--type=*) continue;; esac; case "$EXE" in */x-editor) [ -z "$MAIN_PID" ] && MAIN_PID="$PID";; esac; done`,
+          '[ -n "$MAIN_PID" ] || MAIN_PID="$APP_PID"',
+          'echo "MAIN_PID=$MAIN_PID"',
+          'echo "MAIN_PIDNS=$(readlink "/proc/$MAIN_PID/ns/pid" 2>/dev/null)"',
+          'echo "MAIN_USERNS=$(readlink "/proc/$MAIN_PID/ns/user" 2>/dev/null)"',
+          'NO_SANDBOX=no',
+          String.raw`for PID in $GROUP; do CMD="$(tr "\0" " " < "/proc/$PID/cmdline" 2>/dev/null)"; case "$CMD" in *--no-sandbox*) NO_SANDBOX=yes;; esac; case "$CMD" in *--type=renderer*) echo "RENDERER=$PID seccomp=$(awk '/^Seccomp:/ { print $2 }' "/proc/$PID/status" 2>/dev/null) pidns=$(readlink "/proc/$PID/ns/pid" 2>/dev/null) userns=$(readlink "/proc/$PID/ns/user" 2>/dev/null)";; esac; done`,
+          'echo "NO_SANDBOX_ARG=$NO_SANDBOX"',
+          `grep -i -m 5 "sandbox" "$LAUNCH/app.log" 2>/dev/null | cut -c 1-300 | sed 's/^/SANDBOX_LOG=/'`,
+        ]
+  const quit = [
+    'QUIT_START="$(node -e "console.log(Date.now())")"',
+    'kill -TERM "$MAIN_PID" 2>/dev/null && echo "SENT_TERM=$MAIN_PID"',
+    "EXITED=no",
+    `for STEP in $(seq 1 ${QUIT_LIMIT_SECONDS * 10}); do`,
+    '  if [ -z "$(app_pids)" ]; then EXITED=yes; break; fi',
+    "  sleep 0.1",
+    "done",
+    'echo "EXIT_WAIT_MS=$(( $(node -e "console.log(Date.now())") - QUIT_START ))"',
+    'echo "EXITED_IN_TIME=$EXITED"',
+    'if [ "$EXITED" != yes ]; then echo "LEFTOVER_PIDS=$(app_pids)"; kill -KILL -- "-$APP_PID" 2>/dev/null; for PID in $(app_pids); do kill -KILL "$PID" 2>/dev/null; done; echo "FORCED_STOP=yes"; fi',
+    `grep -i -m 5 -E "fatal|error" "$LAUNCH/app.log" 2>/dev/null | cut -c 1-300 | sed 's/^/APP_LOG=/'`,
+    // A FUSE mount of the AppImage that stayed in the temporary folder.
+    ...(plan.platform === "linux" ? [String.raw`for MOUNT in $(awk -v t="$LAUNCH/" 'index($2, t) == 1 { print $2 }' /proc/mounts); do fusermount -u "$MOUNT" 2>/dev/null || fusermount -uz "$MOUNT" 2>/dev/null; echo "UNMOUNTED=$MOUNT"; done`] : []),
+    'rm -f "$PIDFILE"',
+    'rm -rf "$LAUNCH"',
+    'if [ ! -e "$LAUNCH" ]; then echo "PROFILE_REMOVED=yes"; else echo "PROFILE_REMOVED=no"; fi',
+  ]
+  return [...launchVariables, ...start, ...group, ...sockets, ...quit].filter((line) => line !== "").join("\n")
+}
+
+// The checks of `evaluateLaunchCheck`, in order. Only Ubuntu has the
+// sandbox row.
+export const LAUNCH_CHECKS = {
+  start: "Installed app starts with a temporary profile, and the editor loads from the package",
+  console: "0 renderer console errors during a full page load",
+  hub: "No hub and no connection on port 17017 while the app runs, and no hub address in the profile",
+  sandbox: "Started like the desktop entry, with no --no-sandbox, and the Chromium sandbox is on",
+  quit: "App quits after SIGTERM, leaves no process, and its temporary profile is removed",
+}
+
+export function launchCheckNames(platform) {
+  return platform === "linux" ? Object.values(LAUNCH_CHECKS) : Object.values(LAUNCH_CHECKS).filter((check) => check !== LAUNCH_CHECKS.sandbox)
+}
+
+function launchRow(check, passed, evidence) {
+  return { check, status: passed ? "PASS" : "FAIL", evidence }
+}
+
+// `true` for the `file:` address of the editor page inside a packaged app:
+// `.../Contents/Resources/editor/index.html` on macOS, and
+// `.../resources/editor/index.html` in an AppImage.
+export function isPackagedEditorUrl(href) {
+  let url
+  try {
+    url = new URL(href)
+  } catch {
+    return false
+  }
+  return url.protocol === "file:" && /\/[Rr]esources\/editor\/index\.html$/.test(decodeURIComponent(url.pathname))
+}
+
+/**
+ * The sandbox facts of the `RENDERER=` lines: each renderer process, its
+ * seccomp mode, and whether its PID or user namespace differs from the main
+ * process. Chromium on Linux puts each renderer into a namespace sandbox
+ * (layer 1) and a seccomp-bpf filter (layer 2, `Seccomp: 2`).
+ */
+export function readRendererSandbox(stdout, values) {
+  const renderers = []
+  for (const line of String(stdout).split(/\r?\n/)) {
+    const match = /^RENDERER=(\d+) seccomp=(\S*) pidns=(\S*) userns=(\S*)$/.exec(line.trim())
+    if (match) renderers.push({ pid: Number(match[1]), seccomp: match[2], pidns: match[3], userns: match[4] })
+  }
+  const sandboxed = renderers.filter(
+    (renderer) => renderer.seccomp === "2" && ((renderer.pidns !== "" && renderer.pidns !== values["MAIN_PIDNS"]) || (renderer.userns !== "" && renderer.userns !== values["MAIN_USERNS"])),
+  )
+  return { renderers, sandboxedCount: sandboxed.length }
+}
+
+/**
+ * The rows of one launch check, from the `KEY=value` lines and the probe
+ * result of `buildLaunchCheckScript`. `probe` is null when the probe printed
+ * no result line.
+ */
+export function evaluateLaunchCheck({ stdout, values, probe, platform }) {
+  const rows = []
+  const title = String(probe?.title ?? "")
+  const errors = Array.isArray(probe?.consoleErrors) ? probe.consoleErrors : []
+  const probeFailed = probe === null ? "the probe printed no result line" : probe.ok === false ? `the probe failed at "${probe.stage ?? "unknown"}": ${probe.error ?? "no error text"}` : null
+  const appLog = String(stdout)
+    .split(/\r?\n/)
+    .filter((line) => line.startsWith("APP_LOG=") || line.startsWith("SANDBOX_LOG="))
+    .map((line) => line.slice(line.indexOf("=") + 1))
+  const logNote = appLog.length > 0 ? `. App output: ${appLog.join(" | ")}` : ""
+  const started = probeFailed === null && probe?.milkdown === true && title.endsWith("x-editor") && isPackagedEditorUrl(probe?.href)
+  rows.push(
+    launchRow(
+      LAUNCH_CHECKS.start,
+      started,
+      `${values["LAUNCH_COMMAND"] ?? "no LAUNCH_COMMAND line"}. ${probeFailed ?? `window title ${JSON.stringify(title)}, .milkdown present=${probe?.milkdown}, page ${probe?.href ?? "(no URL)"}`}${started ? "" : logNote}`,
+    ),
+  )
+  rows.push(launchRow(LAUNCH_CHECKS.console, probeFailed === null && errors.length === 0, probeFailed ?? (errors.length === 0 ? "no console error during a full page load" : JSON.stringify(errors))))
+  const sockets = Number.parseInt(values[`PORT_${REAL_HUB_PORT}_SOCKETS`] ?? "", 10)
+  const listening = String(values["LISTEN_BY_APP"] ?? "")
+  const hubUrl = probe?.hubUrl ?? null
+  rows.push(
+    launchRow(
+      LAUNCH_CHECKS.hub,
+      probeFailed === null && sockets === 0 && !listening.includes(`:${REAL_HUB_PORT}`) && hubUrl === null,
+      `${Number.isFinite(sockets) ? sockets : "?"} TCP sockets of the app on port ${REAL_HUB_PORT}, sockets that the app listens on: ${listening || "none"}, hub address in the profile: ${hubUrl === null ? "none" : JSON.stringify(hubUrl)}, connection label ${JSON.stringify(probe?.connectionLabel ?? "")}`,
+    ),
+  )
+  if (platform === "linux") {
+    const exec = values["DESKTOP_EXEC"] ?? ""
+    const execArgs = String(values["DESKTOP_EXEC_ARGS"] ?? "").trim()
+    const { renderers, sandboxedCount } = readRendererSandbox(stdout, values)
+    const noSandbox = values["NO_SANDBOX_ARG"] === "yes"
+    const passed = started && exec !== "" && !exec.includes("--no-sandbox") && execArgs === "%U" && !noSandbox && renderers.length > 0 && sandboxedCount === renderers.length
+    rows.push(
+      launchRow(
+        LAUNCH_CHECKS.sandbox,
+        passed,
+        `desktop entry ${exec || "(no Exec line)"}, --no-sandbox in a process command line=${noSandbox ? "yes" : values["NO_SANDBOX_ARG"] === "no" ? "no" : "?"}, renderers ${renderers.length}, with seccomp mode 2 and a namespace of their own ${sandboxedCount}: ${renderers.map((renderer) => `${renderer.pid} seccomp=${renderer.seccomp} pidns=${renderer.pidns} userns=${renderer.userns}`).join("; ") || "none"}, main pidns=${values["MAIN_PIDNS"] ?? "?"} userns=${values["MAIN_USERNS"] ?? "?"}${passed ? "" : logNote}`,
+      ),
+    )
+  }
+  const waited = Number.parseInt(values["EXIT_WAIT_MS"] ?? "", 10)
+  const quitOk = values["SENT_TERM"] !== undefined && values["EXITED_IN_TIME"] === "yes" && values["FORCED_STOP"] !== "yes" && values["PROFILE_REMOVED"] === "yes"
+  rows.push(
+    launchRow(
+      LAUNCH_CHECKS.quit,
+      quitOk,
+      `SIGTERM sent to ${values["SENT_TERM"] ?? "no process"}, all app processes gone=${values["EXITED_IN_TIME"] ?? "?"} after ${Number.isFinite(waited) ? waited : "?"} ms (limit ${QUIT_LIMIT_SECONDS} s)${values["FORCED_STOP"] === "yes" ? `, stopped by force, processes left: ${values["LEFTOVER_PIDS"] ?? "?"}` : ""}${values["UNMOUNTED"] ? `, unmounted ${values["UNMOUNTED"]}` : ""}, temporary profile removed=${values["PROFILE_REMOVED"] ?? "?"}`,
+    ),
+  )
+  return rows
+}
+
 /**
  * The cleanup on one machine. It stops the process group of each step that
  * wrote a PID file into the build folder, removes a staging copy that a
@@ -537,5 +791,8 @@ export const INSTALL_PHASE_DEPENDENCIES = {
   sync: ["running"],
   build: ["sync"],
   install: ["build"],
+  // Unit 25A: the launch check needs the install. The restart does not need
+  // the launch check: an app that the run quit must start again either way.
+  launch: ["install"],
   restart: ["install"],
 }

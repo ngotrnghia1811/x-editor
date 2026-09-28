@@ -428,7 +428,11 @@ export function parseProbeArgs(argv) {
     }
   }
   if (!Number.isInteger(args.port) || args.port <= 0 || args.port === FORBIDDEN_HUB_PORT) return { ok: false, error: "--port needs a free port number other than 17017." }
-  if (args.action !== "check" && args.action !== "quit") return { ok: false, error: '--action must be "check" or "quit".' }
+  // Unit 25A: "launch" is the launch check of `install-fleet.mjs`. It loads
+  // the page again with the listeners on and reads it, with no typing, no
+  // clipboard, and no screenshot, so it never touches the clipboard of the
+  // user on that machine.
+  if (args.action !== "check" && args.action !== "quit" && args.action !== "launch") return { ok: false, error: '--action must be "check", "launch", or "quit".' }
   if (args.action === "check" && (!args.packageRoot || !args.screenshot)) return { ok: false, error: "--action check needs --package-root and --screenshot." }
   if (!Number.isInteger(args.timeoutMs) || args.timeoutMs <= 0) return { ok: false, error: "--timeout-ms needs a positive whole number." }
   return { ok: true, args }

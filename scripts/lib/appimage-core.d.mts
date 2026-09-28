@@ -64,7 +64,7 @@ export declare function buildAppimageCleanupScript(options: { tmp: string }): st
 
 export interface ProbeArgs {
   port: number
-  action: "check" | "quit"
+  action: "check" | "launch" | "quit"
   packageRoot: string | null
   screenshot: string | null
   text: string

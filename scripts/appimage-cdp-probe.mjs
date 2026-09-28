@@ -10,6 +10,13 @@
 // text, takes a screenshot, and prints one `APPIMAGE_PROBE_RESULT {json}`
 // line. `--action quit` closes the window the way a user does.
 //
+// Unit 25A: `--action launch` is the launch check of `install-fleet.mjs`, on
+// macOS and on Ubuntu. It reloads the page with the listeners on, reads the
+// window, the editor, the page URL, and the hub address of the profile, and
+// prints the same result line. It types nothing, reads no clipboard, and
+// takes no screenshot. `install-fleet.mjs` runs this file from the clone in
+// its build folder on each machine.
+//
 // Unit 24A, Q1: each console error carries its frame type (main frame,
 // iframe, worker, and the world of its execution context) and the address
 // of its page, so the FUSE-only preload error can be traced to its frame.
@@ -124,7 +131,7 @@ async function waitForExpression(session, expression, label) {
 
 const EDITABLE = "#editor-root .milkdown [contenteditable='true']"
 
-async function runCheck(session) {
+async function runCheck(session, interact) {
   const result = { ok: false, stage: "attach", consoleErrors: [] }
   // Unit 24A, Q1: what the probe knows about the source of each error.
   // Execution contexts are per session, so the key holds the session id.
@@ -217,9 +224,18 @@ async function runCheck(session) {
           href: location.href,
           milkdown: document.querySelector("#editor-root .milkdown") !== null,
           connectionLabel: document.querySelector(".x-connection-label")?.textContent ?? null,
+          hubUrl: localStorage.getItem("x-editor.hub-url"),
         })`,
       ),
     )
+
+    if (!interact) {
+      // A short wait catches an error that a late task of the load throws.
+      await sleep(1500)
+      result.stage = "done"
+      result.ok = true
+      return result
+    }
 
     result.stage = "type"
     await evaluate(
@@ -286,7 +302,7 @@ let output
 try {
   const target = await waitForPageTarget()
   session = await openSession(target.webSocketDebuggerUrl)
-  output = args.action === "check" ? await runCheck(session) : await runQuit(session)
+  output = args.action === "quit" ? await runQuit(session) : await runCheck(session, args.action === "check")
 } catch (error) {
   output = { ok: false, stage: "connect", error: describe(error), consoleErrors: [] }
 } finally {

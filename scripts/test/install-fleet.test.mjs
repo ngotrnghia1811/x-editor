@@ -16,6 +16,13 @@
 //    then the app starts again, in that order.
 // 4. Ctrl+C during the build: the run stops, the cleanup runs to its end,
 //    nothing is installed, and the exit code is 130.
+// Unit 25A, the launch check after each install:
+// - Runs 1 and 3 also prove that the check runs after the install, and with
+//   --restart before the real app starts again.
+// 5. The launched app runs with the Chromium sandbox off: the sandbox row
+//    fails with the evidence, and the run exits 1.
+// 6. The launched app shows no editor: the start row fails with the probe
+//    error and the app output.
 import assert from "node:assert/strict"
 import { spawn, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
@@ -61,6 +68,7 @@ let script = ""
 if (name === "ssh") for await (const chunk of process.stdin) script += chunk
 const kind =
   name === "scp" ? "scp"
+  : script.includes("LAUNCH_CHECK=1") ? "launch"
   : script.includes("TMP_GONE=yes") ? "cleanup"
   : script.includes("INSTALL_STEP=1") ? "install"
   : script.includes("electron-builder") ? "build"
@@ -114,6 +122,37 @@ if (kind === "preflight") {
     "USERNS_WORKS=no",
     "APPARMOR_PROFILE=yes",
   ])
+} else if (kind === "launch") {
+  const mode = process.env.FAKE_LAUNCH
+  const noEditor = mode === "no-editor"
+  const sandboxOff = mode === "sandbox-off"
+  const probe = noEditor
+    ? { ok: false, stage: "first load", error: "timed out waiting for the editor of the first load", consoleErrors: [] }
+    : { ok: true, stage: "done", consoleErrors: [], title: "Untitled - x-editor", href: "file:///tmp/fake-dest/run/.mount_x-ediAB/resources/editor/index.html?room=r1", milkdown: true, connectionLabel: "Offline", hubUrl: null }
+  out([
+    "LAUNCH_CHECK=1",
+    "CDP_PORT=40001",
+    'DESKTOP_EXEC=Exec="/tmp/fake-dest/x-editor.AppImage" %U',
+    "DESKTOP_EXEC_ARGS=%U",
+    "LAUNCH_COMMAND=/tmp/fake-dest/x-editor.AppImage --user-data-dir=<temporary profile> --remote-debugging-port=40001",
+    "APP_PID=7000",
+    "APPIMAGE_PROBE_RESULT " + JSON.stringify(probe),
+    "PROBE_EXIT=" + (noEditor ? "1" : "0"),
+    "APP_PIDS=7000 7001 7002",
+    "PORT_17017_SOCKETS=0",
+    "LISTEN_BY_APP=127.0.0.1:40001",
+    "MAIN_PID=7001",
+    "MAIN_PIDNS=pid:[4026531836]",
+    "MAIN_USERNS=user:[4026531837]",
+    sandboxOff ? "RENDERER=7002 seccomp=0 pidns=pid:[4026531836] userns=user:[4026531837]" : "RENDERER=7002 seccomp=2 pidns=pid:[4026532900] userns=user:[4026532901]",
+    "NO_SANDBOX_ARG=" + (sandboxOff ? "yes" : "no"),
+    ...(sandboxOff ? ["SANDBOX_LOG=[7000:FATAL:setuid_sandbox_host.cc] No usable sandbox"] : []),
+    ...(noEditor ? ["APP_LOG=[7001:ERROR:fake] the window did not open"] : []),
+    "SENT_TERM=7001",
+    "EXIT_WAIT_MS=900",
+    "EXITED_IN_TIME=yes",
+    "PROFILE_REMOVED=yes",
+  ])
 } else if (kind === "start") {
   out(["RUNNING_PROBE=1", "RUNNING=5555 /tmp/.mount_x-ediNEW/x-editor"])
 } else if (kind === "cleanup") {
@@ -142,7 +181,7 @@ async function waitFor(condition, what) {
 
 // One run of install-fleet with the fake programs. `interruptAt` names the
 // kind of step at whose start the harness sends SIGINT, or null.
-async function runInstall(label, { extraArgs = [], running = false, buildMs = 50, interruptAt = null }) {
+async function runInstall(label, { extraArgs = [], running = false, buildMs = 50, interruptAt = null, launch = "ok" }) {
   const result = { dir: null, output: "", exit: null, calls: [], summary: null }
   result.dir = mkdtempSync(path.join(os.tmpdir(), `x-editor-install-fleet-${label}-`))
   const binDir = path.join(result.dir, "bin")
@@ -168,6 +207,7 @@ async function runInstall(label, { extraArgs = [], running = false, buildMs = 50
     FAKE_RUNNING: running ? "1" : "0",
     FAKE_BUILD_MS: String(buildMs),
     FAKE_CLEANUP_MS: interruptAt ? "1500" : "10",
+    FAKE_LAUNCH: launch,
   }
   for (const name of ["ssh", "scp"]) {
     const found = spawnSync("sh", ["-c", `command -v ${name}`], { env, encoding: "utf-8" }).stdout.trim()
@@ -248,13 +288,29 @@ describeRun("a normal install", {}, ({ state, rows, kinds }) => {
     const failed = rows().filter((row) => row.status !== "PASS")
     assert.deepEqual(failed, [])
   })
-  test("builds, then installs, with the backup, the install, and the desktop entry rows", () => {
-    assert.deepEqual(kinds(), ["preflight", "running-probe", "scp", "sync", "build", "running-probe", "install", "cleanup"])
+  test("builds, then installs, with the backup, the install, and the desktop entry rows, then runs the launch check", () => {
+    assert.deepEqual(kinds(), ["preflight", "running-probe", "scp", "sync", "build", "running-probe", "install", "gui-probe", "launch", "cleanup"])
     const checks = rows().map((row) => row.check)
     for (const check of ["One backup of the replaced app", "Installed app matches the build, with the same app id and product name", "Desktop entry and icon written, the entry starts the installed AppImage"]) {
       assert.ok(checks.includes(check), `missing row: ${check}`)
     }
     assert.match(state().output, /RESULT: \d+ passed, 0 failed, 0 skipped/)
+  })
+  test("the launch check adds five passing rows, with the sandbox and the port 17017 evidence", () => {
+    const launch = rows().filter((row) => row.phase === "launch")
+    assert.deepEqual(
+      launch.map((row) => row.check),
+      [
+        "Installed app starts with a temporary profile, and the editor loads from the package",
+        "0 renderer console errors during a full page load",
+        "No hub and no connection on port 17017 while the app runs, and no hub address in the profile",
+        "Started like the desktop entry, with no --no-sandbox, and the Chromium sandbox is on",
+        "App quits after SIGTERM, leaves no process, and its temporary profile is removed",
+      ],
+    )
+    assert.ok(launch.every((row) => row.status === "PASS"), JSON.stringify(launch))
+    assert.match(launch[3].evidence, /--no-sandbox in a process command line=no, renderers 1, with seccomp mode 2 and a namespace of their own 1/)
+    assert.match(launch[2].evidence, /^0 TCP sockets of the app on port 17017/)
   })
 })
 
@@ -272,8 +328,9 @@ describeRun("the app runs, with no --restart", { running: true }, ({ state, rows
 describeRun("the app runs, with --restart", { running: true, extraArgs: ["--restart"] }, ({ state, rows, kinds }) => {
   test("quits the app, installs, and starts it again, in that order", () => {
     assert.deepEqual(state().exit, { code: 0, signal: null }, state().output)
-    const order = kinds().filter((kind) => ["build", "quit", "install", "start"].includes(kind))
-    assert.deepEqual(order, ["build", "quit", "install", "start"])
+    const order = kinds().filter((kind) => ["build", "quit", "install", "launch", "start"].includes(kind))
+    // Unit 25A: the launch check runs before the real app starts again.
+    assert.deepEqual(order, ["build", "quit", "install", "launch", "start"])
     assert.equal(rows().find((row) => row.check === "x-editor started again after the install")?.status, "PASS")
     assert.equal(rows().find((row) => row.check === "x-editor still does not run, or quits for --restart")?.status, "PASS")
   })
@@ -288,5 +345,29 @@ describeRun("Ctrl+C during the build", { buildMs: 120_000, interruptAt: "build" 
     }
     const interrupted = state().summary.rows.filter((row) => /^Run interrupted by /.test(row.check))
     assert.equal(interrupted.length, 1)
+  })
+})
+
+describeRun("the launched app runs with the sandbox off", { launch: "sandbox-off" }, ({ state, rows }) => {
+  test("fails the sandbox row with the evidence, and exits 1", () => {
+    assert.deepEqual(state().exit, { code: 1, signal: null }, state().output)
+    const sandbox = rows().find((row) => row.check === "Started like the desktop entry, with no --no-sandbox, and the Chromium sandbox is on")
+    assert.equal(sandbox?.status, "FAIL")
+    assert.match(sandbox?.evidence ?? "", /--no-sandbox in a process command line=yes/)
+    assert.match(sandbox?.evidence ?? "", /No usable sandbox/)
+    const others = rows().filter((row) => row.phase === "launch" && row !== sandbox)
+    assert.ok(others.every((row) => row.status === "PASS"), JSON.stringify(others))
+  })
+})
+
+describeRun("the launched app shows no editor", { launch: "no-editor" }, ({ state, rows }) => {
+  test("fails the start row with the probe error and the app output", () => {
+    assert.deepEqual(state().exit, { code: 1, signal: null }, state().output)
+    const start = rows().find((row) => row.check === "Installed app starts with a temporary profile, and the editor loads from the package")
+    assert.equal(start?.status, "FAIL")
+    assert.match(start?.evidence ?? "", /the probe failed at "first load"/)
+    assert.match(start?.evidence ?? "", /the window did not open/)
+    // The quit and the profile removal still pass: the check cleans up.
+    assert.equal(rows().find((row) => row.check === "App quits after SIGTERM, leaves no process, and its temporary profile is removed")?.status, "PASS")
   })
 })

@@ -82,3 +82,25 @@ export declare function sandboxNote(values: Record<string, string>, host: string
 export declare function buildQuitScript(options: { pids: number[] }): string
 export declare function buildStartScript(options: { plan: InstallPlan; guiExports: string }): string
 export declare function buildInstallCleanupScript(options: { tmp: string; targetExpr: string | null }): string
+
+// Unit 25A: the launch check after each install.
+export declare const REAL_HUB_PORT: number
+export declare const LAUNCH_FOLDER_NAME: string
+export declare const LAUNCH_PID_FILE_NAME: string
+export declare const LAUNCH_CHECKS: { start: string; console: string; hub: string; sandbox: string; quit: string }
+export declare function buildLaunchCheckScript(options: { plan: InstallPlan; tmp: string; guiExports?: string }): string
+export declare function launchCheckNames(platform: "mac" | "linux"): string[]
+export declare function isPackagedEditorUrl(href: unknown): boolean
+export interface RendererSandbox {
+  pid: number
+  seccomp: string
+  pidns: string
+  userns: string
+}
+export declare function readRendererSandbox(stdout: string, values: Record<string, string>): { renderers: RendererSandbox[]; sandboxedCount: number }
+export declare function evaluateLaunchCheck(options: {
+  stdout: string
+  values: Record<string, string>
+  probe: Record<string, unknown> | null
+  platform: "mac" | "linux"
+}): InstallRow[]

@@ -17,7 +17,13 @@
 //    unpacked `x-editor.app`, Ubuntu builds the AppImage.
 // 5. Install, one machine at a time: one backup of the replaced app, the
 //    new app, and on Ubuntu a desktop entry with the icon.
-// 6. Cleanup: the temporary folder goes, with the clone, `node_modules`, and
+// 6. Launch check (Unit 25A), right after each install: the installed app
+//    starts with a temporary profile, the editor loads with no console
+//    error, no hub and no connection to port 17017 shows, and on Ubuntu the
+//    app starts from the desktop entry with the Chromium sandbox on. Then
+//    SIGTERM quits it, and the profile goes. With --restart, the check runs
+//    before the real app starts again.
+// 7. Cleanup: the temporary folder goes, with the clone, `node_modules`, and
 //    the build output in it.
 //
 // The install never touches the Electron user data folder, and never
@@ -55,20 +61,24 @@ import {
   summarizeRows,
   uncommittedCodePaths,
 } from "./lib/fleet-core.mjs"
+import { parseProbeLine } from "./lib/appimage-core.mjs"
 import {
   buildInstallBuildScript,
   buildInstallCleanupScript,
   buildInstallScript,
+  buildLaunchCheckScript,
   buildQuitScript,
   buildStartScript,
   decideRunningAction,
   evaluateBackup,
   evaluateDesktopEntryInstall,
   evaluateInstall,
+  evaluateLaunchCheck,
   INSTALL_PHASE_DEPENDENCIES,
   INSTALL_PREFLIGHT_SCRIPT,
   INSTALL_USAGE_TEXT,
   installPlan,
+  launchCheckNames,
   parseBuildLines,
   parseInstallArgs,
   parseRunningLines,
@@ -88,6 +98,8 @@ const QUICK_MS = 60_000
 const TRANSFER_MS = 5 * 60_000
 const BUILD_MS = 40 * 60_000
 const INSTALL_MS = 5 * 60_000
+// Unit 25A: the start, the probe (at most 60 s), and the quit (at most 20 s).
+const LAUNCH_MS = 3 * 60_000
 const PROGRESS_EVERY_MS = 30_000
 
 // ---------------------------------------------------------------------------
@@ -380,6 +392,7 @@ async function installApp(run, host, iconSha256) {
   if (decision.action === "skip" || !probe.ok) {
     addRow(run, host, "install", checks[0], probe.ok ? "SKIP" : "FAIL", probe.ok ? decision.message : `the process probe failed: ${processEvidence(probe.result)}`, [probe.result])
     for (const check of checks.slice(1)) addRow(run, host, "install", check, "SKIP", "skipped: x-editor runs on this machine")
+    for (const check of launchCheckNames(plan.platform)) addRow(run, host, "launch", check, "SKIP", "skipped: nothing was installed")
     return
   }
   if (decision.action === "restart") {
@@ -391,6 +404,7 @@ async function installApp(run, host, iconSha256) {
     addRow(run, host, "install", checks[0], quitOk ? "PASS" : "FAIL", quitOk ? `x-editor quit after SIGTERM (pid ${probe.running.map((entry) => entry.pid).join(", ")})` : `x-editor still runs after ${QUIT_LIMIT_SECONDS} s (pid ${left}), so nothing was installed. Quit it by hand. ${processEvidence(quit)}`, [quit])
     if (!quitOk) {
       for (const check of checks.slice(1)) addRow(run, host, "install", check, "SKIP", "skipped: x-editor did not quit")
+      for (const check of launchCheckNames(plan.platform)) addRow(run, host, "launch", check, "SKIP", "skipped: nothing was installed")
       return
     }
   } else {
@@ -404,6 +418,7 @@ async function installApp(run, host, iconSha256) {
     addRow(run, host, "install", checks[1], values["BACKUP_MADE"] ? "PASS" : "FAIL", values["BACKUP_MADE"] ? evaluateBackup(values).evidence : processEvidence(result), [result])
     addRow(run, host, "install", checks[2], "FAIL", `${values["RESTORED_PREVIOUS"] === "yes" ? "the earlier app was put back. " : ""}${processEvidence(result)}`, [result])
     if (plan.platform === "linux") addRow(run, host, "install", checks[3], "SKIP", "skipped: the install failed", [result])
+    for (const check of launchCheckNames(plan.platform)) addRow(run, host, "launch", check, "SKIP", "skipped: the install failed")
     return
   }
   const backup = evaluateBackup(values)
@@ -420,7 +435,28 @@ async function installApp(run, host, iconSha256) {
       say(run, note)
     }
   }
+  // Unit 25A: the check runs before the real app starts again.
+  if (plan.platform === "linux" && guiExports === "") guiExports = await readGuiExports(run, host)
+  await launchCheck(run, host, plan, guiExports)
   if (decision.action === "restart") await restartApp(run, host, plan, guiExports)
+}
+
+// Unit 25A: starts the installed app with a temporary profile and checks it
+// (`buildLaunchCheckScript` of `lib/install-core.mjs` names each rule and
+// why). The probe runs from the clone in the build folder of this run.
+async function launchCheck(run, host, plan, guiExports) {
+  const checks = launchCheckNames(plan.platform)
+  if (skipIfBlocked(run, host, "launch", checks)) return
+  const script = [pidFileLine(run, host, "launch"), buildLaunchCheckScript({ plan, tmp: run.hostTmp[host], guiExports })].join("\n")
+  const result = await runScript(run, host, "launch", "start the installed app with a temporary profile, check it, and quit it", script, LAUNCH_MS)
+  const values = parseKeyValueLines(result.stdout)
+  if (values["LAUNCH_CHECK"] !== "1" || values["APP_PID"] === undefined) {
+    for (const check of checks) addRow(run, host, "launch", check, "FAIL", `the app did not start: ${values["LAUNCH_ERROR"] ?? processEvidence(result)}`, [result])
+    return
+  }
+  for (const row of evaluateLaunchCheck({ stdout: result.stdout, values, probe: parseProbeLine(result.stdout), platform: plan.platform })) {
+    addRow(run, host, "launch", row.check, row.status, row.evidence, [result])
+  }
 }
 
 // The graphical session of the logged-in user on Ubuntu, the same probe as

@@ -230,6 +230,8 @@ describe("probe helpers", () => {
   it("reads the probe options and refuses port 17017", () => {
     expect(parseProbeArgs(["--port", "40001", "--action", "check", "--package-root", "/t/run", "--screenshot", "/t/w.png"])).toMatchObject({ ok: true, args: { port: 40001, action: "check" } })
     expect(parseProbeArgs(["--port", "40001", "--action", "quit"])).toMatchObject({ ok: true })
+    // Unit 25A: the launch check of install-fleet needs no screenshot.
+    expect(parseProbeArgs(["--port", "40001", "--action", "launch"])).toMatchObject({ ok: true, args: { action: "launch" } })
     expect(parseProbeArgs(["--port", "17017", "--action", "quit"])).toMatchObject({ ok: false })
     expect(parseProbeArgs(["--port", "40001", "--action", "check"])).toMatchObject({ ok: false })
     expect(parseProbeArgs(["--port", "40001", "--action", "stop"])).toMatchObject({ ok: false })
