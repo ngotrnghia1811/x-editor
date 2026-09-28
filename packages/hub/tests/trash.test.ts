@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto"
 import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { createSyncClient } from "@x-editor/sync"
@@ -135,6 +135,19 @@ describe("hub trash", () => {
     const list = await listTrash()
     expect(list.items.map((item) => item.title)).toEqual([null, "First"])
     expect(list.items.map((item) => item.deletedAt)).toEqual([START_TIME + 5000, START_TIME])
+  })
+
+  it("moves a room file that Yjs cannot read into the trash as it is, and still deletes the room", async () => {
+    await start()
+    const room = randomUUID()
+    await mkdir(dataDir, { recursive: true })
+    await writeFile(roomFilePath(dataDir, room), new Uint8Array([0]))
+    expect((await deleteRoom(room, { title: "Broken" })).status).toBe(204)
+    expect(existsSync(roomFilePath(dataDir, room))).toBe(false)
+    const [item] = (await listTrash()).items
+    expect(item?.title).toBe("Broken")
+    const stateFile = path.join(trashDir(dataDir), `${item?.id ?? ""}.ybin`)
+    expect(new Uint8Array(await readFile(stateFile))).toEqual(new Uint8Array([0]))
   })
 
   it("puts nothing in the trash for a room that the hub never saw", async () => {

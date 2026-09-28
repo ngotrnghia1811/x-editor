@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { readFile } from "node:fs/promises"
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "node:http"
 import WebSocket, { WebSocketServer } from "ws"
 import * as encoding from "lib0/encoding"
@@ -10,7 +11,7 @@ import { createDriveTierRuntime, type DriveTierCredentials, type DriveTierRuntim
 import { describeError } from "./error-message"
 import { readAllowedOrigins } from "./hub-config"
 import { isAllowedOrigin } from "./origin-policy"
-import { createRoomPersistence, deleteRoomFile, type RoomPersistence } from "./persistence"
+import { createRoomPersistence, deleteRoomFile, roomFilePath, type RoomPersistence } from "./persistence"
 import { validateRoomName } from "./room-name"
 import {
   isTrashId,
@@ -390,6 +391,15 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       await persistence.load(doc)
       persistence.dispose()
       return encodeNonEmptyState(doc)
+    } catch (error) {
+      // A room file that Yjs cannot read still goes to the trash as it is,
+      // so the delete never destroys bytes that a later tool can read.
+      console.error(`[hub] could not read room "${name}" for the trash, so its file goes to the trash as it is: ${describeError(error)}`)
+      try {
+        return new Uint8Array(await readFile(roomFilePath(options.dataDir, name)))
+      } catch {
+        return null
+      }
     } finally {
       doc.destroy()
     }
@@ -536,7 +546,15 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       return
     }
     if (req.method === "DELETE") {
-      void handleDeleteRoom(req, res)
+      // Unit 24B: the delete now reads files and writes the trash, so an
+      // error that nothing expected still gets an answer.
+      handleDeleteRoom(req, res).catch((error: unknown) => {
+        console.error(`[hub] a room delete failed: ${describeError(error)}`)
+        if (!res.headersSent) {
+          res.writeHead(500, { "content-type": "text/plain" })
+          res.end("The room delete failed.\n")
+        }
+      })
       return
     }
     if (handleTrashRequest(req, res)) return
