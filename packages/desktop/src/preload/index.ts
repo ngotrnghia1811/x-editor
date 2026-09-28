@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron"
 import type { DiscoveredHub } from "../main/discovery-packet"
 import type { HubToggleState } from "../main/in-process-hub"
 
-// WHY these eight are literal strings, not an import from
+// WHY these ten are literal strings, not an import from
 // `../shared/ipc-channels.ts`: a sandboxed preload script (this app sets
 // `sandbox: true`) runs inside Electron's restricted preload environment,
 // whose own `require` loads Electron modules and a small allow-listed
@@ -10,7 +10,7 @@ import type { HubToggleState } from "../main/in-process-hub"
 // `require("../shared/ipc-channels")` here threw "module not found" at
 // preload time, silently leaving `window.xEditorHostClipboard` and
 // `window.xEditorHostDiscovery` both `undefined`, with `copy-text.ts`'s
-// tier 1 falling through to tier 2 with no error anywhere. These 8
+// tier 1 falling through to tier 2 with no error anywhere. These 10
 // values must stay byte-for-byte identical to `../shared/ipc-
 // channels.ts`, which the main process (never sandboxed) still imports
 // normally. `import type { HubToggleState }` above is safe here, unlike
@@ -24,6 +24,8 @@ const IPC_HUB_GET_STATE = "hub:get-state"
 const IPC_HUB_SET_ENABLED = "hub:set-enabled"
 const IPC_HUB_STATE_CHANGED = "hub:state-changed"
 const IPC_HUB_DELETE_ROOM = "hub:delete-room"
+const IPC_HUB_LIST_TRASH = "hub:list-trash"
+const IPC_HUB_RESTORE_TRASH = "hub:restore-trash"
 
 // WHY narrow, named functions only, never `ipcRenderer` itself: exposing
 // `ipcRenderer` directly would let renderer code send or listen on ANY
@@ -70,5 +72,13 @@ contextBridge.exposeInMainWorld("xEditorHostHub", {
   // the hub. The main process checks both values first
   // (`../main/hub-room-delete.ts`), because the window's
   // Content-Security-Policy blocks a renderer `fetch` to an `http:` address.
-  deleteRoom: (hubUrl: string, room: string): Promise<boolean> => ipcRenderer.invoke(IPC_HUB_DELETE_ROOM, hubUrl, room),
+  // Unit 24B: `metadata` holds the index fields (the title, for example)
+  // that the hub keeps with the trash item.
+  deleteRoom: (hubUrl: string, room: string, metadata?: unknown): Promise<boolean> =>
+    ipcRenderer.invoke(IPC_HUB_DELETE_ROOM, hubUrl, room, metadata),
+  // Unit 24B, S2: the hub trash, through the main process for the same
+  // reason as the delete (`../main/hub-trash.ts`). Each call resolves to
+  // the HTTP status and the JSON body, or null.
+  listTrash: (hubUrl: string): Promise<unknown> => ipcRenderer.invoke(IPC_HUB_LIST_TRASH, hubUrl),
+  restoreTrash: (hubUrl: string, id: string): Promise<unknown> => ipcRenderer.invoke(IPC_HUB_RESTORE_TRASH, hubUrl, id),
 })

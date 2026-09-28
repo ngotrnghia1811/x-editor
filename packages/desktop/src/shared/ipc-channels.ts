@@ -17,3 +17,6 @@ export const IPC_HUB_SET_ENABLED = "hub:set-enabled"
 export const IPC_HUB_STATE_CHANGED = "hub:state-changed"
 // Round 19, L1: see `../main/hub-room-delete.ts`.
 export const IPC_HUB_DELETE_ROOM = "hub:delete-room"
+// Unit 24B, S2: see `../main/hub-trash.ts`.
+export const IPC_HUB_LIST_TRASH = "hub:list-trash"
+export const IPC_HUB_RESTORE_TRASH = "hub:restore-trash"

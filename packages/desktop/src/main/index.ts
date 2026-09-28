@@ -7,6 +7,7 @@ import type { DiscoveredHub } from "./discovery-packet"
 import { startHubDiscoveryListener, type HubDiscoveryListener } from "./hub-discovery"
 import { resolveHubAutoStart, type HubAutoStartOutcome } from "./hub-auto-start"
 import { deleteRoomFromMain } from "./hub-room-delete"
+import { listTrashFromMain, restoreTrashFromMain, type HubJsonAnswer } from "./hub-trash"
 import { loadHubSettings, saveHubSettings } from "./hub-settings"
 import { InProcessHubController, type HubToggleState } from "./in-process-hub"
 import { boundsToSave, canSetWindowPosition, loadWindowBounds, resolveInitialWindowBounds, saveWindowBounds } from "./window-bounds"
@@ -17,6 +18,8 @@ import {
   IPC_DISCOVERY_LIST_HUBS,
   IPC_HUB_DELETE_ROOM,
   IPC_HUB_GET_STATE,
+  IPC_HUB_LIST_TRASH,
+  IPC_HUB_RESTORE_TRASH,
   IPC_HUB_SET_ENABLED,
   IPC_HUB_STATE_CHANGED,
 } from "../shared/ipc-channels"
@@ -55,8 +58,17 @@ ipcMain.handle(IPC_DISCOVERY_LIST_HUBS, (): DiscoveredHub[] => {
 
 // Round 19, L1: the renderer's document delete reaches the hub through
 // here. `deleteRoomFromMain` checks both values and never throws.
-ipcMain.handle(IPC_HUB_DELETE_ROOM, (_event, hubUrl: unknown, room: unknown): Promise<boolean> => {
-  return deleteRoomFromMain(hubUrl, room)
+ipcMain.handle(IPC_HUB_DELETE_ROOM, (_event, hubUrl: unknown, room: unknown, metadata: unknown): Promise<boolean> => {
+  return deleteRoomFromMain(hubUrl, room, metadata)
+})
+
+// Unit 24B, S2: the trash list and the restore reach the hub through here.
+// Both functions check their values and never throw.
+ipcMain.handle(IPC_HUB_LIST_TRASH, (_event, hubUrl: unknown): Promise<HubJsonAnswer | null> => {
+  return listTrashFromMain(hubUrl)
+})
+ipcMain.handle(IPC_HUB_RESTORE_TRASH, (_event, hubUrl: unknown, id: unknown): Promise<HubJsonAnswer | null> => {
+  return restoreTrashFromMain(hubUrl, id)
 })
 
 // `X_EDITOR_HUB_PORT` and `X_EDITOR_HUB_DATA_DIR` reuse the exact env var
