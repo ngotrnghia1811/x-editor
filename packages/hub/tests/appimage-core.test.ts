@@ -370,6 +370,10 @@ describe("evaluateQuit and evaluateHubPort", () => {
     expect(evaluateHubPort({ PORT_17017_SOCKETS: "0", LISTEN_BY_APP: "udp:0.0.0.0:21027" }, "Offline")).toMatchObject({ status: "PASS" })
     expect(evaluateHubPort({ PORT_17017_SOCKETS: "1" }, "Synced").status).toBe("FAIL")
     expect(evaluateHubPort({}, null).status).toBe("FAIL")
+    // Unit 26B: a connection of another program on the machine does not count.
+    const other = evaluateHubPort({ PORT_17017_SOCKETS: "0", PORT_17017_ALL_SOCKETS: "2" }, "Offline")
+    expect(other.status).toBe("PASS")
+    expect(other.evidence).toMatch(/^0 TCP sockets of the app on port 17017 \(2 on the machine, other programs included\)/)
   })
 })
 

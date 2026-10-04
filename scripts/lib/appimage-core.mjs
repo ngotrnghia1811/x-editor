@@ -297,7 +297,7 @@ export function buildAppEnvironment({ tmp, hubPort, extractAndRun }) {
 // 1. Start the AppImage in a session of its own, so the cleanup can stop
 //    its whole process group. Its PID goes into `app.pid`.
 // 2. Run the probe checks.
-// 3. List the TCP sockets on port 17017 while the app runs.
+// 3. List the TCP sockets of the app on port 17017 while the app runs.
 // 4. Ask the probe to close the window, then wait up to 10 s for the exit.
 // 5. List the processes of the run that are still alive.
 export function buildLaunchScript({ tmp, appImage, guiExports, environment, launchArgs, cdpPort, probeArgs }) {
@@ -316,8 +316,14 @@ export function buildLaunchScript({ tmp, appImage, guiExports, environment, laun
     'echo "APP_PID=$APP_PID"',
     `${probe} --action check`,
     'echo "PROBE_CHECK_EXIT=$?"',
-    `echo "PORT_${FORBIDDEN_HUB_PORT}_SOCKETS=$(ss -Htan 2>/dev/null | awk '$4 ~ /:${FORBIDDEN_HUB_PORT}$/ || $5 ~ /:${FORBIDDEN_HUB_PORT}$/' | wc -l)"`,
     String.raw`PIDS_RE="$(pgrep -f -- "$TMP/" | paste -sd '|')"`,
+    // Unit 26B: only the sockets of the processes of this run count, the
+    // same rule as the launch check of `install-core.mjs`. WHY: a real
+    // x-editor on the same machine can hold a connection to a real hub on
+    // port 17017, and that connection is not a fault of the test app. The
+    // total of the machine goes into the evidence.
+    `echo "PORT_${FORBIDDEN_HUB_PORT}_SOCKETS=$([ -n "$PIDS_RE" ] && ss -Htanp 2>/dev/null | grep -E "pid=($PIDS_RE)," | awk '$4 ~ /:${FORBIDDEN_HUB_PORT}$/ || $5 ~ /:${FORBIDDEN_HUB_PORT}$/' | wc -l)"`,
+    `echo "PORT_${FORBIDDEN_HUB_PORT}_ALL_SOCKETS=$(ss -Htan 2>/dev/null | awk '$4 ~ /:${FORBIDDEN_HUB_PORT}$/ || $5 ~ /:${FORBIDDEN_HUB_PORT}$/' | wc -l)"`,
     String.raw`echo "LISTEN_BY_APP=$([ -n "$PIDS_RE" ] && ss -Htlnup 2>/dev/null | grep -E "pid=($PIDS_RE)," | awk '{print $1 ":" $5}' | paste -sd ';')"`,
     // Unit 23A: where the app runs from, for `evaluateLaunchModeProof`. The
     // app executable sits at the top of the image, so its folder is the
@@ -630,10 +636,11 @@ export function evaluateQuit(values) {
  */
 export function evaluateHubPort(values, connectionLabel) {
   const count = Number.parseInt(values[`PORT_${FORBIDDEN_HUB_PORT}_SOCKETS`] ?? "", 10)
+  const all = values[`PORT_${FORBIDDEN_HUB_PORT}_ALL_SOCKETS`]
   return row(
     `No hub and no connection on port ${FORBIDDEN_HUB_PORT} while the app runs`,
     count === 0,
-    `${Number.isFinite(count) ? count : "?"} TCP sockets on port ${FORBIDDEN_HUB_PORT}, sockets that the app listens on: ${values["LISTEN_BY_APP"] || "none"}, connection label ${JSON.stringify(connectionLabel ?? "")}`,
+    `${Number.isFinite(count) ? count : "?"} TCP sockets of the app on port ${FORBIDDEN_HUB_PORT}${all === undefined ? "" : ` (${all} on the machine, other programs included)`}, sockets that the app listens on: ${values["LISTEN_BY_APP"] || "none"}, connection label ${JSON.stringify(connectionLabel ?? "")}`,
   )
 }
 
