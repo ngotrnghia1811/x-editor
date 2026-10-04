@@ -17,6 +17,7 @@ import {
 import type { FileCache } from "./file-cache"
 import type { GoogleEndpoints } from "./google-endpoints"
 import { refreshAccessToken, revokeToken, runLoopbackLogin, type DriveToken, type OAuthClient } from "./google-oauth"
+import { readLoginStatus, tokenFileMode, writeLoginStatus, type LoginStatusContext, type LoginStatusFile, type StartupCheckResult } from "./login-status"
 import { fileUploadSource, resumableUpload } from "./resumable-upload"
 import { deleteDriveToken, loadDriveToken, saveDriveToken, type TokenCipher, type TokenProtection } from "./token-store"
 
@@ -63,6 +64,10 @@ export interface DriveFilesServiceOptions {
   chunkBytes?: number
   loginTimeoutMs?: number
   now?: () => number
+  // Unit 26B-fix, F2: with a context, the service writes the login status
+  // file (`./login-status.ts`) at each change of the login state and after
+  // the token check of `start`.
+  loginStatus?: LoginStatusContext
 }
 
 export type ImageAnswer = { ok: true; bytes: Uint8Array; mimeType: string } | { ok: false; kind: DriveErrorKind; message: string }
@@ -99,6 +104,11 @@ export class DriveFilesService implements AccessTokenSource {
   private batchNumber = 0
   private checkedInBatch = -1
   private lastUploadEndedAt = Number.NEGATIVE_INFINITY
+  private loggedInAt: string | null = null
+  private loggedInWithApp: string | null = null
+  private startupCheck: LoginStatusFile["startupCheck"] | null = null
+  private statusWrites: Promise<void> = Promise.resolve()
+  private startupChecked: Promise<void> = Promise.resolve()
   private readonly uploads = new Map<string, AbortController>()
   private readonly imageReads = new Map<string, Promise<ImageAnswer>>()
   private readonly rest: DriveRest | null
@@ -133,6 +143,96 @@ export class DriveFilesService implements AccessTokenSource {
     }
   }
 
+  // Unit 26B-fix, F2: the start of the app. It writes the login status file
+  // with the check "running" before the token is read, so a decrypt that
+  // waits (for example for a Keychain prompt) shows in the file, then it
+  // reads the token. It resolves after the read. The token check then runs
+  // on its own (`whenStartupChecked`): one cheap authorized Drive call
+  // (`about`), which also refreshes the access token when it ended, with
+  // no retry. WHY on its own: with no network, the check must not hold
+  // back the status of Settings. Never throws.
+  async start(): Promise<void> {
+    const previous = this.options.loginStatus ? await readLoginStatus(this.options.userDataDir) : null
+    this.loggedInAt = previous?.login.loggedInAt ?? null
+    this.loggedInWithApp = previous?.login.loggedInWithApp ?? null
+    this.startupCheck = { startedAt: this.isoNow(), endedAt: null, result: "running", detail: null }
+    await this.writeStatusFile()
+    await this.init()
+    this.startupChecked = this.checkTokenAtStart()
+  }
+
+  whenStartupChecked(): Promise<void> {
+    return this.startupChecked
+  }
+
+  private async checkTokenAtStart(): Promise<void> {
+    let result: StartupCheckResult
+    let detail: string | null = null
+    if (!this.rest) {
+      result = "not-configured"
+      detail = this.options.unavailableReason
+    } else if (this.state === "login-expired") {
+      result = "unreadable"
+      detail = this.message
+    } else if (!this.token) {
+      result = "no-token"
+      this.loggedInAt = null
+      this.loggedInWithApp = null
+    } else {
+      try {
+        const about = await this.rest.about()
+        if (this.token && about.email) this.token.email = about.email
+        result = "ok"
+      } catch (error) {
+        const kind = error instanceof DriveFilesError ? error.kind : "other"
+        result = kind === "login-needed" ? "login-expired" : kind === "network" ? "network" : "drive-error"
+        detail = userMessage(error)
+        console.warn(`[desktop] the token check of File storage at the start failed: ${detail}`)
+      }
+    }
+    this.startupCheck = { startedAt: this.startupCheck?.startedAt ?? this.isoNow(), endedAt: this.isoNow(), result, detail }
+    this.emitStatus()
+    await this.statusWrites
+  }
+
+  private isoNow(): string {
+    return new Date(this.now()).toISOString()
+  }
+
+  // Writes the login status file, one write at a time, in order. A failed
+  // write costs only the check of aki-main, so it logs and goes on.
+  private writeStatusFile(): Promise<void> {
+    const context = this.options.loginStatus
+    if (!context) return Promise.resolve()
+    const write = async (): Promise<void> => {
+      const file: LoginStatusFile = {
+        version: 1,
+        writtenAt: this.isoNow(),
+        app: context.app,
+        client: {
+          available: this.available,
+          source: this.available ? context.clientSource : null,
+          unavailableReason: this.available ? null : (this.options.unavailableReason ?? DRIVE_ERROR_MESSAGES["not-configured"]),
+        },
+        login: {
+          state: this.state,
+          email: this.token?.email ?? null,
+          protection: this.state === "logged-in" ? this.protection : null,
+          storageBackend: context.storageBackend,
+          tokenFileMode: await tokenFileMode(this.options.userDataDir),
+          loggedInAt: this.state === "logged-in" ? this.loggedInAt : null,
+          loggedInWithApp: this.state === "logged-in" ? this.loggedInWithApp : null,
+        },
+        startupCheck: this.startupCheck ?? { startedAt: this.isoNow(), endedAt: null, result: "running", detail: null },
+      }
+      await writeLoginStatus(this.options.userDataDir, file)
+    }
+    this.statusWrites = this.statusWrites.then(write).catch((error: unknown) => {
+      console.warn(`[desktop] the login status file of File storage was not written: ${error instanceof Error ? error.message : String(error)}`)
+    })
+    return this.statusWrites
+  }
+
   async status(): Promise<DriveFilesStatus> {
     let cacheBytes = 0
     try {
@@ -154,6 +254,7 @@ export class DriveFilesService implements AccessTokenSource {
   }
 
   private emitStatus(): void {
+    void this.writeStatusFile()
     if (!this.options.onStatus) return
     void this.status().then((status) => this.options.onStatus?.(status))
   }
@@ -199,6 +300,8 @@ export class DriveFilesService implements AccessTokenSource {
       await saveDriveToken(this.options.userDataDir, token, this.options.cipher)
       this.protection = this.options.cipher.protection
       this.message = null
+      this.loggedInAt = this.isoNow()
+      this.loggedInWithApp = this.options.loginStatus?.app.executableModifiedAt ?? null
     } catch (error) {
       const previousToken = this.token
       this.state = previousToken ? "login-expired" : "logged-out"
@@ -239,6 +342,8 @@ export class DriveFilesService implements AccessTokenSource {
     this.token = null
     this.protection = null
     this.checkedFolderId = null
+    this.loggedInAt = null
+    this.loggedInWithApp = null
     this.state = "logged-out"
     this.emitStatus()
     return this.status()

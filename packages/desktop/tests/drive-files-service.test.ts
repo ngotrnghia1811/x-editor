@@ -1,4 +1,4 @@
-import { existsSync, statSync } from "node:fs"
+import { existsSync, readFileSync, statSync } from "node:fs"
 import { mkdtemp, readFile, rm, truncate, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
@@ -10,7 +10,8 @@ import { DriveFilesService } from "../src/main/drive-files/drive-files-service"
 import { DRIVE_FOLDER_NAME, UPLOAD_LIMIT_BYTES, type DriveFilesStatus } from "../src/main/drive-files/drive-files-types"
 import { createFileCache } from "../src/main/drive-files/file-cache"
 import { fakeEndpoints } from "../src/main/drive-files/google-endpoints"
-import { driveTokenFilePath, PLAIN_TOKEN_CIPHER } from "../src/main/drive-files/token-store"
+import { loginStatusFilePath, type LoginStatusFile } from "../src/main/drive-files/login-status"
+import { driveTokenFilePath, PLAIN_TOKEN_CIPHER, saveDriveToken } from "../src/main/drive-files/token-store"
 
 // Unit 26B: the whole desktop Drive client against the fake Drive server,
 // under plain Node. No request reaches Google.
@@ -458,5 +459,101 @@ describe("download, trash, and images", () => {
     if (!answer.ok) throw new Error(answer.message)
     const image = await service.readImage(answer.file.driveId)
     expect(image.ok).toBe(false)
+  })
+})
+
+// Unit 26B-fix, F2: the login status file. It names the login state, the
+// account, the protection of the token, and the result of the token check
+// at the start, with no secret.
+describe("login status file", () => {
+  const appFacts = (modified: string) => ({ version: "1.0.0", name: "@x-editor/desktop", packaged: true, platform: "darwin", executableModifiedAt: modified })
+  const statusOf = async () => JSON.parse(await readFile(loginStatusFilePath(path.join(dir, "user-data")), "utf8")) as LoginStatusFile
+
+  it("writes no-token at a start with no login, then the login, the token check of the next start with a new app, and Log out", async () => {
+    const first = makeService({ loginStatus: { app: appFacts("2026-10-01T00:00:00.000Z"), clientSource: "user-data-file", storageBackend: "keychain" } })
+    await first.start()
+    await first.whenStartupChecked()
+    let status = await statusOf()
+    expect(status.login.state).toBe("logged-out")
+    expect(status.startupCheck.result).toBe("no-token")
+    expect(status.client).toEqual({ available: true, source: "user-data-file", unavailableReason: null })
+    expect(statSync(loginStatusFilePath(path.join(dir, "user-data"))).mode & 0o777).toBe(0o600)
+
+    expect((await first.login()).state).toBe("logged-in")
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    status = await statusOf()
+    expect(status.login).toMatchObject({ state: "logged-in", email: "test.user@example.com", protection: "file-permissions", storageBackend: "keychain", tokenFileMode: "600", loggedInWithApp: "2026-10-01T00:00:00.000Z" })
+    expect(status.login.loggedInAt).not.toBeNull()
+
+    // The next start, after an install of a new app.
+    const aboutBefore = server.state.requests.filter((request) => request.path === "/drive/v3/about").length
+    const second = makeService({ loginStatus: { app: appFacts("2026-10-04T00:00:00.000Z"), clientSource: "user-data-file", storageBackend: "keychain" } })
+    await second.start()
+    await second.whenStartupChecked()
+    status = await statusOf()
+    expect(status.startupCheck.result).toBe("ok")
+    expect(status.startupCheck.endedAt).not.toBeNull()
+    expect(status.app.executableModifiedAt).toBe("2026-10-04T00:00:00.000Z")
+    expect(status.login.loggedInWithApp).toBe("2026-10-01T00:00:00.000Z")
+    expect(server.state.requests.filter((request) => request.path === "/drive/v3/about").length).toBe(aboutBefore + 1)
+
+    // No secret in the file.
+    const text = await readFile(loginStatusFilePath(path.join(dir, "user-data")), "utf8")
+    const token = JSON.parse(JSON.parse(await readFile(driveTokenFilePath(path.join(dir, "user-data")), "utf8")).data)
+    for (const secret of [token.refreshToken, token.accessToken, CLIENT.clientSecret, CLIENT.clientId]) expect(text.includes(secret)).toBe(false)
+
+    await second.logout()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    status = await statusOf()
+    expect(status.login).toMatchObject({ state: "logged-out", email: null, protection: null, tokenFileMode: null, loggedInAt: null })
+  })
+
+  it("names a token that the cipher cannot decrypt, and a refresh token that Google refuses", async () => {
+    const context = { app: appFacts("t1"), clientSource: "environment" as const, storageBackend: null }
+    const service = makeService({ loginStatus: context })
+    await service.init()
+    await service.login()
+    server.expireAccessTokens()
+    server.setInvalidGrant(true)
+    const expired = makeService({ loginStatus: context, now: () => Date.now() + 2 * 3600_000 })
+    await expired.start()
+    await expired.whenStartupChecked()
+    expect((await statusOf()).startupCheck.result).toBe("login-expired")
+    expect((await statusOf()).login.state).toBe("login-expired")
+
+    await writeFile(driveTokenFilePath(path.join(dir, "user-data")), "not json")
+    const damaged = makeService({ loginStatus: context })
+    await damaged.start()
+    await damaged.whenStartupChecked()
+    const status = await statusOf()
+    expect(status.startupCheck.result).toBe("unreadable")
+    expect(status.login.state).toBe("login-expired")
+  })
+
+  it('writes "running" before the token is read, so a decrypt that waits shows in the file', async () => {
+    const service = makeService()
+    await service.init()
+    await service.login()
+    let seenDuringDecrypt: string | null = null
+    const userData = path.join(dir, "user-data")
+    // A cipher that reads the status file while it decrypts. The token
+    // file of this test holds a plain token, so the test writes it again
+    // with this cipher first.
+    const cipher = {
+      protection: "safe-storage" as const,
+      encrypt: (text: string) => Buffer.from(text, "utf8"),
+      decrypt: (data: Buffer) => {
+        seenDuringDecrypt = (JSON.parse(readFileSync(loginStatusFilePath(userData), "utf8")) as LoginStatusFile).startupCheck.result
+        return data.toString("utf8")
+      },
+    }
+    const token = JSON.parse(JSON.parse(await readFile(driveTokenFilePath(userData), "utf8")).data)
+    await saveDriveToken(userData, token, cipher)
+    const encrypted = makeService({ cipher, loginStatus: { app: appFacts("t1"), clientSource: "environment", storageBackend: "keychain" } })
+    await encrypted.start()
+    await encrypted.whenStartupChecked()
+    expect(seenDuringDecrypt).toBe("running")
+    expect((await statusOf()).startupCheck.result).toBe("ok")
+    expect((await statusOf()).login.protection).toBe("safe-storage")
   })
 })

@@ -1,3 +1,4 @@
+import { statSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { describeError } from "@x-editor/hub"
@@ -45,21 +46,54 @@ export function registerDriveFileScheme(): void {
 // `safeStorage` when it protects the token. Linux with no keyring has the
 // "basic_text" back end only, which uses a fixed key. The app then keeps
 // the token as plain JSON with mode 600 and says so in Settings. A test run
-// with a fake Drive server never uses `safeStorage`, so a test never
-// writes to the Keychain of the user.
-function pickCipher(test: boolean): TokenCipher {
-  if (test) return PLAIN_TOKEN_CIPHER
-  try {
-    if (!safeStorage.isEncryptionAvailable()) return PLAIN_TOKEN_CIPHER
-    if (process.platform === "linux" && safeStorage.getSelectedStorageBackend() === "basic_text") return PLAIN_TOKEN_CIPHER
-  } catch (error) {
-    console.warn(`[desktop] safeStorage is not available, so the Google token is protected by its file mode only: ${describeError(error)}`)
-    return PLAIN_TOKEN_CIPHER
-  }
+// with a fake Drive server never uses the Keychain of the user: it uses the
+// plain cipher, or, with `X_EDITOR_TEST_SAFE_STORAGE=1`, `safeStorage` with
+// the test key store that `scripts/verify-desktop.mjs` asks for
+// (`--use-mock-keychain` on macOS, `--password-store=basic` on Linux).
+// Unit 26B-fix, F2: the answer also names the back end, for the login
+// status file.
+export const TEST_SAFE_STORAGE_VARIABLE = "X_EDITOR_TEST_SAFE_STORAGE"
+
+function safeStorageCipher(): TokenCipher {
   return {
     protection: "safe-storage",
     encrypt: (text) => safeStorage.encryptString(text),
     decrypt: (data) => safeStorage.decryptString(data),
+  }
+}
+
+function storageBackend(): string {
+  return process.platform === "darwin" ? "keychain" : process.platform === "linux" ? safeStorage.getSelectedStorageBackend() : "os"
+}
+
+function pickCipher(test: boolean): { cipher: TokenCipher; backend: string | null } {
+  try {
+    if (test) {
+      if (process.env[TEST_SAFE_STORAGE_VARIABLE] !== "1") return { cipher: PLAIN_TOKEN_CIPHER, backend: null }
+      if (process.platform === "linux") safeStorage.setUsePlainTextEncryption(true)
+      if (!safeStorage.isEncryptionAvailable()) return { cipher: PLAIN_TOKEN_CIPHER, backend: null }
+      return { cipher: safeStorageCipher(), backend: storageBackend() }
+    }
+    if (!safeStorage.isEncryptionAvailable()) return { cipher: PLAIN_TOKEN_CIPHER, backend: null }
+    const backend = storageBackend()
+    if (process.platform === "linux" && backend === "basic_text") return { cipher: PLAIN_TOKEN_CIPHER, backend }
+    return { cipher: safeStorageCipher(), backend }
+  } catch (error) {
+    console.warn(`[desktop] safeStorage is not available, so the Google token is protected by its file mode only: ${describeError(error)}`)
+    return { cipher: PLAIN_TOKEN_CIPHER, backend: null }
+  }
+}
+
+// The change time of the app: the AppImage file on Linux, the `app.asar`
+// of a packaged app on macOS, else the executable. Each build writes a new
+// `app.asar`, and each install copies a new AppImage, so a new install
+// gives a new time.
+function executableModifiedAt(): string | null {
+  const file = process.env["APPIMAGE"] || (app.isPackaged ? path.join(process.resourcesPath, "app.asar") : process.execPath)
+  try {
+    return statSync(file).mtime.toISOString()
+  } catch {
+    return null
   }
 }
 
@@ -103,13 +137,14 @@ async function createService(send: (channel: string, value: unknown) => void): P
   else if (clientResult.ok) console.log(`[desktop] File storage uses the Google OAuth client from the ${clientResult.source}.`)
   if (endpoints?.test) console.log("[desktop] File storage uses a fake Drive server (test run).")
 
+  const picked = pickCipher(endpoints?.test ?? false)
   const service = new DriveFilesService({
     userDataDir,
     downloadsDir: () => app.getPath("downloads"),
     endpoints,
     client: clientResult.ok ? clientResult.client : null,
     unavailableReason,
-    cipher: pickCipher(endpoints?.test ?? false),
+    cipher: picked.cipher,
     cache: createFileCache(path.join(userDataDir, FILE_CACHE_FOLDER_NAME)),
     machineName: machineName(),
     // A test run has no browser: the fake server answers the consent page
@@ -128,8 +163,16 @@ async function createService(send: (channel: string, value: unknown) => void): P
     // the user helps no check.
     revealFile: endpoints?.test ? (filePath) => console.log(`[desktop] test run: the download is at ${filePath}`) : (filePath) => shell.showItemInFolder(filePath),
     onStatus: (status) => send(IPC_FILES_STATUS_CHANGED, status),
+    loginStatus: {
+      app: { version: app.getVersion(), name: app.getName(), packaged: app.isPackaged, platform: process.platform, executableModifiedAt: executableModifiedAt() },
+      clientSource: clientResult.ok ? clientResult.source : null,
+      storageBackend: picked.backend,
+    },
   })
-  await service.init()
+  // Unit 26B-fix, F2: reads the token and writes the login status file. The
+  // token check of the start (one authorized Drive call) then runs on its
+  // own and writes the file again.
+  await service.start()
   return service
 }
 

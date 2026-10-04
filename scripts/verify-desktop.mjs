@@ -10,6 +10,7 @@
 // will run it." This script is that contract: it drives the real,
 // packaged-shape app through Playwright's Electron support, not a mock.
 import { spawn, spawnSync } from "node:child_process"
+import { createDecipheriv, pbkdf2Sync } from "node:crypto"
 import { existsSync } from "node:fs"
 import { mkdtemp, readdir, readFile, rm, stat, truncate, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
@@ -2599,6 +2600,118 @@ async function runFilesChecks(rows, page, electronApp, context) {
     `logged out=${loggedOut}, token file gone=${tokenGone}, revoked=${fakeDrive.state.revokedCount - revokedBefore}, message=${JSON.stringify(loginMessage)}`,
   )
   await page.keyboard.press("Escape")
+
+  // 11. Unit 26B-fix, F2: Log in again, with the safe-storage cipher.
+  await runSafeStorageLoginCheck(rows, page, { fakeDrive, userDataDir })
+}
+
+// ---------------------------------------------------------------------------
+// Unit 26B-fix, F2: the safe-storage cipher and the login status file.
+// The app runs with X_EDITOR_TEST_SAFE_STORAGE=1 and the test key store of
+// Chromium (`--use-mock-keychain` on macOS, `--password-store=basic` on
+// Linux), so `safeStorage` encrypts the token and the Keychain or keyring
+// of the user stays untouched. The proof: the token file decrypts with the
+// fixed key of the test key store, and with no other key.
+// ---------------------------------------------------------------------------
+
+const LOGIN_STATUS_FILE = "drive-login-status.json"
+
+function testKeyStoreArgs() {
+  return process.platform === "darwin" ? ["--use-mock-keychain"] : process.platform === "linux" ? ["--password-store=basic"] : []
+}
+
+// Decrypts a "v10" value of Chromium OSCrypt with the fixed key of the test
+// key store: the mock Keychain password on macOS, the "basic" password on
+// Linux. Null when the key does not fit, for example for a value that the
+// real Keychain encrypted.
+function decryptWithTestKey(base64) {
+  const data = Buffer.from(base64, "base64")
+  if (data.subarray(0, 3).toString("latin1") !== "v10") return null
+  const [password, iterations] = process.platform === "darwin" ? ["mock_password", 1003] : ["peanuts", 1]
+  try {
+    const decipher = createDecipheriv("aes-128-cbc", pbkdf2Sync(password, "saltysalt", iterations, 16, "sha1"), Buffer.alloc(16, " "))
+    return Buffer.concat([decipher.update(data.subarray(3)), decipher.final()]).toString("utf8")
+  } catch {
+    return null
+  }
+}
+
+async function readJsonFile(file) {
+  try {
+    return JSON.parse(await readFile(file, "utf-8"))
+  } catch {
+    return null
+  }
+}
+
+// The facts of the token file, with no token text: the protection, whether
+// the data holds token text in the clear, and whether it decrypts with the
+// test key to a token with a refresh token.
+async function tokenFileFacts(userDataDir) {
+  const file = await readJsonFile(path.join(userDataDir, "google-drive-token.json"))
+  if (!file) return { exists: false }
+  const data = typeof file.data === "string" ? file.data : ""
+  const clear = decryptWithTestKey(data)
+  let decryptsToToken = false
+  try {
+    decryptsToToken = clear !== null && typeof JSON.parse(clear).refreshToken === "string"
+  } catch {
+    decryptsToToken = false
+  }
+  return { exists: true, protection: file.protection, plainTokenText: data.includes("refreshToken"), decryptsWithTestKey: decryptsToToken }
+}
+
+async function runSafeStorageLoginCheck(rows, page, { fakeDrive, userDataDir }) {
+  await openFileStorageSettings(page)
+  await page.locator(".x-settings-file-storage-login").click()
+  const loggedIn = await page.waitForFunction(() => document.querySelector(".x-settings-file-storage")?.getAttribute("data-state") === "logged-in", null, { timeout: 15000 }).then(() => true, () => false)
+  const protectionText = ((await page.locator(".x-settings-file-storage-protection").textContent()) ?? "").trim()
+  await closeSettings(page)
+  let status = null
+  await waitForAsync(async () => {
+    status = await readJsonFile(path.join(userDataDir, LOGIN_STATUS_FILE))
+    return status?.login?.state === "logged-in"
+  }, 5000)
+  const token = await tokenFileFacts(userDataDir)
+  const statusText = await readFile(path.join(userDataDir, LOGIN_STATUS_FILE), "utf-8").catch(() => "")
+  const backend = process.platform === "darwin" ? "keychain" : "basic_text"
+  addResult(
+    rows,
+    "File storage: with the safe-storage cipher and the test key store, the token file holds no token text and decrypts with the test key only, and the login status file names the login, the account, and the protection, with no secret",
+    loggedIn &&
+      token.exists &&
+      token.protection === "safe-storage" &&
+      !token.plainTokenText &&
+      token.decryptsWithTestKey &&
+      status?.login?.state === "logged-in" &&
+      status.login.email === fakeDrive.state.email &&
+      status.login.protection === "safe-storage" &&
+      status.login.storageBackend === backend &&
+      status.login.tokenFileMode === "600" &&
+      status.client?.source === "environment" &&
+      !statusText.includes("fake-access-") &&
+      !statusText.includes("fake-refresh-") &&
+      !statusText.includes("fake-verify-desktop-secret"),
+    `logged in=${loggedIn}, Settings protection=${JSON.stringify(protectionText)}, token file=${JSON.stringify(token)}, status login=${JSON.stringify(status?.login ?? null)}, client=${JSON.stringify(status?.client ?? null)}, status file has a token or the secret=${statusText.includes("fake-access-") || statusText.includes("fake-refresh-") || statusText.includes("fake-verify-desktop-secret")}`,
+  )
+}
+
+// After the restart of the window size check: the new app process read the
+// encrypted token, and its token check at the start made one authorized
+// Drive call.
+async function runLoginAfterRestartCheck(rows, { fakeDrive, userDataDir, aboutBefore }) {
+  let status = null
+  await waitForAsync(async () => {
+    status = await readJsonFile(path.join(userDataDir, LOGIN_STATUS_FILE))
+    return status?.startupCheck?.result !== undefined && status.startupCheck.result !== "running"
+  }, 10000)
+  const aboutAfter = fakeDrive.state.requests.filter((request) => request.path === "/drive/v3/about").length
+  addResult(
+    rows,
+    "File storage: after a restart of the app, the token check at the start decrypts the safe-storage token, makes one authorized Drive call, and the login status file says ok and logged in",
+    status?.startupCheck?.result === "ok" && status.login?.state === "logged-in" && status.login.protection === "safe-storage" && aboutAfter > aboutBefore,
+    `startup check=${JSON.stringify(status?.startupCheck ?? null)}, login state=${status?.login?.state}, protection=${status?.login?.protection}, about calls before the restart=${aboutBefore}, after=${aboutAfter}`,
+  )
 }
 
 // Unit 24A, O2: Pin in the sidebar moves an older document to the top of
@@ -3153,7 +3266,8 @@ async function main() {
     const launchApp = () =>
       _electron.launch({
         executablePath: electronExecutablePath,
-        args: [".", `--user-data-dir=${electronUserDataDir}`, ...extraElectronArgs],
+        // Unit 26B-fix, F2: the test key store of Chromium for `safeStorage`.
+        args: [".", `--user-data-dir=${electronUserDataDir}`, ...testKeyStoreArgs(), ...extraElectronArgs],
         cwd: DESKTOP_DIR,
         env: {
           ...process.env,
@@ -3171,6 +3285,7 @@ async function main() {
           X_EDITOR_TEST_DRIVE_BASE_URL: fakeDrive.baseUrl,
           X_EDITOR_GOOGLE_CLIENT_ID: "fake-verify-desktop.apps.googleusercontent.com",
           X_EDITOR_GOOGLE_CLIENT_SECRET: "fake-verify-desktop-secret",
+          X_EDITOR_TEST_SAFE_STORAGE: "1",
         },
       })
     electronApp = await launchApp()
@@ -3237,7 +3352,10 @@ async function main() {
     await runPinnedStartCheck(rows, page)
     await runBlockHandleCheck(rows, page)
     // Unit 24A, D1: last, because it quits the app and starts it again.
+    const aboutBefore = fakeDrive.state.requests.filter((request) => request.path === "/drive/v3/about").length
     electronApp = await runWindowBoundsCheck(rows, electronApp, launchApp, electronUserDataDir)
+    // Unit 26B-fix, F2: the app that the window size check started again.
+    await runLoginAfterRestartCheck(rows, { fakeDrive, userDataDir: electronUserDataDir, aboutBefore })
 
     print(formatTable(rows))
     print("")
