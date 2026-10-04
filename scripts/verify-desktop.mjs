@@ -187,14 +187,21 @@ function waitForConnectionLabel(page, text, timeoutMs) {
     )
 }
 
-// Round 22: the connection panel moved from the toolbar into a popover
-// that the connection control in the status row opens. The checks that
-// type a hub address, press Connect, Retry now, or Disconnect, or use the
-// "Act as hub" checkbox open the popover first, the way a user does.
-async function openConnectionPopover(page) {
-  const toggle = page.locator(".x-connection-toggle")
-  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click()
-  await page.locator("#x-connection-popover").waitFor({ state: "visible", timeout: 5000 })
+// Unit 26A: the hub controls moved from the popover of round 22 into the
+// "Hub connection" section of the Settings dialog. The connection status
+// in the status row opens Settings at that section. The checks that type a
+// hub address, press Connect, Retry now, or Disconnect, or use the "Act as
+// hub" checkbox open Settings first, the way a user does, and close it
+// after, because the modal dialog takes every click outside it.
+const HUB_SETTINGS_PANEL = ".x-settings-panel[data-section='hub']"
+
+async function openConnectionSettings(page) {
+  if (!(await page.locator(HUB_SETTINGS_PANEL).isVisible())) await page.locator(".x-connection-toggle").click()
+  await page.locator(HUB_SETTINGS_PANEL).waitFor({ state: "visible", timeout: 5000 })
+}
+
+async function closeSettings(page) {
+  if (await page.locator(".x-settings-backdrop").isVisible()) await page.locator(".x-settings-close").click()
 }
 
 function addResult(rows, check, passed, evidence) {
@@ -636,7 +643,7 @@ async function runHeadingSpacingCheck(rows, page) {
 }
 
 async function runHubConnectCheck(rows, page, hubUrl) {
-  await openConnectionPopover(page)
+  await openConnectionSettings(page)
   const input = page.locator(".x-connection-input")
   await input.fill(hubUrl)
   // `exact: true` matters here: "Disconnect" contains "Connect" as a
@@ -655,6 +662,7 @@ async function runHubConnectCheck(rows, page, hubUrl) {
   } catch {
     finalLabel = (await page.locator(".x-connection-label").textContent()) ?? "(no label found)"
   }
+  await closeSettings(page)
   addResult(rows, "Hub connects (connection panel reads Synced)", reachedSynced, `connection label="${finalLabel}", hub URL="${hubUrl}"`)
 }
 
@@ -782,12 +790,14 @@ async function runDiscoveryCheck(rows, page) {
 // `runHubToggleOffCheck` can report it, or `null` if the check failed.
 async function runHubToggleOnCheck(rows, page, expectedPort) {
   const checkbox = page.getByRole("checkbox", { name: "Act as hub" })
+  await openConnectionSettings(page)
   if ((await checkbox.count()) === 0) {
+    addResult(rows, "Act as hub toggles from the Settings dialog: the checkbox sits in Hub connection, and the warning shows while it is on", false, 'no checkbox with accessible name "Act as hub" was found')
     addResult(rows, "Act as hub toggle turns on and reaches Synced", false, 'no checkbox with accessible name "Act as hub" was found')
+    await closeSettings(page)
     return null
   }
 
-  await openConnectionPopover(page)
   await checkbox.check()
   await page
     .waitForFunction(() => {
@@ -795,6 +805,16 @@ async function runHubToggleOnCheck(rows, page, expectedPort) {
       return box instanceof HTMLInputElement && box.checked
     }, { timeout: 5000 })
     .catch(() => {})
+  // Unit 26A: the toggle lives in the Settings dialog now.
+  const inSettings = await page.locator(`${HUB_SETTINGS_PANEL} .x-hub-toggle-checkbox`).count()
+  const dialogShown = await page.getByRole("dialog", { name: "Settings" }).isVisible()
+  const warningShown = await page.locator(`${HUB_SETTINGS_PANEL} .x-hub-toggle-warning`).isVisible()
+  addResult(
+    rows,
+    "Act as hub toggles from the Settings dialog: the checkbox sits in Hub connection, and the warning shows while it is on",
+    inSettings === 1 && dialogShown && warningShown && (await checkbox.isChecked()),
+    `checkboxes in the Hub connection section=${inSettings}, dialog shown=${dialogShown}, checked=${await checkbox.isChecked()}, warning shown=${warningShown}`,
+  )
 
   const addressText = (await page.locator(".x-hub-toggle-address").first().textContent().catch(() => null)) ?? ""
   const match = /ws:\/\/[^\s,]+/.exec(addressText)
@@ -808,13 +828,14 @@ async function runHubToggleOnCheck(rows, page, expectedPort) {
       false,
       `checkbox checked=${await checkbox.isChecked()}, address text="${addressText}", error text="${errorText}"`,
     )
+    await closeSettings(page)
     return null
   }
 
   const portMatch = /:(\d+)$/.exec(hubUrl)
   const actualPort = portMatch ? Number.parseInt(portMatch[1], 10) : null
 
-  await openConnectionPopover(page)
+  await openConnectionSettings(page)
   const input = page.locator(".x-connection-input")
   await input.fill(hubUrl)
   await page.getByRole("button", { name: "Connect", exact: true }).click()
@@ -829,6 +850,7 @@ async function runHubToggleOnCheck(rows, page, expectedPort) {
   } catch {
     finalLabel = (await page.locator(".x-connection-label").textContent()) ?? "(no label found)"
   }
+  await closeSettings(page)
 
   addResult(
     rows,
@@ -846,12 +868,13 @@ async function runHubToggleOnCheck(rows, page, expectedPort) {
 // never racing a socket this same window still holds open.
 async function runHubToggleOffCheck(rows, page, port) {
   const checkbox = page.getByRole("checkbox", { name: "Act as hub" })
+  await openConnectionSettings(page)
   if ((await checkbox.count()) === 0) {
     addResult(rows, "Act as hub toggle turns off and frees the port", false, 'no checkbox with accessible name "Act as hub" was found')
+    await closeSettings(page)
     return
   }
 
-  await openConnectionPopover(page)
   await page
     .getByRole("button", { name: "Disconnect", exact: true })
     .click()
@@ -870,6 +893,7 @@ async function runHubToggleOffCheck(rows, page, port) {
   // margin covers that round trip; it does not paper over a real leak,
   // because `isPortFree` below still does a real bind.
   await new Promise((resolve) => setTimeout(resolve, 500))
+  await closeSettings(page)
 
   const free = await isPortFree(port)
   addResult(rows, "Act as hub toggle turns off and frees the port", free, `bound port ${port} again successfully = ${free}`)
@@ -1174,7 +1198,7 @@ async function runCodeCopyButtonCheck(rows, page, electronApp) {
 // caret at the start of the field, presses ArrowRight, and reads where
 // focus and the caret are.
 async function runArrowKeyInHubFieldCheck(rows, page) {
-  await openConnectionPopover(page)
+  await openConnectionSettings(page)
   await page.locator(".x-connection-input").click()
   await page.evaluate(() => {
     const field = document.querySelector(".x-connection-input")
@@ -1190,6 +1214,7 @@ async function runArrowKeyInHubFieldCheck(rows, page) {
       focused: active?.getAttribute("aria-label") ?? active?.tagName ?? "(none)",
     }
   })
+  await closeSettings(page)
   addResult(
     rows,
     "ArrowRight inside the hub address field keeps focus in the field",
@@ -1498,10 +1523,10 @@ async function runOfflineDeleteCheck(rows, page, hub) {
   await restartTestHub(hub)
   let syncedAgain = await waitForConnectionLabel(page, "Synced", SYNC_TIMEOUT_MS)
   if (!syncedAgain) {
-    await openConnectionPopover(page)
+    await openConnectionSettings(page)
     await page.getByRole("button", { name: "Retry now", exact: true }).click({ timeout: 5000 }).catch(() => {})
     syncedAgain = await waitForConnectionLabel(page, "Synced", SYNC_TIMEOUT_MS)
-    if (await page.locator("#x-connection-popover").isVisible()) await page.keyboard.press("Escape")
+    await closeSettings(page)
   }
   const inTrash = await waitForAsync(async () => (await readHubTrash(hub)).some((item) => item.room === room && item.title === title), SYNC_TIMEOUT_MS)
   const fileGone = await waitForCondition(() => !existsSync(roomFile), SYNC_TIMEOUT_MS)
@@ -1944,20 +1969,20 @@ async function runSourcePaneCheck(rows, page) {
   )
 }
 
-// Round 22: the connection panel left the toolbar. The connection control
-// in the status row opens a popover with the hub controls, and Escape
-// closes it and puts the focus back on the control.
+// Round 22: the connection panel left the toolbar. Unit 26A: the
+// connection status in the status row opens Settings at "Hub connection",
+// and Escape closes it and puts the focus back on the status.
 async function runConnectionPopoverCheck(rows, page) {
-  const label = "Connection popover: the status row control opens the hub controls, Escape closes it, focus returns; the toolbar has none"
+  const label = "Connection status: opens Settings at Hub connection with the hub controls, Escape closes it, focus returns; the toolbar has none"
   const toggle = page.locator(".x-connection-toggle")
   const inToolbar = await page.locator(".x-toolbar :is(.x-connection-input, .x-connection-button, .x-hub-toggle, .x-connection-toggle)").count()
   const inStatusRow = await page.locator(".x-word-count-bar .x-connection-toggle").count()
-  if ((await toggle.getAttribute("aria-expanded")) === "true") await page.keyboard.press("Escape")
+  await closeSettings(page)
   await toggle.click()
-  const expanded = await toggle.getAttribute("aria-expanded")
-  const controls = await toggle.getAttribute("aria-controls")
+  const popup = await toggle.getAttribute("aria-haspopup")
+  const section = await page.locator(".x-settings-backdrop").getAttribute("data-section")
   const visible = {
-    popover: await page.locator("#x-connection-popover").isVisible(),
+    dialog: await page.getByRole("dialog", { name: "Settings" }).isVisible(),
     address: await page.getByRole("textbox", { name: "Hub address" }).isVisible(),
     connect: await page.getByRole("button", { name: "Connect", exact: true }).isVisible(),
     actAsHub: await page.getByRole("checkbox", { name: "Act as hub" }).isVisible(),
@@ -1965,23 +1990,124 @@ async function runConnectionPopoverCheck(rows, page) {
   }
   await page.getByRole("textbox", { name: "Hub address" }).focus()
   await page.keyboard.press("Escape")
-  const closed = await page.locator("#x-connection-popover").isHidden()
-  const expandedAfter = await toggle.getAttribute("aria-expanded")
+  const closed = await page.locator(".x-settings-backdrop").isHidden()
   const focusAfter = await describeActiveElement(page)
   addResult(
     rows,
     label,
-    inToolbar === 0 &&
-      inStatusRow === 1 &&
-      expanded === "true" &&
-      controls === "x-connection-popover" &&
-      Object.values(visible).every(Boolean) &&
-      closed &&
-      expandedAfter === "false" &&
-      focusAfter.includes("x-connection-toggle"),
-    `connection controls in the toolbar=${inToolbar}, control in the status row=${inStatusRow}, aria-expanded="${expanded}", aria-controls="${controls}", shown=${JSON.stringify(visible)}, hidden after Escape=${closed}, aria-expanded after="${expandedAfter}", focus after="${focusAfter}"`,
+    inToolbar === 0 && inStatusRow === 1 && popup === "dialog" && section === "hub" && Object.values(visible).every(Boolean) && closed && focusAfter.includes("x-connection-toggle"),
+    `connection controls in the toolbar=${inToolbar}, status in the status row=${inStatusRow}, aria-haspopup="${popup}", section="${section}", shown=${JSON.stringify(visible)}, hidden after Escape=${closed}, focus after="${focusAfter}"`,
   )
   await page.locator("#editor-root .milkdown [contenteditable='true']").first().click()
+}
+
+// Unit 26A: the gear in the sidebar header opens Settings. Escape closes it,
+// and the focus goes back to the gear.
+async function runSettingsGearCheck(rows, page) {
+  const label = "Settings: the gear in the sidebar header opens the dialog, Escape closes it, and the focus goes back to the gear"
+  await closeSettings(page)
+  const gear = page.locator(".x-sidebar-header").getByRole("button", { name: "Settings", exact: true })
+  const count = await gear.count()
+  const tooltip = (await gear.getAttribute("title").catch(() => null)) ?? ""
+  await gear.click()
+  const shown = await page
+    .getByRole("dialog", { name: "Settings" })
+    .waitFor({ state: "visible", timeout: 5000 })
+    .then(
+      () => true,
+      () => false,
+    )
+  const sections = await page.locator(".x-settings-nav-item").allTextContents()
+  await page.keyboard.press("Escape")
+  const closed = await page.locator(".x-settings-backdrop").isHidden()
+  const focusAfter = await describeActiveElement(page)
+  const wantTooltip = `Settings (${process.platform === "darwin" ? "Cmd" : "Ctrl"}+,)`
+  addResult(
+    rows,
+    label,
+    count === 1 && tooltip === wantTooltip && shown && sections.length >= 5 && closed && focusAfter.includes("x-sidebar-settings-button"),
+    `gear buttons=${count}, tooltip="${tooltip}" (want "${wantTooltip}"), shown=${shown}, sections=${JSON.stringify(sections)}, hidden after Escape=${closed}, focus after="${focusAfter}"`,
+  )
+}
+
+// Unit 26A: Cmd+, on macOS and Ctrl+, on Linux opens Settings from the
+// document text. The key goes through Playwright to the page.
+async function runSettingsKeyCheck(rows, page) {
+  const keyName = process.platform === "darwin" ? "Cmd+," : "Ctrl+,"
+  const label = `Settings: ${keyName} opens the dialog from the document text, and Escape puts the focus back into the document`
+  await closeSettings(page)
+  await page.locator("#editor-root .milkdown [contenteditable='true']").first().click()
+  await page.keyboard.press(`${MOD_KEY}+Comma`)
+  const shown = await page
+    .getByRole("dialog", { name: "Settings" })
+    .waitFor({ state: "visible", timeout: 5000 })
+    .then(
+      () => true,
+      () => false,
+    )
+  const focusInside = await page.evaluate(() => document.querySelector(".x-settings")?.contains(document.activeElement) ?? false)
+  await page.keyboard.press("Escape")
+  const closed = await page.locator(".x-settings-backdrop").isHidden()
+  const focusAfter = await describeActiveElement(page)
+  addResult(rows, label, shown && focusInside && closed && focusAfter.includes("ProseMirror"), `shown=${shown}, focus inside=${focusInside}, hidden after Escape=${closed}, focus after="${focusAfter}"`)
+}
+
+// Unit 26A: the app menu item "Settings…" (`packages/desktop/src/main/
+// app-menu.ts`) carries the key and opens Settings through the preload
+// bridge. A key press that Playwright sends goes to the page, not to the
+// menu, so this check clicks the menu item in the main process.
+async function runSettingsMenuCheck(rows, page, electronApp) {
+  const label = "Settings: the app menu item Settings… names the key and opens the dialog"
+  await closeSettings(page)
+  const item = await electronApp.evaluate(({ Menu }) => {
+    const found = Menu.getApplicationMenu()?.getMenuItemById("settings") ?? null
+    if (!found) return null
+    const parent = Menu.getApplicationMenu()?.items.find((top) => top.submenu?.items.includes(found))
+    found.click()
+    return { label: found.label, accelerator: found.accelerator ?? null, menu: parent?.label ?? null }
+  })
+  const shown = await page
+    .getByRole("dialog", { name: "Settings" })
+    .waitFor({ state: "visible", timeout: 5000 })
+    .then(
+      () => true,
+      () => false,
+    )
+  await page.keyboard.press("Escape")
+  const wantAccelerator = process.platform === "darwin" ? "Command+," : "Control+,"
+  addResult(
+    rows,
+    label,
+    item !== null && item.label === "Settings\u2026" && item.accelerator === wantAccelerator && shown,
+    `menu item=${JSON.stringify(item)} (want accelerator "${wantAccelerator}"), dialog shown after the click=${shown}`,
+  )
+}
+
+// Unit 26A: the palette command "About x-editor" opens Settings at About.
+async function runSettingsAboutCheck(rows, page, hubUrl) {
+  const label = "Settings: the palette command About x-editor opens the dialog at About, with the version and the hub state"
+  await closeSettings(page)
+  await page.locator("#editor-root .milkdown [contenteditable='true']").first().click()
+  await page.keyboard.press(`${MOD_KEY}+Shift+P`)
+  await page.locator(".x-palette-input").fill("About x-editor")
+  await page.keyboard.press("Enter")
+  const shown = await page
+    .getByRole("dialog", { name: "Settings" })
+    .waitFor({ state: "visible", timeout: 5000 })
+    .then(
+      () => true,
+      () => false,
+    )
+  const section = await page.locator(".x-settings-backdrop").getAttribute("data-section")
+  const lines = await page.locator(".x-settings-about p").allTextContents()
+  await page.keyboard.press("Escape")
+  if (await page.locator(".x-palette-backdrop").isVisible()) await page.keyboard.press("Escape")
+  addResult(
+    rows,
+    label,
+    shown && section === "about" && lines[0] === "x-editor 1.0.0" && lines[1] === `Hub: ${hubUrl}, synced`,
+    `shown=${shown}, section="${section}", lines=${JSON.stringify(lines)} (want the hub "${hubUrl}")`,
+  )
 }
 
 // Round 20, C1 item 1: `Mod-k` opens the inline link form in place of
@@ -2339,18 +2465,22 @@ async function runRetryNowCheck(rows, page, hub) {
   const attemptsSeen = await waitForCondition(() => failedAttempts >= RETRY_ATTEMPTS_BEFORE_RESTART, 3 * SYNC_TIMEOUT_MS)
   page.off("websocket", onWebSocket)
 
-  await openConnectionPopover(page)
+  await openConnectionSettings(page)
   await restartTestHub(hub)
   const labelBeforeClick = (await page.locator(".x-connection-label").textContent()) ?? ""
   await page.getByRole("button", { name: "Retry now", exact: true }).click({ timeout: 5000 })
   const syncedAfter = await waitForConnectionLabel(page, "Synced", SYNC_TIMEOUT_MS)
   const retryHiddenAfter = await page.locator(".x-connection-retry").isHidden()
+  // Unit 26A: the hidden "Retry now" button gives the focus to Connect, in
+  // the same dialog.
+  const focusAfterRetry = await describeActiveElement(page)
+  await closeSettings(page)
 
   addResult(
     rows,
     label,
-    syncedBefore && retryShown && stateLabel === "Connecting" && detail.length > 0 && attemptsSeen && labelBeforeClick === "Connecting" && syncedAfter && retryHiddenAfter,
-    `synced before=${syncedBefore}, "Retry now" shown after the hub stopped=${retryShown}, label="${stateLabel}", explanation="${detail}", failed automatic attempts before the restart=${failedAttempts} (want ${RETRY_ATTEMPTS_BEFORE_RESTART}), label before the click="${labelBeforeClick}", synced after restart and click=${syncedAfter}, "Retry now" hidden again=${retryHiddenAfter}`,
+    syncedBefore && retryShown && stateLabel === "Connecting" && detail.length > 0 && attemptsSeen && labelBeforeClick === "Connecting" && syncedAfter && retryHiddenAfter && focusAfterRetry.includes("x-connection-button"),
+    `synced before=${syncedBefore}, "Retry now" shown after the hub stopped=${retryShown}, label="${stateLabel}", explanation="${detail}", failed automatic attempts before the restart=${failedAttempts} (want ${RETRY_ATTEMPTS_BEFORE_RESTART}), label before the click="${labelBeforeClick}", synced after restart and click=${syncedAfter}, "Retry now" hidden again=${retryHiddenAfter}, focus after="${focusAfterRetry}"`,
   )
 }
 
@@ -2710,6 +2840,10 @@ async function main() {
     await runRenameFocusLossCheck(rows, page, electronApp)
     await runSourcePaneCheck(rows, page)
     await runConnectionPopoverCheck(rows, page)
+    await runSettingsGearCheck(rows, page)
+    await runSettingsKeyCheck(rows, page)
+    await runSettingsMenuCheck(rows, page, electronApp)
+    await runSettingsAboutCheck(rows, page, hub.hubUrl)
     await runPastePlainTextCheck(rows, page, electronApp)
     await runImageRefusalCheck(rows, page, electronApp)
     await runQuickOpenCheck(rows, page)
