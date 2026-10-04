@@ -116,11 +116,32 @@ match. The search reads the local copies, so it also works with no hub.
 The palette holds every toolbar command, one command for each theme, and the
 app commands: new document, pin, focus mode, and more.
 
-Run **About x-editor** to see the version and the state of the hub.
+Run **About x-editor** to open Settings at **About**, with the version and
+the state of the hub.
 
-![About x-editor with the version and the hub state](images/about.png)
+![About in Settings, with the version and the hub state](images/about.png)
 
-## 9. Choose a theme
+## 9. Open Settings
+
+Settings holds the hub connection, the theme, the offline copy, the
+keyboard shortcuts, and About.
+
+1. Click the gear (⚙) at the top of the document list, or press `Mod+,`, or run **Open settings** from the palette.
+2. Click a section in the list on the left.
+3. Click **Close**, or press Escape, to close the dialog.
+
+In the desktop app, the app menu also has **Settings…** (`Cmd+,` on macOS,
+`Ctrl+,` on Ubuntu).
+
+![Settings with the keyboard shortcuts](images/settings.png)
+
+- **Hub connection** holds the hub address, **Connect**, **Disconnect**, and **Act as hub** in the desktop app.
+- **Theme** sets the theme of the open document, the same as the toolbar list.
+- **Offline copy** shows the same count as the line under the document list.
+- **Keyboard shortcuts** lists every key of the app.
+- **About** shows the version and the state of the hub.
+
+## 10. Choose a theme
 
 Each document has its own theme, and the theme syncs with the document.
 
@@ -132,7 +153,7 @@ Each document has its own theme, and the theme syncs with the document.
 
 The preview does not change the document, and other machines do not see it.
 
-## 10. Delete a document, and undo the delete
+## 11. Delete a document, and undo the delete
 
 1. Click **Delete** under the document. The document leaves the list at once.
 2. A message at the bottom shows **Undo** for 7 seconds.
@@ -144,11 +165,11 @@ The preview does not change the document, and other machines do not see it.
 - Only the newest delete can be undone.
 - A document that comes back with **Undo** gets a new address. It leaves no copy in the Trash.
 
-## 11. Restore a document from the Trash
+## 12. Restore a document from the Trash
 
 When the delete message closes with no undo, the delete goes to the hub. The
 hub keeps the document in its Trash for 30 days. The Trash needs a hub (see
-step 13).
+step 14).
 
 1. Click **Trash** at the top of the document list.
 2. Click **Restore** on a row. The app makes a new document with the old title and text, and opens it.
@@ -159,7 +180,7 @@ step 13).
 The hub removes each item 30 days after the delete. No command empties the
 Trash.
 
-## 12. Import and export Markdown
+## 13. Import and export Markdown
 
 - Click **Export Markdown** (⬇) in the toolbar, or press `Mod+S`. The open document downloads as a `.md` file named after the title.
 - Click **Import Markdown** (⬆), or press `Mod+O`, and choose a file. You can also drop a `.md` file onto the editor.
@@ -168,17 +189,18 @@ Import accepts `.md` and `.markdown` files up to 2 MB. An import always makes
 a new document. It never overwrites the open document. The exported file has
 a `theme:` line at the top only when the theme is not **Default**.
 
-## 13. Set up a second machine and sync
+## 14. Set up a second machine and sync
 
 One machine runs the hub. The other machines connect to it on the local
 network.
 
-1. On the first machine, start a hub (see step 14, or run `pnpm hub` from the repository).
+1. On the first machine, start a hub (see step 15, or run `pnpm hub` from the repository).
 2. Copy the hub address, for example `ws://<hub machine address>:17017`.
-3. On the second machine, click the connection control at the right end of the status row. It says `Offline` at first.
-4. Paste the address into the field, then click **Connect**. The control says `Synced`.
+3. On the second machine, click the connection status at the right end of the status row. It says `Offline` at first. Settings opens at **Hub connection**.
+4. Paste the address into the field, then click **Connect**. The status says `Synced`.
+5. Press Escape to close Settings.
 
-![The connection panel with the hub address and Synced](images/connection-panel.png)
+![Hub connection in Settings, with the hub address and Synced](images/connection-panel.png)
 
 The second machine now shows every document. An edit on one machine shows
 on the other at once, with the cursor of the other machine and its name.
@@ -192,33 +214,35 @@ The desktop app also lists the hubs that it finds on the network, above
 the address field. A click on a found hub only fills the field. Click
 **Connect** to join it.
 
-## 14. Act as hub
+## 15. Act as hub
 
-In the desktop app, the connection panel has an **Act as hub** checkbox.
-The browser build does not have it, so this step has no screenshot.
+In the desktop app, the **Hub connection** section of Settings has an
+**Act as hub** checkbox. The browser build does not have it, so this step
+has no screenshot.
 
-1. Open the connection panel.
-2. Turn on **Act as hub**. The panel shows the address for the other machines.
-3. Paste that address on each other machine, as in step 13.
+1. Open Settings at **Hub connection**: click the connection status, or open Settings and click **Hub connection**.
+2. Turn on **Act as hub**. The section shows the address for the other machines.
+3. Paste that address on each other machine, as in step 14.
 
 - The choice stays after a restart.
-- If you quit the app while it is the hub, sync stops for every other machine. The panel shows this warning.
-- If the port is busy, for example because `pnpm hub` runs on the same machine, the checkbox turns off and the panel says why.
+- If you quit the app while it is the hub, sync stops for every other machine. The section shows this warning.
+- If the port is busy, for example because `pnpm hub` runs on the same machine, the checkbox turns off and the section says why.
 - Only one machine can be the hub at a time.
 
-## 15. Work offline and reconnect
+## 16. Work offline and reconnect
 
 Each machine keeps a copy of every document, also of documents that it never
 opened. The line under the document list counts them, for example `All 4
 documents available offline`.
 
-When the hub goes away, the control says `Connecting`. Keep writing. Your
+When the hub goes away, the connection status says `Connecting`. Keep writing. Your
 edits stay on this machine.
 
 ![Writing while the hub is away, with the offline count under the list](images/offline.png)
 
 When the hub comes back, the app connects again by itself, at most 30
-seconds apart. Click **Retry now** in the connection panel to try at once.
+seconds apart. Click **Retry now** in the **Hub connection** section of
+Settings to try at once.
 The edits then reach the hub and the other machines.
 
 A delete that you make while the hub is away waits in a queue, and goes to
@@ -226,7 +250,7 @@ the hub later. The hub keeps the document if another machine changed it
 after your delete. The document then comes back to your list, with a
 message.
 
-## 16. Google Drive (optional)
+## 17. Google Drive (optional)
 
 The hub that `pnpm hub` starts can also keep its data in the hidden
 `appDataFolder` of your Google Drive. It is off by default. The **Act as
@@ -316,9 +340,17 @@ A theme that another machine chooses while the picker is open moves the
 ### Status row
 
 - `Saving…` shows while you type. `Saved on this machine` shows when no edit came for 600 ms. The label covers the local copy only.
-- The connection control shows the state of the hub connection: `Offline`, `Connecting`, `Connected`, `Synced`, or `Error`.
-- Click the control, or press Enter or Space on it, to open the connection panel. It holds the explanation of the state, **Retry now**, the count of other machines, the hub address field, **Connect**, **Disconnect**, and **Show diagnostics**.
-- After 10 seconds with no answer from the hub, the panel shows how long it waited.
+- The connection status shows the state of the hub connection: `Offline`, `Connecting`, `Connected`, `Synced`, or `Error`.
+- Click the status, or press Enter or Space on it, to open Settings at **Hub connection**. The section holds the explanation of the state, **Retry now**, the count of other machines, the hub address field, **Connect**, **Disconnect**, and **Show diagnostics**.
+- After 10 seconds with no answer from the hub, the section shows how long it waited.
+
+### Settings
+
+- The gear, `Mod+,`, the palette command **Open settings**, and the desktop app menu item **Settings…** open the same dialog.
+- Settings is modal. Tab and Shift+Tab stay inside it. Escape closes it, and the focus goes back to where it was.
+- A plain open shows the section that showed last.
+- **Keyboard shortcuts** shows the keys of the toolbar buttons and of the app commands, in the form of this machine, for example `Cmd+B` on macOS and `Ctrl+B` on Ubuntu.
+- In a window narrower than 576 pixels, the list of sections goes above the section.
 
 ### Window
 

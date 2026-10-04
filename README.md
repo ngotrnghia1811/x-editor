@@ -24,6 +24,7 @@ Version 1.0.0. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
   - Undo for a delete, and a Trash that keeps a deleted document for 30 days.
   - Quick open that searches the titles and the text of every document.
   - A command palette with every toolbar command and the app commands.
+  - One Settings dialog for the hub connection, the theme, the offline copy, the keyboard shortcuts, and About. Open it with the gear (⚙) at the top of the document list, or with `Mod+,`.
   - Import and export of `.md` files.
 - Sync and hub
   - Real-time sync between your machines through a hub on your local network.
@@ -135,10 +136,10 @@ One machine runs the hub. The other machines connect to it on the local
 network, on TCP port 17017.
 
 1. Start a hub on one machine. Use one of these two ways:
-   - In the desktop app, open the connection panel and turn on **Act as hub**.
+   - In the desktop app, open Settings at **Hub connection** and turn on **Act as hub**.
    - From the repository, run `pnpm hub`.
 2. Copy the hub address, for example `ws://<hub machine address>:17017`.
-3. On each other machine, click the connection control at the right end of the status row.
+3. On each other machine, click the connection status at the right end of the status row. Settings opens at **Hub connection**.
 4. Paste the address into the hub address field, then click **Connect**.
 
 The desktop app also lists the hubs that it finds on the local network.

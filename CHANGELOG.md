@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Settings
+
+- One Settings dialog with five sections: **Hub connection**, **Theme**, **Offline copy**, **Keyboard shortcuts**, and **About**.
+- Open it with the gear (⚙) at the top of the document list, with `Mod+,`, or with the palette command **Open settings**.
+- The desktop app has a **Settings…** item in its menu: in the app menu with `Cmd+,` on macOS, and in the File menu with `Ctrl+,` on Ubuntu.
+- The hub address, **Connect**, **Disconnect**, **Retry now**, and **Act as hub** moved from the popover of the connection status into **Hub connection**.
+- The connection status at the right end of the status row stays. A click opens Settings at **Hub connection**.
+- **About x-editor** in the palette opens Settings at **About**.
+- **Keyboard shortcuts** lists the keys of the toolbar and of the app commands. A test fails when a key has no row.
+- After **Retry now** connects and hides, the focus goes to **Connect** in the same dialog.
+- The desktop app menu has no Help menu. The Help menu of the default Electron menu opened the web site of Electron.
+
 ## 1.0.0 - 2026-09-28
 
 The first release. It collects the work of more than 150 commits since

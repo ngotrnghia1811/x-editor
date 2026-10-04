@@ -127,6 +127,7 @@ async function openEditor(page, url) {
   await page.locator("#editor-root .milkdown").first().waitFor({ timeout: TIMEOUT_MS })
 }
 
+// Unit 26A: the connection status opens Settings at "Hub connection".
 async function connect(page, hubUrl) {
   await page.locator(".x-connection-toggle").click()
   await page.locator(".x-connection-input").fill(hubUrl)
@@ -257,13 +258,14 @@ async function main() {
     record("A pasted image file is refused with a message", refused && refusalText.includes("image files cannot sync yet"), `alert="${refusalText}"`)
     if (refused) await page.locator(".x-app-alert-dismiss").click()
 
-    // 5. Connect to the test hub, the way a user does.
+    // 5. Connect to the test hub, the way a user does. Unit 26A: the
+    // connection status opens Settings at "Hub connection".
     await page.locator(".x-connection-toggle").click()
     await page.locator(".x-connection-input").fill(hubUrl)
     await page.getByRole("button", { name: "Connect", exact: true }).click()
     const synced = await waitTrue(page.waitForFunction(() => document.querySelector(".x-connection-label")?.textContent === "Synced", null, { timeout: TIMEOUT_MS }))
     await page.waitForTimeout(300)
-    await shot(page, "connection-panel.png", { clip: { x: 600, y: 0, width: 600, height: 520 } })
+    await shot(page.locator(".x-settings"), "connection-panel.png")
     await page.keyboard.press("Escape")
     record("The page connects to the test hub", synced, `connection label Synced=${synced}`)
 
@@ -298,17 +300,29 @@ async function main() {
     await page.keyboard.press("Escape")
     record("Quick open finds a word in the text of a closed document", snippet, `offline copies done=${copies}, snippet with a match shown=${snippet}`)
 
-    // 8. The command palette, and About x-editor.
+    // 8. The command palette, and About x-editor. Unit 26A: About opens the
+    // Settings dialog at the About section.
     await page.keyboard.press("ControlOrMeta+Shift+p")
     await page.locator(".x-palette-input").waitFor({ timeout: TIMEOUT_MS })
     await shot(page, "command-palette.png")
     await page.locator(".x-palette-input").fill("About")
     await page.keyboard.press("Enter")
-    const aboutShown = await waitTrue(page.locator(".x-palette-option-label", { hasText: "x-editor 1.0.0" }).waitFor({ timeout: TIMEOUT_MS }))
-    const aboutLines = await page.locator(".x-palette-option-label").allTextContents()
-    if (aboutShown) await shot(page, "about.png", { clip: { x: 200, y: 0, width: 800, height: 360 } })
+    const aboutShown = await waitTrue(page.locator(".x-settings-about-version", { hasText: "x-editor 1.0.0" }).waitFor({ timeout: TIMEOUT_MS }))
+    const aboutLines = await page.locator(".x-settings-about p").allTextContents()
+    if (aboutShown) await shot(page.locator(".x-settings"), "about.png")
     await page.keyboard.press("Escape")
     record("About x-editor shows the version 1.0.0 and the hub state", aboutShown && aboutLines.some((line) => line.startsWith(`Hub: ${hubUrl}, synced`)), JSON.stringify(aboutLines))
+
+    // Unit 26A: the gear in the sidebar header opens Settings. The picture
+    // shows the whole window with the list of sections and the keyboard
+    // shortcuts.
+    await page.locator(".x-sidebar-header").getByRole("button", { name: "Settings", exact: true }).click()
+    await page.locator(".x-settings-nav-item", { hasText: "Keyboard shortcuts" }).click()
+    const settingsShown = await waitTrue(page.locator(".x-settings-shortcuts").waitFor({ timeout: TIMEOUT_MS }))
+    const sections = await page.locator(".x-settings-nav-item").allTextContents()
+    if (settingsShown) await shot(page, "settings.png")
+    await page.keyboard.press("Escape")
+    record("The gear opens the Settings dialog with its sections", settingsShown && sections.length >= 5, JSON.stringify(sections))
 
     // 9. The theme picker, with a live preview of one card.
     await page.getByRole("button", { name: "Choose theme", exact: true }).click()

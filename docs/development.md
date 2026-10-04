@@ -13,10 +13,10 @@ the version 1.0.0. The root `package.json` has no version.
 
 | Package | What it holds |
 |---|---|
-| `packages/editor` | The web editor: Milkdown Crepe 7.22.1, the themes, the command palette, quick open with full-text search, the document list, the Trash dialog, and the offline count line. |
+| `packages/editor` | The web editor: Milkdown Crepe 7.22.1, the themes, the command palette, quick open with full-text search, the document list, the Trash dialog, the Settings dialog, and the offline count line. |
 | `packages/sync` | The Yjs 13 client: y-websocket 3.1.0, y-indexeddb, the unload journal, and the pull-only `replicate-room`. |
 | `packages/hub` | The hub: `ws` plus y-protocols, port 17017 by default, the trash, the room unload, the deleted room guard, the queued deletes, and the Drive tier. |
-| `packages/desktop` | The Electron 44.4.3 shell: the native clipboard, UDP discovery, **Act as hub**, and the window bounds memory. |
+| `packages/desktop` | The Electron 44.4.3 shell: the native clipboard, UDP discovery, **Act as hub**, the app menu with **Settings…**, and the window bounds memory. |
 
 `scripts/` holds the check scripts, the fleet scripts, and their pure parts
 in `scripts/lib/`. `scripts/test/` holds the harnesses with fake machines.
@@ -82,7 +82,7 @@ that every native binary exists on disk.
 | `pnpm drive-login` | Asks Google for the Drive token of the hub. |
 | `pnpm drive-verify` | Writes, compacts, restores, and deletes real Drive chunks. |
 | `pnpm diagnostics` | Runs the webview diagnostics of ADR Decision 7. |
-| `pnpm verify-desktop` | Checks the Electron app on this machine (56 rows). |
+| `pnpm verify-desktop` | Checks the Electron app on this machine (61 rows). |
 | `pnpm verify-fleet` | Checks all three machines (46 rows). |
 | `pnpm verify-fleet-sigint` | Tests Ctrl+C of `verify-fleet` with fake machines. |
 | `pnpm verify-appimage` | Builds and checks the AppImage on the Ubuntu machine (29 rows). |
@@ -337,11 +337,36 @@ pnpm --filter @x-editor/desktop run package
 - The app icon is `packages/desktop/build-resources/icon.svg`. The file `icon.png` next to it is the same drawing at 512 x 512 pixels. `electron-builder` makes the macOS and the Linux icons from `icon.png`. On Linux, the window also shows this icon.
 - The Linux package holds the desktop entry `x-editor.desktop`, with a name, a comment, and the Office category. `desktopName` in `packages/desktop/package.json` names this file. Electron uses the same name as the window class, so the desktop links the open window to the entry.
 
+### The Settings dialog
+
+The gear at the top of the document list, `Mod+,`, the palette command
+**Open settings**, and the connection status open one dialog
+(`packages/editor/src/settings/`).
+
+- Each section is one module that returns a `SettingsSection`: an `id`, a `label`, a `render()` function, and an optional `onShow()` function.
+- `main.ts` registers the sections in the order of the list:
+  - `hub`: the hub controls of the open document (`collab/connection-panel.ts`). Each document session builds them, and `main.ts` attaches them after each switch.
+  - `theme`: the synced theme of the open document, and the theme picker.
+  - `offline`: the same count as the line under the document list.
+  - `shortcuts`: the rows of `settings/shortcut-list.ts`.
+  - `about`: the version and the hub state.
+- To add a section, write one module and add one `settingsRegistry.register(...)` call in `main.ts`.
+- The dialog builds each section once and hides the sections that do not show. A section that changes with the open document needs a bind function, like `theme`.
+- `tests/shortcut-list.test.ts` fails when a `*_SHORTCUT` constant of `editor/shortcuts.ts`, or a toolbar button with a shortcut, has no row in the **Keyboard shortcuts** section.
+
+The desktop app sets its own app menu (`packages/desktop/src/main/app-menu.ts`).
+
+- On macOS, **Settings…** sits in the app menu with `Cmd+,`.
+- On Ubuntu, **Settings…** sits in the File menu with `Ctrl+,`.
+- The item sends `menu:open-settings` to the page through the preload bridge `window.xEditorHostMenu`.
+- The menu keeps the Edit, View, and Window menus of the default Electron menu. It has no Help menu.
+
 ### The version
 
 The version of the app comes from the `version` field of each package. The
-command palette entry **About x-editor** shows the version of
-`packages/editor/package.json` and the hub state. The macOS bundle and the
+**About** section of Settings shows the version of
+`packages/editor/package.json` and the hub state. The command palette entry
+**About x-editor** opens Settings at that section. The macOS bundle and the
 AppImage file name take the version of `packages/desktop/package.json`. Set
 the same version in all four packages.
 
@@ -355,7 +380,7 @@ pnpm test
 pnpm build
 ```
 
-The unit tests at v1.0: 808 tests (sync 24, editor 459, hub 253, desktop 72).
+The unit tests after unit 26A: 827 tests (sync 24, editor 472, hub 253, desktop 78).
 
 ### Checks in a real browser
 
@@ -366,6 +391,7 @@ Each script does these steps:
 3. Drive headless Chromium with Playwright.
 4. Print one line for each check, then a `RESULT:` line.
 
+- `node scripts/verify-settings-browser.mjs` checks the Settings dialog. It opens the dialog with the gear, with `Mod+,`, with the connection status, and with **About x-editor**. It connects and disconnects, changes the theme, and checks the focus trap, every theme, and a 480 pixel window.
 - `node scripts/verify-trash-browser.mjs` checks the Trash dialog. It also proves that **Undo** leaves no copy in the trash. It also proves that a delete while the page is disconnected keeps a document that another client changed later.
 - `node scripts/verify-offline-browser.mjs` checks the offline copy and the full-text search of quick open. It also measures a first copy of 200 documents of mixed size and the time of one search.
 - `node scripts/capture-docs-screenshots.mjs` makes the screenshots in `docs/images` again, with sample text only. Each image must be at most 1280 x 800 pixels and less than 200 KB, and all images together less than 3 MB. Pass `--out <dir>` to write them to another folder.
