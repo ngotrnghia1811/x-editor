@@ -95,8 +95,10 @@ export declare function buildInstallCleanupScript(options: { tmp: string; target
 export declare const REAL_HUB_PORT: number
 export declare const LAUNCH_FOLDER_NAME: string
 export declare const LAUNCH_PID_FILE_NAME: string
-export declare const LAUNCH_CHECKS: { start: string; console: string; hub: string; sandbox: string; quit: string }
-export declare function buildLaunchCheckScript(options: { plan: InstallPlan; tmp: string; guiExports?: string }): string
+export declare const LOGIN_STATUS_FILE_NAME: string
+export declare const LAUNCH_CHECKS: { start: string; console: string; hub: string; client: string; sandbox: string; quit: string }
+export declare function buildLaunchCheckScript(options: { plan: InstallPlan; tmp: string; guiExports?: string; clientDirExpr?: string | null }): string
+export declare function evaluateClientRow(options: { stdout: string; values: Record<string, string>; clientExpected?: boolean }): { check: string; status: FleetStatus; evidence: string }
 export declare function launchCheckNames(platform: "mac" | "linux"): string[]
 export declare function isPackagedEditorUrl(href: unknown): boolean
 export interface RendererSandbox {
@@ -111,6 +113,7 @@ export declare function evaluateLaunchCheck(options: {
   values: Record<string, string>
   probe: Record<string, unknown> | null
   platform: "mac" | "linux"
+  clientExpected?: boolean
 }): InstallRow[]
 
 // Unit 26B: the Google OAuth client file of File storage.

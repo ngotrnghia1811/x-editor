@@ -40,6 +40,10 @@
 //    reason, and the run exits 0.
 // 12. The real app runs from a file outside the --dest folder: the test
 //    install goes on, and never quits the real app.
+// Unit 26B-fix, F3, the launch row of the OAuth client file:
+// - Run 1 also proves the PASS row, and run 11 proves a SKIP row.
+// 13. The installed app finds no client file: the row fails, and the run
+//     exits 1.
 import assert from "node:assert/strict"
 import { spawn, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
@@ -167,6 +171,11 @@ if (kind === "preflight") {
   // no --no-sandbox, but the renderer still has no sandbox.
   const sandboxOff = mode === "sandbox-off"
   const sandboxBroken = mode === "sandbox-broken"
+  // Unit 26B-fix, F3: "no-client-file": the client file is not in the user
+  // data folder, so the app says File storage is off. With no client in
+  // the .env file, the step also finds no file.
+  const noClientFile = mode === "no-client-file" || process.env.FAKE_ENV_CLIENT === "no"
+  const clientStatus = { version: 1, app: { name: "@x-editor/desktop" }, client: noClientFile ? { available: false, source: null } : { available: true, source: "user-data-file" }, login: { state: "logged-out" }, startupCheck: { result: noClientFile ? "not-configured" : "no-token" } }
   const probe = noEditor
     ? { ok: false, stage: "first load", error: "timed out waiting for the editor of the first load", consoleErrors: [] }
     : { ok: true, stage: "done", consoleErrors: [], title: "Untitled - x-editor", href: "file:///tmp/fake-dest/run/.mount_x-ediAB/resources/editor/index.html?room=r1", milkdown: true, connectionLabel: "Offline", hubUrl: null }
@@ -179,6 +188,10 @@ if (kind === "preflight") {
     "APP_PID=7000",
     "APPIMAGE_PROBE_RESULT " + JSON.stringify(probe),
     "PROBE_EXIT=" + (noEditor ? "1" : "0"),
+    "LAUNCH_CLIENT_COPIED=" + (noClientFile ? "no" : "yes"),
+    "LAUNCH_CLIENT_SOURCE=/tmp/fake-dest/x-editor-user-data/google-oauth-client.json",
+    "LAUNCH_STATUS_JSON=" + JSON.stringify(clientStatus),
+    noClientFile ? "STORAGE_LOG=[desktop] File storage is off: This app has no Google OAuth client, so it cannot use Google Drive." : "STORAGE_LOG=[desktop] File storage uses the Google OAuth client from the user-data-file.",
     "APP_PIDS=7000 7001 7002",
     "PORT_17017_SOCKETS=0",
     "LISTEN_BY_APP=127.0.0.1:40001",
@@ -269,6 +282,7 @@ async function runInstall(label, { extraArgs = [], running = false, runningAppIm
     FAKE_BUILD_MS: String(buildMs),
     FAKE_CLEANUP_MS: interruptAt ? "1500" : "10",
     FAKE_LAUNCH: launch,
+    FAKE_ENV_CLIENT: envFile === "client" ? "yes" : "no",
     FAKE_BUILD: build,
     // v1.0: the wait before the build retry, short for the harness.
     X_EDITOR_INSTALL_RETRY_DELAY_MS: "50",
@@ -364,7 +378,7 @@ describeRun("a normal install", {}, ({ state, rows, kinds }) => {
     }
     assert.match(state().output, /RESULT: \d+ passed, 0 failed, 0 skipped/)
   })
-  test("the launch check adds five passing rows, with the sandbox and the port 17017 evidence", () => {
+  test("the launch check adds six passing rows, with the sandbox, the port 17017, and the OAuth client evidence", () => {
     const launch = rows().filter((row) => row.phase === "launch")
     assert.deepEqual(
       launch.map((row) => row.check),
@@ -372,14 +386,16 @@ describeRun("a normal install", {}, ({ state, rows, kinds }) => {
         "Installed app starts with a temporary profile, and the editor loads from the package",
         "0 renderer console errors during a full page load",
         "No hub and no connection on port 17017 while the app runs, and no hub address in the profile",
+        "Installed app reads the Google OAuth client file from its user data folder, and that folder has the name that install-fleet writes to",
         "Started like the desktop entry, with no --no-sandbox, and the Chromium sandbox is on",
         "App quits after SIGTERM, leaves no process, and its temporary profile is removed",
       ],
     )
     assert.ok(launch.every((row) => row.status === "PASS"), JSON.stringify(launch))
-    assert.match(launch[3].evidence, /--no-sandbox in a process command line=no, unprivileged user namespaces work=yes/)
-    assert.match(launch[3].evidence, /renderers 1, with seccomp mode 2 and a namespace of their own 1/)
+    assert.match(launch[4].evidence, /--no-sandbox in a process command line=no, unprivileged user namespaces work=yes/)
+    assert.match(launch[4].evidence, /renderers 1, with seccomp mode 2 and a namespace of their own 1/)
     assert.match(launch[2].evidence, /^0 TCP sockets of the app on port 17017/)
+    assert.match(launch[3].evidence, /^client file copied at \/tmp\/fake-dest\/x-editor-user-data\/google-oauth-client\.json, app log: "\[desktop\] File storage uses the Google OAuth client from the user-data-file\.", login status file: client source=user-data-file, user data folder name=@x-editor\/desktop/)
   })
 })
 
@@ -419,7 +435,10 @@ describeRun("the .env file has no Google OAuth client", { envFile: "no-client" }
     const row = rows().find((candidate) => candidate.check === "Google OAuth client file of File storage written with mode 600")
     assert.equal(row?.status, "SKIP")
     assert.match(row?.evidence ?? "", /has no X_EDITOR_GOOGLE_CLIENT_ID and X_EDITOR_GOOGLE_CLIENT_SECRET\. File storage stays off on fake-install-a until the file exists\.$/)
-    assert.match(state().output, /RESULT: \d+ passed, 0 failed, 1 skipped/)
+    // Unit 26B-fix, F3: the client row of the launch check is a SKIP too.
+    const launchRow = rows().find((candidate) => candidate.check.startsWith("Installed app reads the Google OAuth client file"))
+    assert.equal(launchRow?.status, "SKIP", JSON.stringify(launchRow))
+    assert.match(state().output, /RESULT: \d+ passed, 0 failed, 2 skipped/)
   })
 })
 
@@ -504,6 +523,18 @@ describeRun("the launched app shows no editor", { launch: "no-editor" }, ({ stat
     assert.match(start?.evidence ?? "", /the window did not open/)
     // The quit and the profile removal still pass: the check cleans up.
     assert.equal(rows().find((row) => row.check === "App quits after SIGTERM, leaves no process, and its temporary profile is removed")?.status, "PASS")
+  })
+})
+
+// Unit 26B-fix, F3: install-fleet wrote the client file, but the app finds
+// no client in its user data folder.
+describeRun("the installed app finds no Google OAuth client file", { launch: "no-client-file" }, ({ state, rows }) => {
+  test("fails the client row with the app log line, and exits 1", () => {
+    assert.deepEqual(state().exit, { code: 1, signal: null }, state().output)
+    const row = rows().find((candidate) => candidate.check.startsWith("Installed app reads the Google OAuth client file"))
+    assert.equal(row?.status, "FAIL", JSON.stringify(row))
+    assert.match(row?.evidence ?? "", /client file not found at .*File storage is off: This app has no Google OAuth client.*client source=\?/)
+    assert.match(state().output, /RESULT: \d+ passed, 1 failed, 0 skipped/)
   })
 })
 

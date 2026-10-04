@@ -493,10 +493,10 @@ async function installApp(run, host, iconSha256) {
       say(run, note)
     }
   }
-  await installOAuthClient(run, host, plan)
+  const clientStatus = await installOAuthClient(run, host, plan)
   // Unit 25A: the check runs before the real app starts again.
   if (plan.platform === "linux" && guiExports === "") guiExports = await readGuiExports(run, host)
-  await launchCheck(run, host, plan, guiExports)
+  await launchCheck(run, host, plan, guiExports, clientStatus)
   if (decision.action === "restart") await restartApp(run, host, plan, guiExports)
 }
 
@@ -515,13 +515,14 @@ async function readOAuthClient() {
 
 // Unit 26B: writes `google-oauth-client.json` on one machine. The JSON goes
 // on stdin, with `logInput: false`. The script goes in the command line, so
-// stdin carries the JSON only.
+// stdin carries the JSON only. Unit 26B-fix: resolves the status of the
+// row, for the client row of the launch check.
 async function installOAuthClient(run, host, plan) {
-  if (skipIfBlocked(run, host, "install", [OAUTH_CLIENT_CHECK])) return
+  if (skipIfBlocked(run, host, "install", [OAUTH_CLIENT_CHECK])) return "SKIP"
   const { client, reason } = await readOAuthClient()
   if (!client) {
     addRow(run, host, "install", OAUTH_CLIENT_CHECK, "SKIP", `skipped: ${reason}. File storage stays off on ${host} until the file exists.`)
-    return
+    return "SKIP"
   }
   const json = buildOAuthClientJson(client)
   const script = buildOAuthClientInstallScript({ dirExpr: oauthClientDirExpr({ platform: plan.platform, dest: run.args.dest }) })
@@ -532,26 +533,30 @@ async function installOAuthClient(run, host, plan) {
       : await runProcess(run, { host, phase: "install", label, command: "ssh", args: [...SSH_OPTIONS, host, `bash -c ${quoteForShell(`${REMOTE_PREAMBLE}\n${script}`)}`], input: json, timeoutMs: QUICK_MS, logInput: false })
   if (result.code !== 0) {
     addRow(run, host, "install", OAUTH_CLIENT_CHECK, "FAIL", processEvidence(result), [result])
-    return
+    return "FAIL"
   }
   const row = evaluateOAuthClientInstall(parseKeyValueLines(result.stdout), Buffer.byteLength(json, "utf-8"))
   addRow(run, host, "install", row.check, row.status, row.evidence, [result])
+  return row.status
 }
 
 // Unit 25A: starts the installed app with a temporary profile and checks it
 // (`buildLaunchCheckScript` of `lib/install-core.mjs` names each rule and
 // why). The probe runs from the clone in the build folder of this run.
-async function launchCheck(run, host, plan, guiExports) {
+// Unit 26B-fix, F3: the check also copies the OAuth client file into the
+// temporary profile and proves that the installed app reads it.
+async function launchCheck(run, host, plan, guiExports, clientStatus) {
   const checks = launchCheckNames(plan.platform)
   if (skipIfBlocked(run, host, "launch", checks)) return
-  const script = [pidFileLine(run, host, "launch"), buildLaunchCheckScript({ plan, tmp: run.hostTmp[host], guiExports })].join("\n")
+  const clientDirExpr = oauthClientDirExpr({ platform: plan.platform, dest: run.args.dest })
+  const script = [pidFileLine(run, host, "launch"), buildLaunchCheckScript({ plan, tmp: run.hostTmp[host], guiExports, clientDirExpr })].join("\n")
   const result = await runScript(run, host, "launch", "start the installed app with a temporary profile, check it, and quit it", script, LAUNCH_MS)
   const values = parseKeyValueLines(result.stdout)
   if (values["LAUNCH_CHECK"] !== "1" || values["APP_PID"] === undefined) {
     for (const check of checks) addRow(run, host, "launch", check, "FAIL", `the app did not start: ${values["LAUNCH_ERROR"] ?? processEvidence(result)}`, [result])
     return
   }
-  for (const row of evaluateLaunchCheck({ stdout: result.stdout, values, probe: parseProbeLine(result.stdout), platform: plan.platform })) {
+  for (const row of evaluateLaunchCheck({ stdout: result.stdout, values, probe: parseProbeLine(result.stdout), platform: plan.platform, clientExpected: clientStatus !== "SKIP" })) {
     addRow(run, host, "launch", row.check, row.status, row.evidence, [result])
   }
 }

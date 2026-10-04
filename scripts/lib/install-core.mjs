@@ -608,6 +608,10 @@ export const LAUNCH_FOLDER_NAME = "launch"
 // check stops the app too.
 export const LAUNCH_PID_FILE_NAME = "launch-app.pid"
 
+// Unit 26B-fix, F3: the login status file of File storage in the user data
+// folder of the app (`packages/desktop/src/main/drive-files/login-status.ts`).
+export const LOGIN_STATUS_FILE_NAME = "drive-login-status.json"
+
 /**
  * The launch check on one machine, right after the install. It starts the
  * installed app with a temporary profile, lets `appimage-cdp-probe.mjs
@@ -633,7 +637,7 @@ export const LAUNCH_PID_FILE_NAME = "launch-app.pid"
  * the DevTools port. The check reads the Chromium sandbox of each renderer
  * process from `/proc`: seccomp mode 2, and its own PID or user namespace.
  */
-export function buildLaunchCheckScript({ plan, tmp, guiExports }) {
+export function buildLaunchCheckScript({ plan, tmp, guiExports, clientDirExpr = null }) {
   const launchVariables = [
     "set -u",
     "echo LAUNCH_CHECK=1",
@@ -654,6 +658,16 @@ export function buildLaunchCheckScript({ plan, tmp, guiExports }) {
     'export X_EDITOR_HUB_PORT="$HUB_PORT"',
     'export X_EDITOR_HUB_DATA_DIR="$LAUNCH/hub-data"',
     "unset X_EDITOR_DEV ELECTRON_RUN_AS_NODE",
+    // Unit 26B-fix, F3: a copy of the OAuth client file that install-fleet
+    // wrote, in the temporary profile, with mode 600. The profile has no
+    // Google token, so the app makes no Google request.
+    ...(clientDirExpr
+      ? [
+          `CLIENT_SOURCE=${clientDirExpr}/${OAUTH_CLIENT_FILE_NAME}`,
+          `if [ -f "$CLIENT_SOURCE" ] && (umask 077 && cp "$CLIENT_SOURCE" "$LAUNCH/p/${OAUTH_CLIENT_FILE_NAME}" && chmod 600 "$LAUNCH/p/${OAUTH_CLIENT_FILE_NAME}"); then echo LAUNCH_CLIENT_COPIED=yes; else echo LAUNCH_CLIENT_COPIED=no; fi`,
+          'echo "LAUNCH_CLIENT_SOURCE=$CLIENT_SOURCE"',
+        ]
+      : ["echo LAUNCH_CLIENT_COPIED=no"]),
   ]
   const start =
     plan.platform === "mac"
@@ -683,6 +697,13 @@ export function buildLaunchCheckScript({ plan, tmp, guiExports }) {
     'echo "APP_PID=$APP_PID"',
     'node "$PROBE" --port "$CDP_PORT" --action launch --timeout-ms 60000',
     'echo "PROBE_EXIT=$?"',
+    // Unit 26B-fix, F3: the login status file of File storage, once the
+    // token check of the start ended (10 seconds at most), and the File
+    // storage lines of the app log. Neither holds a secret.
+    `STATUS_FILE="$LAUNCH/p/${LOGIN_STATUS_FILE_NAME}"`,
+    `for STEP in $(seq 1 50); do if [ -f "$STATUS_FILE" ] && ! grep -q '"result": "running"' "$STATUS_FILE"; then break; fi; sleep 0.2; done`,
+    `echo "LAUNCH_STATUS_JSON=$(head -c 20000 "$STATUS_FILE" 2>/dev/null | tr -d '\n\r')"`,
+    `grep -m 3 "File storage" "$LAUNCH/app.log" 2>/dev/null | cut -c 1-300 | sed 's/^/STORAGE_LOG=/'`,
     // Every process of the app: its process group, and every process that
     // names the temporary folder (a helper that left the group).
     'app_pids() { { pgrep -g "$APP_PID" 2>/dev/null; pgrep -f -- "$LAUNCH/" 2>/dev/null; } | sort -un | paste -s -d " " -; }',
@@ -752,6 +773,7 @@ export const LAUNCH_CHECKS = {
   start: "Installed app starts with a temporary profile, and the editor loads from the package",
   console: "0 renderer console errors during a full page load",
   hub: "No hub and no connection on port 17017 while the app runs, and no hub address in the profile",
+  client: "Installed app reads the Google OAuth client file from its user data folder, and that folder has the name that install-fleet writes to",
   sandbox: "Started like the desktop entry, with no --no-sandbox, and the Chromium sandbox is on",
   quit: "App quits after SIGTERM, leaves no process, and its temporary profile is removed",
 }
@@ -820,7 +842,41 @@ export function readRendererSandbox(stdout, values) {
  * result of `buildLaunchCheckScript`. `probe` is null when the probe printed
  * no result line.
  */
-export function evaluateLaunchCheck({ stdout, values, probe, platform }) {
+/**
+ * Unit 26B-fix, F3: the row of the OAuth client file. It passes when the
+ * check copied the client file into the temporary profile, the app log
+ * names the user data file as the source of the client, and the login
+ * status file of the app names the same source and the user data folder
+ * name `USER_DATA_FOLDER_NAME`. `clientExpected` is false when this Mac has
+ * no client, so install-fleet wrote no file, and the row is a SKIP.
+ */
+export function evaluateClientRow({ stdout, values, clientExpected = true }) {
+  const logLines = String(stdout)
+    .split(/\r?\n/)
+    .filter((line) => line.startsWith("STORAGE_LOG="))
+    .map((line) => line.slice("STORAGE_LOG=".length))
+  let status = null
+  try {
+    status = values["LAUNCH_STATUS_JSON"] ? JSON.parse(values["LAUNCH_STATUS_JSON"]) : null
+  } catch {
+    status = null
+  }
+  const copied = values["LAUNCH_CLIENT_COPIED"] === "yes"
+  if (!copied && !clientExpected) {
+    return { check: LAUNCH_CHECKS.client, status: "SKIP", evidence: "skipped: this Mac has no Google OAuth client, so install-fleet wrote no client file" }
+  }
+  const logOk = logLines.some((line) => line.includes("File storage uses the Google OAuth client from the user-data-file"))
+  const source = status?.client?.source ?? null
+  const name = status?.app?.name ?? null
+  const passed = copied && logOk && source === "user-data-file" && name === USER_DATA_FOLDER_NAME
+  return {
+    check: LAUNCH_CHECKS.client,
+    status: passed ? "PASS" : "FAIL",
+    evidence: `client file ${copied ? "copied" : "not found"} at ${values["LAUNCH_CLIENT_SOURCE"] ?? "?"}, app log: ${logLines.length > 0 ? logLines.map((line) => JSON.stringify(line)).join(" | ") : "no File storage line"}, login status file: client source=${source ?? "?"}, user data folder name=${name ?? "?"} (install-fleet writes to ${USER_DATA_FOLDER_NAME}), token check=${status?.startupCheck?.result ?? "?"}`,
+  }
+}
+
+export function evaluateLaunchCheck({ stdout, values, probe, platform, clientExpected = true }) {
   const rows = []
   const title = String(probe?.title ?? "")
   const errors = Array.isArray(probe?.consoleErrors) ? probe.consoleErrors : []
@@ -849,6 +905,7 @@ export function evaluateLaunchCheck({ stdout, values, probe, platform }) {
       `${Number.isFinite(sockets) ? sockets : "?"} TCP sockets of the app on port ${REAL_HUB_PORT}, sockets that the app listens on: ${listening || "none"}, hub address in the profile: ${hubUrl === null ? "none" : JSON.stringify(hubUrl)}, connection label ${JSON.stringify(probe?.connectionLabel ?? "")}`,
     ),
   )
+  rows.push(evaluateClientRow({ stdout, values, clientExpected }))
   if (platform === "linux") {
     const exec = values["DESKTOP_EXEC"] ?? ""
     const execArgs = String(values["DESKTOP_EXEC_ARGS"] ?? "").trim()

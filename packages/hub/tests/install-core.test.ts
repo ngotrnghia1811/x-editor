@@ -22,6 +22,7 @@ import {
   evaluateBackup,
   evaluateDesktopEntryInstall,
   evaluateInstall,
+  evaluateClientRow,
   evaluateLaunchCheck,
   INSTALL_PREFLIGHT_SCRIPT,
   installPlan,
@@ -415,8 +416,13 @@ describe("launch check (Unit 25A)", () => {
     expect(isPackagedEditorUrl(null)).toBe(false)
   })
 
-  it("passes a macOS launch with four rows, and names the socket count and the hub address", () => {
-    const rows = evaluateLaunchCheck({ stdout: "", values: { LAUNCH_COMMAND: "x", PORT_17017_SOCKETS: "0", LISTEN_BY_APP: "127.0.0.1:40001", ...quitLines }, probe: goodProbe, platform: "mac" })
+  // Unit 26B-fix, F3: the lines of an app that read its OAuth client file.
+  const clientStatusJson = JSON.stringify({ version: 1, app: { name: "@x-editor/desktop" }, client: { available: true, source: "user-data-file" }, login: { state: "logged-out" }, startupCheck: { result: "no-token" } })
+  const clientLines = { LAUNCH_CLIENT_COPIED: "yes", LAUNCH_CLIENT_SOURCE: "/u/google-oauth-client.json", LAUNCH_STATUS_JSON: clientStatusJson }
+  const clientLog = "STORAGE_LOG=[desktop] File storage uses the Google OAuth client from the user-data-file."
+
+  it("passes a macOS launch with five rows, and names the socket count and the hub address", () => {
+    const rows = evaluateLaunchCheck({ stdout: clientLog, values: { LAUNCH_COMMAND: "x", PORT_17017_SOCKETS: "0", LISTEN_BY_APP: "127.0.0.1:40001", ...quitLines, ...clientLines }, probe: goodProbe, platform: "mac" })
     expect(rows.map((row) => row.check)).toEqual(launchCheckNames("mac"))
     expect(rows.every((row) => row.status === "PASS")).toBe(true)
     expect(rows[2]?.evidence).toContain("hub address in the profile: none")
@@ -477,6 +483,28 @@ describe("launch check (Unit 25A)", () => {
     const noEditor = evaluateLaunchCheck({ stdout: off, values: { ...values, ...fallback }, probe: null, platform: "linux" }).find((row) => row.check === LAUNCH_CHECKS.sandbox)
     expect(noEditor?.status).toBe("FAIL")
     expect(appRunSandboxFallback({ entryOk: false, values: fallback })).toBeNull()
+  })
+
+  it("copies the OAuth client file into the temporary profile with mode 600, and reads the login status file before the quit", () => {
+    if (!macPlan) throw new Error("no plan")
+    const script = buildLaunchCheckScript({ plan: macPlan, tmp: "/tmp/x-editor-install.abc", clientDirExpr: oauthClientDirExpr({ platform: "mac", dest: "/tmp/xe-install-test" }) })
+    expect(script).toContain("CLIENT_SOURCE='/tmp/xe-install-test/x-editor-user-data'/google-oauth-client.json")
+    expect(script).toContain('(umask 077 && cp "$CLIENT_SOURCE" "$LAUNCH/p/google-oauth-client.json" && chmod 600 "$LAUNCH/p/google-oauth-client.json")')
+    expect(script.indexOf("LAUNCH_STATUS_JSON")).toBeLessThan(script.indexOf('kill -TERM "$MAIN_PID"'))
+    expect(script).not.toMatch(/cat "\$CLIENT_SOURCE"|echo .*\$\(cat/)
+    expect(spawnSync("bash", ["-n"], { input: script }).status).toBe(0)
+    expect(buildLaunchCheckScript({ plan: macPlan, tmp: "/tmp/x" })).toContain("echo LAUNCH_CLIENT_COPIED=no")
+  })
+
+  it("passes the client row only when the app log and the login status file name the user data file and the folder name", () => {
+    expect(evaluateClientRow({ stdout: clientLog, values: clientLines })).toMatchObject({ check: LAUNCH_CHECKS.client, status: "PASS" })
+    const missing = evaluateClientRow({ stdout: "STORAGE_LOG=[desktop] File storage is off: This app has no Google OAuth client", values: { LAUNCH_CLIENT_COPIED: "no", LAUNCH_STATUS_JSON: JSON.stringify({ app: { name: "@x-editor/desktop" }, client: { available: false, source: null } }) } })
+    expect(missing.status).toBe("FAIL")
+    expect(missing.evidence).toContain("client file not found")
+    expect(evaluateClientRow({ stdout: "", values: { LAUNCH_CLIENT_COPIED: "no" }, clientExpected: false })).toMatchObject({ status: "SKIP" })
+    const otherName = evaluateClientRow({ stdout: clientLog, values: { ...clientLines, LAUNCH_STATUS_JSON: clientStatusJson.replace("@x-editor/desktop", "x-editor") } })
+    expect(otherName.status).toBe("FAIL")
+    expect(otherName.evidence).toContain("user data folder name=x-editor (install-fleet writes to @x-editor/desktop)")
   })
 
   it("fails the quit row after a stop by force, or with the profile still there", () => {
