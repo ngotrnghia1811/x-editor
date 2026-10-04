@@ -32,10 +32,16 @@
 //    retry passes: the row passes and names the retry.
 // 9. Both builds fail with ENOTFOUND: the row fails and names the retry.
 // 10. The build fails with an error that is not a network error: no retry.
+// Unit 26B, the Google OAuth client file of File storage:
+// - Run 1 also proves that the file goes to the machine on stdin after the
+//   install, with the exact JSON of a fake `.env` file, and that no log,
+//   no row, and no output holds the fake secret.
+// 11. The `.env` file has no Google OAuth client: the row is SKIP with the
+//    reason, and the run exits 0.
 import assert from "node:assert/strict"
 import { spawn, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { after, before, describe, test } from "node:test"
@@ -49,6 +55,10 @@ const STEP_TIMEOUT_MS = 30_000
 const RUN_TIMEOUT_MS = 60_000
 const HEAD = spawnSync("git", ["rev-parse", "HEAD"], { cwd: REPO_ROOT, encoding: "utf-8" }).stdout.trim()
 const ICON_SHA256 = createHash("sha256").update(readFileSync(path.join(REPO_ROOT, "packages/desktop/build-resources/icon.png"))).digest("hex")
+// Unit 26B: the fake Google OAuth client of the harness. The harness never
+// reads the real `.env` file of this Mac.
+const FAKE_CLIENT_ID = "fake-harness-id.apps.googleusercontent.com"
+const FAKE_CLIENT_SECRET = "fake-harness-secret-0123456789"
 
 // One program for both names. It reads its own name to know which it is.
 // It refuses any host that does not start with `fake-`.
@@ -75,8 +85,12 @@ if (!host || !host.startsWith("fake-")) {
 
 let script = ""
 if (name === "ssh") for await (const chunk of process.stdin) script += chunk
+// Unit 26B: the OAuth client step sends its script in the command line and
+// the JSON on stdin.
+const commandLine = operands.slice(1).join(" ")
 const kind =
   name === "scp" ? "scp"
+  : commandLine.includes("OAUTH_CLIENT_STEP=1") ? "oauth-client"
   : script.includes("LAUNCH_CHECK=1") ? "launch"
   : script.includes("TMP_GONE=yes") ? "cleanup"
   : script.includes("INSTALL_STEP=1") ? "install"
@@ -182,6 +196,18 @@ if (kind === "preflight") {
     "EXITED_IN_TIME=yes",
     "PROFILE_REMOVED=yes",
   ])
+} else if (kind === "oauth-client") {
+  // The file the real script writes, here in the fake remote folder only.
+  writeFileSync(root + "/oauth-client.json", script)
+  out([
+    "OAUTH_CLIENT_STEP=1",
+    "OAUTH_CLIENT_FILE=/tmp/fake-dest/x-editor-user-data/google-oauth-client.json",
+    "OAUTH_CLIENT_MODE=600",
+    "OAUTH_CLIENT_BYTES=" + Buffer.byteLength(script),
+    "OAUTH_CLIENT_HAS_ID=" + (script.includes('"client_id"') ? 1 : 0),
+    "OAUTH_CLIENT_HAS_SECRET=" + (script.includes('"client_secret"') ? 1 : 0),
+  ])
+  log({ event: "oauth-client", host, dirInCommand: commandLine.includes("/tmp/fake-dest/x-editor-user-data") })
 } else if (kind === "start") {
   out(["RUNNING_PROBE=1", "RUNNING=5555 /tmp/.mount_x-ediNEW/x-editor"])
 } else if (kind === "cleanup") {
@@ -210,7 +236,7 @@ async function waitFor(condition, what) {
 
 // One run of install-fleet with the fake programs. `interruptAt` names the
 // kind of step at whose start the harness sends SIGINT, or null.
-async function runInstall(label, { extraArgs = [], running = false, buildMs = 50, interruptAt = null, launch = "ok", build = "ok" }) {
+async function runInstall(label, { extraArgs = [], running = false, buildMs = 50, interruptAt = null, launch = "ok", build = "ok", envFile = "client" }) {
   const result = { dir: null, output: "", exit: null, calls: [], summary: null }
   result.dir = mkdtempSync(path.join(os.tmpdir(), `x-editor-install-fleet-${label}-`))
   const binDir = path.join(result.dir, "bin")
@@ -218,6 +244,9 @@ async function runInstall(label, { extraArgs = [], running = false, buildMs = 50
   const outDir = path.join(result.dir, "logs")
   mkdirSync(binDir)
   mkdirSync(path.join(result.dir, "remote"))
+  const fakeEnv = path.join(result.dir, "fake.env")
+  if (envFile === "client") writeFileSync(fakeEnv, `X_EDITOR_DRIVE=0\nX_EDITOR_GOOGLE_CLIENT_ID=${FAKE_CLIENT_ID}\nX_EDITOR_GOOGLE_CLIENT_SECRET=${FAKE_CLIENT_SECRET}\n`, { mode: 0o600 })
+  else if (envFile === "no-client") writeFileSync(fakeEnv, "X_EDITOR_DRIVE=0\n", { mode: 0o600 })
   for (const name of ["ssh", "scp"]) {
     const program = path.join(binDir, `${name}.mjs`)
     writeFileSync(program, FAKE_PROGRAM, "utf-8")
@@ -240,6 +269,7 @@ async function runInstall(label, { extraArgs = [], running = false, buildMs = 50
     FAKE_BUILD: build,
     // v1.0: the wait before the build retry, short for the harness.
     X_EDITOR_INSTALL_RETRY_DELAY_MS: "50",
+    X_EDITOR_INSTALL_ENV_FILE: fakeEnv,
   }
   for (const name of ["ssh", "scp"]) {
     const found = spawnSync("sh", ["-c", `command -v ${name}`], { env, encoding: "utf-8" }).stdout.trim()
@@ -279,6 +309,9 @@ async function runInstall(label, { extraArgs = [], running = false, buildMs = 50
     }
   }
   result.calls = readCalls(logFile)
+  result.logDir = outDir
+  const sentFile = path.join(result.dir, "remote", "oauth-client.json")
+  result.sentClient = existsSync(sentFile) ? readFileSync(sentFile, "utf-8") : null
   const summaryFile = path.join(outDir, "summary.json")
   result.summary = existsSync(summaryFile) ? JSON.parse(readFileSync(summaryFile, "utf-8")) : null
   return result
@@ -321,7 +354,7 @@ describeRun("a normal install", {}, ({ state, rows, kinds }) => {
     assert.deepEqual(failed, [])
   })
   test("builds, then installs, with the backup, the install, and the desktop entry rows, then runs the launch check", () => {
-    assert.deepEqual(kinds(), ["preflight", "running-probe", "scp", "sync", "build", "running-probe", "install", "gui-probe", "launch", "cleanup"])
+    assert.deepEqual(kinds(), ["preflight", "running-probe", "scp", "sync", "build", "running-probe", "install", "oauth-client", "gui-probe", "launch", "cleanup"])
     const checks = rows().map((row) => row.check)
     for (const check of ["One backup of the replaced app", "Installed app matches the build, with the same app id and product name", "Desktop entry and icon written, the entry starts the installed AppImage"]) {
       assert.ok(checks.includes(check), `missing row: ${check}`)
@@ -344,6 +377,46 @@ describeRun("a normal install", {}, ({ state, rows, kinds }) => {
     assert.match(launch[3].evidence, /--no-sandbox in a process command line=no, unprivileged user namespaces work=yes/)
     assert.match(launch[3].evidence, /renderers 1, with seccomp mode 2 and a namespace of their own 1/)
     assert.match(launch[2].evidence, /^0 TCP sockets of the app on port 17017/)
+  })
+})
+
+// Every file below `dir`, read as text.
+function readAllFiles(dir) {
+  const texts = []
+  for (const entry of readdirSync(dir, { withFileTypes: true, recursive: true })) {
+    if (entry.isFile()) texts.push(readFileSync(path.join(entry.parentPath ?? entry.path, entry.name), "utf-8"))
+  }
+  return texts.join("\n")
+}
+
+describeRun("a normal install, the Google OAuth client file", {}, ({ state, rows }) => {
+  test("sends the exact JSON of the .env file on stdin after the install, and the row passes", () => {
+    assert.deepEqual(state().exit, { code: 0, signal: null }, state().output)
+    assert.equal(state().sentClient, `${JSON.stringify({ client_id: FAKE_CLIENT_ID, client_secret: FAKE_CLIENT_SECRET })}\n`)
+    const row = rows().find((candidate) => candidate.check === "Google OAuth client file of File storage written with mode 600")
+    assert.equal(row?.status, "PASS", JSON.stringify(row))
+    assert.match(row?.evidence ?? "", /^\/tmp\/fake-dest\/x-editor-user-data\/google-oauth-client\.json, mode 600, \d+ bytes \(this Mac sent \d+\), client_id and client_secret keys present=true\. The values are not printed\.$/)
+    const call = state().calls.find((entry) => entry.event === "oauth-client")
+    assert.equal(call?.dirInCommand, true, "with --dest, the file goes below the test folder")
+  })
+  test("no output, no log file, and no summary holds the client id or the secret", () => {
+    const logs = readAllFiles(state().logDir)
+    assert.match(logs, /stdin: not logged \(it holds the Google OAuth client\)/)
+    for (const value of [FAKE_CLIENT_SECRET, "harness-secret", FAKE_CLIENT_ID]) {
+      assert.ok(!state().output.includes(value), `the output holds ${value}`)
+      assert.ok(!logs.includes(value), `a log file holds ${value}`)
+    }
+  })
+})
+
+describeRun("the .env file has no Google OAuth client", { envFile: "no-client" }, ({ state, rows, kinds }) => {
+  test("marks the row SKIP with the reason, sends nothing, and exits 0", () => {
+    assert.deepEqual(state().exit, { code: 0, signal: null }, state().output)
+    assert.ok(!kinds().includes("oauth-client"), JSON.stringify(kinds()))
+    const row = rows().find((candidate) => candidate.check === "Google OAuth client file of File storage written with mode 600")
+    assert.equal(row?.status, "SKIP")
+    assert.match(row?.evidence ?? "", /has no X_EDITOR_GOOGLE_CLIENT_ID and X_EDITOR_GOOGLE_CLIENT_SECRET\. File storage stays off on fake-install-a until the file exists\.$/)
+    assert.match(state().output, /RESULT: \d+ passed, 0 failed, 1 skipped/)
   })
 })
 

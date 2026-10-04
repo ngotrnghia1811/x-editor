@@ -110,3 +110,18 @@ export declare function evaluateLaunchCheck(options: {
   probe: Record<string, unknown> | null
   platform: "mac" | "linux"
 }): InstallRow[]
+
+// Unit 26B: the Google OAuth client file of File storage.
+export declare const OAUTH_CLIENT_FILE_NAME: string
+export declare const USER_DATA_FOLDER_NAME: string
+export declare const TEST_USER_DATA_FOLDER_NAME: string
+export declare const OAUTH_CLIENT_CHECK: string
+export interface OAuthClientValues {
+  clientId: string
+  clientSecret: string
+}
+export declare function oauthClientFromEnvText(text: string): OAuthClientValues | null
+export declare function buildOAuthClientJson(client: OAuthClientValues): string
+export declare function oauthClientDirExpr(options: { platform: "mac" | "linux"; dest: string | null }): string
+export declare function buildOAuthClientInstallScript(options: { dirExpr: string }): string
+export declare function evaluateOAuthClientInstall(values: Record<string, string>, expectedBytes: number): { check: string; status: FleetStatus; evidence: string }

@@ -35,6 +35,12 @@ import {
   readRendererSandbox,
   RUNNING_PROBE_SCRIPT,
   sandboxNote,
+  buildOAuthClientInstallScript,
+  buildOAuthClientJson,
+  evaluateOAuthClientInstall,
+  OAUTH_CLIENT_CHECK,
+  oauthClientDirExpr,
+  oauthClientFromEnvText,
 } from "../../../scripts/lib/install-core.mjs"
 
 describe("parseInstallArgs (Unit 24A, D5)", () => {
@@ -497,5 +503,48 @@ describe("the build retry after a network error (v1.0)", () => {
     expect(buildRetryReason({ ...failed, timedOut: true })).toBeNull()
     expect(buildRetryReason({ ...failed, interrupted: true })).toBeNull()
     expect(buildRetryReason({ ...failed, output: "error TS1005" })).toBeNull()
+  })
+})
+
+describe("the Google OAuth client file of File storage (Unit 26B)", () => {
+  it("reads only the two values of the .env text", () => {
+    expect(oauthClientFromEnvText("X_EDITOR_DRIVE=0\nX_EDITOR_GOOGLE_CLIENT_ID=id-1\nX_EDITOR_GOOGLE_CLIENT_SECRET=secret-1\n")).toEqual({ clientId: "id-1", clientSecret: "secret-1" })
+    expect(oauthClientFromEnvText("X_EDITOR_GOOGLE_CLIENT_ID=id-1\n")).toBeNull()
+    expect(oauthClientFromEnvText("")).toBeNull()
+  })
+
+  it("writes the JSON of the desktop app, and the folder of the app user data or of --dest", () => {
+    expect(buildOAuthClientJson({ clientId: "a", clientSecret: "b" })).toBe('{"client_id":"a","client_secret":"b"}\n')
+    expect(oauthClientDirExpr({ platform: "mac", dest: null })).toBe(`"$HOME"'/Library/Application Support/@x-editor/desktop'`)
+    expect(oauthClientDirExpr({ platform: "linux", dest: null })).toBe(`"\${XDG_CONFIG_HOME:-$HOME/.config}"'/@x-editor/desktop'`)
+    expect(oauthClientDirExpr({ platform: "linux", dest: "/tmp/xe-install-test/" })).toBe("'/tmp/xe-install-test/x-editor-user-data'")
+    expect(oauthClientDirExpr({ platform: "mac", dest: "~/Apps-test" })).toBe(`"$HOME"'/Apps-test/x-editor-user-data'`)
+  })
+
+  it("writes the file from stdin with mode 600 and prints no value, in a real shell", () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "x-editor-oauth-client-script-"))
+    try {
+      const json = buildOAuthClientJson({ clientId: "id-1", clientSecret: "secret-1" })
+      const script = buildOAuthClientInstallScript({ dirExpr: `'${dir}/user data'` })
+      expect(script).not.toContain("secret-1")
+      const result = spawnSync("bash", ["-c", script], { input: json, encoding: "utf-8" })
+      expect(result.status).toBe(0)
+      expect(result.stdout).not.toContain("secret-1")
+      const file = path.join(dir, "user data", "google-oauth-client.json")
+      expect(readFileSync(file, "utf-8")).toBe(json)
+      const values = Object.fromEntries(result.stdout.trim().split("\n").map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]))
+      expect(evaluateOAuthClientInstall(values, Buffer.byteLength(json))).toMatchObject({ check: OAUTH_CLIENT_CHECK, status: "PASS" })
+      expect(existsSync(`${file}.installing`)).toBe(false)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("fails the row for a wrong mode, a wrong size, or a missing key", () => {
+    const good = { OAUTH_CLIENT_STEP: "1", OAUTH_CLIENT_FILE: "/x/google-oauth-client.json", OAUTH_CLIENT_MODE: "600", OAUTH_CLIENT_BYTES: "40", OAUTH_CLIENT_HAS_ID: "1", OAUTH_CLIENT_HAS_SECRET: "1" }
+    expect(evaluateOAuthClientInstall(good, 40).status).toBe("PASS")
+    expect(evaluateOAuthClientInstall({ ...good, OAUTH_CLIENT_MODE: "644" }, 40).status).toBe("FAIL")
+    expect(evaluateOAuthClientInstall(good, 41).status).toBe("FAIL")
+    expect(evaluateOAuthClientInstall({ ...good, OAUTH_CLIENT_HAS_SECRET: "0" }, 40).status).toBe("FAIL")
   })
 })

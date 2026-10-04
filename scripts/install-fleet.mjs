@@ -18,6 +18,14 @@
 //    with ENOTFOUND, EAI_AGAIN, or ETIMEDOUT runs one more time after 10 s.
 // 5. Install, one machine at a time: one backup of the replaced app, the
 //    new app, and on Ubuntu a desktop entry with the icon.
+// 5b. Unit 26B, right after each install: the Google OAuth client of File
+//    storage goes from the `.env` file of this Mac into
+//    `google-oauth-client.json` in the user data folder of the app, with
+//    mode 600. The two values travel on stdin only. The logs keep the
+//    script and the command line, never the values. With `--dest`, the file
+//    goes into `<dest>/x-editor-user-data/` instead, so a test install
+//    never writes to the real user data folder. With no values in `.env`,
+//    the row is SKIP and File storage stays off on that machine.
 // 6. Launch check (Unit 25A), right after each install: the installed app
 //    starts with a temporary profile, the editor loads with no console
 //    error, no hub and no connection to port 17017 shows, and on Ubuntu the
@@ -71,6 +79,8 @@ import {
   buildLaunchCheckScript,
   buildQuitScript,
   buildRetryReason,
+  buildOAuthClientInstallScript,
+  buildOAuthClientJson,
   buildStartScript,
   decideRunningAction,
   evaluateBackup,
@@ -83,6 +93,10 @@ import {
   installPlan,
   launchCheckNames,
   NETWORK_RETRY_DELAY_MS,
+  OAUTH_CLIENT_CHECK,
+  oauthClientDirExpr,
+  oauthClientFromEnvText,
+  evaluateOAuthClientInstall,
   parseBuildLines,
   parseInstallArgs,
   parseRunningLines,
@@ -109,6 +123,10 @@ const PROGRESS_EVERY_MS = 30_000
 // `X_EDITOR_INSTALL_RETRY_DELAY_MS` exists for the harness only
 // (`scripts/test/install-fleet.test.mjs`), so its runs stay fast.
 const RETRY_DELAY_MS = readRetryDelay(process.env.X_EDITOR_INSTALL_RETRY_DELAY_MS)
+// Unit 26B: the `.env` file with the Google OAuth client.
+// `X_EDITOR_INSTALL_ENV_FILE` exists for the harness only, so its runs
+// never read the real `.env` file of this Mac.
+const ENV_FILE = process.env.X_EDITOR_INSTALL_ENV_FILE ?? path.join(REPO_ROOT, ".env")
 
 function readRetryDelay(text) {
   const value = Number.parseInt(text ?? "", 10)
@@ -182,7 +200,9 @@ async function appendLog(run, host, phase, text) {
 // Processes, the same rules as `runProcess` of `verify-fleet.mjs`
 // ---------------------------------------------------------------------------
 
-function runProcess(run, { host, phase, label, command, args, cwd, input, timeoutMs, detached = false }) {
+// Unit 26B: `logInput: false` keeps stdin out of the log, for the Google
+// OAuth client.
+function runProcess(run, { host, phase, label, command, args, cwd, input, timeoutMs, detached = false, logInput = true }) {
   const startedAt = new Date()
   if (run.interrupted) {
     return Promise.resolve({ code: null, signal: null, stdout: "", stderr: "not started: the run was interrupted", timedOut: false, durationMs: 0, runState: "not-started" })
@@ -226,7 +246,7 @@ function runProcess(run, { host, phase, label, command, args, cwd, input, timeou
       const header = [
         `===== ${label} =====`,
         `command: ${[command, ...args].join(" ")}`,
-        input !== undefined ? `script on stdin:\n${input}\n----- end of script -----` : null,
+        input === undefined ? null : logInput ? `script on stdin:\n${input}\n----- end of script -----` : "stdin: not logged (it holds the Google OAuth client)",
         `started: ${startedAt.toISOString()}`,
         `ended: ${endedAt.toISOString()} (${formatSeconds(durationMs)})`,
         `exit code: ${code ?? "none"}${signal ? `, signal ${signal}` : ""}${timedOut ? `, killed after the ${formatSeconds(timeoutMs)} timeout` : ""}`,
@@ -412,6 +432,7 @@ async function installApp(run, host, iconSha256) {
     "One backup of the replaced app",
     "Installed app matches the build, with the same app id and product name",
     ...(plan?.platform === "linux" ? ["Desktop entry and icon written, the entry starts the installed AppImage"] : []),
+    OAUTH_CLIENT_CHECK,
   ]
   if (skipIfBlocked(run, host, "install", checks)) {
     // Unit 25A: the launch check shows as skipped too, with the same reason.
@@ -451,6 +472,7 @@ async function installApp(run, host, iconSha256) {
     addRow(run, host, "install", checks[1], values["BACKUP_MADE"] ? "PASS" : "FAIL", values["BACKUP_MADE"] ? evaluateBackup(values).evidence : processEvidence(result), [result])
     addRow(run, host, "install", checks[2], "FAIL", `${values["RESTORED_PREVIOUS"] === "yes" ? "the earlier app was put back. " : ""}${processEvidence(result)}`, [result])
     if (plan.platform === "linux") addRow(run, host, "install", checks[3], "SKIP", "skipped: the install failed", [result])
+    addRow(run, host, "install", OAUTH_CLIENT_CHECK, "SKIP", "skipped: the install failed", [result])
     for (const check of launchCheckNames(plan.platform)) addRow(run, host, "launch", check, "SKIP", "skipped: the install failed")
     return
   }
@@ -468,10 +490,49 @@ async function installApp(run, host, iconSha256) {
       say(run, note)
     }
   }
+  await installOAuthClient(run, host, plan)
   // Unit 25A: the check runs before the real app starts again.
   if (plan.platform === "linux" && guiExports === "") guiExports = await readGuiExports(run, host)
   await launchCheck(run, host, plan, guiExports)
   if (decision.action === "restart") await restartApp(run, host, plan, guiExports)
+}
+
+// Unit 26B: reads the Google OAuth client from the `.env` file of this Mac.
+// Null with a reason when the file or a value is missing.
+async function readOAuthClient() {
+  let text
+  try {
+    text = await readFile(ENV_FILE, "utf-8")
+  } catch (error) {
+    return { client: null, reason: error?.code === "ENOENT" ? `${ENV_FILE} does not exist` : `${ENV_FILE} could not be read (${error?.code ?? "unknown error"})` }
+  }
+  const client = oauthClientFromEnvText(text)
+  return client ? { client, reason: null } : { client: null, reason: `${ENV_FILE} has no X_EDITOR_GOOGLE_CLIENT_ID and X_EDITOR_GOOGLE_CLIENT_SECRET` }
+}
+
+// Unit 26B: writes `google-oauth-client.json` on one machine. The JSON goes
+// on stdin, with `logInput: false`. The script goes in the command line, so
+// stdin carries the JSON only.
+async function installOAuthClient(run, host, plan) {
+  if (skipIfBlocked(run, host, "install", [OAUTH_CLIENT_CHECK])) return
+  const { client, reason } = await readOAuthClient()
+  if (!client) {
+    addRow(run, host, "install", OAUTH_CLIENT_CHECK, "SKIP", `skipped: ${reason}. File storage stays off on ${host} until the file exists.`)
+    return
+  }
+  const json = buildOAuthClientJson(client)
+  const script = buildOAuthClientInstallScript({ dirExpr: oauthClientDirExpr({ platform: plan.platform, dest: run.args.dest }) })
+  const label = "write the Google OAuth client file from stdin"
+  const result =
+    host === LOCAL_HOST
+      ? await runProcess(run, { host, phase: "install", label, command: "bash", args: ["-c", `${REMOTE_PREAMBLE}\n${script}`], cwd: REPO_ROOT, input: json, timeoutMs: QUICK_MS, logInput: false })
+      : await runProcess(run, { host, phase: "install", label, command: "ssh", args: [...SSH_OPTIONS, host, `bash -c ${quoteForShell(`${REMOTE_PREAMBLE}\n${script}`)}`], input: json, timeoutMs: QUICK_MS, logInput: false })
+  if (result.code !== 0) {
+    addRow(run, host, "install", OAUTH_CLIENT_CHECK, "FAIL", processEvidence(result), [result])
+    return
+  }
+  const row = evaluateOAuthClientInstall(parseKeyValueLines(result.stdout), Buffer.byteLength(json, "utf-8"))
+  addRow(run, host, "install", row.check, row.status, row.evidence, [result])
 }
 
 // Unit 25A: starts the installed app with a temporary profile and checks it

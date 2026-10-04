@@ -7,13 +7,16 @@
 //
 // This file imports only `fleet-core.mjs`, by a relative path, for the same
 // reason as that file: plain `node` loads it from `scripts/`.
+import { parseEnv } from "node:util"
 import { DEFAULT_FLEET_HOSTS, LOCAL_HOST, quoteForShell, remotePathExpr } from "./fleet-core.mjs"
 
 export const DEFAULT_INSTALL_HOSTS = [LOCAL_HOST, ...DEFAULT_FLEET_HOSTS]
 
 // The names that `packages/desktop/package.json` gives the app. The install
-// never changes them: the Electron user data folder follows `productName`,
-// so the documents of an earlier install stay where the new app reads them.
+// never changes them, so the documents of an earlier install stay where the
+// new app reads them. Unit 26B: the Electron user data folder follows the
+// `name` of `packages/desktop/package.json` (`@x-editor/desktop`), because
+// that file has no top-level `productName`.
 export const APP_ID = "com.x-editor.desktop"
 export const PRODUCT_NAME = "x-editor"
 export const MAC_APP_NAME = "x-editor.app"
@@ -859,4 +862,92 @@ export const INSTALL_PHASE_DEPENDENCIES = {
   // the launch check: an app that the run quit must start again either way.
   launch: ["install"],
   restart: ["install"],
+}
+
+// ---------------------------------------------------------------------------
+// Unit 26B: the Google OAuth client file of File storage
+// ---------------------------------------------------------------------------
+
+// The file that the desktop app reads in its user data folder
+// (`packages/desktop/src/main/drive-files/oauth-client-config.ts`).
+export const OAUTH_CLIENT_FILE_NAME = "google-oauth-client.json"
+export const USER_DATA_FOLDER_NAME = "@x-editor/desktop"
+// With `--dest`, the file goes into this folder below the test folder, so a
+// test install never writes to the real user data folder.
+export const TEST_USER_DATA_FOLDER_NAME = "x-editor-user-data"
+export const OAUTH_CLIENT_CHECK = "Google OAuth client file of File storage written with mode 600"
+
+/**
+ * Reads the two values of the Google OAuth client from the text of a
+ * `.env` file, and nothing else. Null when a value is missing.
+ */
+export function oauthClientFromEnvText(text) {
+  let values
+  try {
+    values = parseEnv(String(text))
+  } catch {
+    return null
+  }
+  const clientId = (values.X_EDITOR_GOOGLE_CLIENT_ID ?? "").trim()
+  const clientSecret = (values.X_EDITOR_GOOGLE_CLIENT_SECRET ?? "").trim()
+  if (clientId === "" || clientSecret === "") return null
+  return { clientId, clientSecret }
+}
+
+/**
+ * The text of the file. It goes to the machine on stdin only, never in a
+ * script or a command line, because the logs keep both.
+ */
+export function buildOAuthClientJson(client) {
+  return `${JSON.stringify({ client_id: client.clientId, client_secret: client.clientSecret })}\n`
+}
+
+/**
+ * The folder of the file on one machine, as a shell expression: the
+ * Electron user data folder of the app, or a folder below `--dest`.
+ */
+export function oauthClientDirExpr({ platform, dest }) {
+  if (dest) return remotePathExpr(dest.replace(/\/+$/, ""), `/${TEST_USER_DATA_FOLDER_NAME}`)
+  if (platform === "mac") return `"$HOME"${quoteForShell(`/Library/Application Support/${USER_DATA_FOLDER_NAME}`)}`
+  return `"\${XDG_CONFIG_HOME:-$HOME/.config}"${quoteForShell(`/${USER_DATA_FOLDER_NAME}`)}`
+}
+
+/**
+ * The script that writes the file from stdin with mode 600, through a
+ * temporary name, and prints `OAUTH_CLIENT_*=` lines with no secret: the
+ * path, the mode, the size, and whether each of the two keys is there.
+ */
+export function buildOAuthClientInstallScript({ dirExpr }) {
+  return [
+    "set -u",
+    "umask 077",
+    `DIR=${dirExpr}`,
+    `FILE="$DIR/${OAUTH_CLIENT_FILE_NAME}"`,
+    'mkdir -p "$DIR" || exit 70',
+    'cat > "$FILE.installing" || exit 71',
+    'chmod 600 "$FILE.installing" || exit 72',
+    'mv -f "$FILE.installing" "$FILE" || exit 73',
+    "echo OAUTH_CLIENT_STEP=1",
+    'echo "OAUTH_CLIENT_FILE=$FILE"',
+    'echo "OAUTH_CLIENT_MODE=$(stat -c %a "$FILE" 2>/dev/null || stat -f %Lp "$FILE")"',
+    `echo "OAUTH_CLIENT_BYTES=$(wc -c < "$FILE" | tr -d ' ')"`,
+    `echo "OAUTH_CLIENT_HAS_ID=$(grep -c '"client_id"' "$FILE")"`,
+    `echo "OAUTH_CLIENT_HAS_SECRET=$(grep -c '"client_secret"' "$FILE")"`,
+  ].join("\n")
+}
+
+/**
+ * The row of the step, from its `OAUTH_CLIENT_*=` lines.
+ */
+export function evaluateOAuthClientInstall(values, expectedBytes) {
+  const file = values["OAUTH_CLIENT_FILE"] ?? "?"
+  const mode = values["OAUTH_CLIENT_MODE"] ?? "?"
+  const bytes = Number.parseInt(values["OAUTH_CLIENT_BYTES"] ?? "-1", 10)
+  const keys = values["OAUTH_CLIENT_HAS_ID"] === "1" && values["OAUTH_CLIENT_HAS_SECRET"] === "1"
+  const passed = values["OAUTH_CLIENT_STEP"] === "1" && mode === "600" && bytes === expectedBytes && keys
+  return {
+    check: OAUTH_CLIENT_CHECK,
+    status: passed ? "PASS" : "FAIL",
+    evidence: `${file}, mode ${mode}, ${bytes} bytes (this Mac sent ${expectedBytes}), client_id and client_secret keys present=${keys}. The values are not printed.`,
+  }
 }
