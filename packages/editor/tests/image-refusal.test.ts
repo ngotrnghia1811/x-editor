@@ -38,7 +38,7 @@ describe("image refusal (Unit 24A, W1)", () => {
 
   it("the message is one sentence that says what happened and what to do", () => {
     expect(IMAGE_REFUSED_MESSAGE.split(/[.!?](\s|$)/).filter((part) => part.trim().length > 0)).toHaveLength(1)
-    expect(IMAGE_REFUSED_MESSAGE).toMatch(/did not add the image/)
-    expect(IMAGE_REFUSED_MESSAGE).toMatch(/web link/)
+    expect(IMAGE_REFUSED_MESSAGE).toMatch(/did not add the pasted image/)
+    expect(IMAGE_REFUSED_MESSAGE).toMatch(/Files table/)
   })
 })

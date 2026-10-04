@@ -6,6 +6,8 @@ import { findReplacePlugin } from "../find-replace/find-replace-plugin"
 import { highlightMarkPlugins } from "../markdown/highlight-mark"
 import { normalizeTrailingBreakPlugins } from "../markdown/normalize-trailing-break-plugin"
 import { taskListPlugins } from "../markdown/task-list"
+import { getHostFilesBridge } from "../files/host-files-bridge"
+import { driveChipClickPlugin, driveImageProxy } from "./drive-file-display"
 import { extraShortcutsPlugins } from "./extra-keymap"
 import { imageRefusalPlugin, refuseImageUpload } from "./image-refusal"
 
@@ -37,7 +39,13 @@ export function createEditor(options: CreateEditorOptions): Crepe {
       [Crepe.Feature.CodeMirror]: codeMirrorFeatureConfig,
       // Unit 24A, W1: the "Upload file" button of an image block and of an
       // inline image. The default makes a `blob:` link.
-      [Crepe.Feature.ImageBlock]: { onUpload: refuseImageUpload(options.onImageRefused) },
+      // Unit 26B: `proxyDomURL` shows a Drive image of the Files table
+      // through the desktop app (`./drive-file-display.ts`). The Markdown
+      // keeps the Drive view address.
+      [Crepe.Feature.ImageBlock]: {
+        onUpload: refuseImageUpload(options.onImageRefused),
+        proxyDomURL: driveImageProxy(() => getHostFilesBridge() !== undefined),
+      },
     },
   })
 
@@ -64,6 +72,7 @@ export function createEditor(options: CreateEditorOptions): Crepe {
     .use(extraShortcutsPlugins)
     .use(findReplacePlugin)
     .use(imageRefusalPlugin(options.onImageRefused))
+    .use(driveChipClickPlugin())
     .use(collab)
 
   return crepe

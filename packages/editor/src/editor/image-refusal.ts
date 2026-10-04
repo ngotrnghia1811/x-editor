@@ -6,10 +6,11 @@ import { $prose } from "@milkdown/kit/utils"
 // (`URL.createObjectURL`, the default `onUpload` of its image components).
 // A `blob:` link points at memory of one page on one machine. The link
 // syncs to the other machines, but the image does not, and the link breaks
-// on the next reload. Until the editor can store images (W1 phase 2, not
-// built), the editor refuses an image file and shows this message.
+// on the next reload. The editor refuses an image file and shows this
+// message. Unit 26B: the message points to the Files table, which uploads
+// a file to Google Drive and inserts it with a link that syncs.
 export const IMAGE_REFUSED_MESSAGE =
-  "The editor did not add the image because image files cannot sync yet, so use Insert image with a web link."
+  "The editor did not add the pasted image because it cannot sync, so drag the image file onto the Files table and insert it there."
 
 // The parts of a `DataTransfer` that the rule reads. A plain object in the
 // tests, a real `DataTransfer` in the page.

@@ -43,6 +43,8 @@ export interface SidebarOptions {
   // Unit 26A: the key of Settings for this machine, for example "Cmd+,",
   // for the tooltip of the gear button.
   settingsShortcutText: string
+  // Unit 26B: the pinned "Files" row opens the Files table (`main.ts`).
+  onOpenFiles: () => void
 }
 
 export interface Sidebar {
@@ -54,6 +56,11 @@ export interface Sidebar {
   // Round 22: puts focus on the title button of one row, for example after
   // the undo of a delete restored that row.
   focusDocument(id: string): void
+  // Unit 26B: marks the "Files" row as the open view, and shows the count
+  // of files on it.
+  setFilesView(active: boolean): void
+  setFilesCount(count: number): void
+  focusFilesRow(): void
   destroy(): void
 }
 
@@ -66,7 +73,7 @@ export interface Sidebar {
 // switch-away-if-needed-then-delete sequence section 2.4 and section 2.5
 // require.
 export function createSidebar(options: SidebarOptions): Sidebar {
-  const { root, documentIndex, onOpen, onDelete, onOpenTrash, onOpenSettings } = options
+  const { root, documentIndex, onOpen, onDelete, onOpenTrash, onOpenSettings, onOpenFiles } = options
   root.classList.add("x-sidebar")
 
   const header = document.createElement("div")
@@ -118,7 +125,21 @@ export function createSidebar(options: SidebarOptions): Sidebar {
   // button is not.
   collapseButton.setAttribute("aria-controls", list.id)
 
-  root.append(header, list)
+  // Unit 26B: one pinned "Files" row above the documents. It opens the one
+  // Files table of every file. WHY a button and not a list item: it is not
+  // a document, and it has no Pin, Rename, or Delete.
+  const filesRow = document.createElement("button")
+  filesRow.type = "button"
+  filesRow.className = "x-sidebar-files-row"
+  const filesLabel = document.createElement("span")
+  filesLabel.className = "x-sidebar-files-label"
+  filesLabel.textContent = "Files"
+  const filesCount = document.createElement("span")
+  filesCount.className = "x-sidebar-files-count"
+  filesRow.append(filesLabel, filesCount)
+  filesRow.addEventListener("click", () => onOpenFiles())
+
+  root.append(header, filesRow, list)
 
   let currentId: string | null = null
   // Round 20, C1 item 1: the row that shows the inline rename field now.
@@ -325,6 +346,21 @@ export function createSidebar(options: SidebarOptions): Sidebar {
           return
         }
       }
+    },
+
+    setFilesView(active: boolean): void {
+      root.classList.toggle("is-files-view", active)
+      if (active) filesRow.setAttribute("aria-current", "page")
+      else filesRow.removeAttribute("aria-current")
+    },
+
+    setFilesCount(count: number): void {
+      filesCount.textContent = String(count)
+      filesRow.setAttribute("aria-label", `Files, ${count} ${count === 1 ? "file" : "files"}`)
+    },
+
+    focusFilesRow(): void {
+      filesRow.focus()
     },
 
     destroy(): void {

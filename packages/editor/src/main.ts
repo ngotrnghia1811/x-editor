@@ -29,6 +29,7 @@ import "./theme-picker/theme-picker.css"
 import "./line-numbers/line-numbers.css"
 import "./trash/trash.css"
 import "./settings/settings.css"
+import "./files/files.css"
 
 import { clearLocalRoomData, replicateRoom } from "@x-editor/sync"
 import { APP_VERSION } from "./about/about"
@@ -45,6 +46,9 @@ import {
   TOGGLE_SOURCE_PANE_SHORTCUT,
 } from "./editor/shortcuts"
 import type { ImportedDocumentSeed } from "./file-transfer/file-transfer-controls"
+import { createFilesIndexClient } from "./files/files-index"
+import { createFilesWorkspace } from "./files/files-workspace"
+import { getHostFilesBridge } from "./files/host-files-bridge"
 import { createFocusMode } from "./focus-mode/focus-mode"
 import { createLineNumbersToggle } from "./line-numbers/line-numbers"
 import { createOfflineStatus } from "./offline/offline-status"
@@ -57,6 +61,7 @@ import { formatShortcut, isMacPlatform, matchesShortcut } from "./palette/palett
 import { searchDocuments, toSearchText, type SearchText } from "./search/document-search"
 import { extractPlainText } from "./search/plain-text"
 import { createAboutSection } from "./settings/about-section"
+import { createFileStorageSection, FILE_STORAGE_SECTION_ID } from "./settings/file-storage-section"
 import { getHostMenuBridge } from "./settings/host-menu-bridge"
 import { createHubSection, HUB_SECTION_ID } from "./settings/hub-section"
 import { createOfflineSection } from "./settings/offline-section"
@@ -117,6 +122,7 @@ async function main(): Promise<void> {
   const documentRow = requireElement("document-row")
   const sourcePaneRoot = requireElement("source-pane-root")
   const diagnosticsRoot = requireElement("diagnostics-root")
+  const filesRoot = requireElement("files-root")
 
   // Audit Major 4 (round 18): the one visible place for a failed open,
   // switch, or delete. It sits before `#toolbar-root`, outside every
@@ -129,7 +135,10 @@ async function main(): Promise<void> {
   // file except a future full-page teardown this application does not
   // have today.
   const documentIndex = createDocumentIndexClient()
-  await documentIndex.whenReady()
+  // Unit 26B: the synced list of the Files table, in the `__files` room.
+  // Like the document index, it stays open for the whole page session.
+  const filesIndex = createFilesIndexClient()
+  await Promise.all([documentIndex.whenReady(), filesIndex.whenReady()])
 
   let currentSession: DocumentSession | null = null
   // Unit 24C, S1: the rooms that a session owns now: the open one, one
@@ -249,6 +258,7 @@ async function main(): Promise<void> {
         onImportFile: importMarkdownFile,
         onNotice: (message) => appAlert.show(message),
         openConnectionSettings: () => settingsDialog.open(HUB_SECTION_ID),
+        mirroredClients: [filesIndex.syncClient],
       })
       currentSession = session
       hubSection.attach(session.connectionSettings)
@@ -331,7 +341,8 @@ async function main(): Promise<void> {
 
   // Round 22: one undo toast for the whole page. When the toast closes
   // with the focus inside it, the focus goes back to the open document.
-  const undoToast = createUndoToast(() => currentSession?.focusEditor())
+  // Unit 26B: in the Files view, the focus goes back to the view.
+  const undoToast = createUndoToast(() => focusOpenView())
   document.body.appendChild(undoToast.element)
   // The ids of the deletes that the keyboard started. Their toast takes the
   // focus, because the focused row leaves the list.
@@ -372,6 +383,8 @@ async function main(): Promise<void> {
     },
     runExclusive: (task) => switchQueue.run(task),
     onDeleted: (snapshot) => {
+      // Unit 26B: this toast replaces the toast of a file Remove.
+      filesWorkspace.forgetRemove()
       undoToast.show({
         message: `Deleted ${snapshot.title}`,
         actionLabel: "Undo",
@@ -474,6 +487,12 @@ async function main(): Promise<void> {
   // Settings when it closes, and to the open document otherwise.
   function focusAfterDialog(): void {
     if (settingsDialog.isOpen()) settingsDialog.keepFocusInside()
+    else focusOpenView()
+  }
+
+  // Unit 26B: the Files view, or the open document.
+  function focusOpenView(): void {
+    if (filesWorkspace.isOpen()) filesWorkspace.focus()
     else currentSession?.focusEditor()
   }
 
@@ -489,7 +508,14 @@ async function main(): Promise<void> {
   const sidebar = createSidebar({
     root: sidebarRoot,
     documentIndex,
-    onOpen: (id) => void openDocument(id, true),
+    // Unit 26B: a document row leaves the Files view.
+    onOpen: (id) => {
+      const wasFiles = filesWorkspace.isOpen()
+      filesWorkspace.close()
+      if (wasFiles && currentSession?.room === id) currentSession.focusEditor()
+      else void openDocument(id, true)
+    },
+    onOpenFiles: () => filesWorkspace.open(),
     onDelete: (id, request) => void deleteDocument(id, request.byKeyboard),
     onOpenTrash: () => trashPanel.open(),
     onOpenSettings: () => settingsDialog.open(),
@@ -497,6 +523,21 @@ async function main(): Promise<void> {
   })
   // Unit 24C, S1: below the document list, above the outline.
   sidebarRoot.appendChild(offlineStatus.element)
+
+  // Unit 26B: the Files table, in place of the document when it shows.
+  const filesWorkspace = createFilesWorkspace({
+    root: filesRoot,
+    mainRoot,
+    filesIndex,
+    bridge: getHostFilesBridge(),
+    undoToast,
+    beforeToast: () => deleteUndo.discard(),
+    insertIntoDocument: (insertion) => currentSession?.insertFile(insertion) ?? false,
+    showDocument: () => currentSession?.focusEditor(),
+    openSettings: () => settingsDialog.open(FILE_STORAGE_SECTION_ID),
+    onViewChange: (active) => sidebar.setFilesView(active),
+    onCountChange: (count) => sidebar.setFilesCount(count),
+  })
 
   // Section 2.3 (document outline): created once, outside any single
   // document session, and appended right after the sidebar's own
@@ -544,6 +585,13 @@ async function main(): Promise<void> {
   settingsRegistry.register(hubSection.section)
   settingsRegistry.register(themeSection.section)
   settingsRegistry.register(createOfflineSection(offlineStatus))
+  settingsRegistry.register(
+    createFileStorageSection({
+      bridge: getHostFilesBridge(),
+      folderId: () => filesIndex.folderId(),
+      subscribeFolder: (callback) => filesIndex.subscribe(callback),
+    })
+  )
   settingsRegistry.register(createShortcutsSection(shortcutRows(buildToolbarItems()), isMac))
   settingsRegistry.register(
     createAboutSection({
@@ -555,7 +603,7 @@ async function main(): Promise<void> {
   )
   const settingsDialog = createSettingsDialog({
     registry: settingsRegistry,
-    onCloseWithoutOpener: () => currentSession?.focusEditor(),
+    onCloseWithoutOpener: () => focusOpenView(),
   })
   document.body.appendChild(settingsDialog.element)
   // Unit 26A: the desktop app menu item "Settings…".
@@ -593,6 +641,8 @@ async function main(): Promise<void> {
   // pick of the document that is already open only focuses it, because a
   // switch to the same id tears the editor down and builds it again.
   async function openAndFocus(id: string): Promise<void> {
+    // Unit 26B: a document that opens leaves the Files view.
+    filesWorkspace.close()
     if (currentSession?.room !== id) await openDocument(id, true)
     currentSession?.focusEditor()
   }
@@ -603,6 +653,12 @@ async function main(): Promise<void> {
         id: "app:new-document",
         label: "New document",
         run: () => void openAndFocus(documentIndex.createDocument()),
+      },
+      // Unit 26B: the Files table, the same as the "Files" row of the sidebar.
+      {
+        id: "app:open-files",
+        label: "Open the Files table",
+        run: () => filesWorkspace.open(),
       },
       {
         id: "app:toggle-sidebar",

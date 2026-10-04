@@ -1,0 +1,303 @@
+/* Unit 26B: the Files table (`files-view.ts`). It uses the chrome colours
+   of the open document theme, the same as the sidebar and the dialogs, so
+   it matches every theme. */
+
+/* The Files view takes the place of the toolbar and the document. The
+   session of the open document stays mounted, so "Insert" can add a file
+   to it, and Back shows it again at once. */
+#main-root.is-files-view #toolbar-root,
+#main-root.is-files-view #document-row {
+  display: none;
+}
+
+#files-root[hidden] {
+  display: none;
+}
+
+#files-root {
+  min-height: 100%;
+  background: var(--x-surface-color, #ffffff);
+  color: var(--x-chrome-text-color, #1a1a1a);
+}
+
+.x-files {
+  position: relative;
+  box-sizing: border-box;
+  min-height: 100vh;
+  padding: 1rem 1.25rem 3rem;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  font-size: 0.85rem;
+}
+
+.x-files-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.x-files-title {
+  flex: 1;
+  margin: 0;
+  font-size: 1.3rem;
+  font-weight: 600;
+}
+
+.x-files-note {
+  margin: 0.4rem 0 0.8rem;
+  color: var(--x-chrome-muted-color, #666666);
+  font-size: 0.8rem;
+}
+
+.x-files-button {
+  height: 1.8rem;
+  padding: 0 0.6rem;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+.x-files-button:hover {
+  background: var(--x-chrome-hover-color, rgba(0, 0, 0, 0.06));
+}
+
+.x-files-upload {
+  border-color: var(--x-accent-color, #1e6fd9);
+}
+
+.x-files-message {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0 0 0.8rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-left: 4px solid var(--x-warning-color, #8a4b00);
+  border-radius: 4px;
+  color: var(--x-chrome-text-color, #1a1a1a);
+}
+
+.x-files-message[hidden] {
+  display: none;
+}
+
+.x-files-message-text {
+  flex: 1;
+  min-width: 12rem;
+}
+
+.x-files-table-wrap {
+  overflow-x: auto;
+}
+
+.x-files-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.x-files-table[hidden] {
+  display: none;
+}
+
+/* Read by a screen reader, not shown. The heading names the table. */
+.x-files-caption {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.x-files-table th,
+.x-files-table td {
+  padding: 0.45rem 0.5rem;
+  border-bottom: 1px solid var(--x-border-color, #d0d0d0);
+  text-align: left;
+  vertical-align: top;
+}
+
+.x-files-table th {
+  color: var(--x-chrome-muted-color, #666666);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.x-files-row:hover {
+  background: var(--x-chrome-hover-color, rgba(0, 0, 0, 0.06));
+}
+
+.x-files-col-name {
+  min-width: 10rem;
+  max-width: 22rem;
+}
+
+.x-files-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.x-files-row-status {
+  display: block;
+  margin-top: 0.15rem;
+  color: var(--x-chrome-muted-color, #666666);
+  font-size: 0.75rem;
+}
+
+.x-files-row[data-state="failed"] .x-files-row-status {
+  color: var(--x-danger-color, #b3261e);
+}
+
+.x-files-progress {
+  display: block;
+  width: 100%;
+  max-width: 16rem;
+  height: 0.5rem;
+  margin-top: 0.25rem;
+  accent-color: var(--x-accent-color, #1e6fd9);
+}
+
+.x-files-progress[hidden] {
+  display: none;
+}
+
+.x-files-col-type,
+.x-files-col-size,
+.x-files-col-date,
+.x-files-col-machine {
+  white-space: nowrap;
+}
+
+.x-files-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.x-files-empty {
+  margin: 1.5rem 0;
+  color: var(--x-chrome-muted-color, #666666);
+}
+
+.x-files-empty[hidden] {
+  display: none;
+}
+
+.x-files-drop-hint {
+  position: absolute;
+  inset: 0.5rem;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  border: 2px dashed var(--x-accent-color, #1e6fd9);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--x-surface-color, #ffffff) 85%, transparent);
+  color: var(--x-chrome-text-color, #1a1a1a);
+  font-size: 1.1rem;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.x-files.is-drag-over .x-files-drop-hint {
+  display: flex;
+}
+
+.x-files-title:focus-visible,
+.x-files-button:focus-visible {
+  outline: 2px solid var(--x-accent-color, #1e6fd9);
+  outline-offset: 2px;
+}
+
+/* The pinned "Files" row of the sidebar (`sidebar/sidebar.ts`). */
+.x-sidebar-files-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  width: 100%;
+  padding: 0.45rem 0.5rem;
+  border: none;
+  border-bottom: 1px solid var(--x-border-color, #d0d0d0);
+  background: transparent;
+  box-shadow: inset 3px 0 0 var(--x-accent-color, #1e6fd9);
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-align: left;
+}
+
+.x-sidebar-files-row:hover {
+  background: var(--x-chrome-hover-color, rgba(0, 0, 0, 0.06));
+}
+
+.x-sidebar-files-row:focus-visible {
+  outline: 2px solid var(--x-accent-color, #1e6fd9);
+  outline-offset: -2px;
+}
+
+.x-sidebar-files-row[aria-current="page"] {
+  background: var(--x-chrome-selected-color, rgba(30, 111, 217, 0.12));
+}
+
+.x-sidebar-files-label {
+  flex: 1;
+}
+
+.x-sidebar-files-count {
+  color: var(--x-chrome-muted-color, #666666);
+  font-size: 0.75rem;
+  font-weight: 400;
+}
+
+.x-sidebar.is-collapsed .x-sidebar-files-row {
+  display: none;
+}
+
+/* In the Files view, no document row shows as the current one. */
+.x-sidebar.is-files-view .x-sidebar-item.is-current {
+  background: transparent;
+}
+
+/* Unit 26B: a link to a file of the Files table, in a document. The link
+   keeps its Markdown form. Only the look changes, to a small chip. */
+#editor-root .milkdown a[href^="https://drive.google.com/file/d/"] {
+  display: inline-block;
+  padding: 0 0.45em;
+  border: 1px solid color-mix(in srgb, var(--x-accent-color, #1e6fd9) 55%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--x-accent-color, #1e6fd9) 10%, transparent);
+  line-height: 1.5;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+#editor-root .milkdown a[href^="https://drive.google.com/file/d/"]::before {
+  content: "\2197\FE0E";
+  margin-right: 0.3em;
+  font-size: 0.8em;
+}
+
+/* Unit 26B: the "File storage" section of Settings
+   (`settings/file-storage-section.ts`). WHY the `[hidden]` rule: the rows
+   of Settings use `display: flex`, which wins over the `hidden` attribute. */
+.x-settings-file-storage [hidden] {
+  display: none !important;
+}
+
+.x-settings-file-storage p {
+  margin: 0 0 0.6rem;
+}
+
+.x-settings-file-storage-folder-link {
+  color: var(--x-accent-color, #1e6fd9);
+}

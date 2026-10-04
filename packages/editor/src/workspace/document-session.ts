@@ -1,6 +1,7 @@
-import { editorViewCtx } from "@milkdown/kit/core"
+import { commandsCtx, editorViewCtx } from "@milkdown/kit/core"
+import { insertImageCommand } from "@milkdown/kit/preset/commonmark"
 import { TextSelection } from "@milkdown/kit/prose/state"
-import { replaceAll } from "@milkdown/kit/utils"
+import { insert, replaceAll } from "@milkdown/kit/utils"
 import * as Y from "yjs"
 import { createSyncClient, type SyncClient } from "@x-editor/sync"
 import { pastePlainText } from "../clipboard/paste-plain-text"
@@ -12,6 +13,7 @@ import { bindThemeMeta, getMetaMap, readThemeFromMeta } from "../collab/theme-sy
 import { disconnectCollab, setupCollab } from "../collab/setup-collab"
 import { setYjsUndoRedoBridge } from "../collab/yjs-undo-bridge"
 import { deriveTitleFromDoc, UNTITLED } from "../documents/derive-title"
+import type { FileInsertion } from "../files/drive-links"
 import type { DocumentIndexClient } from "../documents/document-index"
 import { createEditor } from "../editor/create-editor"
 import { IMAGE_REFUSED_MESSAGE } from "../editor/image-refusal"
@@ -75,6 +77,10 @@ export interface DocumentSessionOptions {
   // Unit 26A: opens Settings at the "Hub connection" section. The
   // connection status in the status row calls it.
   openConnectionSettings: () => void
+  // Unit 26B: more page-wide sync clients that follow the hub address of
+  // the connection panel, the same as the document index. `main.ts` passes
+  // the client of the Files table (`files/files-index.ts`).
+  mirroredClients?: SyncClient[]
 }
 
 export interface DocumentSession {
@@ -111,6 +117,10 @@ export interface DocumentSession {
   // scrolls to it, and focuses the editor. Quick open calls this after it
   // opened a document for a text match.
   revealText(query: string): void
+  // Unit 26B: adds a file of the Files table at the selection: a link
+  // inside the paragraph, or an inline image. Returns false when the
+  // session is gone.
+  insertFile(insertion: FileInsertion): boolean
   destroy(): Promise<void>
 }
 
@@ -136,20 +146,21 @@ const REVEAL_MAX_FRAMES = 30
 // index client waits out its own retry backoff (up to 30 seconds) after a
 // hub restart unless "Retry now" also reaches it, so the sidebar lags
 // behind the open document.
-function withMirroredHubUrl(client: SyncClient, indexClient: SyncClient): SyncClient {
+// Unit 26B: the client of the Files table follows the same three calls.
+function withMirroredHubUrl(client: SyncClient, followers: readonly SyncClient[]): SyncClient {
   return {
     ...client,
     setHubUrl(url: string | null): void {
       client.setHubUrl(url)
-      indexClient.setHubUrl(url)
+      for (const follower of followers) follower.setHubUrl(url)
     },
     disconnect(): void {
       client.disconnect()
-      indexClient.disconnect()
+      for (const follower of followers) follower.disconnect()
     },
     connect(): void {
       client.connect()
-      indexClient.connect()
+      for (const follower of followers) follower.connect()
     },
   }
 }
@@ -298,7 +309,7 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
   // collapsed sidebar hides its footer.
   // Unit 26A: a click opens Settings at the "Hub connection" section, which
   // shows `connectionPanel.settingsElement` (`main.ts`).
-  const connectionPanel = createConnectionPanel(withMirroredHubUrl(syncClient, documentIndex.syncClient), {
+  const connectionPanel = createConnectionPanel(withMirroredHubUrl(syncClient, [documentIndex.syncClient, ...(options.mirroredClients ?? [])]), {
     openSettings: options.openConnectionSettings,
   })
   wordCountBar.element.appendChild(connectionPanel.element)
@@ -460,6 +471,22 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
         if (frames < REVEAL_MAX_FRAMES) requestAnimationFrame(attempt)
       }
       attempt()
+    },
+
+    insertFile(insertion: FileInsertion): boolean {
+      if (destroyed) return false
+      if (insertion.kind === "link") {
+        crepe.editor.action(insert(insertion.markdown, true))
+        // A plain space after the chip, with no mark. WHY: with the caret at
+        // the end of the link, the next typed text or the next inserted
+        // file went inside the link.
+        const view = crepe.editor.ctx.get(editorViewCtx)
+        const at = view.state.selection.to
+        view.dispatch(view.state.tr.insert(at, view.state.schema.text(" ")).setStoredMarks([]))
+      } else {
+        crepe.editor.ctx.get(commandsCtx).call(insertImageCommand.key, { src: insertion.src, alt: insertion.alt })
+      }
+      return true
     },
 
     paletteCommands(): PaletteItem[] {
