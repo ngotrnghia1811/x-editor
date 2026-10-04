@@ -20,6 +20,10 @@ describe("IPC channel names", () => {
     expect(preload).toEqual(shared)
   })
 
+  it("include the unit 26A channel of the Settings… menu item", () => {
+    expect(readChannels("src/shared/ipc-channels.ts", "export ")["IPC_MENU_OPEN_SETTINGS"]).toBe("menu:open-settings")
+  })
+
   it("include the round 22 clipboard read channel", () => {
     expect(readChannels("src/shared/ipc-channels.ts", "export ")["IPC_CLIPBOARD_READ_TEXT"]).toBe("clipboard:read-text")
   })

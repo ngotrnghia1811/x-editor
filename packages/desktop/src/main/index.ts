@@ -1,6 +1,7 @@
 import path from "node:path"
 import { DEFAULT_HUB_PORT, describeError } from "@x-editor/hub"
-import { app, BrowserWindow, clipboard, ipcMain, screen } from "electron"
+import { app, BrowserWindow, clipboard, ipcMain, Menu, screen } from "electron"
+import { buildAppMenuTemplate } from "./app-menu"
 import { writeClipboardText } from "./clipboard-write"
 import { createMainWindow } from "./create-window"
 import type { DiscoveredHub } from "./discovery-packet"
@@ -22,6 +23,7 @@ import {
   IPC_HUB_RESTORE_TRASH,
   IPC_HUB_SET_ENABLED,
   IPC_HUB_STATE_CHANGED,
+  IPC_MENU_OPEN_SETTINGS,
 } from "../shared/ipc-channels"
 
 let mainWindow: BrowserWindow | null = null
@@ -162,6 +164,15 @@ function createWindow(): void {
 }
 
 void app.whenReady().then(() => {
+  // Unit 26A: before the first window, so the window never shows the
+  // default menu of Electron. `./app-menu.ts` holds the reasons.
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate(
+      buildAppMenuTemplate(process.platform, app.name, () => {
+        mainWindow?.webContents.send(IPC_MENU_OPEN_SETTINGS)
+      })
+    )
+  )
   createWindow()
 
   // WHY: standard macOS behavior. Clicking the dock icon after every

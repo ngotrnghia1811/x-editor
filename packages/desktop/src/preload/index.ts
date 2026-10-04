@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron"
 import type { DiscoveredHub } from "../main/discovery-packet"
 import type { HubToggleState } from "../main/in-process-hub"
 
-// WHY these ten are literal strings, not an import from
+// WHY these eleven are literal strings, not an import from
 // `../shared/ipc-channels.ts`: a sandboxed preload script (this app sets
 // `sandbox: true`) runs inside Electron's restricted preload environment,
 // whose own `require` loads Electron modules and a small allow-listed
@@ -10,7 +10,7 @@ import type { HubToggleState } from "../main/in-process-hub"
 // `require("../shared/ipc-channels")` here threw "module not found" at
 // preload time, silently leaving `window.xEditorHostClipboard` and
 // `window.xEditorHostDiscovery` both `undefined`, with `copy-text.ts`'s
-// tier 1 falling through to tier 2 with no error anywhere. These 10
+// tier 1 falling through to tier 2 with no error anywhere. These 11
 // values must stay byte-for-byte identical to `../shared/ipc-
 // channels.ts`, which the main process (never sandboxed) still imports
 // normally. `import type { HubToggleState }` above is safe here, unlike
@@ -26,6 +26,7 @@ const IPC_HUB_STATE_CHANGED = "hub:state-changed"
 const IPC_HUB_DELETE_ROOM = "hub:delete-room"
 const IPC_HUB_LIST_TRASH = "hub:list-trash"
 const IPC_HUB_RESTORE_TRASH = "hub:restore-trash"
+const IPC_MENU_OPEN_SETTINGS = "menu:open-settings"
 
 // WHY narrow, named functions only, never `ipcRenderer` itself: exposing
 // `ipcRenderer` directly would let renderer code send or listen on ANY
@@ -82,4 +83,17 @@ contextBridge.exposeInMainWorld("xEditorHostHub", {
   // the HTTP status and the JSON body, or null.
   listTrash: (hubUrl: string): Promise<unknown> => ipcRenderer.invoke(IPC_HUB_LIST_TRASH, hubUrl),
   restoreTrash: (hubUrl: string, id: string): Promise<unknown> => ipcRenderer.invoke(IPC_HUB_RESTORE_TRASH, hubUrl, id),
+})
+
+// Unit 26A: the app menu item "Settings…" (`../main/app-menu.ts`) opens the
+// Settings dialog of the page. The shape must match
+// `packages/editor/src/settings/host-menu-bridge.ts`.
+contextBridge.exposeInMainWorld("xEditorHostMenu", {
+  onOpenSettings: (callback: () => void): (() => void) => {
+    const listener = (): void => callback()
+    ipcRenderer.on(IPC_MENU_OPEN_SETTINGS, listener)
+    return (): void => {
+      ipcRenderer.removeListener(IPC_MENU_OPEN_SETTINGS, listener)
+    }
+  },
 })

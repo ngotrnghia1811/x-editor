@@ -1,0 +1,59 @@
+import type { MenuItemConstructorOptions } from "electron"
+import { describe, expect, it, vi } from "vitest"
+import { buildAppMenuTemplate, SETTINGS_MENU_ITEM_ID, SETTINGS_MENU_LABEL, settingsAccelerator } from "../src/main/app-menu"
+
+function submenuOf(item: MenuItemConstructorOptions | undefined): MenuItemConstructorOptions[] {
+  const submenu = item?.submenu
+  return Array.isArray(submenu) ? submenu : []
+}
+
+function findSettings(template: MenuItemConstructorOptions[]): { menu: string; item: MenuItemConstructorOptions } | null {
+  for (const top of template) {
+    const item = submenuOf(top).find((entry) => entry.id === SETTINGS_MENU_ITEM_ID)
+    if (item) return { menu: String(top.label ?? top.role), item }
+  }
+  return null
+}
+
+describe("buildAppMenuTemplate (unit 26A)", () => {
+  it("puts Settings… in the app menu on macOS, below About, with Command+,", () => {
+    const openSettings = vi.fn()
+    const template = buildAppMenuTemplate("darwin", "x-editor", openSettings)
+    const found = findSettings(template)
+    expect(found?.menu).toBe("x-editor")
+    expect(found?.item.label).toBe(SETTINGS_MENU_LABEL)
+    expect(found?.item.accelerator).toBe("Command+,")
+    const appMenu = submenuOf(template[0])
+    expect(appMenu[0]?.role).toBe("about")
+    expect(appMenu.findIndex((entry) => entry.id === SETTINGS_MENU_ITEM_ID)).toBeGreaterThan(0)
+    expect(appMenu[appMenu.length - 1]?.role).toBe("quit")
+  })
+
+  it("puts Settings… in the File menu on Linux, above Quit, with Control+,", () => {
+    const template = buildAppMenuTemplate("linux", "x-editor", () => {})
+    const found = findSettings(template)
+    expect(found?.menu).toBe("File")
+    expect(found?.item.accelerator).toBe("Control+,")
+    expect(submenuOf(template[0]).map((entry) => entry.id ?? entry.role ?? entry.type)).toEqual([SETTINGS_MENU_ITEM_ID, "separator", "quit"])
+  })
+
+  it("keeps the Edit, View, and Window menus of the default menu on both systems", () => {
+    for (const platform of ["darwin", "linux"] as const) {
+      const roles = buildAppMenuTemplate(platform, "x-editor", () => {}).map((item) => item.role)
+      expect(roles).toEqual(expect.arrayContaining(["editMenu", "viewMenu", "windowMenu"]))
+    }
+  })
+
+  it("calls openSettings once per click of the item", () => {
+    const openSettings = vi.fn()
+    const found = findSettings(buildAppMenuTemplate("darwin", "x-editor", openSettings))
+    const click = found?.item.click as unknown as (() => void) | undefined
+    click?.()
+    expect(openSettings).toHaveBeenCalledTimes(1)
+  })
+
+  it("names the same key as the editor shortcut Mod-, on each system", () => {
+    expect(settingsAccelerator("darwin")).toBe("Command+,")
+    expect(settingsAccelerator("linux")).toBe("Control+,")
+  })
+})
