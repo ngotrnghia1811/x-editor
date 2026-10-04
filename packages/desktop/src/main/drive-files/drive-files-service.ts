@@ -207,10 +207,15 @@ export class DriveFilesService implements AccessTokenSource {
     this.loginAbort?.abort()
   }
 
-  // Revokes the token at Google, then deletes the token file.
+  // Revokes the token at Google, then deletes the token file. Unit 26B-fix,
+  // F5: the token object leaves the service first, and Log out waits for a
+  // running refresh before the delete. The refresh saves only while its
+  // token object is still the token of the service, so it never writes
+  // the file again after the delete.
   async logout(): Promise<DriveFilesStatus> {
     this.cancelLogin()
     const token = this.token
+    this.token = null
     this.message = null
     if (token && this.options.endpoints) {
       try {
@@ -221,6 +226,7 @@ export class DriveFilesService implements AccessTokenSource {
       }
     }
     for (const upload of this.uploads.values()) upload.abort()
+    await this.refreshing?.catch(() => undefined)
     await deleteDriveToken(this.options.userDataDir)
     this.token = null
     this.protection = null
@@ -241,6 +247,8 @@ export class DriveFilesService implements AccessTokenSource {
       this.refreshing = (async () => {
         try {
           const fresh = await refreshAccessToken(client, endpoints, token.refreshToken, this.fetchImpl, this.now)
+          // Log out, or a new login, replaced the token during the refresh.
+          if (this.token !== token) throw new DriveFilesError("login-needed", DRIVE_ERROR_MESSAGES["login-needed"])
           token.accessToken = fresh.accessToken
           token.expiresAt = fresh.expiresAt
           await saveDriveToken(this.options.userDataDir, token, this.options.cipher).catch((error: unknown) => {
@@ -248,7 +256,7 @@ export class DriveFilesService implements AccessTokenSource {
           })
           return fresh.accessToken
         } catch (error) {
-          if (error instanceof DriveFilesError && error.kind === "login-needed") {
+          if (error instanceof DriveFilesError && error.kind === "login-needed" && this.token === token) {
             this.state = "login-expired"
             this.message = DRIVE_ERROR_MESSAGES["login-needed"]
             this.emitStatus()

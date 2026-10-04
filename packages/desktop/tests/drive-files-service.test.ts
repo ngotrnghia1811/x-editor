@@ -118,6 +118,40 @@ describe("login and logout", () => {
     expect(existsSync(driveTokenFilePath(path.join(dir, "user-data")))).toBe(false)
   })
 
+  // Unit 26B-fix, F5: a refresh that runs during Log out must not write
+  // the token file again after the delete.
+  it("writes no token file after Log out when a refresh was running", async () => {
+    let releaseRefresh: () => void = () => undefined
+    const refreshGate = new Promise<void>((resolve) => {
+      releaseRefresh = resolve
+    })
+    // Google answers the refresh before the revoke, but the answer reaches
+    // the app after Log out started.
+    const gatedFetch: typeof fetch = async (input, init) => {
+      const body = typeof init?.body === "string" ? init.body : ""
+      const response = await fetch(input, init)
+      if (String(input).endsWith("/token") && body.includes("grant_type=refresh_token")) await refreshGate
+      return response
+    }
+    const service = makeService({ fetchImpl: gatedFetch })
+    await service.init()
+    expect((await service.login()).state).toBe("logged-in")
+    const tokenFile = driveTokenFilePath(path.join(dir, "user-data"))
+    const refresh = service.getAccessToken(true).catch(() => null)
+    const logout = service.logout()
+    // Give Log out the time to delete the file, then let the refresh end.
+    for (let waited = 0; waited < 300 && existsSync(tokenFile); waited += 10) await new Promise((resolve) => setTimeout(resolve, 10))
+    releaseRefresh()
+    await refresh
+    expect((await logout).state).toBe("logged-out")
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(existsSync(tokenFile)).toBe(false)
+    expect(existsSync(`${tokenFile}.tmp`)).toBe(false)
+    const again = makeService()
+    await again.init()
+    expect((await again.status()).state).toBe("logged-out")
+  })
+
   it("shows Log in again after invalid_grant", async () => {
     const service = await loggedInService()
     server.expireAccessTokens()
