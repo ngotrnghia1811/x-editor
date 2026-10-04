@@ -19,6 +19,7 @@ import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { chromium } from "playwright"
+import { addRemoteFileRows } from "./lib/remote-documents.mjs"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, "..")
@@ -255,7 +256,7 @@ async function main() {
     const refused = await waitTrue(refusal.waitFor({ timeout: 5000 }))
     const refusalText = refused ? ((await refusal.textContent()) ?? "") : ""
     if (refused) await shot(page, "image-refused.png", { clip: { x: 240, y: 0, width: 960, height: 360 } })
-    record("A pasted image file is refused with a message", refused && refusalText.includes("image files cannot sync yet"), `alert="${refusalText}"`)
+    record("A pasted image file is refused with a message that points to the Files table", refused && refusalText.includes("did not add the pasted image") && refusalText.includes("Files table"), `alert="${refusalText}"`)
     if (refused) await page.locator(".x-app-alert-dismiss").click()
 
     // 5. Connect to the test hub, the way a user does. Unit 26A: the
@@ -396,6 +397,73 @@ async function main() {
     const reached = await waitTrue(other.waitForFunction((text) => (document.querySelector("#editor-root")?.textContent ?? "").includes(text), offlineEdit, { timeout: 3 * TIMEOUT_MS }))
     record("After the reconnect, the offline edit reaches the second machine", back && reached, `synced again=${back}, second machine shows the edit=${reached}, first page text has it=${(await editorText(page)).includes(offlineEdit)}`)
     record("No console error in the page, outside the time with the hub away", consoleErrors.length === 0, consoleErrors.length === 0 ? "no console errors" : JSON.stringify(consoleErrors))
+
+    // 13. Unit 26B: the Files table and Settings, File storage. A browser
+    // page has no desktop Drive client, so this context gets a stand-in
+    // client with sample values: logged in, and one upload at 60 percent.
+    // The rows of the other machines come through the hub.
+    const now = Date.now()
+    await addRemoteFileRows(
+      hubUrl,
+      [
+        { id: "docs-row-1", driveId: "sampleDriveId0001", name: "Budget 2026.xlsx", size: 48_200, mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", uploadedAt: now - 3 * 86_400_000, machine: "my-linux" },
+        { id: "docs-row-2", driveId: "sampleDriveId0002", name: "Garden photo.jpg", size: 2_350_000, mimeType: "image/jpeg", uploadedAt: now - 86_400_000, machine: "my-mini" },
+        { id: "docs-row-3", driveId: "sampleDriveId0003", name: "Tomato soup recipe.pdf", size: 310_000, mimeType: "application/pdf", uploadedAt: now - 3_600_000, machine: "MacBook-Pro" },
+      ],
+      { folderId: "sampleFolderId01" },
+    )
+    const third = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 1 })
+    await third.addInitScript(() => {
+      const status = { available: true, unavailableReason: null, state: "logged-in", email: "you@example.com", protection: "safe-storage", machineName: "MacBook-Pro", limitBytes: 100 * 1024 * 1024, cacheBytes: 3_350_000, message: null }
+      window.xEditorHostFiles = {
+        getStatus: async () => status,
+        onStatusChanged: () => () => undefined,
+        login: async () => status,
+        cancelLogin: async () => undefined,
+        logout: async () => status,
+        upload: () => new Promise(() => undefined),
+        cancelUpload: async () => undefined,
+        onUploadProgress: (callback) => {
+          window.__docsProgress = callback
+          return () => undefined
+        },
+        download: async () => ({ ok: false, kind: "other", message: "sample" }),
+        setTrashed: async () => ({ ok: true }),
+        clearCache: async () => status,
+      }
+    })
+    const filesPage = await third.newPage()
+    await openEditor(filesPage, url)
+    await connect(filesPage, hubUrl)
+    await filesPage.keyboard.press("Escape")
+    await filesPage.locator(".x-sidebar-files-row").click()
+    const tableShown = await waitTrue(filesPage.waitForFunction(() => document.querySelectorAll(".x-files-row").length >= 3, null, { timeout: TIMEOUT_MS }))
+    await filesPage.evaluate(() => {
+      const data = new DataTransfer()
+      data.items.add(new File([new Uint8Array(1_200_000)], "Trip notes.md", { type: "text/markdown" }))
+      document.querySelector(".x-files")?.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }))
+    })
+    const uploading = filesPage.locator(".x-files-row[data-state='uploading']")
+    const uploadShown = await waitTrue(uploading.waitFor({ timeout: TIMEOUT_MS }))
+    const uploadId = uploadShown ? await uploading.getAttribute("data-file-id") : null
+    await filesPage.evaluate((id) => window.__docsProgress?.({ uploadId: id, sent: 720_000, total: 1_200_000 }), uploadId)
+    await filesPage.locator(".x-files-title").focus()
+    await filesPage.waitForTimeout(300)
+    if (tableShown && uploadShown) await shot(filesPage, "files.png")
+    record("The Files table shows the files of every machine, and an upload with its progress", tableShown && uploadShown, `rows shown=${tableShown}, upload row=${uploadShown}`)
+
+    await filesPage.locator(".x-files-row[data-file-id='docs-row-3']").getByRole("button", { name: "Insert Tomato soup recipe.pdf in the open document" }).click()
+    const chipShown = await waitTrue(filesPage.locator("#editor-root a[href='https://drive.google.com/file/d/sampleDriveId0003/view']").waitFor({ timeout: TIMEOUT_MS }))
+    await filesPage.waitForTimeout(300)
+    if (chipShown) await shot(filesPage, "file-chip.png", { clip: { x: 240, y: 0, width: 960, height: 360 } })
+    record("Insert adds a file chip to the open document", chipShown, `chip shown=${chipShown}`)
+
+    await filesPage.keyboard.press("ControlOrMeta+Comma")
+    await filesPage.locator(".x-settings-nav-item", { hasText: "File storage" }).click()
+    const storageShown = await waitTrue(filesPage.locator(".x-settings-file-storage[data-state='logged-in']").waitFor({ timeout: TIMEOUT_MS }))
+    if (storageShown) await shot(filesPage.locator(".x-settings"), "file-storage.png")
+    record("Settings, File storage, shows the login, the folder, the limit, and the cache", storageShown, `logged-in section shown=${storageShown}`)
+    await third.close()
     await second.close()
     await first.close()
   } finally {

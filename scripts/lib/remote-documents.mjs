@@ -114,3 +114,37 @@ export async function deleteRemoteDocument(hubUrl, id, title) {
   })
   if (response.status !== 204) throw new Error(`the hub answered ${response.status} to the delete of "${id}"`)
 }
+
+// Unit 26B: adds rows to the Files table as another machine: one entry each
+// in the `files` map of the `__files` room. Each row needs `id`, `driveId`,
+// `name`, `size`, `mimeType`, `uploadedAt`, and `machine`. `folderId` sets
+// the synced id of the Drive folder.
+export async function addRemoteFileRows(hubUrl, rows, { folderId } = {}) {
+  await editRoom(hubUrl, "__files", (doc) => {
+    if (folderId) doc.getMap("meta").set("folderId", folderId)
+    const map = doc.getMap("files")
+    for (const row of rows) {
+      const entry = new Y.Map()
+      entry.set("driveId", row.driveId)
+      entry.set("name", row.name)
+      entry.set("size", row.size)
+      entry.set("mimeType", row.mimeType)
+      entry.set("uploadedAt", row.uploadedAt)
+      entry.set("machine", row.machine)
+      entry.set("state", row.state ?? "ready")
+      map.set(row.id, entry)
+    }
+  })
+}
+
+// Unit 26B: the rows of the Files table and the folder id, as the hub has
+// them.
+export async function readRemoteFileRows(hubUrl) {
+  let rows = []
+  let folderId = null
+  await editRoom(hubUrl, "__files", (doc) => {
+    rows = [...doc.getMap("files").entries()].map(([id, entry]) => ({ id, ...entry.toJSON() }))
+    folderId = doc.getMap("meta").get("folderId") ?? null
+  })
+  return { rows, folderId }
+}

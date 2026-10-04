@@ -11,14 +11,15 @@
 // packaged-shape app through Playwright's Electron support, not a mock.
 import { spawn, spawnSync } from "node:child_process"
 import { existsSync } from "node:fs"
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, readdir, readFile, rm, stat, truncate, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import net from "node:net"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { _electron } from "playwright"
-import { createRemoteDocuments, deleteRemoteDocument } from "./lib/remote-documents.mjs"
+import { startFakeDriveServer } from "./lib/fake-drive-server.mjs"
+import { createRemoteDocuments, deleteRemoteDocument, readRemoteFileRows } from "./lib/remote-documents.mjs"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, "..")
@@ -2243,9 +2244,302 @@ async function runImageRefusalCheck(rows, page, electronApp) {
   addResult(
     rows,
     label,
-    pasteMessage.includes("did not add the image") && dropMessage.includes("is not a Markdown file") && afterPaste.length === 0 && afterDrop.length === 0,
+    pasteMessage.includes("did not add the pasted image") && pasteMessage.includes("Files table") && dropMessage.includes("is not a Markdown file") && afterPaste.length === 0 && afterDrop.length === 0,
     `paste message=${JSON.stringify(pasteMessage)}, <img> srcs after paste=${JSON.stringify(afterPaste)}, drop message=${JSON.stringify(dropMessage)}, <img> srcs after drop=${JSON.stringify(afterDrop)}`,
   )
+}
+
+// ---------------------------------------------------------------------------
+// Unit 26B: the Files table and the desktop Drive client, against a fake
+// Drive server on a loopback port (`lib/fake-drive-server.mjs`). The app
+// reaches it through `X_EDITOR_TEST_DRIVE_BASE_URL`, so no request goes to
+// Google. The test files live in a temporary folder, the Downloads folder
+// of the app points at another one, and the token file is in the temporary
+// profile.
+// ---------------------------------------------------------------------------
+
+const FILES_ROW = ".x-sidebar-files-row"
+const FILE_STORAGE_PANEL = ".x-settings-panel[data-section='file-storage']"
+
+async function openFileStorageSettings(page) {
+  await page.keyboard.press(`${MOD_KEY}+Comma`)
+  await page.locator(".x-settings-backdrop").waitFor({ state: "visible", timeout: 5000 })
+  await page.locator(".x-settings-nav-item", { hasText: "File storage" }).click()
+  await page.locator(FILE_STORAGE_PANEL).waitFor({ state: "visible", timeout: 5000 })
+}
+
+function fileStorageState(page) {
+  return page.locator(".x-settings-file-storage").getAttribute("data-state")
+}
+
+async function openFilesView(page) {
+  await closeSettings(page)
+  if (!(await page.locator(".x-files").isVisible())) await page.locator(FILES_ROW).click()
+  await page.locator(".x-files").waitFor({ state: "visible", timeout: 5000 })
+}
+
+function readyRowFor(page, name) {
+  return page.locator(".x-files-row[data-state='ready']", { has: page.locator(".x-files-name", { hasText: name }) })
+}
+
+// A drop of real files from the disk: a hidden file input gets the files
+// (so each `File` has its path), and the page drops them on the table.
+async function dropFilesOnTable(page, paths) {
+  await page.evaluate(() => {
+    const input = document.createElement("input")
+    input.type = "file"
+    input.multiple = true
+    input.id = "verify-drag-source"
+    input.hidden = true
+    document.body.appendChild(input)
+  })
+  await page.locator("#verify-drag-source").setInputFiles(paths)
+  await page.evaluate(() => {
+    const input = document.getElementById("verify-drag-source")
+    const data = new DataTransfer()
+    for (const file of Array.from(input.files ?? [])) data.items.add(file)
+    const target = document.querySelector(".x-files")
+    target?.dispatchEvent(new DragEvent("dragenter", { dataTransfer: data, bubbles: true, cancelable: true }))
+    target?.dispatchEvent(new DragEvent("dragover", { dataTransfer: data, bubbles: true, cancelable: true }))
+    target?.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }))
+    input.remove()
+  })
+}
+
+async function runFilesChecks(rows, page, electronApp, context) {
+  const { fakeDrive, filesDir, downloadsDir, userDataDir, hub } = context
+  const notes = path.join(filesDir, "verify-notes.txt")
+  const pixel = path.join(filesDir, "verify-pixel.png")
+  const large = path.join(filesDir, "verify-progress.bin")
+  const tooLarge = path.join(filesDir, "verify-too-large.bin")
+  const notesBytes = Buffer.from(`x-editor verify-desktop ${new Date().toISOString()}\n`)
+  await writeFile(notes, notesBytes)
+  await writeFile(pixel, Buffer.from(RED_PIXEL_PNG_BASE64, "base64"))
+  await writeFile(large, Buffer.alloc(9 * 1024 * 1024, 7))
+  await writeFile(tooLarge, "")
+  await truncate(tooLarge, 100 * 1024 * 1024 + 1)
+  await electronApp.evaluate(({ app }, dir) => app.setPath("downloads", dir), downloadsDir)
+
+  // A new, empty document, so Insert has a clean place.
+  const startRoom = await currentRoom(page)
+  await page.getByRole("button", { name: "New document", exact: true }).click()
+  await waitForRoomChange(page, startRoom)
+  await page.locator("#editor-root .milkdown [contenteditable='true']").first().click()
+  await page.keyboard.type("Files check ")
+
+  // 1. The Files row and the table.
+  await page.locator(FILES_ROW).click()
+  const viewShown = await page.locator(".x-files").waitFor({ state: "visible", timeout: 5000 }).then(() => true, () => false)
+  const documentHidden = await page.locator("#document-row").isHidden()
+  const focus = await describeActiveElement(page)
+  const emptyText = ((await page.locator(".x-files-empty").textContent()) ?? "").trim()
+  addResult(
+    rows,
+    'Files: the pinned "Files" row opens the Files table in place of the document, with the focus on its heading',
+    viewShown && documentHidden && focus.includes("x-files-title") && emptyText.startsWith("No files yet"),
+    `view shown=${viewShown}, document hidden=${documentHidden}, focus=${focus}, empty text=${JSON.stringify(emptyText)}`,
+  )
+
+  // 2. Settings, File storage: the login through the fake Google login.
+  await openFileStorageSettings(page)
+  const before = await fileStorageState(page)
+  await page.locator(".x-settings-file-storage-login").click()
+  const loggedIn = await page.waitForFunction(() => document.querySelector(".x-settings-file-storage")?.getAttribute("data-state") === "logged-in", null, { timeout: 15000 }).then(() => true, () => false)
+  const summary = ((await page.locator(".x-settings-file-storage-summary").textContent()) ?? "").trim()
+  const protection = ((await page.locator(".x-settings-file-storage-protection").textContent()) ?? "").trim()
+  const tokenFile = path.join(userDataDir, "google-drive-token.json")
+  let tokenMode = "missing"
+  try {
+    tokenMode = ((await stat(tokenFile)).mode & 0o777).toString(8)
+  } catch {
+    tokenMode = "missing"
+  }
+  // The main process reads the fake address, so no request goes to Google.
+  const mainBaseUrl = await electronApp.evaluate(() => process.env["X_EDITOR_TEST_DRIVE_BASE_URL"] ?? null)
+  const fakeLine = mainBaseUrl === fakeDrive.baseUrl
+  addResult(
+    rows,
+    "Settings, File storage: Log in runs the loopback login against the fake Google, shows the account, and keeps the token in a mode-600 file",
+    before === "logged-out" && loggedIn && summary === `Logged in to Google as ${fakeDrive.state.email}.` && tokenMode === "600" && fakeDrive.state.consentCount === 1 && fakeLine,
+    `state before=${before}, logged in=${loggedIn}, summary=${JSON.stringify(summary)}, protection=${JSON.stringify(protection)}, token file mode=${tokenMode}, consent requests=${fakeDrive.state.consentCount}, Drive address of the main process=${mainBaseUrl}`,
+  )
+
+  // 3. A drag of two files onto the table.
+  await openFilesView(page)
+  await dropFilesOnTable(page, [notes, pixel])
+  const bothReady = await page.waitForFunction(() => document.querySelectorAll(".x-files-row[data-state='ready']").length >= 2, null, { timeout: 20000 }).then(() => true, () => false)
+  const tableRows = await page.locator(".x-files-row").evaluateAll((elements) => elements.map((row) => [row.querySelector(".x-files-name")?.textContent, row.dataset.state, row.querySelector(".x-files-col-machine")?.textContent]))
+  const stored = fakeDrive.files().filter((file) => file.name.startsWith("verify-"))
+  const folder = fakeDrive.files().find((file) => file.name === "x-editor files")
+  const storedNotes = stored.find((file) => file.name === "verify-notes.txt")
+  let onHub = null
+  await waitForAsync(async () => {
+    const remote = await readRemoteFileRows(hub.hubUrl)
+    if (remote.rows.filter((row) => row.state === "ready" && typeof row.driveId === "string").length >= 2 && remote.folderId === folder?.id) onHub = remote
+    return onHub !== null
+  }, SYNC_TIMEOUT_MS)
+  addResult(
+    rows,
+    "Files: a drag of a text file and a PNG onto the table uploads both into the folder \"x-editor files\" of the fake Drive, and the rows and the folder id reach the hub",
+    bothReady && stored.length === 2 && storedNotes?.parents?.[0] === folder?.id && Buffer.compare(storedNotes?.bytes ?? Buffer.alloc(0), notesBytes) === 0 && Boolean(onHub),
+    `ready rows=${bothReady}, rows=${JSON.stringify(tableRows)}, fake Drive files=${JSON.stringify(stored.map((file) => [file.name, file.mimeType, file.bytes?.length]))}, folder=${folder?.id}, hub rows=${onHub ? onHub.rows.length : "not synced"}, hub folder id=${onHub ? onHub.folderId : "none"}`,
+  )
+
+  // 4. Progress of a 9 MB upload, in 4 MiB chunks, each slowed down.
+  fakeDrive.setPutDelay(900)
+  await page.locator(".x-files-picker").setInputFiles(large)
+  const progressSeen = await page
+    .waitForFunction(() => {
+      const bar = document.querySelector(".x-files-row[data-state='uploading'] .x-files-progress")
+      return bar instanceof HTMLProgressElement && !bar.hidden && bar.value > 0 && bar.value < 100 ? { value: bar.value, label: bar.getAttribute("aria-label"), status: bar.parentElement?.querySelector(".x-files-row-status")?.textContent } : null
+    }, null, { timeout: 15000, polling: 50 })
+    .then((handle) => handle.jsonValue(), () => null)
+  const largeReady = await readyRowFor(page, "verify-progress.bin").waitFor({ timeout: 20000 }).then(() => true, () => false)
+  fakeDrive.setPutDelay(0)
+  const largeStored = fakeDrive.files().find((file) => file.name === "verify-progress.bin")
+  addResult(
+    rows,
+    "Files: a 9 MB upload shows a progress bar between 0 and 100 percent, then the row is ready",
+    progressSeen !== null && largeReady && largeStored?.bytes?.length === 9 * 1024 * 1024 && (largeStored?.chunkCount ?? 0) >= 3,
+    `progress seen=${JSON.stringify(progressSeen)}, ready=${largeReady}, stored bytes=${largeStored?.bytes?.length}, chunks=${largeStored?.chunkCount}`,
+  )
+
+  // 5. The 100 MB limit.
+  const sessionsBefore = fakeDrive.state.requests.filter((request) => request.method === "POST" && request.path.startsWith("/upload/")).length
+  const rowsBefore = await page.locator(".x-files-row").count()
+  await page.locator(".x-files-picker").setInputFiles(tooLarge)
+  const limitMessage = await page.waitForFunction(() => document.querySelector(".x-files-message-text")?.textContent ?? "", null, { timeout: 5000 }).then((handle) => handle.jsonValue(), () => "")
+  await page.waitForTimeout(300)
+  const sessionsAfter = fakeDrive.state.requests.filter((request) => request.method === "POST" && request.path.startsWith("/upload/")).length
+  const rowsAfter = await page.locator(".x-files-row").count()
+  addResult(
+    rows,
+    "Files: a file over 100 MB is refused before the upload starts, with a message that names the limit",
+    limitMessage.includes("verify-too-large.bin") && limitMessage.includes("limit of 100 MB") && sessionsAfter === sessionsBefore && rowsAfter === rowsBefore,
+    `message=${JSON.stringify(limitMessage)}, upload sessions before=${sessionsBefore}, after=${sessionsAfter}, rows before=${rowsBefore}, after=${rowsAfter}`,
+  )
+  await page.locator(".x-files-message-dismiss").click()
+
+  // 6. Insert: a chip for the text file, an inline image for the PNG.
+  const notesId = storedNotes?.id ?? ""
+  const pixelId = stored.find((file) => file.name === "verify-pixel.png")?.id ?? ""
+  await readyRowFor(page, "verify-notes.txt").getByRole("button", { name: "Insert verify-notes.txt in the open document" }).click()
+  const chip = page.locator(`#editor-root a[href='https://drive.google.com/file/d/${notesId}/view']`)
+  const chipShown = await chip.waitFor({ timeout: 5000 }).then(() => true, () => false)
+  const chipLook = await chip.evaluate((element) => ({ text: element.textContent, radius: getComputedStyle(element).borderRadius })).catch(() => null)
+  const afterInsertFocus = await describeActiveElement(page)
+  addResult(
+    rows,
+    "Files: Insert adds a link chip with the Drive view address to the open document, and the focus goes back to the editor",
+    chipShown && chipLook?.text === "verify-notes.txt" && chipLook?.radius === "999px" && afterInsertFocus.includes("ProseMirror"),
+    `chip shown=${chipShown}, chip=${JSON.stringify(chipLook)}, focus=${afterInsertFocus}`,
+  )
+
+  await openFilesView(page)
+  await readyRowFor(page, "verify-pixel.png").getByRole("button", { name: "Insert verify-pixel.png in the open document" }).click()
+  const image = await page
+    .waitForFunction((id) => {
+      const img = [...document.querySelectorAll("#editor-root img")].find((candidate) => candidate.getAttribute("src") === `x-editor-file://drive/${id}`)
+      return img && img.complete && img.naturalWidth > 0 ? { src: img.getAttribute("src"), width: img.naturalWidth, height: img.naturalHeight } : null
+    }, pixelId, { timeout: 10000 })
+    .then((handle) => handle.jsonValue(), () => null)
+  await page.keyboard.press(`${MOD_KEY}+Shift+E`)
+  await page.locator(".x-source-pane-text").waitFor({ state: "visible", timeout: 5000 }).catch(() => {})
+  await page.waitForTimeout(400)
+  const exported = await page.locator(".x-source-pane-text").evaluate((element) => element.innerText).catch(() => "")
+  await page.keyboard.press(`${MOD_KEY}+Shift+E`)
+  addResult(
+    rows,
+    "Files: Insert of the PNG shows the image inline through the x-editor-file scheme, and the Markdown keeps the Drive view addresses",
+    image !== null && image.width === 1 && exported.includes(`![verify-pixel.png](https://drive.google.com/file/d/${pixelId}/view)`) && exported.includes(`[verify-notes.txt](https://drive.google.com/file/d/${notesId}/view)`),
+    `image=${JSON.stringify(image)}, export text=${JSON.stringify(exported.slice(0, 260))}`,
+  )
+
+  // 7. Download.
+  await openFilesView(page)
+  await readyRowFor(page, "verify-notes.txt").getByRole("button", { name: "Download verify-notes.txt" }).click()
+  const savedMessage = await page.waitForFunction(() => {
+    const text = document.querySelector(".x-files-message-text")?.textContent ?? ""
+    return text.startsWith("Saved") ? text : null
+  }, null, { timeout: 10000 }).then((handle) => handle.jsonValue(), () => "")
+  const savedPath = path.join(downloadsDir, "verify-notes.txt")
+  const savedBytes = await readFile(savedPath).catch(() => null)
+  addResult(
+    rows,
+    "Files: Download saves the file in the Downloads folder of the app with the same bytes",
+    savedMessage.includes(savedPath) && savedBytes !== null && Buffer.compare(savedBytes, notesBytes) === 0,
+    `message=${JSON.stringify(savedMessage)}, file=${savedPath}, same bytes=${savedBytes !== null && Buffer.compare(savedBytes, notesBytes) === 0}`,
+  )
+
+  // 8. Remove with Undo.
+  const notesRow = readyRowFor(page, "verify-notes.txt")
+  await notesRow.getByRole("button", { name: "Remove verify-notes.txt" }).focus()
+  await page.keyboard.press("Enter")
+  const removedFromTable = await notesRow.waitFor({ state: "detached", timeout: 5000 }).then(() => true, () => false)
+  const trashed = await waitForCondition(() => fakeDrive.file(notesId)?.trashed === true, 5000)
+  const toast = ((await page.locator(".x-undo-toast-text").textContent()) ?? "").trim()
+  const undoFocused = await page.evaluate(() => document.activeElement?.classList.contains("x-undo-toast-action") ?? false)
+  await page.locator(".x-undo-toast-action").click()
+  const back = await readyRowFor(page, "verify-notes.txt").waitFor({ timeout: 5000 }).then(() => true, () => false)
+  const untrashed = await waitForCondition(() => fakeDrive.file(notesId)?.trashed === false, 5000)
+  const focusAfterUndo = await describeActiveElement(page)
+  addResult(
+    rows,
+    "Files: Remove moves the Drive file to the Drive trash and removes the row, and Undo brings both back",
+    removedFromTable && trashed && toast === "Removed verify-notes.txt" && undoFocused && back && untrashed,
+    `row removed=${removedFromTable}, Drive trash=${trashed}, toast=${JSON.stringify(toast)}, Undo focused after a keyboard Remove=${undoFocused}, row back=${back}, out of the Drive trash=${untrashed}, focus after Undo=${focusAfterUndo}`,
+  )
+
+  // 9. invalid_grant shows "Log in again".
+  await openFileStorageSettings(page)
+  await page.locator(".x-settings-file-storage-clear").click()
+  const cacheText = await page.waitForFunction(() => {
+    const text = document.querySelector(".x-settings-file-storage-cache-size")?.textContent ?? ""
+    return text.includes(": 0 bytes") ? text : null
+  }, null, { timeout: 5000 }).then((handle) => handle.jsonValue(), () => "")
+  await closeSettings(page)
+  fakeDrive.expireAccessTokens()
+  fakeDrive.setInvalidGrant(true)
+  await openFilesView(page)
+  await readyRowFor(page, "verify-pixel.png").getByRole("button", { name: "Download verify-pixel.png" }).click()
+  const expiredMessage = await page.waitForFunction(() => {
+    const text = document.querySelector(".x-files-message-text")?.textContent ?? ""
+    return text.includes("did not download") ? text : null
+  }, null, { timeout: 10000 }).then((handle) => handle.jsonValue(), () => "")
+  const settingsButton = await page.locator(".x-files-settings").isVisible()
+  await page.locator(".x-files-settings").click().catch(() => {})
+  await page.locator(FILE_STORAGE_PANEL).waitFor({ state: "visible", timeout: 5000 }).catch(() => {})
+  const expiredState = await fileStorageState(page)
+  const againLabel = ((await page.locator(".x-settings-file-storage-login").textContent()) ?? "").trim()
+  fakeDrive.setInvalidGrant(false)
+  await page.locator(".x-settings-file-storage-login").click()
+  const loggedInAgain = await page.waitForFunction(() => document.querySelector(".x-settings-file-storage")?.getAttribute("data-state") === "logged-in", null, { timeout: 15000 }).then(() => true, () => false)
+  addResult(
+    rows,
+    "Settings, File storage: a refresh token that Google refuses (invalid_grant) shows Log in again, and Log in again works; Clear cache empties the image cache",
+    expiredMessage.includes("log in again") && settingsButton && expiredState === "login-expired" && againLabel === "Log in again" && loggedInAgain && cacheText.includes("0 bytes"),
+    `message=${JSON.stringify(expiredMessage)}, settings button=${settingsButton}, state=${expiredState}, button=${JSON.stringify(againLabel)}, logged in again=${loggedInAgain}, cache after Clear cache=${JSON.stringify(cacheText)}`,
+  )
+
+  // 10. Log out.
+  const revokedBefore = fakeDrive.state.revokedCount
+  await page.locator(".x-settings-file-storage-logout").click()
+  const loggedOut = await page.waitForFunction(() => document.querySelector(".x-settings-file-storage")?.getAttribute("data-state") === "logged-out", null, { timeout: 10000 }).then(() => true, () => false)
+  const tokenGone = !existsSync(tokenFile)
+  await closeSettings(page)
+  await openFilesView(page)
+  await page.locator(".x-files-picker").setInputFiles(notes)
+  const loginMessage = await page.waitForFunction(() => {
+    const text = document.querySelector(".x-files-message-text")?.textContent ?? ""
+    return text.includes("Log in to Google first") ? text : null
+  }, null, { timeout: 5000 }).then((handle) => handle.jsonValue(), () => "")
+  addResult(
+    rows,
+    "Settings, File storage: Log out revokes the token at the fake Google and deletes the token file, and an upload then asks for a login",
+    loggedOut && tokenGone && fakeDrive.state.revokedCount === revokedBefore + 1 && loginMessage.length > 0,
+    `logged out=${loggedOut}, token file gone=${tokenGone}, revoked=${fakeDrive.state.revokedCount - revokedBefore}, message=${JSON.stringify(loginMessage)}`,
+  )
+  await page.keyboard.press("Escape")
 }
 
 // Unit 24A, O2: Pin in the sidebar moves an older document to the top of
@@ -2748,6 +3042,11 @@ async function main() {
   let electronApp
   let electronUserDataDir
   let inProcessHubDataDir
+  // Unit 26B: the fake Drive server, the test files, and the Downloads
+  // folder of the File storage checks.
+  let fakeDrive
+  let filesDir
+  let downloadsDir
   const rows = []
 
   // Part 4, check 11 of the brief (round 16): "The platform is reported
@@ -2785,6 +3084,10 @@ async function main() {
     // clean "he". A real run caught exactly this the first time this
     // script ran twice in a row.
     electronUserDataDir = await mkdtemp(path.join(os.tmpdir(), "x-editor-verify-desktop-profile-"))
+    fakeDrive = await startFakeDriveServer()
+    filesDir = await mkdtemp(path.join(os.tmpdir(), "x-editor-verify-desktop-files-"))
+    downloadsDir = await mkdtemp(path.join(os.tmpdir(), "x-editor-verify-desktop-downloads-"))
+    print(`Fake Drive server at ${fakeDrive.baseUrl} (X_EDITOR_TEST_DRIVE_BASE_URL). No request goes to Google.`)
 
     // Unit 24A, D1: one launch function, because the window size check
     // quits the app and starts it again with the same profile.
@@ -2804,6 +3107,11 @@ async function main() {
           X_EDITOR_HUB_PORT: String(inProcessHubPort),
           X_EDITOR_HUB_DATA_DIR: inProcessHubDataDir,
           X_EDITOR_DRIVE: "0",
+          // Unit 26B: File storage talks to the fake Drive server only, with
+          // fake client values. These win over any real client file.
+          X_EDITOR_TEST_DRIVE_BASE_URL: fakeDrive.baseUrl,
+          X_EDITOR_GOOGLE_CLIENT_ID: "fake-verify-desktop.apps.googleusercontent.com",
+          X_EDITOR_GOOGLE_CLIENT_SECRET: "fake-verify-desktop-secret",
         },
       })
     electronApp = await launchApp()
@@ -2846,6 +3154,8 @@ async function main() {
     await runSettingsAboutCheck(rows, page, hub.hubUrl)
     await runPastePlainTextCheck(rows, page, electronApp)
     await runImageRefusalCheck(rows, page, electronApp)
+    // Unit 26B: needs the test hub, for the sync of the Files rows.
+    await runFilesChecks(rows, page, electronApp, { fakeDrive, filesDir, downloadsDir, userDataDir: electronUserDataDir, hub })
     await runQuickOpenCheck(rows, page)
     await runRetryNowCheck(rows, page, hub)
     await runDiscoveryCheck(rows, page)
@@ -2897,6 +3207,9 @@ async function main() {
     await stopTestHub(hub)
     if (electronUserDataDir) await rm(electronUserDataDir, { recursive: true, force: true })
     if (inProcessHubDataDir) await rm(inProcessHubDataDir, { recursive: true, force: true })
+    await fakeDrive?.close()
+    if (filesDir) await rm(filesDir, { recursive: true, force: true })
+    if (downloadsDir) await rm(downloadsDir, { recursive: true, force: true })
   }
 }
 
