@@ -43,10 +43,11 @@ export interface FakeDriveServer {
   setGrantedScope(scope: string): void
   setDenyConsent(value: boolean): void
   setPutDelay(ms: number): void
+  setTrashedParentMode(mode: "reject" | "accept"): void
   files(): FakeDriveFile[]
   file(id: string): FakeDriveFile | null
   close(): Promise<void>
 }
 
 export declare function parseDriveQuery(q: string): { name: string | null; mimeType: string | null; notTrashed: boolean }
-export declare function startFakeDriveServer(options?: { port?: number; grantedScope?: string; email?: string }): Promise<FakeDriveServer>
+export declare function startFakeDriveServer(options?: { port?: number; grantedScope?: string; email?: string; trashedParent?: "reject" | "accept" }): Promise<FakeDriveServer>

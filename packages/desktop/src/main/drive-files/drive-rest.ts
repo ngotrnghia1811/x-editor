@@ -102,9 +102,15 @@ export class DriveRest {
     const query = `name = '${escapeQueryValue(name)}' and mimeType = '${FOLDER_MIME_TYPE}' and trashed = false`
     const url = `${this.endpoints.driveApiUrl}/files?q=${encodeURIComponent(query)}&fields=${encodeURIComponent("files(id,createdTime)")}&orderBy=createdTime&pageSize=10&spaces=drive`
     const response = await this.request(url, { method: "GET" }, "find the folder")
-    const body = (await response.json()) as { files?: Array<{ id?: unknown }> }
-    const first = body.files?.find((file) => typeof file.id === "string")
-    return typeof first?.id === "string" ? first.id : null
+    const body = (await response.json()) as { files?: Array<{ id?: unknown; createdTime?: unknown }> }
+    // The oldest folder first, then the smaller id, so two machines that
+    // see the same folders pick the same one (unit 26B-fix, F7).
+    const folders = (body.files ?? [])
+      .filter((file): file is { id: string; createdTime?: unknown } => typeof file.id === "string")
+      .map((file) => ({ id: file.id, created: typeof file.createdTime === "string" ? Date.parse(file.createdTime) : Number.NaN }))
+      .map((file) => ({ id: file.id, created: Number.isFinite(file.created) ? file.created : Number.POSITIVE_INFINITY }))
+      .sort((a, b) => a.created - b.created || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    return folders[0]?.id ?? null
   }
 
   async createFolder(name: string): Promise<string> {

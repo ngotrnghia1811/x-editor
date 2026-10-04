@@ -87,8 +87,16 @@ export async function startFakeDriveServer(options = {}) {
     consentCount: 0,
     revokedCount: 0,
     putDelayMs: 0,
+    trashedParent: options.trashedParent ?? "reject",
   }
   let baseUrl = ""
+  // Each new file gets a later createdTime than the last one, so the order
+  // "oldest first" of a list never depends on a tie in one millisecond.
+  let lastCreatedTime = 0
+  function nextCreatedTime() {
+    lastCreatedTime = Math.max(Date.now(), lastCreatedTime + 1)
+    return lastCreatedTime
+  }
 
   function takeFault(method, path) {
     const index = state.faults.findIndex((fault) => (!fault.method || fault.method === method) && path.startsWith(fault.pathPrefix))
@@ -168,11 +176,20 @@ export async function startFakeDriveServer(options = {}) {
     response.end()
   }
 
+  // Unit 26B-fix, F6: what an upload into a folder in the Drive trash does.
+  // The behavior of real Drive is Not verified, so the server models both:
+  // - "reject" (the default): 404 notFound, as for a deleted folder,
+  // - "accept": the file goes into the folder, and it shows as trashed,
+  //   the way Drive shows each file of a folder in the trash.
   function parentsExist(parents) {
     return (parents ?? []).every((id) => {
       const parent = state.files.get(id)
-      return parent && !parent.trashed && parent.mimeType === FOLDER_MIME_TYPE
+      return parent && (!parent.trashed || state.trashedParent === "accept") && parent.mimeType === FOLDER_MIME_TYPE
     })
+  }
+
+  function inTrashedFolder(parents) {
+    return (parents ?? []).some((id) => state.files.get(id)?.trashed === true)
   }
 
   async function handleDrive(request, response, url) {
@@ -187,7 +204,7 @@ export async function startFakeDriveServer(options = {}) {
     }
     if (path === "/files" && request.method === "POST") {
       const body = JSON.parse((await readBody(request)).toString("utf8") || "{}")
-      const file = { id: newId("fakefolder"), name: body.name ?? "Untitled", mimeType: body.mimeType ?? "application/octet-stream", parents: body.parents ?? [], bytes: null, trashed: false, createdTime: Date.now() }
+      const file = { id: newId("fakefolder"), name: body.name ?? "Untitled", mimeType: body.mimeType ?? "application/octet-stream", parents: body.parents ?? [], bytes: null, trashed: false, createdTime: nextCreatedTime() }
       state.files.set(file.id, file)
       return sendJson(response, 200, fileJson(file))
     }
@@ -256,8 +273,8 @@ export async function startFakeDriveServer(options = {}) {
         mimeType: session.mimeType,
         parents: session.metadata.parents ?? [],
         bytes: Buffer.concat(session.chunks),
-        trashed: false,
-        createdTime: Date.now(),
+        trashed: inTrashedFolder(session.metadata.parents),
+        createdTime: nextCreatedTime(),
         chunkCount: session.chunkCount ?? 0,
       }
       state.files.set(file.id, file)
@@ -333,6 +350,10 @@ export async function startFakeDriveServer(options = {}) {
     // progress between 0 and 100 percent.
     setPutDelay(ms) {
       state.putDelayMs = ms
+    },
+    // "reject" or "accept": see `parentsExist`.
+    setTrashedParentMode(mode) {
+      state.trashedParent = mode
     },
     files() {
       return [...state.files.values()]

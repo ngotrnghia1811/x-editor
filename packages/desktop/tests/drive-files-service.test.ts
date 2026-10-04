@@ -214,6 +214,67 @@ describe("upload", () => {
     expect(server.file(third.file.driveId)?.parents).toEqual([third.folderId])
   })
 
+  // Unit 26B-fix, F6: the behavior of real Drive for an upload into a
+  // folder in the trash is Not verified, so the test covers both answers.
+  for (const mode of ["reject", "accept"] as const) {
+    it(`checks the folder once for each upload batch, and makes a new folder when the folder went to the trash (trashed parent: ${mode})`, async () => {
+      server.setTrashedParentMode(mode)
+      let clock = Date.now()
+      const service = makeService({ now: () => clock })
+      await service.init()
+      await service.login()
+      const filePath = await writeTemp("a.txt", Buffer.from("one"))
+      const first = await service.upload("u1", filePath, "text/plain", null, () => undefined)
+      if (!first.ok) throw new Error(first.message)
+      const folderReads = () => server.state.requests.filter((request) => request.method === "GET" && request.path === `/drive/v3/files/${first.folderId}`).length
+      // The same batch: no second check of the folder.
+      const readsBefore = folderReads()
+      const second = await service.upload("u2", filePath, "text/plain", first.folderId, () => undefined)
+      if (!second.ok) throw new Error(second.message)
+      expect(folderReads()).toBe(readsBefore)
+
+      // A later batch, after the user moved the folder to the Drive trash.
+      const folder = server.file(first.folderId)
+      if (folder) folder.trashed = true
+      clock += 60_000
+      const third = await service.upload("u3", filePath, "text/plain", first.folderId, () => undefined)
+      if (!third.ok) throw new Error(third.message)
+      expect(third.folderId).not.toBe(first.folderId)
+      expect(server.file(third.folderId)?.trashed).toBe(false)
+      expect(server.file(third.file.driveId)?.parents).toEqual([third.folderId])
+      expect(server.file(third.file.driveId)?.trashed).toBe(false)
+    })
+  }
+
+  // Unit 26B-fix, F7: two machines with no synced folder id both find no
+  // folder and both make one. Each lists again after its create and keeps
+  // the oldest folder.
+  it("keeps the oldest folder when another machine made a folder at the same time, and moves its own new folder to the trash", async () => {
+    const machineB = makeService({ userDataDir: path.join(dir, "user-data-b") })
+    await machineB.init()
+    await machineB.login()
+    let folderOfB: string | null = null
+    let firstList = true
+    const racingFetch: typeof fetch = async (input, init) => {
+      const response = await fetch(input, init)
+      if (firstList && (init?.method ?? "GET") === "GET" && /\/drive\/v3\/files\?q=/.test(String(input))) {
+        firstList = false
+        // Machine B makes its folder after the search of machine A.
+        folderOfB = await machineB.ensureFolder(null)
+      }
+      return response
+    }
+    const machineA = makeService({ fetchImpl: racingFetch })
+    await machineA.init()
+    await machineA.login()
+    const folderOfA = await machineA.ensureFolder(null)
+    expect(folderOfB).not.toBeNull()
+    expect(folderOfA).toBe(folderOfB)
+    const folders = server.files().filter((file) => file.name === DRIVE_FOLDER_NAME)
+    expect(folders).toHaveLength(2)
+    expect(folders.filter((file) => !file.trashed).map((file) => file.id)).toEqual([folderOfB])
+  })
+
   it("finds a folder that another machine made before it makes one", async () => {
     const machineA = await loggedInService()
     const filePath = await writeTemp("a.txt", Buffer.from("one"))

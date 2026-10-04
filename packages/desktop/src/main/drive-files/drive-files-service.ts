@@ -40,6 +40,11 @@ import { deleteDriveToken, loadDriveToken, saveDriveToken, type TokenCipher, typ
 export const MAX_INLINE_IMAGE_BYTES = 50 * 1024 * 1024
 // An access token counts as expired this long before its real end.
 const EXPIRY_MARGIN_MS = 60_000
+// Unit 26B-fix, F6: an upload that starts this long after the end of the
+// last upload starts a new batch. WHY 10 seconds: the upload queue of the
+// page (`packages/editor/src/files/upload-queue.ts`) starts the next file
+// of a drop at once, so one drop stays one batch.
+export const UPLOAD_BATCH_GAP_MS = 10_000
 
 export interface DriveFilesServiceOptions {
   userDataDir: string
@@ -91,6 +96,9 @@ export class DriveFilesService implements AccessTokenSource {
   private refreshing: Promise<string> | null = null
   private folderQueue: Promise<unknown> = Promise.resolve()
   private checkedFolderId: string | null = null
+  private batchNumber = 0
+  private checkedInBatch = -1
+  private lastUploadEndedAt = Number.NEGATIVE_INFINITY
   private readonly uploads = new Map<string, AbortController>()
   private readonly imageReads = new Map<string, Promise<ImageAnswer>>()
   private readonly rest: DriveRest | null
@@ -284,6 +292,11 @@ export class DriveFilesService implements AccessTokenSource {
 
   private async findOrCreateFolder(syncedFolderId: string | null): Promise<string> {
     const rest = this.requireReady()
+    // Unit 26B-fix, F6: a new upload batch checks the folder again, so a
+    // folder that the user moved to the Drive trash since the last batch
+    // gets no new file.
+    if (this.batchNumber !== this.checkedInBatch) this.checkedFolderId = null
+    this.checkedInBatch = this.batchNumber
     if (syncedFolderId !== null && syncedFolderId === this.checkedFolderId) return syncedFolderId
     if (syncedFolderId !== null && isDriveId(syncedFolderId)) {
       try {
@@ -297,9 +310,30 @@ export class DriveFilesService implements AccessTokenSource {
       }
     }
     const found = await withRetry(() => rest.findFolder(DRIVE_FOLDER_NAME), { sleep: this.options.sleep })
-    const id = found ?? (await withRetry(() => rest.createFolder(DRIVE_FOLDER_NAME), { sleep: this.options.sleep }))
+    const id = found ?? (await this.createFolderOnce(rest))
     this.checkedFolderId = id
     return id
+  }
+
+  // Unit 26B-fix, F7: two machines with no synced folder id can both find
+  // no folder and both make one. Each machine lists again after its
+  // create and keeps the oldest folder, so both use the same folder. The
+  // new folder of this machine is empty, so it goes to the Drive trash.
+  private async createFolderOnce(rest: DriveRest): Promise<string> {
+    const created = await withRetry(() => rest.createFolder(DRIVE_FOLDER_NAME), { sleep: this.options.sleep })
+    let oldest: string | null = created
+    try {
+      oldest = await withRetry(() => rest.findFolder(DRIVE_FOLDER_NAME), { sleep: this.options.sleep })
+    } catch (error) {
+      console.warn(`[desktop] the second search for the folder failed, so the app uses its new folder: ${userMessage(error)}`)
+    }
+    if (oldest === null || oldest === created) return created
+    try {
+      await withRetry(() => rest.setTrashed(created, true), { sleep: this.options.sleep })
+    } catch (error) {
+      console.warn(`[desktop] the extra empty folder ${created} did not go to the Drive trash: ${userMessage(error)}`)
+    }
+    return oldest
   }
 
   // ---------------------------------------------------------------------
@@ -314,6 +348,7 @@ export class DriveFilesService implements AccessTokenSource {
     onProgress: (sent: number, total: number) => void,
   ): Promise<DriveAnswer<{ file: UploadedFileInfo; folderId: string }>> {
     const abort = new AbortController()
+    if (this.uploads.size === 0 && this.now() - this.lastUploadEndedAt > UPLOAD_BATCH_GAP_MS) this.batchNumber += 1
     this.uploads.set(uploadId, abort)
     try {
       this.requireReady()
@@ -358,6 +393,7 @@ export class DriveFilesService implements AccessTokenSource {
       return answer
     } finally {
       this.uploads.delete(uploadId)
+      this.lastUploadEndedAt = this.now()
     }
   }
 
