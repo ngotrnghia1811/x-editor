@@ -4,6 +4,7 @@ import { app, BrowserWindow, clipboard, ipcMain, Menu, screen } from "electron"
 import { buildAppMenuTemplate } from "./app-menu"
 import { writeClipboardText } from "./clipboard-write"
 import { createMainWindow } from "./create-window"
+import { registerDriveFileScheme, startDriveFiles } from "./drive-files/drive-files-electron"
 import type { DiscoveredHub } from "./discovery-packet"
 import { startHubDiscoveryListener, type HubDiscoveryListener } from "./hub-discovery"
 import { resolveHubAutoStart, type HubAutoStartOutcome } from "./hub-auto-start"
@@ -27,6 +28,11 @@ import {
 } from "../shared/ipc-channels"
 
 let mainWindow: BrowserWindow | null = null
+
+// Unit 26B: the scheme of the inline Drive images. Electron accepts the
+// registration only before `app` is ready.
+registerDriveFileScheme()
+
 let discovery: HubDiscoveryListener | null = null
 const hubController = new InProcessHubController()
 // Round 20, C1 item 6: the state of a failed hub start at launch. The
@@ -173,6 +179,11 @@ void app.whenReady().then(() => {
       })
     )
   )
+  // Unit 26B: the desktop Drive client of the Files table. Its IPC handlers
+  // register at once, before the window loads the page.
+  startDriveFiles(() => mainWindow).catch((error: unknown) => {
+    console.error(`[desktop] File storage did not start: ${describeError(error)}`)
+  })
   createWindow()
 
   // WHY: standard macOS behavior. Clicking the dock icon after every

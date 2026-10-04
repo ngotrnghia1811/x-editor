@@ -19,12 +19,15 @@ const WINDOW_BACKGROUND_COLOR = "#ffffff"
 // source is allowed, so a compromised dependency cannot phone home
 // through the renderer. `http:` stays out on purpose: the hub's room
 // delete runs in the main process instead (round 19, L1), and
-// `./hub-room-delete.ts` records why.
+// `./hub-room-delete.ts` records why. Unit 26B: `x-editor-file:` is the
+// scheme of the inline Drive images, which the main process serves
+// (`./drive-files/drive-file-scheme.ts`). No Drive address is allowed: the
+// page never loads a Drive image itself.
 const CONTENT_SECURITY_POLICY = [
   "default-src 'self'",
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data:",
+  "img-src 'self' data: x-editor-file:",
   "font-src 'self' data:",
   "connect-src 'self' ws: wss:",
 ].join("; ")

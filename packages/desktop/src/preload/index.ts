@@ -1,8 +1,9 @@
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron"
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from "electron"
 import type { DiscoveredHub } from "../main/discovery-packet"
+import type { DriveAnswer, DriveFilesStatus, UploadedFileInfo, UploadProgress } from "../main/drive-files/drive-files-types"
 import type { HubToggleState } from "../main/in-process-hub"
 
-// WHY these eleven are literal strings, not an import from
+// WHY these channel names are literal strings, not an import from
 // `../shared/ipc-channels.ts`: a sandboxed preload script (this app sets
 // `sandbox: true`) runs inside Electron's restricted preload environment,
 // whose own `require` loads Electron modules and a small allow-listed
@@ -10,7 +11,7 @@ import type { HubToggleState } from "../main/in-process-hub"
 // `require("../shared/ipc-channels")` here threw "module not found" at
 // preload time, silently leaving `window.xEditorHostClipboard` and
 // `window.xEditorHostDiscovery` both `undefined`, with `copy-text.ts`'s
-// tier 1 falling through to tier 2 with no error anywhere. These 11
+// tier 1 falling through to tier 2 with no error anywhere. These
 // values must stay byte-for-byte identical to `../shared/ipc-
 // channels.ts`, which the main process (never sandboxed) still imports
 // normally. `import type { HubToggleState }` above is safe here, unlike
@@ -27,6 +28,17 @@ const IPC_HUB_DELETE_ROOM = "hub:delete-room"
 const IPC_HUB_LIST_TRASH = "hub:list-trash"
 const IPC_HUB_RESTORE_TRASH = "hub:restore-trash"
 const IPC_MENU_OPEN_SETTINGS = "menu:open-settings"
+const IPC_FILES_GET_STATUS = "files:get-status"
+const IPC_FILES_STATUS_CHANGED = "files:status-changed"
+const IPC_FILES_LOGIN = "files:login"
+const IPC_FILES_CANCEL_LOGIN = "files:cancel-login"
+const IPC_FILES_LOGOUT = "files:logout"
+const IPC_FILES_UPLOAD = "files:upload"
+const IPC_FILES_UPLOAD_PROGRESS = "files:upload-progress"
+const IPC_FILES_CANCEL_UPLOAD = "files:cancel-upload"
+const IPC_FILES_DOWNLOAD = "files:download"
+const IPC_FILES_SET_TRASHED = "files:set-trashed"
+const IPC_FILES_CLEAR_CACHE = "files:clear-cache"
 
 // WHY narrow, named functions only, never `ipcRenderer` itself: exposing
 // `ipcRenderer` directly would let renderer code send or listen on ANY
@@ -96,4 +108,40 @@ contextBridge.exposeInMainWorld("xEditorHostMenu", {
       ipcRenderer.removeListener(IPC_MENU_OPEN_SETTINGS, listener)
     }
   },
+})
+
+// Unit 26B: the desktop Drive client of the Files table and of the "File
+// storage" section of Settings (`../main/drive-files/drive-files-electron.ts`).
+// The shape must match `packages/editor/src/files/host-files-bridge.ts`.
+//
+// WHY `upload` takes a `File` and not a path: `webUtils.getPathForFile`
+// reads the path of a file that the user dropped or picked. The page can
+// give no path of its own, so it can upload only a file that the user
+// chose. A `File` that the page made in memory has no path, and the main
+// process refuses its empty path.
+contextBridge.exposeInMainWorld("xEditorHostFiles", {
+  getStatus: (): Promise<DriveFilesStatus> => ipcRenderer.invoke(IPC_FILES_GET_STATUS),
+  onStatusChanged: (callback: (status: DriveFilesStatus) => void): (() => void) => {
+    const listener = (_event: IpcRendererEvent, status: DriveFilesStatus): void => callback(status)
+    ipcRenderer.on(IPC_FILES_STATUS_CHANGED, listener)
+    return (): void => {
+      ipcRenderer.removeListener(IPC_FILES_STATUS_CHANGED, listener)
+    }
+  },
+  login: (): Promise<DriveFilesStatus> => ipcRenderer.invoke(IPC_FILES_LOGIN),
+  cancelLogin: (): Promise<void> => ipcRenderer.invoke(IPC_FILES_CANCEL_LOGIN),
+  logout: (): Promise<DriveFilesStatus> => ipcRenderer.invoke(IPC_FILES_LOGOUT),
+  upload: (uploadId: string, file: File, folderId: string | null): Promise<DriveAnswer<{ file: UploadedFileInfo; folderId: string }>> =>
+    ipcRenderer.invoke(IPC_FILES_UPLOAD, uploadId, webUtils.getPathForFile(file), file.type, folderId),
+  cancelUpload: (uploadId: string): Promise<void> => ipcRenderer.invoke(IPC_FILES_CANCEL_UPLOAD, uploadId),
+  onUploadProgress: (callback: (progress: UploadProgress) => void): (() => void) => {
+    const listener = (_event: IpcRendererEvent, progress: UploadProgress): void => callback(progress)
+    ipcRenderer.on(IPC_FILES_UPLOAD_PROGRESS, listener)
+    return (): void => {
+      ipcRenderer.removeListener(IPC_FILES_UPLOAD_PROGRESS, listener)
+    }
+  },
+  download: (driveId: string, name: string): Promise<DriveAnswer<{ path: string }>> => ipcRenderer.invoke(IPC_FILES_DOWNLOAD, driveId, name),
+  setTrashed: (driveId: string, trashed: boolean): Promise<DriveAnswer> => ipcRenderer.invoke(IPC_FILES_SET_TRASHED, driveId, trashed),
+  clearCache: (): Promise<DriveFilesStatus> => ipcRenderer.invoke(IPC_FILES_CLEAR_CACHE),
 })

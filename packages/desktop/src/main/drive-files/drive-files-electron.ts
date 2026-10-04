@@ -1,0 +1,184 @@
+import os from "node:os"
+import path from "node:path"
+import { describeError } from "@x-editor/hub"
+import { app, ipcMain, protocol, safeStorage, shell, type BrowserWindow } from "electron"
+import {
+  IPC_FILES_CANCEL_LOGIN,
+  IPC_FILES_CANCEL_UPLOAD,
+  IPC_FILES_CLEAR_CACHE,
+  IPC_FILES_DOWNLOAD,
+  IPC_FILES_GET_STATUS,
+  IPC_FILES_LOGIN,
+  IPC_FILES_LOGOUT,
+  IPC_FILES_SET_TRASHED,
+  IPC_FILES_STATUS_CHANGED,
+  IPC_FILES_UPLOAD,
+  IPC_FILES_UPLOAD_PROGRESS,
+} from "../../shared/ipc-channels"
+import { isSafeExternalUrl } from "../navigation-policy"
+import { DRIVE_FILE_SCHEME, driveIdFromSchemeUrl, placeholderSvg } from "./drive-file-scheme"
+import { DriveFilesService } from "./drive-files-service"
+import type { DriveAnswer, DriveFilesStatus, UploadedFileInfo, UploadProgress } from "./drive-files-types"
+import { isDriveId } from "./drive-rest"
+import { createFileCache, FILE_CACHE_FOLDER_NAME } from "./file-cache"
+import { resolveGoogleEndpoints } from "./google-endpoints"
+import { resolveOAuthClient } from "./oauth-client-config"
+import { PLAIN_TOKEN_CIPHER, type TokenCipher } from "./token-store"
+
+// Unit 26B: the Electron side of the desktop Drive client: the IPC
+// handlers, the custom image scheme, `safeStorage`, and the system
+// browser. Everything else lives in `./drive-files-service.ts`, which has
+// no `electron` import, so the tests run it under plain Node.
+
+const UPLOAD_ID_PATTERN = /^[A-Za-z0-9-]{1,64}$/
+const PROGRESS_INTERVAL_MS = 150
+
+// Must run before `app` is ready. WHY `standard` and `secure`: an image of
+// a standard, secure scheme loads in a `file://` page with no mixed-content
+// block, and the Content-Security-Policy can name the scheme
+// (`../create-window.ts`).
+export function registerDriveFileScheme(): void {
+  protocol.registerSchemesAsPrivileged([{ scheme: DRIVE_FILE_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } }])
+}
+
+// `safeStorage` when it protects the token. Linux with no keyring has the
+// "basic_text" back end only, which uses a fixed key. The app then keeps
+// the token as plain JSON with mode 600 and says so in Settings. A test run
+// with a fake Drive server never uses `safeStorage`, so a test never
+// writes to the Keychain of the user.
+function pickCipher(test: boolean): TokenCipher {
+  if (test) return PLAIN_TOKEN_CIPHER
+  try {
+    if (!safeStorage.isEncryptionAvailable()) return PLAIN_TOKEN_CIPHER
+    if (process.platform === "linux" && safeStorage.getSelectedStorageBackend() === "basic_text") return PLAIN_TOKEN_CIPHER
+  } catch (error) {
+    console.warn(`[desktop] safeStorage is not available, so the Google token is protected by its file mode only: ${describeError(error)}`)
+    return PLAIN_TOKEN_CIPHER
+  }
+  return {
+    protection: "safe-storage",
+    encrypt: (text) => safeStorage.encryptString(text),
+    decrypt: (data) => safeStorage.decryptString(data),
+  }
+}
+
+function machineName(): string {
+  return os.hostname().replace(/\.local$/i, "") || "this machine"
+}
+
+// The `.env` file at the root of the repository, for a run from the
+// repository only: `dist/main/drive-files/` is five levels below the root.
+function repositoryEnvPath(): string | null {
+  return app.isPackaged ? null : path.resolve(__dirname, "..", "..", "..", "..", "..", ".env")
+}
+
+function svgResponse(text: string): Response {
+  return new Response(placeholderSvg(text), { status: 200, headers: { "content-type": "image/svg+xml", "cache-control": "no-store" } })
+}
+
+async function createService(send: (channel: string, value: unknown) => void): Promise<DriveFilesService> {
+  const userDataDir = app.getPath("userData")
+  const endpointsResult = resolveGoogleEndpoints(process.env)
+  const endpoints = endpointsResult.ok ? endpointsResult.endpoints : null
+  const clientResult = await resolveOAuthClient({ env: process.env, userDataDir, repositoryEnvPath: repositoryEnvPath() })
+  let unavailableReason: string | null = null
+  if (!endpointsResult.ok) unavailableReason = endpointsResult.error
+  else if (!clientResult.ok) unavailableReason = `This app has no Google OAuth client, so it cannot use Google Drive. ${clientResult.reason}`
+  if (unavailableReason) console.warn(`[desktop] File storage is off: ${unavailableReason}`)
+  else if (clientResult.ok) console.log(`[desktop] File storage uses the Google OAuth client from the ${clientResult.source}.`)
+  if (endpoints?.test) console.log("[desktop] File storage uses a fake Drive server (test run).")
+
+  const service = new DriveFilesService({
+    userDataDir,
+    downloadsDir: () => app.getPath("downloads"),
+    endpoints,
+    client: clientResult.ok ? clientResult.client : null,
+    unavailableReason,
+    cipher: pickCipher(endpoints?.test ?? false),
+    cache: createFileCache(path.join(userDataDir, FILE_CACHE_FOLDER_NAME)),
+    machineName: machineName(),
+    // A test run has no browser: the fake server answers the consent page
+    // with a redirect, and `fetch` follows it to the loopback server.
+    openUrl: endpoints?.test
+      ? async (url) => {
+          const response = await fetch(url)
+          await response.body?.cancel()
+        }
+      : async (url) => {
+          if (!isSafeExternalUrl(url)) throw new Error("the login address is not an https address")
+          await shell.openExternal(url)
+        },
+    // WHY no Finder window in a test run: `pnpm verify-desktop` downloads
+    // into a temporary folder, and a file manager window on the screen of
+    // the user helps no check.
+    revealFile: endpoints?.test ? (filePath) => console.log(`[desktop] test run: the download is at ${filePath}`) : (filePath) => shell.showItemInFolder(filePath),
+    onStatus: (status) => send(IPC_FILES_STATUS_CHANGED, status),
+  })
+  await service.init()
+  return service
+}
+
+// Must run after `app` is ready. WHY the handlers wait for one promise and
+// do not wait for the service before they register: the page can ask for
+// the status before the OAuth client file is read, and a channel with no
+// handler rejects the call.
+export function startDriveFiles(getWindow: () => BrowserWindow | null): Promise<DriveFilesService> {
+  const send = (channel: string, value: unknown): void => {
+    const window = getWindow()
+    if (window && !window.isDestroyed()) window.webContents.send(channel, value)
+  }
+  const ready = createService(send)
+  const withService = <T>(task: (service: DriveFilesService) => T | Promise<T>): Promise<T> => ready.then(task)
+
+  protocol.handle(DRIVE_FILE_SCHEME, async (request) => {
+    const id = driveIdFromSchemeUrl(request.url)
+    if (id === null) return svgResponse("This image address is not valid.")
+    const answer = await withService((service) => service.readImage(id))
+    if (!answer.ok) {
+      const text = answer.kind === "login-needed" ? "Log in to Google in Settings, File storage, to see this image." : answer.message
+      return svgResponse(text)
+    }
+    return new Response(Buffer.from(answer.bytes), { status: 200, headers: { "content-type": answer.mimeType, "cache-control": "no-store" } })
+  })
+
+  ipcMain.handle(IPC_FILES_GET_STATUS, (): Promise<DriveFilesStatus> => withService((service) => service.status()))
+  ipcMain.handle(IPC_FILES_LOGIN, (): Promise<DriveFilesStatus> => withService((service) => service.login()))
+  ipcMain.handle(IPC_FILES_CANCEL_LOGIN, (): Promise<void> => withService((service) => service.cancelLogin()))
+  ipcMain.handle(IPC_FILES_LOGOUT, (): Promise<DriveFilesStatus> => withService((service) => service.logout()))
+  ipcMain.handle(IPC_FILES_CLEAR_CACHE, (): Promise<DriveFilesStatus> => withService((service) => service.clearCache()))
+
+  ipcMain.handle(
+    IPC_FILES_UPLOAD,
+    async (_event, uploadId: unknown, filePath: unknown, mimeType: unknown, folderId: unknown): Promise<DriveAnswer<{ file: UploadedFileInfo; folderId: string }>> => {
+      if (typeof uploadId !== "string" || !UPLOAD_ID_PATTERN.test(uploadId)) return { ok: false, kind: "other", message: "The upload id is not valid." }
+      // An empty path: the File object has no file on the disk, for example
+      // an image that a web page gave to the drag.
+      if (typeof filePath !== "string" || filePath.length === 0 || !path.isAbsolute(filePath)) {
+        return { ok: false, kind: "bad-file", message: "The app can upload a file from the disk only. Save the file first, then drag it from the folder." }
+      }
+      const folder = typeof folderId === "string" && isDriveId(folderId) ? folderId : null
+      const type = typeof mimeType === "string" && mimeType.length <= 200 ? mimeType : ""
+      let lastSent = 0
+      return withService((service) => service.upload(uploadId, filePath, type, folder, (sent, total) => {
+        const now = Date.now()
+        if (sent !== total && sent !== 0 && now - lastSent < PROGRESS_INTERVAL_MS) return
+        lastSent = now
+        const progress: UploadProgress = { uploadId, sent, total }
+        send(IPC_FILES_UPLOAD_PROGRESS, progress)
+      }))
+    },
+  )
+  ipcMain.handle(IPC_FILES_CANCEL_UPLOAD, (_event, uploadId: unknown): void => {
+    if (typeof uploadId === "string") void withService((service) => service.cancelUpload(uploadId))
+  })
+  ipcMain.handle(IPC_FILES_DOWNLOAD, (_event, driveId: unknown, name: unknown): Promise<DriveAnswer<{ path: string }>> => {
+    if (!isDriveId(driveId)) return Promise.resolve({ ok: false, kind: "other", message: "The file id is not valid." })
+    return withService((service) => service.download(driveId, typeof name === "string" ? name : driveId))
+  })
+  ipcMain.handle(IPC_FILES_SET_TRASHED, (_event, driveId: unknown, trashed: unknown): Promise<DriveAnswer> => {
+    if (!isDriveId(driveId) || typeof trashed !== "boolean") return Promise.resolve({ ok: false, kind: "other", message: "The request is not valid." })
+    return withService((service) => service.setTrashed(driveId, trashed))
+  })
+
+  return ready
+}

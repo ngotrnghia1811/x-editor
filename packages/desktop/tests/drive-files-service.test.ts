@@ -1,0 +1,328 @@
+import { existsSync, statSync } from "node:fs"
+import { mkdtemp, readFile, rm, truncate, writeFile } from "node:fs/promises"
+import os from "node:os"
+import path from "node:path"
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
+// Relative path: `scripts/lib/fake-drive-server.mjs` is not part of any
+// workspace package, the same rule as `packages/hub/tests/install-core.test.ts`.
+import { startFakeDriveServer, type FakeDriveServer } from "../../../scripts/lib/fake-drive-server.mjs"
+import { DriveFilesService } from "../src/main/drive-files/drive-files-service"
+import { DRIVE_FOLDER_NAME, UPLOAD_LIMIT_BYTES, type DriveFilesStatus } from "../src/main/drive-files/drive-files-types"
+import { createFileCache } from "../src/main/drive-files/file-cache"
+import { fakeEndpoints } from "../src/main/drive-files/google-endpoints"
+import { driveTokenFilePath, PLAIN_TOKEN_CIPHER } from "../src/main/drive-files/token-store"
+
+// Unit 26B: the whole desktop Drive client against the fake Drive server,
+// under plain Node. No request reaches Google.
+
+const CLIENT = { clientId: "fake-client-id.apps.googleusercontent.com", clientSecret: "fake-client-secret" }
+const PNG_BYTES = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==", "base64")
+
+let server: FakeDriveServer
+let dir: string
+let statuses: DriveFilesStatus[]
+
+function makeService(overrides: Partial<ConstructorParameters<typeof DriveFilesService>[0]> = {}): DriveFilesService {
+  return new DriveFilesService({
+    userDataDir: path.join(dir, "user-data"),
+    downloadsDir: () => path.join(dir, "downloads"),
+    endpoints: fakeEndpoints(server.baseUrl),
+    client: CLIENT,
+    unavailableReason: null,
+    cipher: PLAIN_TOKEN_CIPHER,
+    cache: createFileCache(path.join(dir, "user-data", "drive-file-cache")),
+    machineName: "test-machine",
+    openUrl: async (url) => {
+      const response = await fetch(url)
+      await response.body?.cancel()
+    },
+    onStatus: (status) => statuses.push(status),
+    sleep: () => Promise.resolve(),
+    chunkBytes: 256 * 1024,
+    ...overrides,
+  })
+}
+
+async function loggedInService(): Promise<DriveFilesService> {
+  const service = makeService()
+  await service.init()
+  const status = await service.login()
+  expect(status.state).toBe("logged-in")
+  return service
+}
+
+async function writeTemp(name: string, bytes: Uint8Array): Promise<string> {
+  const filePath = path.join(dir, "source", name)
+  await import("node:fs/promises").then((fs) => fs.mkdir(path.dirname(filePath), { recursive: true }))
+  await writeFile(filePath, bytes)
+  return filePath
+}
+
+function patterned(size: number): Buffer {
+  const bytes = Buffer.alloc(size)
+  for (let index = 0; index < size; index += 1) bytes[index] = (index * 31 + 7) % 251
+  return bytes
+}
+
+beforeEach(async () => {
+  server = await startFakeDriveServer()
+  dir = await mkdtemp(path.join(os.tmpdir(), "x-editor-drive-files-test-"))
+  statuses = []
+})
+
+afterEach(async () => {
+  await server.close()
+  await rm(dir, { recursive: true, force: true })
+})
+
+describe("login and logout", () => {
+  it("logs in with the loopback flow, keeps the token in a mode-600 file, and starts no second consent", async () => {
+    const service = await loggedInService()
+    const status = await service.status()
+    expect(status.email).toBe("test.user@example.com")
+    expect(status.protection).toBe("file-permissions")
+    const tokenFile = driveTokenFilePath(path.join(dir, "user-data"))
+    expect(statSync(tokenFile).mode & 0o777).toBe(0o600)
+    expect(server.state.consentCount).toBe(1)
+    await service.login()
+    expect(server.state.consentCount).toBe(1)
+
+    // A new start reads the token and needs no login.
+    const again = makeService()
+    await again.init()
+    expect((await again.status()).state).toBe("logged-in")
+  })
+
+  it("refuses a login that does not grant drive.file", async () => {
+    server.setGrantedScope("openid")
+    const service = makeService()
+    await service.init()
+    const status = await service.login()
+    expect(status.state).toBe("logged-out")
+    expect(status.message).toMatch(/did not allow access/)
+    expect(existsSync(driveTokenFilePath(path.join(dir, "user-data")))).toBe(false)
+  })
+
+  it("names a denied consent", async () => {
+    server.setDenyConsent(true)
+    const service = makeService()
+    await service.init()
+    expect((await service.login()).message).toMatch(/did not allow access in the browser/)
+  })
+
+  it("revokes the token at Google and deletes the file at logout", async () => {
+    const service = await loggedInService()
+    const status = await service.logout()
+    expect(status.state).toBe("logged-out")
+    expect(server.state.revokedCount).toBe(1)
+    expect(existsSync(driveTokenFilePath(path.join(dir, "user-data")))).toBe(false)
+  })
+
+  it("shows Log in again after invalid_grant", async () => {
+    const service = await loggedInService()
+    server.expireAccessTokens()
+    server.setInvalidGrant(true)
+    const filePath = await writeTemp("a.txt", Buffer.from("hello"))
+    const answer = await service.upload("u1", filePath, "text/plain", null, () => undefined)
+    expect(answer.ok).toBe(false)
+    if (!answer.ok) expect(answer.kind).toBe("login-needed")
+    expect((await service.status()).state).toBe("login-expired")
+    expect(statuses.some((status) => status.state === "login-expired")).toBe(true)
+  })
+
+  it("gets a new access token after a 401 and goes on", async () => {
+    const service = await loggedInService()
+    server.expireAccessTokens()
+    const filePath = await writeTemp("a.txt", Buffer.from("hello"))
+    const answer = await service.upload("u1", filePath, "text/plain", null, () => undefined)
+    expect(answer.ok).toBe(true)
+  })
+})
+
+describe("upload", () => {
+  it("creates the folder, uploads in chunks of 256 KiB, and reports the progress", async () => {
+    const service = await loggedInService()
+    const bytes = patterned(600 * 1024)
+    const filePath = await writeTemp("report.bin", bytes)
+    const progress: number[] = []
+    const answer = await service.upload("u1", filePath, "application/octet-stream", null, (sent) => progress.push(sent))
+    expect(answer.ok).toBe(true)
+    if (!answer.ok) return
+    const folder = server.files().find((file) => file.name === DRIVE_FOLDER_NAME)
+    expect(folder?.id).toBe(answer.folderId)
+    const stored = server.file(answer.file.driveId)
+    expect(stored?.parents).toEqual([answer.folderId])
+    expect(stored?.chunkCount).toBe(3)
+    expect(Buffer.compare(stored?.bytes ?? Buffer.alloc(0), bytes)).toBe(0)
+    expect(answer.file).toMatchObject({ name: "report.bin", size: bytes.length })
+    expect(progress[0]).toBe(0)
+    expect(progress.at(-1)).toBe(bytes.length)
+    expect([...progress].sort((a, b) => a - b)).toEqual(progress)
+  })
+
+  it("uses the synced folder id, and makes a new folder when that folder is in the trash", async () => {
+    const service = await loggedInService()
+    const filePath = await writeTemp("a.txt", Buffer.from("one"))
+    const first = await service.upload("u1", filePath, "text/plain", null, () => undefined)
+    if (!first.ok) throw new Error(first.message)
+    const second = await service.upload("u2", filePath, "text/plain", first.folderId, () => undefined)
+    if (!second.ok) throw new Error(second.message)
+    expect(second.folderId).toBe(first.folderId)
+    expect(server.files().filter((file) => file.name === DRIVE_FOLDER_NAME)).toHaveLength(1)
+
+    const folder = server.file(first.folderId)
+    if (folder) folder.trashed = true
+    const fresh = makeService()
+    await fresh.init()
+    const third = await fresh.upload("u3", filePath, "text/plain", first.folderId, () => undefined)
+    if (!third.ok) throw new Error(third.message)
+    expect(third.folderId).not.toBe(first.folderId)
+    expect(server.file(third.file.driveId)?.parents).toEqual([third.folderId])
+  })
+
+  it("finds a folder that another machine made before it makes one", async () => {
+    const machineA = await loggedInService()
+    const filePath = await writeTemp("a.txt", Buffer.from("one"))
+    const first = await machineA.upload("u1", filePath, "text/plain", null, () => undefined)
+    if (!first.ok) throw new Error(first.message)
+    // Machine B has not seen the synced folder id yet.
+    const machineB = makeService({ userDataDir: path.join(dir, "user-data-b") })
+    await machineB.init()
+    await machineB.login()
+    const second = await machineB.upload("u2", filePath, "text/plain", null, () => undefined)
+    if (!second.ok) throw new Error(second.message)
+    expect(second.folderId).toBe(first.folderId)
+  })
+
+  it("refuses a file larger than 100 MB before any upload request", async () => {
+    const service = await loggedInService()
+    const filePath = path.join(dir, "big.bin")
+    await writeFile(filePath, "")
+    await truncate(filePath, UPLOAD_LIMIT_BYTES + 1)
+    const before = server.state.requests.length
+    const answer = await service.upload("u1", filePath, "application/octet-stream", null, () => undefined)
+    expect(answer.ok).toBe(false)
+    if (!answer.ok) {
+      expect(answer.kind).toBe("too-large")
+      expect(answer.message).toMatch(/100 MB/)
+    }
+    expect(server.state.requests.slice(before)).toEqual([])
+  })
+
+  it("goes on after a 503, a 403 rate limit, a 429, and a dropped connection", async () => {
+    const service = await loggedInService()
+    const bytes = patterned(700 * 1024)
+    const filePath = await writeTemp("retry.bin", bytes)
+    server.failNext({ method: "PUT", pathPrefix: "/upload/", status: 503 })
+    server.failNext({ method: "POST", pathPrefix: "/upload/", status: 403, reason: "userRateLimitExceeded" })
+    server.failNext({ method: "GET", pathPrefix: "/drive/v3/files", status: 429 })
+    const answer = await service.upload("u1", filePath, "application/octet-stream", null, () => undefined)
+    if (!answer.ok) throw new Error(answer.message)
+    expect(server.state.faults).toEqual([])
+    expect(Buffer.compare(server.file(answer.file.driveId)?.bytes ?? Buffer.alloc(0), bytes)).toBe(0)
+
+    server.failNext({ method: "PUT", pathPrefix: "/upload/", drop: true })
+    const again = await service.upload("u2", filePath, "application/octet-stream", answer.folderId, () => undefined)
+    if (!again.ok) throw new Error(again.message)
+    expect(server.state.faults).toEqual([])
+    expect(Buffer.compare(server.file(again.file.driveId)?.bytes ?? Buffer.alloc(0), bytes)).toBe(0)
+  })
+
+  it("stops at once for a full Drive, with no retry", async () => {
+    const service = await loggedInService()
+    const filePath = await writeTemp("a.txt", Buffer.from("x"))
+    const first = await service.upload("u0", filePath, "text/plain", null, () => undefined)
+    if (!first.ok) throw new Error(first.message)
+    server.failNext({ method: "POST", pathPrefix: "/upload/", status: 403, reason: "storageQuotaExceeded", count: 1 })
+    const answer = await service.upload("u1", filePath, "text/plain", first.folderId, () => undefined)
+    expect(answer.ok).toBe(false)
+    if (!answer.ok) {
+      expect(answer.kind).toBe("quota")
+      expect(answer.message).toMatch(/Drive is full/)
+    }
+  })
+
+  it("stops an upload on cancel", async () => {
+    const service = await loggedInService()
+    const filePath = await writeTemp("cancel.bin", patterned(900 * 1024))
+    const answer = await service.upload("u1", filePath, "application/octet-stream", null, (sent) => {
+      if (sent > 0) service.cancelUpload("u1")
+    })
+    expect(answer.ok).toBe(false)
+    if (!answer.ok) expect(answer.kind).toBe("cancelled")
+    expect(server.files().filter((file) => file.name === "cancel.bin")).toHaveLength(0)
+  })
+
+  it("refuses an upload with no login", async () => {
+    const service = makeService()
+    await service.init()
+    const filePath = await writeTemp("a.txt", Buffer.from("x"))
+    const answer = await service.upload("u1", filePath, "text/plain", null, () => undefined)
+    expect(answer.ok).toBe(false)
+    if (!answer.ok) expect(answer.kind).toBe("login-needed")
+  })
+})
+
+describe("download, trash, and images", () => {
+  it("saves a download with a free name in the Downloads folder", async () => {
+    const revealed: string[] = []
+    const service = makeService({ revealFile: (filePath) => revealed.push(filePath) })
+    await service.init()
+    await service.login()
+    const bytes = patterned(300 * 1024)
+    const filePath = await writeTemp("notes.txt", bytes)
+    const answer = await service.upload("u1", filePath, "text/plain", null, () => undefined)
+    if (!answer.ok) throw new Error(answer.message)
+    await import("node:fs/promises").then((fs) => fs.mkdir(path.join(dir, "downloads"), { recursive: true }))
+    await writeFile(path.join(dir, "downloads", "notes.txt"), "taken")
+    const download = await service.download(answer.file.driveId, "notes.txt")
+    if (!download.ok) throw new Error(download.message)
+    expect(path.basename(download.path)).toBe("notes (1).txt")
+    expect(Buffer.compare(await readFile(download.path), bytes)).toBe(0)
+    expect(revealed).toEqual([download.path])
+  })
+
+  it("moves a file to the Drive trash and back, and names a missing file", async () => {
+    const service = await loggedInService()
+    const filePath = await writeTemp("a.txt", Buffer.from("x"))
+    const answer = await service.upload("u1", filePath, "text/plain", null, () => undefined)
+    if (!answer.ok) throw new Error(answer.message)
+    expect((await service.setTrashed(answer.file.driveId, true)).ok).toBe(true)
+    expect(server.file(answer.file.driveId)?.trashed).toBe(true)
+    expect((await service.setTrashed(answer.file.driveId, false)).ok).toBe(true)
+    expect(server.file(answer.file.driveId)?.trashed).toBe(false)
+    const missing = await service.setTrashed("doesNotExist123", true)
+    expect(missing.ok).toBe(false)
+    if (!missing.ok) expect(missing.kind).toBe("not-found")
+  })
+
+  it("serves an image from Drive once, then from the disk cache, and clears the cache", async () => {
+    const service = await loggedInService()
+    const filePath = await writeTemp("pixel.png", PNG_BYTES)
+    const answer = await service.upload("u1", filePath, "image/png", null, () => undefined)
+    if (!answer.ok) throw new Error(answer.message)
+    // The upload put the image into the cache already.
+    expect((await service.status()).cacheBytes).toBe(PNG_BYTES.length)
+    await service.clearCache()
+    expect((await service.status()).cacheBytes).toBe(0)
+
+    const mediaRequests = () => server.state.requests.filter((request) => request.path === `/drive/v3/files/${answer.file.driveId}`).length
+    const before = mediaRequests()
+    const first = await service.readImage(answer.file.driveId)
+    expect(first.ok && Buffer.compare(Buffer.from(first.bytes), PNG_BYTES) === 0).toBe(true)
+    const afterFirst = mediaRequests()
+    const second = await service.readImage(answer.file.driveId)
+    expect(second.ok && second.mimeType).toBe("image/png")
+    expect(afterFirst).toBeGreaterThan(before)
+    expect(mediaRequests()).toBe(afterFirst)
+  })
+
+  it("serves no file that is not an image", async () => {
+    const service = await loggedInService()
+    const filePath = await writeTemp("a.txt", Buffer.from("secret text"))
+    const answer = await service.upload("u1", filePath, "text/plain", null, () => undefined)
+    if (!answer.ok) throw new Error(answer.message)
+    const image = await service.readImage(answer.file.driveId)
+    expect(image.ok).toBe(false)
+  })
+})

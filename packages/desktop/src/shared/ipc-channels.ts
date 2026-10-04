@@ -23,3 +23,16 @@ export const IPC_HUB_RESTORE_TRASH = "hub:restore-trash"
 // Unit 26A: the app menu item "Settings…" asks the page to open Settings.
 // See `../main/app-menu.ts`.
 export const IPC_MENU_OPEN_SETTINGS = "menu:open-settings"
+// Unit 26B: the desktop Drive client of the Files table and the "File
+// storage" section of Settings. See `../main/drive-files/drive-files-electron.ts`.
+export const IPC_FILES_GET_STATUS = "files:get-status"
+export const IPC_FILES_STATUS_CHANGED = "files:status-changed"
+export const IPC_FILES_LOGIN = "files:login"
+export const IPC_FILES_CANCEL_LOGIN = "files:cancel-login"
+export const IPC_FILES_LOGOUT = "files:logout"
+export const IPC_FILES_UPLOAD = "files:upload"
+export const IPC_FILES_UPLOAD_PROGRESS = "files:upload-progress"
+export const IPC_FILES_CANCEL_UPLOAD = "files:cancel-upload"
+export const IPC_FILES_DOWNLOAD = "files:download"
+export const IPC_FILES_SET_TRASHED = "files:set-trashed"
+export const IPC_FILES_CLEAR_CACHE = "files:clear-cache"

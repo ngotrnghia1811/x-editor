@@ -24,6 +24,13 @@ describe("IPC channel names", () => {
     expect(readChannels("src/shared/ipc-channels.ts", "export ")["IPC_MENU_OPEN_SETTINGS"]).toBe("menu:open-settings")
   })
 
+  it("include the unit 26B channels of the Files table", () => {
+    const shared = readChannels("src/shared/ipc-channels.ts", "export ")
+    const files = Object.entries(shared).filter(([name]) => name.startsWith("IPC_FILES_"))
+    expect(files).toHaveLength(11)
+    for (const [, value] of files) expect(value).toMatch(/^files:[a-z-]+$/)
+  })
+
   it("include the round 22 clipboard read channel", () => {
     expect(readChannels("src/shared/ipc-channels.ts", "export ")["IPC_CLIPBOARD_READ_TEXT"]).toBe("clipboard:read-text")
   })
