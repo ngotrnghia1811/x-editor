@@ -11,6 +11,10 @@ export interface FakeDriveFile {
   trashed: boolean
   createdTime: number
   chunkCount?: number
+  // Unit 26B-fix, F1: the OAuth client id of the login that made the file,
+  // and that login.
+  project: string
+  ownerLogin: string
 }
 
 export interface FakeDriveFault {
@@ -29,7 +33,9 @@ export interface FakeDriveState {
   revokedCount: number
   // The faults that no request took yet.
   faults: FakeDriveFault[]
-  refreshTokens: Set<string>
+  refreshTokens: Map<string, { project: string; login: string }>
+  // The logins in order: "login-1", "login-2", and so on.
+  logins: string[]
   requests: Array<{ method: string | undefined; path: string }>
 }
 

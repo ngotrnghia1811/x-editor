@@ -14,6 +14,11 @@
 // (`packages/desktop/src/main/drive-files/google-endpoints.ts`). No test
 // reaches googleapis.com.
 //
+// Unit 26B-fix, F1: the server models the access rule of the drive.file
+// scope. Each file keeps its Cloud project (the OAuth client id of the
+// login that made it) and that login. A token sees only the files of its
+// project, with any login of the same account.
+//
 // WHY no log of a request body or a header: the requests carry a client
 // secret and tokens. The server keeps only the method and the path of each
 // request (`requests`), for the checks. Test runs use fake client values.
@@ -78,8 +83,11 @@ export async function startFakeDriveServer(options = {}) {
     denyConsent: false,
     invalidGrant: false,
     codes: new Map(),
-    refreshTokens: new Set(),
+    // Unit 26B-fix, F1: each refresh token and each access token belongs to
+    // one login (`login-<n>`) of one OAuth client, that is one Cloud project.
+    refreshTokens: new Map(),
     accessTokens: new Map(),
+    logins: [],
     files: new Map(),
     sessions: new Map(),
     faults: [],
@@ -107,18 +115,26 @@ export async function startFakeDriveServer(options = {}) {
     return fault
   }
 
+  // The login and the project of the access token of a request, or null.
   function authorized(request) {
     const header = request.headers["authorization"] ?? ""
     const match = /^Bearer (.+)$/.exec(header)
-    if (!match) return false
-    const expiresAt = state.accessTokens.get(match[1])
-    return expiresAt !== undefined && expiresAt > Date.now()
+    if (!match) return null
+    const entry = state.accessTokens.get(match[1])
+    return entry !== undefined && entry.expiresAt > Date.now() ? entry : null
   }
 
-  function issueAccessToken() {
+  function issueAccessToken(owner) {
     const token = newId("fake-access-")
-    state.accessTokens.set(token, Date.now() + 3600_000)
+    state.accessTokens.set(token, { expiresAt: Date.now() + 3600_000, project: owner.project, login: owner.login })
     return token
+  }
+
+  // Unit 26B-fix, F1: the access rule of the drive.file scope. A token sees
+  // only the files that its Cloud project made, with any login of the
+  // account. A file of another project answers 404, the way Drive does.
+  function visibleTo(file, caller) {
+    return file.project === caller.project
   }
 
   async function handleOAuth(request, response, url) {
@@ -136,7 +152,7 @@ export async function startFakeDriveServer(options = {}) {
         target.searchParams.set("error", "access_denied")
       } else {
         const code = newId("fake-code-")
-        state.codes.set(code, { redirectUri, challenge: url.searchParams.get("code_challenge"), scope: state.grantedScope })
+        state.codes.set(code, { redirectUri, challenge: url.searchParams.get("code_challenge"), scope: state.grantedScope, project: url.searchParams.get("client_id") })
         target.searchParams.set("code", code)
         target.searchParams.set("scope", state.grantedScope)
       }
@@ -153,16 +169,19 @@ export async function startFakeDriveServer(options = {}) {
         state.codes.delete(form.get("code") ?? "")
         const verifier = form.get("code_verifier") ?? ""
         const challenge = base64Url(createHash("sha256").update(verifier).digest())
-        if (!entry || entry.redirectUri !== form.get("redirect_uri") || entry.challenge !== challenge) return sendJson(response, 400, { error: "invalid_grant" })
+        if (!entry || entry.redirectUri !== form.get("redirect_uri") || entry.challenge !== challenge || entry.project !== form.get("client_id")) return sendJson(response, 400, { error: "invalid_grant" })
         const refreshToken = newId("fake-refresh-")
-        state.refreshTokens.add(refreshToken)
-        return sendJson(response, 200, { access_token: issueAccessToken(), expires_in: 3599, refresh_token: refreshToken, scope: entry.scope, token_type: "Bearer" })
+        const owner = { project: entry.project, login: `login-${state.logins.length + 1}` }
+        state.logins.push(owner.login)
+        state.refreshTokens.set(refreshToken, owner)
+        return sendJson(response, 200, { access_token: issueAccessToken(owner), expires_in: 3599, refresh_token: refreshToken, scope: entry.scope, token_type: "Bearer" })
       }
       if (form.get("grant_type") === "refresh_token") {
-        if (state.invalidGrant || !state.refreshTokens.has(form.get("refresh_token") ?? "")) {
+        const owner = state.refreshTokens.get(form.get("refresh_token") ?? "")
+        if (state.invalidGrant || !owner || owner.project !== form.get("client_id")) {
           return sendJson(response, 400, { error: "invalid_grant", error_description: "Token has been expired or revoked." })
         }
-        return sendJson(response, 200, { access_token: issueAccessToken(), expires_in: 3599, scope: state.grantedScope, token_type: "Bearer" })
+        return sendJson(response, 200, { access_token: issueAccessToken(owner), expires_in: 3599, scope: state.grantedScope, token_type: "Bearer" })
       }
       return sendJson(response, 400, { error: "unsupported_grant_type" })
     }
@@ -181,10 +200,10 @@ export async function startFakeDriveServer(options = {}) {
   // - "reject" (the default): 404 notFound, as for a deleted folder,
   // - "accept": the file goes into the folder, and it shows as trashed,
   //   the way Drive shows each file of a folder in the trash.
-  function parentsExist(parents) {
+  function parentsExist(parents, caller) {
     return (parents ?? []).every((id) => {
       const parent = state.files.get(id)
-      return parent && (!parent.trashed || state.trashedParent === "accept") && parent.mimeType === FOLDER_MIME_TYPE
+      return parent && visibleTo(parent, caller) && (!parent.trashed || state.trashedParent === "accept") && parent.mimeType === FOLDER_MIME_TYPE
     })
   }
 
@@ -192,26 +211,26 @@ export async function startFakeDriveServer(options = {}) {
     return (parents ?? []).some((id) => state.files.get(id)?.trashed === true)
   }
 
-  async function handleDrive(request, response, url) {
+  async function handleDrive(request, response, url, caller) {
     const path = url.pathname.slice("/drive/v3".length)
     if (path === "/about" && request.method === "GET") return sendJson(response, 200, { user: { emailAddress: state.email } })
     if (path === "/files" && request.method === "GET") {
       const query = parseDriveQuery(url.searchParams.get("q") ?? "")
       const files = [...state.files.values()]
-        .filter((file) => (query.name === null || file.name === query.name) && (query.mimeType === null || file.mimeType === query.mimeType) && (!query.notTrashed || !file.trashed))
+        .filter((file) => visibleTo(file, caller) && (query.name === null || file.name === query.name) && (query.mimeType === null || file.mimeType === query.mimeType) && (!query.notTrashed || !file.trashed))
         .sort((a, b) => a.createdTime - b.createdTime)
       return sendJson(response, 200, { files: files.map(fileJson) })
     }
     if (path === "/files" && request.method === "POST") {
       const body = JSON.parse((await readBody(request)).toString("utf8") || "{}")
-      const file = { id: newId("fakefolder"), name: body.name ?? "Untitled", mimeType: body.mimeType ?? "application/octet-stream", parents: body.parents ?? [], bytes: null, trashed: false, createdTime: nextCreatedTime() }
+      const file = { id: newId("fakefolder"), name: body.name ?? "Untitled", mimeType: body.mimeType ?? "application/octet-stream", parents: body.parents ?? [], bytes: null, trashed: false, createdTime: nextCreatedTime(), project: caller.project, ownerLogin: caller.login }
       state.files.set(file.id, file)
       return sendJson(response, 200, fileJson(file))
     }
     const match = /^\/files\/([A-Za-z0-9_-]+)$/.exec(path)
     if (!match) return driveError(response, 404, "notFound")
     const file = state.files.get(match[1])
-    if (!file) return driveError(response, 404, "notFound", `File not found: ${match[1]}.`)
+    if (!file || !visibleTo(file, caller)) return driveError(response, 404, "notFound", `File not found: ${match[1]}.`)
     if (request.method === "GET" && url.searchParams.get("alt") === "media") {
       response.writeHead(200, { "content-type": file.mimeType, "content-length": String(file.bytes?.length ?? 0) })
       response.end(file.bytes ?? Buffer.alloc(0))
@@ -233,13 +252,13 @@ export async function startFakeDriveServer(options = {}) {
     return driveError(response, 405, "methodNotAllowed")
   }
 
-  async function handleUpload(request, response, url) {
+  async function handleUpload(request, response, url, caller) {
     if (request.method === "POST" && url.searchParams.get("uploadType") === "resumable") {
       const metadata = JSON.parse((await readBody(request)).toString("utf8") || "{}")
-      if (!parentsExist(metadata.parents)) return driveError(response, 404, "notFound", "File not found: the parent folder.")
+      if (!parentsExist(metadata.parents, caller)) return driveError(response, 404, "notFound", "File not found: the parent folder.")
       const total = Number.parseInt(request.headers["x-upload-content-length"] ?? "-1", 10)
       const id = newId("session")
-      state.sessions.set(id, { metadata, mimeType: request.headers["x-upload-content-type"] ?? metadata.mimeType ?? "application/octet-stream", total, chunks: [], offset: 0 })
+      state.sessions.set(id, { metadata, mimeType: request.headers["x-upload-content-type"] ?? metadata.mimeType ?? "application/octet-stream", total, chunks: [], offset: 0, project: caller.project, ownerLogin: caller.login })
       response.writeHead(200, { location: `${baseUrl}/upload/drive/v3/files?uploadType=resumable&upload_id=${id}` })
       response.end()
       return
@@ -276,6 +295,8 @@ export async function startFakeDriveServer(options = {}) {
         trashed: inTrashedFolder(session.metadata.parents),
         createdTime: nextCreatedTime(),
         chunkCount: session.chunkCount ?? 0,
+        project: session.project,
+        ownerLogin: session.ownerLogin,
       }
       state.files.set(file.id, file)
       state.sessions.delete(uploadId)
@@ -304,9 +325,10 @@ export async function startFakeDriveServer(options = {}) {
     }
     const run = async () => {
       if (url.pathname.startsWith("/o/oauth2/") || url.pathname === "/token" || url.pathname === "/revoke") return handleOAuth(request, response, url)
-      if (!authorized(request)) return driveError(response, 401, "authError", "Invalid Credentials")
-      if (url.pathname.startsWith("/drive/v3/")) return handleDrive(request, response, url)
-      if (url.pathname.startsWith("/upload/drive/v3/")) return handleUpload(request, response, url)
+      const caller = authorized(request)
+      if (!caller) return driveError(response, 401, "authError", "Invalid Credentials")
+      if (url.pathname.startsWith("/drive/v3/")) return handleDrive(request, response, url, caller)
+      if (url.pathname.startsWith("/upload/drive/v3/")) return handleUpload(request, response, url, caller)
       response.writeHead(404)
       response.end()
     }
@@ -335,7 +357,7 @@ export async function startFakeDriveServer(options = {}) {
     },
     // Ends every access token, so the next Drive call gets a 401.
     expireAccessTokens() {
-      for (const token of state.accessTokens.keys()) state.accessTokens.set(token, 0)
+      for (const entry of state.accessTokens.values()) entry.expiresAt = 0
     },
     setInvalidGrant(value) {
       state.invalidGrant = value

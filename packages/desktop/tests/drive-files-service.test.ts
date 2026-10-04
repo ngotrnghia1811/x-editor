@@ -297,6 +297,43 @@ describe("upload", () => {
     expect(folders.filter((file) => !file.trashed).map((file) => file.id)).toEqual([folderOfB])
   })
 
+  // Unit 26B-fix, F1: drive.file gives each Cloud project access to the
+  // files that the project made, for every login of the same account. A
+  // second login of the same project, with its own token folder, reads the
+  // file of the first login. A login of another project sees nothing.
+  it("lets a second login of the same Cloud project find the folder and read the file of the first login", async () => {
+    const machineA = await loggedInService()
+    const filePath = await writeTemp("pixel.png", PNG_BYTES)
+    const first = await machineA.upload("u1", filePath, "image/png", null, () => undefined)
+    if (!first.ok) throw new Error(first.message)
+    const machineB = makeService({ userDataDir: path.join(dir, "user-data-b"), cache: createFileCache(path.join(dir, "cache-b")), downloadsDir: () => path.join(dir, "downloads-b") })
+    await machineB.init()
+    expect((await machineB.login()).state).toBe("logged-in")
+    const stored = server.file(first.file.driveId)
+    expect(stored?.project).toBe(CLIENT.clientId)
+    expect(stored?.ownerLogin).not.toBe(server.state.logins.at(-1))
+    expect(await machineB.ensureFolder(null)).toBe(first.folderId)
+    const download = await machineB.download(first.file.driveId, "pixel.png")
+    if (!download.ok) throw new Error(download.message)
+    expect(Buffer.compare(await readFile(download.path), PNG_BYTES)).toBe(0)
+    const image = await machineB.readImage(first.file.driveId)
+    expect(image.ok && Buffer.compare(Buffer.from(image.bytes), PNG_BYTES) === 0).toBe(true)
+  })
+
+  it("gives a login of another Cloud project no access to the folder or the file", async () => {
+    const machineA = await loggedInService()
+    const filePath = await writeTemp("a.txt", Buffer.from("project one"))
+    const first = await machineA.upload("u1", filePath, "text/plain", null, () => undefined)
+    if (!first.ok) throw new Error(first.message)
+    const other = makeService({ userDataDir: path.join(dir, "user-data-other"), client: { clientId: "other-project.apps.googleusercontent.com", clientSecret: "fake-client-secret-2" }, cache: createFileCache(path.join(dir, "cache-other")) })
+    await other.init()
+    expect((await other.login()).state).toBe("logged-in")
+    const download = await other.download(first.file.driveId, "a.txt")
+    expect(download.ok).toBe(false)
+    if (!download.ok) expect(download.kind).toBe("not-found")
+    expect(await other.ensureFolder(null)).not.toBe(first.folderId)
+  })
+
   it("finds a folder that another machine made before it makes one", async () => {
     const machineA = await loggedInService()
     const filePath = await writeTemp("a.txt", Buffer.from("one"))

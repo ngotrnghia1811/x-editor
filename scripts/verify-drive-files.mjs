@@ -11,19 +11,28 @@
 // 4. one small text file and one small PNG, with the resumable uploader,
 // 5. the metadata, the download of both with a byte compare, the image
 //    bytes of the inline display, and the format of the view address,
-// 6. both files to the Drive trash, then a permanent delete of both.
+// 6. unit 26B-fix, F1, with `--second-token-dir`: a second login of the
+//    same account and the same Cloud project, with its own token folder.
+//    It must find the same folder and read the same bytes of both files
+//    (download and the image bytes). This is the path of a second machine.
+//    In `--fake` mode the step always runs, and a third login of another
+//    Cloud project must see neither the folder nor the files,
+// 7. unit 26B-fix, F6: what Drive answers to an upload into a folder in the
+//    Drive trash, with a test folder of its own (an observation row),
+// 8. both files to the Drive trash, then a permanent delete of both.
 // The folder stays: the app uses the same folder.
 //
 // It prints one PASS or FAIL row for each check and a RESULT line. It never
 // prints a token or the client secret: every line goes through `redact`.
 //
 // Usage:
-//   node scripts/verify-drive-files.mjs [--skip-build] [--token-dir <dir>]
+//   node scripts/verify-drive-files.mjs [--skip-build] [--token-dir <dir>] [--second-token-dir [<dir>]]
 //   node scripts/verify-drive-files.mjs --fake [--skip-build]
 // `--fake` starts the fake Drive server of the tests on a loopback port and
 // uses fake client values. It proves the script with no Google account.
-// The default token folder is `.x-editor-data/verify-drive-files/`, which
-// git ignores. Remove that folder to log in again.
+// The default token folder is `.x-editor-data/verify-drive-files/`, and the
+// default second token folder is `.x-editor-data/verify-drive-files-second/`.
+// Git ignores both. Remove a folder to log in again with it.
 import { execFile, spawnSync } from "node:child_process"
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
@@ -36,6 +45,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, "..")
 const DESKTOP_DIR = path.join(REPO_ROOT, "packages/desktop")
 const DEFAULT_TOKEN_DIR = path.join(REPO_ROOT, ".x-editor-data", "verify-drive-files")
+const DEFAULT_SECOND_TOKEN_DIR = path.join(REPO_ROOT, ".x-editor-data", "verify-drive-files-second")
 const TEST_FOLDER_NAME = "x-editor files"
 const PNG_BYTES = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==", "base64")
 const VIEW_URL_PATTERN = /^https:\/\/drive\.google\.com\/file\/d\/([A-Za-z0-9_-]+)\/view$/
@@ -61,13 +71,23 @@ function say(text = "") {
 }
 
 function parseArgs(argv) {
-  const args = { fake: false, skipBuild: false, tokenDir: DEFAULT_TOKEN_DIR }
+  const args = { fake: false, skipBuild: false, tokenDir: DEFAULT_TOKEN_DIR, secondTokenDir: null }
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]
     if (arg === "--fake") args.fake = true
     else if (arg === "--skip-build") args.skipBuild = true
     else if (arg === "--token-dir") args.tokenDir = path.resolve(argv[(index += 1)] ?? "")
-    else throw new Error(`Unknown argument: ${arg}`)
+    else if (arg === "--second-token-dir") {
+      // The folder is optional: with no folder, the default one.
+      const next = argv[index + 1]
+      if (next !== undefined && !next.startsWith("--")) {
+        args.secondTokenDir = path.resolve(next)
+        index += 1
+      } else args.secondTokenDir = DEFAULT_SECOND_TOKEN_DIR
+    } else throw new Error(`Unknown argument: ${arg}`)
+  }
+  if (args.secondTokenDir !== null && path.resolve(args.secondTokenDir) === path.resolve(args.tokenDir)) {
+    throw new Error("--second-token-dir must name another folder than the token folder of the first login")
   }
   return args
 }
@@ -99,6 +119,7 @@ async function main() {
   const { hasDriveFileScope } = load("google-oauth.js")
   const { resolveOAuthClient } = load("oauth-client-config.js")
   const { PLAIN_TOKEN_CIPHER, driveTokenFilePath } = load("token-store.js")
+  const { bytesUploadSource, resumableUpload } = load("resumable-upload.js")
 
   const rows = []
   const record = (check, passed, evidence) => {
@@ -110,17 +131,23 @@ async function main() {
   const work = await mkdtemp(path.join(os.tmpdir(), "x-editor-verify-drive-files-"))
   let fake = null
   const uploaded = []
+  // Unit 26B-fix, F6: the files and folders of the trashed parent probe,
+  // deleted for good at the end, files first.
+  const probeIds = []
   let rest = null
   try {
     // 1. The Google addresses and the OAuth client.
     let endpoints
     let client
     let tokenDir = args.tokenDir
+    let secondTokenDir = args.secondTokenDir
     if (args.fake) {
       fake = await startFakeDriveServer()
       endpoints = fakeEndpoints(fake.baseUrl)
       client = { clientId: "fake-client-id.apps.googleusercontent.com", clientSecret: "fake-client-secret" }
       tokenDir = path.join(work, "token")
+      // The fake mode always proves the second login.
+      secondTokenDir = path.join(work, "token-second")
       say(`Mode: fake Drive server at ${fake.baseUrl}. No request goes to Google.`)
     } else {
       const resolved = resolveGoogleEndpoints(process.env)
@@ -134,34 +161,49 @@ async function main() {
     knownSecrets.add(client.clientSecret)
     say(`Token folder of this check: ${tokenDir} (not the token of the app)`)
 
-    // 2. The login.
-    const service = new DriveFilesService({
-      userDataDir: tokenDir,
-      downloadsDir: () => path.join(work, "downloads"),
-      endpoints,
-      client,
-      unavailableReason: null,
-      cipher: PLAIN_TOKEN_CIPHER,
-      cache: createFileCache(path.join(work, "cache")),
-      machineName: os.hostname(),
-      openUrl: args.fake
-        ? async (url) => {
-            const response = await fetch(url)
-            await response.body?.cancel()
-          }
-        : openInBrowser,
-    })
-    await service.init()
-    let status = await service.status()
-    const hadToken = status.state === "logged-in"
-    if (!hadToken) {
-      say(status.state === "login-expired" ? "The saved token of this check does not work. Starting a new login." : "No saved token for this check. Starting the loopback login.")
-      status = await service.login()
+    // 2. The login. Each login has its own token folder, cache, and
+    // Downloads folder, like a machine of its own.
+    const newService = (userDataDir, tag, serviceClient = client) =>
+      new DriveFilesService({
+        userDataDir,
+        downloadsDir: () => path.join(work, `downloads-${tag}`),
+        endpoints,
+        client: serviceClient,
+        unavailableReason: null,
+        cipher: PLAIN_TOKEN_CIPHER,
+        cache: createFileCache(path.join(work, `cache-${tag}`)),
+        machineName: os.hostname(),
+        openUrl: args.fake
+          ? async (url) => {
+              const response = await fetch(url)
+              await response.body?.cancel()
+            }
+          : openInBrowser,
+      })
+    // The saved token of a folder, or a new loopback login. Every token
+    // value goes into `knownSecrets` before any line names it.
+    const loginWith = async (loginService, userDataDir, label) => {
+      await loginService.init()
+      let loginStatus = await loginService.status()
+      const had = loginStatus.state === "logged-in"
+      if (!had) {
+        say(loginStatus.state === "login-expired" ? `The saved token of the ${label} does not work. Starting a new login.` : `No saved token for the ${label}. Starting the loopback login.`)
+        loginStatus = await loginService.login()
+      }
+      let token = null
+      if (loginStatus.state === "logged-in") {
+        token = JSON.parse(JSON.parse(await readFile(driveTokenFilePath(userDataDir), "utf8")).data)
+        knownSecrets.add(token.refreshToken)
+        if (token.accessToken) knownSecrets.add(token.accessToken)
+      }
+      return { status: loginStatus, had, token }
     }
+    const service = newService(tokenDir, "first")
+    const firstLogin = await loginWith(service, tokenDir, "first login")
+    const status = firstLogin.status
+    const hadToken = firstLogin.had
     if (!record("Logged in to Google with the drive.file scope", status.state === "logged-in", `${hadToken ? "saved token" : "new login"}, state=${status.state}${status.email ? `, account ${status.email}` : ""}${status.message ? `, ${status.message}` : ""}`)) return
-    const savedToken = JSON.parse(JSON.parse(await readFile(driveTokenFilePath(tokenDir), "utf8")).data)
-    knownSecrets.add(savedToken.refreshToken)
-    if (savedToken.accessToken) knownSecrets.add(savedToken.accessToken)
+    const savedToken = firstLogin.token
     const fresh = await service.getAccessToken(true)
     knownSecrets.add(fresh)
     record("The token holds drive.file, and a refresh gives a new access token", hasDriveFileScope(savedToken.scope) && fresh.length > 0, `scope=${savedToken.scope}, refreshed access token length=${fresh.length}`)
@@ -209,7 +251,79 @@ async function main() {
     const image = await service.readImage(png.id)
     record("Image bytes for the inline display (alt=media), the same as the PNG", image.ok && Buffer.compare(Buffer.from(image.bytes), PNG_BYTES) === 0, image.ok ? `type=${image.mimeType}, bytes=${image.bytes.length}` : `${image.kind}: ${image.message}`)
 
-    // 6. Drive trash, then the permanent delete.
+    // 6. Unit 26B-fix, F1: a second login of the same account and the same
+    // Cloud project, with its own token folder: the path of a second machine.
+    if (secondTokenDir !== null) {
+      say(`Second token folder: ${secondTokenDir} (a second login of the same account, not the token of the app)`)
+      const second = newService(secondTokenDir, "second")
+      const secondLogin = await loginWith(second, secondTokenDir, "second login")
+      const separate = secondLogin.token !== null && secondLogin.token.refreshToken !== savedToken.refreshToken
+      const sameAccount = secondLogin.status.email !== null && secondLogin.status.email === status.email
+      const secondOk = record(
+        "Second login with its own token folder: the same account, and another refresh token",
+        secondLogin.status.state === "logged-in" && sameAccount && separate,
+        `${secondLogin.had ? "saved token" : "new login"}, state=${secondLogin.status.state}${secondLogin.status.email ? `, account ${secondLogin.status.email}` : ""}, same account=${sameAccount}, the two refresh tokens differ=${separate}${secondLogin.status.message ? `, ${secondLogin.status.message}` : ""}`,
+      )
+      if (secondOk) {
+        const secondFolder = await second.ensureFolder(null)
+        record(`Second login finds the same folder "${TEST_FOLDER_NAME}"`, secondFolder === folderId, `first login=${folderId}, second login=${secondFolder}`)
+        for (const file of uploaded) {
+          const download = await second.download(file.id, file.name)
+          const same = download.ok ? Buffer.compare(await readFile(download.path), file.bytes) === 0 : false
+          record(`Second login downloads ${file.name} of the first login, the bytes are the same`, download.ok && same, download.ok ? `saved as ${download.path}, same bytes=${same}` : `${download.kind}: ${download.message}`)
+        }
+        const secondImage = await second.readImage(png.id)
+        record(
+          "Second login reads the image bytes of the PNG of the first login (alt=media), with an empty cache",
+          secondImage.ok && Buffer.compare(Buffer.from(secondImage.bytes), PNG_BYTES) === 0,
+          secondImage.ok ? `type=${secondImage.mimeType}, bytes=${secondImage.bytes.length}` : `${secondImage.kind}: ${secondImage.message}`,
+        )
+      }
+      // The fake server models the access rule of drive.file, so a login of
+      // another Cloud project must see neither the folder nor the files.
+      if (args.fake) {
+        const otherDir = path.join(work, "token-other-project")
+        const other = newService(otherDir, "other", { clientId: "fake-other-project.apps.googleusercontent.com", clientSecret: "fake-client-secret-other" })
+        knownSecrets.add("fake-client-secret-other")
+        const otherLogin = await loginWith(other, otherDir, "login of another Cloud project")
+        const otherDownload = otherLogin.status.state === "logged-in" ? await other.download(uploaded[0].id, uploaded[0].name) : null
+        const otherFolder = otherLogin.status.state === "logged-in" ? await other.ensureFolder(null) : null
+        record(
+          "Fake server only: a login of another Cloud project sees neither the folder nor the files (the access rule of drive.file)",
+          otherDownload !== null && !otherDownload.ok && otherDownload.kind === "not-found" && otherFolder !== null && otherFolder !== folderId,
+          `download=${otherDownload === null ? "no login" : otherDownload.ok ? "worked" : otherDownload.kind}, folder of that project=${otherFolder}, folder of the first project=${folderId}`,
+        )
+      }
+    }
+
+    // 7. Unit 26B-fix, F6: what Drive answers to an upload into a folder in
+    // the Drive trash. A test folder of its own, never the folder of the app.
+    {
+      const probeFolder = await rest.createFolder(`x-editor check trashed parent ${stamp}`)
+      probeIds.push(probeFolder)
+      await rest.setTrashed(probeFolder, true)
+      let observed
+      let known = false
+      try {
+        const meta = await resumableUpload({
+          uploadUrl: endpoints.driveUploadUrl,
+          tokens: service,
+          metadata: { name: `x-editor-check-${stamp}-trashed-parent.txt`, mimeType: "text/plain", parents: [probeFolder] },
+          source: bytesUploadSource(Buffer.from("trashed parent probe\n", "utf8")),
+          maxAttempts: 1,
+        })
+        probeIds.unshift(meta.id)
+        const after = await rest.getFile(meta.id)
+        observed = `accepted: the file went into the folder in the trash, and the file shows trashed=${after.trashed}`
+        known = true
+      } catch (error) {
+        known = error?.kind === "not-found"
+        observed = known ? "rejected with 404 notFound" : `failed: ${error?.kind ?? "error"}: ${error instanceof Error ? error.message : String(error)}`
+      }
+      record("Observation: the answer of Drive to an upload into a folder in the Drive trash (the app checks the folder at each upload batch for both answers)", known, observed)
+    }
+
+    // 8. Drive trash, then the permanent delete.
     for (const file of uploaded) {
       const trash = await service.setTrashed(file.id, true)
       const meta = trash.ok ? await rest.getFile(file.id) : null
@@ -241,6 +355,14 @@ async function main() {
         say(`Cleanup: deleted ${file.name} for good.`)
       } catch (error) {
         say(`Cleanup: ${file.name} (id ${file.id}) is still in Drive: ${error instanceof Error ? error.message : String(error)}. Delete it by hand.`)
+      }
+    }
+    for (const id of probeIds) {
+      try {
+        await rest?.deleteForever(id)
+        say(`Cleanup: deleted the trashed parent probe item ${id} for good.`)
+      } catch (error) {
+        say(`Cleanup: the trashed parent probe item ${id} is still in Drive: ${error instanceof Error ? error.message : String(error)}. Delete it by hand.`)
       }
     }
     await fake?.close()
