@@ -66,10 +66,11 @@ describe("formatElapsed", () => {
 })
 
 // Round 20, C1 item 3: after a successful "Retry now", the button hides
-// while it holds focus. Focus must go to the editor, not to BODY.
+// while it holds focus. Focus must not go to BODY. Unit 26A: the button is
+// in the modal Settings dialog, so the focus goes to Connect in the dialog.
 describe("focusTargetWhenRetryRepaints", () => {
-  it("sends focus to the editor when the focused Retry now button hides", () => {
-    expect(focusTargetWhenRetryRepaints(true, false, true)).toBe("editor")
+  it("sends focus to the Connect button when the focused Retry now button hides", () => {
+    expect(focusTargetWhenRetryRepaints(true, false, true)).toBe("connect")
   })
 
   it("leaves focus alone when the button hides without focus", () => {

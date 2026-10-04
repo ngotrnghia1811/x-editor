@@ -72,10 +72,19 @@ export interface DocumentSessionOptions {
   // Round 22: shows a message that does not block work, for example a
   // clipboard that the browser did not let the editor read.
   onNotice: (message: string) => void
+  // Unit 26A: opens Settings at the "Hub connection" section. The
+  // connection status in the status row calls it.
+  openConnectionSettings: () => void
 }
 
 export interface DocumentSession {
   readonly room: string
+  // Unit 26A: the hub controls of this document, for the "Hub connection"
+  // section of Settings. `destroy()` removes them from the page.
+  readonly connectionSettings: HTMLElement
+  // Unit 26A: the synced theme of this document, for the "Theme" section of
+  // Settings.
+  readonly themeState: ThemeState
   // Puts keyboard focus back into this session's editor. The command
   // palette (round 19, I1) calls this when it closes.
   focusEditor(): void
@@ -282,14 +291,15 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
   wordCountBar.element.appendChild(saveIndicator.element)
 
   // Round 22 (V3 and A2): the connection control sits at the right end of
-  // the same status row, after the save indicator, and opens a popover with
-  // the full connection panel. The toolbar keeps only editing and document
-  // controls. WHY the status row and not the sidebar footer: the row
-  // already reports the state of this document (the count and the local
-  // save), and it stays in view with the sticky toolbar. A collapsed
-  // sidebar hides its footer.
+  // the same status row, after the save indicator. The toolbar keeps only
+  // editing and document controls. WHY the status row and not the sidebar
+  // footer: the row already reports the state of this document (the count
+  // and the local save), and it stays in view with the sticky toolbar. A
+  // collapsed sidebar hides its footer.
+  // Unit 26A: a click opens Settings at the "Hub connection" section, which
+  // shows `connectionPanel.settingsElement` (`main.ts`).
   const connectionPanel = createConnectionPanel(withMirroredHubUrl(syncClient, documentIndex.syncClient), {
-    focusEditor: focusSessionEditor,
+    openSettings: options.openConnectionSettings,
   })
   wordCountBar.element.appendChild(connectionPanel.element)
 
@@ -402,6 +412,10 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
 
   return {
     room,
+
+    connectionSettings: connectionPanel.settingsElement,
+
+    themeState,
 
     focusEditor: focusSessionEditor,
 

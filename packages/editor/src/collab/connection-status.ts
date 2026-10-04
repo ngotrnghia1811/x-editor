@@ -50,13 +50,15 @@ export function formatElapsed(ms: number): string {
 }
 
 // Round 20, C1 item 3: where focus must go when the panel repaints the
-// "Retry now" button. Returns "editor" when the button goes from shown to
+// "Retry now" button. Returns "connect" when the button goes from shown to
 // hidden while it holds focus, and `null` in every other case.
 // WHY: a hidden button cannot keep focus, so the browser moves focus to
-// BODY, and the next keystroke goes nowhere. A user who pressed "Retry
-// now" wants to keep writing once the hub answers.
-export function focusTargetWhenRetryRepaints(wasShown: boolean, isShown: boolean, retryHasFocus: boolean): "editor" | null {
-  return wasShown && !isShown && retryHasFocus ? "editor" : null
+// BODY, and the next keystroke goes nowhere.
+// Unit 26A: the button is in the modal Settings dialog now, so the focus
+// goes to the Connect button in the same dialog, not to the editor behind
+// the dialog.
+export function focusTargetWhenRetryRepaints(wasShown: boolean, isShown: boolean, retryHasFocus: boolean): "connect" | null {
+  return wasShown && !isShown && retryHasFocus ? "connect" : null
 }
 
 // `msInState` is the time since the state last changed.

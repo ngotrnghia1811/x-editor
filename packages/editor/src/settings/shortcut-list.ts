@@ -1,0 +1,63 @@
+import {
+  EXPORT_MARKDOWN_SHORTCUT,
+  IMPORT_MARKDOWN_SHORTCUT,
+  OPEN_COMMAND_PALETTE_SHORTCUT,
+  OPEN_FIND_REPLACE_SHORTCUT,
+  OPEN_SETTINGS_SHORTCUT,
+  PASTE_PLAIN_TEXT_SHORTCUT,
+  QUICK_OPEN_SHORTCUT,
+  TOGGLE_FOCUS_MODE_SHORTCUT,
+} from "../editor/shortcuts"
+import type { ToolbarItem } from "../toolbar/toolbar-items"
+
+// Unit 26A: the rows of the read-only "Keyboard shortcuts" section of
+// Settings. The rows come from the same values that the key bindings use:
+// - Each toolbar button with a shortcut gives one row, with the label and
+//   the key of `toolbar/toolbar-items.ts`. The toolbar shows the same key
+//   in its tooltip.
+// - The keys that a window listener binds, not the toolbar, are in
+//   `WINDOW_SHORTCUT_ROWS` below. Each one reads its constant from
+//   `editor/shortcuts.ts`, the file that the listeners read.
+// `tests/shortcut-list.test.ts` fails when a constant of
+// `editor/shortcuts.ts` or a toolbar shortcut has no row.
+//
+// Only type imports of the toolbar, so the test can pass plain items.
+
+export interface ShortcutRow {
+  // What the key does, for example "Bold".
+  label: string
+  // The raw "Mod-b" form. The section formats it for this machine.
+  shortcut: string
+}
+
+// The keys that `main.ts`, `workspace/document-session.ts`,
+// `find-replace/find-replace-panel.ts`,
+// `file-transfer/file-transfer-controls.ts`, and `focus-mode/focus-mode.ts`
+// bind with a window listener.
+export const WINDOW_SHORTCUT_ROWS: readonly ShortcutRow[] = [
+  { label: "Open the command palette", shortcut: OPEN_COMMAND_PALETTE_SHORTCUT },
+  { label: "Open a document (quick open)", shortcut: QUICK_OPEN_SHORTCUT },
+  { label: "Open settings", shortcut: OPEN_SETTINGS_SHORTCUT },
+  { label: "Find and replace", shortcut: OPEN_FIND_REPLACE_SHORTCUT },
+  { label: "Export Markdown", shortcut: EXPORT_MARKDOWN_SHORTCUT },
+  { label: "Import Markdown", shortcut: IMPORT_MARKDOWN_SHORTCUT },
+  { label: "Paste as plain text", shortcut: PASTE_PLAIN_TEXT_SHORTCUT },
+  { label: "Enter or leave focus mode", shortcut: TOGGLE_FOCUS_MODE_SHORTCUT },
+]
+
+// The window keys first, then the toolbar keys in toolbar order. A key
+// shows once: the first row with that key wins.
+export function shortcutRows(toolbarItems: readonly ToolbarItem[]): ShortcutRow[] {
+  const rows: ShortcutRow[] = []
+  const seen = new Set<string>()
+  const add = (row: ShortcutRow): void => {
+    if (seen.has(row.shortcut)) return
+    seen.add(row.shortcut)
+    rows.push(row)
+  }
+  WINDOW_SHORTCUT_ROWS.forEach(add)
+  for (const item of toolbarItems) {
+    if (item.kind === "button" && item.shortcut) add({ label: item.label, shortcut: item.shortcut })
+  }
+  return rows
+}

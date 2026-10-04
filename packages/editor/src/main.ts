@@ -28,9 +28,10 @@ import "./source-pane/source-pane.css"
 import "./theme-picker/theme-picker.css"
 import "./line-numbers/line-numbers.css"
 import "./trash/trash.css"
+import "./settings/settings.css"
 
 import { clearLocalRoomData, replicateRoom } from "@x-editor/sync"
-import { aboutLines, APP_VERSION } from "./about/about"
+import { APP_VERSION } from "./about/about"
 import { getRoomParamFromUrl, isReservedRoomName, urlWithRoom } from "./collab/room"
 import { isDiagnosticsRequested } from "./diagnostics/diagnostics-flag"
 import { UNTITLED } from "./documents/derive-title"
@@ -38,6 +39,7 @@ import { createDocumentIndexClient } from "./documents/document-index"
 import { formatRelativeTime } from "./documents/relative-time"
 import {
   OPEN_COMMAND_PALETTE_SHORTCUT,
+  OPEN_SETTINGS_SHORTCUT,
   QUICK_OPEN_SHORTCUT,
   TOGGLE_FOCUS_MODE_SHORTCUT,
   TOGGLE_SOURCE_PANE_SHORTCUT,
@@ -51,9 +53,19 @@ import type { FrontmatterExtras } from "./markdown/frontmatter"
 import { createOutlinePanel } from "./outline/outline-panel"
 import { createCommandPalette } from "./palette/command-palette"
 import type { PaletteItem } from "./palette/palette-commands"
-import { isMacPlatform, matchesShortcut } from "./palette/palette-logic"
+import { formatShortcut, isMacPlatform, matchesShortcut } from "./palette/palette-logic"
 import { searchDocuments, toSearchText, type SearchText } from "./search/document-search"
 import { extractPlainText } from "./search/plain-text"
+import { createAboutSection } from "./settings/about-section"
+import { getHostMenuBridge } from "./settings/host-menu-bridge"
+import { createHubSection, HUB_SECTION_ID } from "./settings/hub-section"
+import { createOfflineSection } from "./settings/offline-section"
+import { settingsPaletteCommands } from "./settings/settings-commands"
+import { createSettingsDialog } from "./settings/settings-dialog"
+import { createSettingsRegistry } from "./settings/settings-registry"
+import { shortcutRows } from "./settings/shortcut-list"
+import { createShortcutsSection } from "./settings/shortcuts-section"
+import { createThemeSection } from "./settings/theme-section"
 import { createSidebar } from "./sidebar/sidebar"
 import { createSidebarResizer } from "./sidebar/sidebar-resizer"
 import { createSourcePane } from "./source-pane/source-pane"
@@ -61,6 +73,7 @@ import { sourcePaneLayout } from "./source-pane/source-pane-logic"
 import { createThemePicker } from "./theme-picker/theme-picker"
 import { createThemeDisplay } from "./theme-picker/theme-picker-logic"
 import { applyThemeToDocument, type ThemeName } from "./themes"
+import { buildToolbarItems } from "./toolbar/toolbar-items"
 import { createTitleField } from "./title/title-field"
 import { createTrashPanel } from "./trash/trash-panel"
 import { windowTitleFor } from "./title/title-field-logic"
@@ -199,6 +212,10 @@ async function main(): Promise<void> {
     // An open theme picker belongs to the document that is closing. Closing
     // it shows that document's committed theme until the next one paints.
     themePicker.close()
+    // Unit 26A: the hub controls and the theme in Settings belong to the
+    // document that is closing.
+    hubSection.attach(null)
+    themeSection.bind(null)
     // Saves a title that is not saved yet to the old document, while its
     // session can still derive a title. Then the field keeps the old text
     // and takes no edit until the next document is bound, so an edit
@@ -231,8 +248,12 @@ async function main(): Promise<void> {
         initialContent,
         onImportFile: importMarkdownFile,
         onNotice: (message) => appAlert.show(message),
+        openConnectionSettings: () => settingsDialog.open(HUB_SECTION_ID),
       })
       currentSession = session
+      hubSection.attach(session.connectionSettings)
+      themeSection.bind(session.themeState)
+      settingsDialog.keepFocusInside()
     } catch (error) {
       // WHY: a teardown or a mount that failed half-way can leave an
       // editor or a toolbar behind. Both roots hold only session-owned
@@ -449,12 +470,21 @@ async function main(): Promise<void> {
     return null
   }
 
+  // Unit 26A: a dialog that opens above Settings gives the focus back to
+  // Settings when it closes, and to the open document otherwise.
+  function focusAfterDialog(): void {
+    if (settingsDialog.isOpen()) settingsDialog.keepFocusInside()
+    else currentSession?.focusEditor()
+  }
+
   const trashPanel = createTrashPanel({
     load: () => listTrashOnHub(documentIndex.syncClient.getHubUrl()),
     restore: (item) => restoreFromTrash(item),
-    onClose: () => currentSession?.focusEditor(),
+    onClose: focusAfterDialog,
   })
   document.body.appendChild(trashPanel.element)
+
+  const isMac = isMacPlatform(navigator.platform)
 
   const sidebar = createSidebar({
     root: sidebarRoot,
@@ -462,6 +492,8 @@ async function main(): Promise<void> {
     onOpen: (id) => void openDocument(id, true),
     onDelete: (id, request) => void deleteDocument(id, request.byKeyboard),
     onOpenTrash: () => trashPanel.open(),
+    onOpenSettings: () => settingsDialog.open(),
+    settingsShortcutText: formatShortcut(OPEN_SETTINGS_SHORTCUT, isMac),
   })
   // Unit 24C, S1: below the document list, above the outline.
   sidebarRoot.appendChild(offlineStatus.element)
@@ -486,8 +518,7 @@ async function main(): Promise<void> {
   // Round 19, I1 and I2: one palette for the whole page, created once like
   // the outline panel, because quick open must keep working across a
   // document switch. Closing it puts focus back into the open editor.
-  const isMac = isMacPlatform(navigator.platform)
-  const palette = createCommandPalette({ isMac, onClose: () => currentSession?.focusEditor() })
+  const palette = createCommandPalette({ isMac, onClose: focusAfterDialog })
   document.body.appendChild(palette.element)
 
   // Round 22: the read-only Markdown source pane, created once for the
@@ -502,6 +533,33 @@ async function main(): Promise<void> {
   const themeDisplay = createThemeDisplay(applyThemeToDocument)
   const themePicker = createThemePicker(themeDisplay)
   document.body.appendChild(themePicker.element)
+
+  // Unit 26A: the Settings dialog, created once for the whole page, like
+  // the palette. Each section is one module, and the list shows them in
+  // the order of the `register` calls below. Unit 26B adds "File storage"
+  // with one more `register` call.
+  const hubSection = createHubSection()
+  const themeSection = createThemeSection({ openPicker: (state) => themePicker.open(state) })
+  const settingsRegistry = createSettingsRegistry()
+  settingsRegistry.register(hubSection.section)
+  settingsRegistry.register(themeSection.section)
+  settingsRegistry.register(createOfflineSection(offlineStatus))
+  settingsRegistry.register(createShortcutsSection(shortcutRows(buildToolbarItems()), isMac))
+  settingsRegistry.register(
+    createAboutSection({
+      version: APP_VERSION,
+      hubUrl: () => documentIndex.syncClient.getHubUrl(),
+      state: () => indexConnection.getState(),
+      subscribe: (callback) => indexConnection.subscribe(callback),
+    })
+  )
+  const settingsDialog = createSettingsDialog({
+    registry: settingsRegistry,
+    onCloseWithoutOpener: () => currentSession?.focusEditor(),
+  })
+  document.body.appendChild(settingsDialog.element)
+  // Unit 26A: the desktop app menu item "Settings…".
+  getHostMenuBridge()?.onOpenSettings(() => settingsDialog.open())
 
   // Round 22 (Unit 22C): one "Line numbers" toggle for the whole page. Its
   // state stays in `localStorage` (`x-editor.line-numbers`), off by
@@ -571,22 +629,9 @@ async function main(): Promise<void> {
         },
       })
     }
-    // v1.0: a read-only list with the version and the hub state. A pick of
-    // a line only closes the palette.
-    appCommands.push({
-      id: "app:about",
-      label: "About x-editor",
-      run: () => {
-        const lines = aboutLines({ version: APP_VERSION, hubUrl: documentIndex.syncClient.getHubUrl(), state: indexConnection.getState() })
-        palette.open({
-          title: "About x-editor",
-          inputLabel: "About x-editor",
-          placeholder: "",
-          emptyText: "",
-          items: lines.map((line, index) => ({ id: `about:${index}`, label: line, run: () => {} })),
-        })
-      },
-    })
+    // Unit 26A: "Open settings", and "About x-editor", which opens Settings
+    // at the About section.
+    appCommands.push(...settingsPaletteCommands((sectionId) => settingsDialog.open(sectionId)))
     return [...(currentSession?.paletteCommands() ?? []), ...appCommands]
   }
 
@@ -645,6 +690,11 @@ async function main(): Promise<void> {
       // WHY: in a plain browser, `Mod-p` opens the print dialog.
       event.preventDefault()
       openQuickOpen()
+    } else if (matchesShortcut(event, OPEN_SETTINGS_SHORTCUT, isMac)) {
+      // Unit 26A. In the desktop app, the app menu item "Settings…" can take
+      // the key first. A second open of an open dialog changes nothing.
+      event.preventDefault()
+      settingsDialog.open()
     }
   })
 

@@ -1,21 +1,24 @@
 import type { ConnectionState, SyncClient } from "@x-editor/sync"
 import { hasDiagnosticsFlag, withDiagnosticsFlag } from "../diagnostics/diagnostics-flag"
 import { describeError } from "../workspace/describe-error"
-import { closesOnFocusOut, closesOnKey, closesOnPointerDown, createDisclosure } from "./connection-popover-logic"
 import { describeConnectionStatus, focusTargetWhenRetryRepaints } from "./connection-status"
 import { describeDiscoveredHub, resolveManualFieldValue } from "./discovered-hubs"
 import { getHostDiscoveryBridge, type DiscoveredHub } from "./host-discovery-bridge"
 import { getHostHubBridge, type HubToggleAddress, type HubToggleState } from "./host-hub-bridge"
 
 export interface ConnectionPanel {
+  // The connection status for the status row: the coloured dot and the
+  // state word on one button. A click opens Settings at the hub section.
   element: HTMLElement
+  // Unit 26A: the hub controls, for the "Hub connection" section of
+  // Settings (`settings/hub-section.ts`).
+  settingsElement: HTMLElement
   destroy(): void
 }
 
 export interface ConnectionPanelOptions {
-  // Puts focus into the document editor. The panel calls this when the
-  // focused "Retry now" button hides (round 20, C1 item 3).
-  focusEditor?: () => void
+  // Unit 26A: opens Settings at the "Hub connection" section.
+  openSettings?: () => void
 }
 
 // How often the waiting time repaints while the state stays `connecting`.
@@ -29,10 +32,6 @@ function formatPeerCount(count: number): string {
   return count === 1 ? "1 other" : `${count} others`
 }
 
-// The id of the popover. Only one session, so only one panel, is mounted
-// at a time (`main.ts`), so the id stays unique in the page.
-const POPOVER_ID = "x-connection-popover"
-
 // The small connection panel section 2.3 of the brief requires: a coloured
 // dot plus a word for state, the hub address field, Connect and
 // Disconnect, and the count of other connected users.
@@ -40,9 +39,11 @@ const POPOVER_ID = "x-connection-popover"
 // Round 22 (V3 and A2): the panel left the toolbar, which now holds only
 // editing and document controls. `element` is a compact control for the
 // status row (`document-session.ts` appends it to the word count row): the
-// coloured dot and the state word on a disclosure button. The button opens
-// a popover with the full panel. `connection-popover-logic.ts` holds the
-// open and close rules.
+// coloured dot and the state word on one button.
+//
+// Unit 26A: the button opens the Settings dialog at the "Hub connection"
+// section, in place of the popover of round 22. `settingsElement` holds
+// the hub controls for that section.
 export function createConnectionPanel(client: SyncClient, options: ConnectionPanelOptions = {}): ConnectionPanel {
   const root = document.createElement("div")
   root.className = "x-connection-status"
@@ -60,12 +61,13 @@ export function createConnectionPanel(client: SyncClient, options: ConnectionPan
   togglePrefix.className = "x-visually-hidden"
   togglePrefix.textContent = "Connection: "
 
+  // WHY the class name of round 22 stays: the checks in `scripts/` click
+  // `.x-connection-toggle` to reach the hub controls.
   const toggleButton = document.createElement("button")
   toggleButton.type = "button"
   toggleButton.className = "x-connection-toggle"
-  toggleButton.setAttribute("aria-expanded", "false")
-  toggleButton.setAttribute("aria-controls", POPOVER_ID)
-  toggleButton.title = "Connection and hub settings"
+  toggleButton.setAttribute("aria-haspopup", "dialog")
+  toggleButton.title = "Open the hub connection settings"
   toggleButton.append(dot, togglePrefix, summary)
 
   const label = document.createElement("span")
@@ -80,22 +82,29 @@ export function createConnectionPanel(client: SyncClient, options: ConnectionPan
   // for example "Synced" after "Connecting", with no need to move focus.
   // The peer count stays outside this live region, because it changes each
   // time another user joins or leaves, which is noise, not a state change.
-  // Round 22: the region sits beside the button, not in the popover. WHY: a
-  // closed popover is `hidden`, and a hidden live region announces nothing.
+  // Round 22: the region sits beside the button, not in the hub controls.
+  // WHY: the controls of a closed Settings dialog are hidden, and a hidden
+  // live region announces nothing.
   // WHY not inside the button: a button shows its content to a screen
   // reader as its name only, so a live region there can stay silent. The
-  // region is visually hidden, because the button and the popover show
-  // the same words.
+  // region is visually hidden, because the button and the hub controls
+  // show the same words.
   const stateElement = document.createElement("span")
   stateElement.className = "x-connection-state x-visually-hidden"
   stateElement.setAttribute("role", "status")
   stateElement.append(label, " ", detail)
 
-  // The visible copy of the sentence, at the top of the popover. Hidden
-  // from a screen reader, which reads the live region above.
+  // Unit 26A: the state word and the sentence at the top of the hub
+  // controls in Settings. WHY plain text and not a second live region: the
+  // live region above announces each change already, and two regions read
+  // each change twice.
+  const settingsDot = document.createElement("span")
+  settingsDot.className = "x-connection-dot"
+  settingsDot.setAttribute("aria-hidden", "true")
+  const settingsState = document.createElement("span")
+  settingsState.className = "x-connection-settings-state"
   const detailCopy = document.createElement("p")
-  detailCopy.className = "x-connection-popover-detail"
-  detailCopy.setAttribute("aria-hidden", "true")
+  detailCopy.className = "x-connection-settings-detail"
 
   // Outside the live region on purpose: this text changes every second
   // while the hub is away, and a live region reads each change aloud.
@@ -294,18 +303,20 @@ export function createConnectionPanel(client: SyncClient, options: ConnectionPan
   function paintStatus(): void {
     const view = describeConnectionStatus(currentState, Date.now() - stateSince)
     dot.setAttribute("data-state", currentState)
+    settingsDot.setAttribute("data-state", currentState)
     // Each write happens only on a real change, so the live region above
     // announces a new state or a new sentence, never the same text twice.
     if (label.textContent !== view.label) label.textContent = view.label
     if (detail.textContent !== view.detail) detail.textContent = view.detail
     summary.textContent = view.label
+    settingsState.textContent = view.label
     detailCopy.textContent = view.detail
     elapsedElement.textContent = view.elapsed ?? ""
     elapsedElement.hidden = view.elapsed === null
     const retryWasShown = !retryButton.hidden
     const retryHadFocus = document.activeElement === retryButton
     retryButton.hidden = !view.showRetry
-    if (focusTargetWhenRetryRepaints(retryWasShown, view.showRetry, retryHadFocus) === "editor") options.focusEditor?.()
+    if (focusTargetWhenRetryRepaints(retryWasShown, view.showRetry, retryHadFocus) === "connect") connectButton.focus()
   }
 
   function renderState(state: ConnectionState): void {
@@ -375,7 +386,9 @@ export function createConnectionPanel(client: SyncClient, options: ConnectionPan
   }
 
   // Round 22: the diagnostics link. It loads the same page again, with the
-  // same document, and with the diagnostics panel on or off.
+  // same document, and with the diagnostics panel on or off. WHY a refresh
+  // on focus, hover, and click: a document switch changes the address of
+  // the page after this panel was built.
   const diagnosticsLink = document.createElement("a")
   diagnosticsLink.className = "x-connection-diagnostics"
   function refreshDiagnosticsLink(): void {
@@ -383,73 +396,39 @@ export function createConnectionPanel(client: SyncClient, options: ConnectionPan
     diagnosticsLink.textContent = on ? "Hide diagnostics" : "Show diagnostics"
     diagnosticsLink.href = withDiagnosticsFlag(window.location.href, !on)
   }
+  refreshDiagnosticsLink()
+  diagnosticsLink.addEventListener("focus", refreshDiagnosticsLink)
+  diagnosticsLink.addEventListener("pointerenter", refreshDiagnosticsLink)
+  diagnosticsLink.addEventListener("click", refreshDiagnosticsLink)
 
-  const popover = document.createElement("div")
-  popover.className = "x-connection-popover"
-  popover.id = POPOVER_ID
-  popover.setAttribute("role", "group")
-  popover.setAttribute("aria-label", "Connection")
-  popover.hidden = true
+  const settingsRoot = document.createElement("div")
+  settingsRoot.className = "x-connection-settings"
+
+  const settingsStateRow = document.createElement("div")
+  settingsStateRow.className = "x-connection-row"
+  settingsStateRow.append(settingsDot, settingsState, peers)
 
   const stateRow = document.createElement("div")
   stateRow.className = "x-connection-row"
-  stateRow.append(elapsedElement, retryButton, peers)
+  stateRow.append(elapsedElement, retryButton)
 
   const addressRow = document.createElement("div")
   addressRow.className = "x-connection-row"
   if (discoveryBridge) addressRow.append(discoveredHubsSelect)
   addressRow.append(input, connectButton, disconnectButton)
 
-  popover.append(detailCopy, stateRow, addressRow, errorText)
-  if (hubBridge) popover.append(hubToggleWrap)
-  popover.append(diagnosticsLink)
-  root.append(toggleButton, stateElement, popover)
+  settingsRoot.append(settingsStateRow, detailCopy, stateRow, addressRow, errorText)
+  if (hubBridge) settingsRoot.append(hubToggleWrap)
+  settingsRoot.append(diagnosticsLink)
+  root.append(toggleButton, stateElement)
 
-  // The open and close wiring. The popover opens below the button and
-  // stays in the page order right after it, so Tab moves from the button
-  // into the popover and then on to the rest of the page.
-  function onPointerDownOutside(event: PointerEvent): void {
-    const inside = event.target instanceof Node && root.contains(event.target)
-    if (closesOnPointerDown(disclosure.isOpen(), inside)) disclosure.close("outside-pointer")
-  }
-
-  const disclosure = createDisclosure((open) => {
-    popover.hidden = !open
-    toggleButton.setAttribute("aria-expanded", String(open))
-    root.classList.toggle("is-open", open)
-    if (open) {
-      refreshDiagnosticsLink()
-      document.addEventListener("pointerdown", onPointerDownOutside, true)
-    } else {
-      document.removeEventListener("pointerdown", onPointerDownOutside, true)
-    }
-  })
-
-  function closeAndFocus(reason: "escape" | "outside-pointer" | "focus-left"): void {
-    if (disclosure.close(reason) === "toggle") toggleButton.focus()
-  }
-
-  toggleButton.addEventListener("click", () => disclosure.toggle())
-
-  root.addEventListener("keydown", (event) => {
-    if (!closesOnKey(event, disclosure.isOpen())) return
-    event.preventDefault()
-    // WHY: an Escape that reaches `window` also closes the find panel.
-    // This Escape only closed the popover.
-    event.stopPropagation()
-    closeAndFocus("escape")
-  })
-
-  root.addEventListener("focusout", (event) => {
-    const next = event.relatedTarget
-    const nextFocus = next === null ? "none" : next instanceof Node && root.contains(next) ? "inside" : "outside"
-    if (closesOnFocusOut(disclosure.isOpen(), nextFocus)) closeAndFocus("focus-left")
-  })
+  toggleButton.addEventListener("click", () => options.openSettings?.())
 
   return {
     element: root,
+    settingsElement: settingsRoot,
     destroy(): void {
-      document.removeEventListener("pointerdown", onPointerDownOutside, true)
+      settingsRoot.remove()
       window.clearInterval(elapsedTimer)
       unsubscribeState()
       client.awareness.off("change", onAwarenessChange)

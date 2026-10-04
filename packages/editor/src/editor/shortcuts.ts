@@ -65,6 +65,14 @@ export const TOGGLE_FOCUS_MODE_SHORTCUT = "Mod-Shift-Enter"
 // `Mod-Shift-l` and `Mod-Shift-k` are CodeMirror commands in a code block.
 export const TOGGLE_SOURCE_PANE_SHORTCUT = "Mod-Shift-e"
 
+// Unit 26A, the Settings dialog (`settings/settings-dialog.ts`). `Mod-,` is
+// the key that macOS apps and most editors use for their settings. A grep
+// of `packages/editor/src` and of the installed Milkdown, ProseMirror, and
+// CodeMirror packages found no binding for it. `main.ts` binds it with a
+// window listener, and the desktop app menu names it on its "Settings…"
+// item (`packages/desktop/src/main/app-menu.ts`).
+export const OPEN_SETTINGS_SHORTCUT = "Mod-,"
+
 // Round 22 (Unit 22C), line numbers: no shortcut, on purpose. The toggle is
 // in the toolbar (`#`) and in the command palette ("Toggle line numbers").
 // The keys with a letter that names it are taken: `Mod-Shift-l` selects

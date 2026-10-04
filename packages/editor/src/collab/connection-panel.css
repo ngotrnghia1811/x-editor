@@ -1,6 +1,7 @@
 /* Round 22 (V3 and A2): the connection control at the right end of the
-   status row (`connection-panel.ts`). A disclosure button shows the dot and
-   the state word, and opens the popover below it. */
+   status row (`connection-panel.ts`). One button shows the dot and the
+   state word. Unit 26A: a click opens the Settings dialog at the hub
+   section, where `.x-connection-settings` holds the hub controls. */
 .x-connection-status {
   position: relative;
   flex: none;
@@ -23,8 +24,7 @@
   font-size: 0.75rem;
 }
 
-.x-connection-toggle:hover,
-.x-connection-status.is-open .x-connection-toggle {
+.x-connection-toggle:hover {
   background: var(--x-chrome-hover-color, rgba(0, 0, 0, 0.06));
 }
 
@@ -42,33 +42,18 @@
   border: 0;
 }
 
-/* The popover opens below the button, aligned to its right edge, above
-   the document. */
-.x-connection-popover {
-  position: absolute;
-  top: calc(100% + 0.35rem);
-  right: 0;
-  z-index: 30;
-  box-sizing: border-box;
-  width: 30rem;
-  max-width: calc(100vw - 2rem);
+/* Unit 26A: the hub controls in the "Hub connection" section of Settings. */
+.x-connection-settings {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
-  padding: 0.75rem;
-  border: 1px solid var(--x-border-color, #d0d0d0);
-  border-radius: 6px;
-  background: var(--x-surface-color, #ffffff);
-  color: var(--x-chrome-text-color, #1a1a1a);
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
-  font-size: 0.8rem;
 }
 
-.x-connection-popover[hidden] {
-  display: none;
+.x-connection-settings-state {
+  font-weight: 600;
 }
 
-.x-connection-popover-detail {
+.x-connection-settings-detail {
   margin: 0;
   color: var(--x-chrome-muted-color, #666666);
   line-height: 1.35;
@@ -173,14 +158,14 @@
   color: var(--x-danger-color, #b3261e);
 }
 
-/* No empty line in the popover while there is no error. */
+/* No empty line in the hub controls while there is no error. */
 .x-connection-error:empty {
   display: none;
 }
 
 /* Section 2.4 of the brief (round 16): the "Act as hub" toggle, inside
-   the same connection panel. Round 22: its own row in the popover, below
-   the hub address. */
+   the same connection panel. Round 22: its own row, below the hub
+   address. */
 .x-hub-toggle {
   display: flex;
   flex-wrap: wrap;

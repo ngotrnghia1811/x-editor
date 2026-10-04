@@ -39,6 +39,11 @@ export function offlineStatusView(status: ReplicationStatus, hubConfigured: bool
 export interface OfflineStatus {
   element: HTMLElement
   update(status: ReplicationStatus, hubConfigured: boolean): void
+  // Unit 26A: the last values that `update` received, or null before the
+  // first update. The "Offline copy" section of Settings reads them.
+  current(): { status: ReplicationStatus; hubConfigured: boolean } | null
+  // Unit 26A: runs after each update. Returns the unsubscribe function.
+  subscribe(listener: () => void): () => void
 }
 
 export function createOfflineStatus(): OfflineStatus {
@@ -46,9 +51,18 @@ export function createOfflineStatus(): OfflineStatus {
   element.className = "x-sidebar-offline"
   element.hidden = true
 
+  let last: { status: ReplicationStatus; hubConfigured: boolean } | null = null
+  const listeners = new Set<() => void>()
+
   return {
     element,
+    current: () => last,
+    subscribe(listener): () => void {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
     update(status, hubConfigured): void {
+      last = { status, hubConfigured }
       const view = offlineStatusView(status, hubConfigured)
       element.hidden = view.text === null
       element.textContent = view.text ?? ""
@@ -58,6 +72,7 @@ export function createOfflineStatus(): OfflineStatus {
       element.dataset["available"] = String(status.available)
       element.dataset["total"] = String(status.total)
       element.dataset["pending"] = String(status.pending)
+      for (const listener of listeners) listener()
     },
   }
 }

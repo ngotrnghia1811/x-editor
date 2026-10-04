@@ -38,6 +38,11 @@ export interface SidebarOptions {
   onDelete: (id: string, request: SidebarDeleteRequest) => void
   // Unit 24B, S2: opens the Trash dialog (`trash/trash-panel.ts`).
   onOpenTrash: () => void
+  // Unit 26A: opens the Settings dialog (`settings/settings-dialog.ts`).
+  onOpenSettings: () => void
+  // Unit 26A: the key of Settings for this machine, for example "Cmd+,",
+  // for the tooltip of the gear button.
+  settingsShortcutText: string
 }
 
 export interface Sidebar {
@@ -61,7 +66,7 @@ export interface Sidebar {
 // switch-away-if-needed-then-delete sequence section 2.4 and section 2.5
 // require.
 export function createSidebar(options: SidebarOptions): Sidebar {
-  const { root, documentIndex, onOpen, onDelete, onOpenTrash } = options
+  const { root, documentIndex, onOpen, onDelete, onOpenTrash, onOpenSettings } = options
   root.classList.add("x-sidebar")
 
   const header = document.createElement("div")
@@ -87,7 +92,19 @@ export function createSidebar(options: SidebarOptions): Sidebar {
   trashButton.setAttribute("aria-haspopup", "dialog")
   trashButton.addEventListener("click", () => onOpenTrash())
 
-  header.append(collapseButton, newButton, trashButton)
+  // Unit 26A: the gear opens Settings. The accessible name is "Settings",
+  // and the tooltip names the key. WHY U+FE0E after the gear: it asks for
+  // the text form of the sign, not a coloured emoji.
+  const settingsButton = document.createElement("button")
+  settingsButton.type = "button"
+  settingsButton.className = "x-sidebar-settings-button"
+  settingsButton.textContent = "\u2699\uFE0E"
+  settingsButton.setAttribute("aria-label", "Settings")
+  settingsButton.title = `Settings (${options.settingsShortcutText})`
+  settingsButton.setAttribute("aria-haspopup", "dialog")
+  settingsButton.addEventListener("click", () => onOpenSettings())
+
+  header.append(collapseButton, newButton, trashButton, settingsButton)
 
   const list = document.createElement("ul")
   list.className = "x-sidebar-list"
