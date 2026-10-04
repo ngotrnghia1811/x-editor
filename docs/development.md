@@ -463,7 +463,7 @@ pnpm test
 pnpm build
 ```
 
-The unit tests after unit 26B: 883 tests (sync 24, editor 489, hub 257, desktop 113).
+The unit tests after unit 26B: 887 tests (sync 24, editor 489, hub 261, desktop 113).
 
 ### Checks in a real browser
 
