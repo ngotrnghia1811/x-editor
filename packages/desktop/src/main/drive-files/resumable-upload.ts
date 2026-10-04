@@ -105,6 +105,8 @@ export function contentRange(offset: number, length: number, total: number): str
 }
 
 class SessionGoneError extends Error {}
+const SESSION_GONE = Symbol("session gone")
+type ChunkResult = { done: DriveFileMeta } | { next: number }
 
 export async function resumableUpload(options: ResumableUploadOptions): Promise<DriveFileMeta> {
   const fetchImpl = options.fetchImpl ?? fetch
@@ -156,7 +158,7 @@ export async function resumableUpload(options: ResumableUploadOptions): Promise<
 
   // Sends one chunk, or asks for the state when `length` is 0 and the
   // file is not empty. Resolves the next offset, or the finished file.
-  async function putChunk(session: string, offset: number, length: number): Promise<{ done: DriveFileMeta } | { next: number }> {
+  async function putChunk(session: string, offset: number, length: number): Promise<ChunkResult> {
     const body = length > 0 ? await options.source.read(offset, length) : total === 0 ? new Uint8Array(0) : null
     const response = await send(session, {
       method: "PUT",
@@ -183,20 +185,14 @@ export async function resumableUpload(options: ResumableUploadOptions): Promise<
     for (;;) {
       if (signal?.aborted) throw new DriveFilesError("cancelled", DRIVE_ERROR_MESSAGES.cancelled)
       const length = Math.min(chunkBytes, total - offset)
-      let result: { done: DriveFileMeta } | { next: number }
-      try {
-        result = await putChunk(session, offset, length)
-      } catch (error) {
-        if (error instanceof SessionGoneError) {
-          if (reopened) throw new DriveFilesError("server", "The upload session of Google Drive ended two times. Try again later.")
-          reopened = true
-          session = await withAttempts(() => openSession())
-          offset = 0
-          options.onProgress?.(0, total)
-          continue
-        }
-        if (!isRetryable(error)) throw error
-        result = await recover(session, error)
+      const result = await sendOrRecover(session, offset, length)
+      if (result === SESSION_GONE) {
+        if (reopened) throw new DriveFilesError("server", "The upload session of Google Drive ended two times. Try again later.")
+        reopened = true
+        session = await withAttempts(() => openSession())
+        offset = 0
+        options.onProgress?.(0, total)
+        continue
       }
       if ("done" in result) {
         options.onProgress?.(total, total)
@@ -213,8 +209,26 @@ export async function resumableUpload(options: ResumableUploadOptions): Promise<
     throw error
   }
 
+  // One chunk, with the retry of a retryable failure. Resolves
+  // `SESSION_GONE` when the session ends, in the first request or in a
+  // status question of the retry. Unit 26B-fix, F4: the retry runs in its
+  // own `try`, so a 404 or a 410 during the retry also reaches the reopen.
+  async function sendOrRecover(currentSession: string, at: number, length: number): Promise<ChunkResult | typeof SESSION_GONE> {
+    try {
+      try {
+        return await putChunk(currentSession, at, length)
+      } catch (error) {
+        if (error instanceof SessionGoneError || !isRetryable(error)) throw error
+        return await recover(currentSession, error)
+      }
+    } catch (error) {
+      if (error instanceof SessionGoneError) return SESSION_GONE
+      throw error
+    }
+  }
+
   // After a retryable failure: wait, then ask the session for its state.
-  async function recover(currentSession: string, firstError: unknown): Promise<{ done: DriveFileMeta } | { next: number }> {
+  async function recover(currentSession: string, firstError: unknown): Promise<ChunkResult> {
     let lastError = firstError
     for (let attempt = 0; attempt + 1 < maxAttempts; attempt += 1) {
       await sleep(backoffDelayMs(attempt, options.random))

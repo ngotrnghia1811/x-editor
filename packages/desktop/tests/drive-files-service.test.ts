@@ -228,6 +228,24 @@ describe("upload", () => {
     expect(Buffer.compare(server.file(again.file.driveId)?.bytes ?? Buffer.alloc(0), bytes)).toBe(0)
   })
 
+  // Unit 26B-fix, F4: the session ends while the uploader asks for its
+  // state after a 503. The uploader must open a new session one time and
+  // finish, not stop with a generic error.
+  it("opens a new session when the session ends during the retry of a chunk (503, then 404)", async () => {
+    const service = await loggedInService()
+    const bytes = patterned(600 * 1024)
+    const filePath = await writeTemp("reopen.bin", bytes)
+    server.failNext({ method: "PUT", pathPrefix: "/upload/", status: 503 })
+    server.failNext({ method: "PUT", pathPrefix: "/upload/", status: 404, reason: "notFound" })
+    const sessionsBefore = server.state.requests.filter((request) => request.method === "POST" && request.path.startsWith("/upload/")).length
+    const answer = await service.upload("u1", filePath, "application/octet-stream", null, () => undefined)
+    if (!answer.ok) throw new Error(`${answer.kind}: ${answer.message}`)
+    expect(server.state.faults).toEqual([])
+    const sessionsAfter = server.state.requests.filter((request) => request.method === "POST" && request.path.startsWith("/upload/")).length
+    expect(sessionsAfter - sessionsBefore).toBe(2)
+    expect(Buffer.compare(server.file(answer.file.driveId)?.bytes ?? Buffer.alloc(0), bytes)).toBe(0)
+  })
+
   it("stops at once for a full Drive, with no retry", async () => {
     const service = await loggedInService()
     const filePath = await writeTemp("a.txt", Buffer.from("x"))
