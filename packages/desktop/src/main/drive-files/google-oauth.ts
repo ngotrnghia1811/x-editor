@@ -89,7 +89,8 @@ interface RedirectResult {
 }
 
 // Waits for the one redirect of the browser. Rejects on an error answer of
-// Google, a wrong `state`, the time limit, or a stop through `signal`.
+// Google, the time limit, or a stop through `signal`. A request with a
+// wrong `state` gets a 400 and changes nothing.
 function waitForRedirect(state: string, options: LoopbackLoginOptions, consentUrlFor: (redirectUri: string) => string): Promise<RedirectResult> {
   const timeoutMs = options.timeoutMs ?? LOGIN_TIMEOUT_MS
   return new Promise((resolve, reject) => {
@@ -105,10 +106,14 @@ function waitForRedirect(state: string, options: LoopbackLoginOptions, consentUr
         response.end("Not found.")
         return
       }
+      // Unit 26B-fix, F8: an answer with a wrong `state` is not the answer
+      // of this login, for example a request of another local program. It
+      // gets a 400, and the login goes on waiting for the real redirect
+      // until the time limit. PKCE keeps a stolen code useless anyway.
       if (url.searchParams.get("state") !== state) {
         response.writeHead(400, { "content-type": "text/plain; charset=utf-8" })
-        response.end(PAGE_FAILED)
-        finish(new DriveFilesError("auth", "The Google login answer did not match this login, so the app refused it. Try again."))
+        response.end("This answer does not belong to the running x-editor login.")
+        console.warn("[desktop] the Google login refused a loopback request with a wrong state and goes on waiting")
         return
       }
       if (errorParam || !code) {

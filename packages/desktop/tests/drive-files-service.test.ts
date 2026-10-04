@@ -103,6 +103,27 @@ describe("login and logout", () => {
     expect(existsSync(driveTokenFilePath(path.join(dir, "user-data")))).toBe(false)
   })
 
+  // Unit 26B-fix, F8: a local request with a wrong state gets a 400, and
+  // the login goes on waiting for the real answer of the browser.
+  it("answers 400 to a loopback request with a wrong state and keeps waiting for the real redirect", async () => {
+    let wrongStateStatus = 0
+    const service = makeService({
+      openUrl: async (url) => {
+        const redirectUri = new URL(url).searchParams.get("redirect_uri") ?? ""
+        const wrong = await fetch(`${redirectUri}/?code=stolen&state=wrong`)
+        wrongStateStatus = wrong.status
+        await wrong.body?.cancel()
+        const response = await fetch(url)
+        await response.body?.cancel()
+      },
+    })
+    await service.init()
+    const status = await service.login()
+    expect(wrongStateStatus).toBe(400)
+    expect(status.state).toBe("logged-in")
+    expect(status.message).toBeNull()
+  })
+
   it("names a denied consent", async () => {
     server.setDenyConsent(true)
     const service = makeService()
