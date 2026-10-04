@@ -17,6 +17,23 @@
 - `pnpm install-fleet` writes the Google OAuth client file `google-oauth-client.json` into the user data folder of each installed app, from the `.env` file of this Mac.
 - New checks: `node scripts/verify-files-browser.mjs`, `node scripts/verify-drive-files.mjs` (the real Drive check), and 11 rows in `pnpm verify-desktop` against a fake Drive server.
 
+### File storage checks and fixes (unit 26B-fix)
+
+- An upload of another machine with no progress for more than 15 minutes shows as `Stalled on <machine>`, in the warning colour, with **Remove**. The uploading machine writes its progress time into the row at most once a minute.
+- Each upload batch checks the folder `x-editor files` again. A folder in the Drive trash gets a new folder, so no file goes into the trash.
+- Two machines that make the folder at the same time now keep the same folder: each one lists the folders again after its create and keeps the oldest.
+- An upload goes on after its session ends during a retry, for example a 503 and then a 404.
+- **Log out** during a token refresh no longer leaves a token file behind.
+- A local request with a wrong `state` during the Google login gets a 400, and the login goes on waiting.
+- Each answer of the image scheme `x-editor-file` has `content-security-policy: default-src 'none'; sandbox` and `x-content-type-options: nosniff`.
+- The File storage channels answer only the app page of the main window.
+- The desktop app writes `drive-login-status.json` into its user data folder: the login state, the account, the protection of the token, and the result of a token check at each start. The token check makes one Drive call. The file holds no secret.
+- New: `node scripts/check-drive-login.mjs` prints that state for this Mac, `my-mini`, and `my-linux`. It never reads a token.
+- `node scripts/verify-drive-files.mjs --second-token-dir` adds a second login of the same account. It must find the same folder and read the same bytes. An observation row names the answer of Drive to an upload into a folder in the trash.
+- The fake Drive server now gives each Cloud project access to its own files only, the way `drive.file` works.
+- `pnpm verify-desktop` runs the token through `safeStorage` with the test key store of Chromium, and checks the token after a restart (76 rows).
+- `pnpm install-fleet` has a new launch row: the installed app reads its OAuth client file from a user data folder with the name that `install-fleet` writes to.
+
 ### Settings
 
 - One Settings dialog with six sections: **Hub connection**, **Theme**, **Offline copy**, **File storage**, **Keyboard shortcuts**, and **About**.

@@ -270,7 +270,13 @@ First, log in to Google one time on each machine:
 ![File storage in Settings, logged in](images/file-storage.png)
 
 The app keeps the login. You log in again only after **Log out**, or when
-Google ends the login. The section then shows **Log in again**.
+Google ends the login. The section then shows **Log in again**. While the
+Google Cloud project is in Testing mode, Google ends each login after 7 days.
+
+At each start, the app reads the saved login and makes one small Drive call
+to make sure that the login still works. On macOS, the Keychain can ask
+**x-editor wants to use your confidential information** after an app update.
+Click **Always Allow** to keep the login.
 
 Then upload and use files:
 
@@ -396,6 +402,7 @@ A theme that another machine chooses while the picker is open moves the
 - The table sorts the files by the upload time, newest first.
 - The columns are Name, Type, Size, Date, Machine, and Actions.
 - A row that another machine uploads now says `Uploading on <machine>`.
+- A row of another machine with no progress for more than 15 minutes says `Stalled on <machine>`, in the warning colour. That machine closed the app or lost its network. Click **Remove**, or wait. The uploading machine writes its progress time into the row at most once a minute.
 - A failed upload keeps its row with the reason. **Remove** takes the row away.
 - If the app closes during an upload, the row says `The upload stopped because the app closed.` at the next start.
 - **Clear cache** in **File storage** removes the copies of the images on this machine. The app downloads an image again when a document shows it.

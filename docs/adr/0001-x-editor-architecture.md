@@ -88,7 +88,7 @@
   - Notification channels expire in at most 1 day for `files` and 1 week for `changes`, and they never renew on their own.
   - Drive v3 exposes no `etag` on the `File` resource and no conditional-write precondition. Concurrent writers overwrite each other, with no server-enforced lock and no transaction. An append-only chunk log avoids this problem, because each write creates a new immutable object. No write overwrites shared state.
   - Google classifies `drive.appdata` and `drive.file` as non-sensitive scopes, and Google states that a non-sensitive scope needs no additional security assessment. Restricted scopes such as `drive`, `drive.readonly`, and `drive.metadata` need an annual CASA security assessment, so the project avoids them.
-  - Google's personal-use exception applies here, because one person owns all 3 machines: "One use case is if you are the only user of your app or if your app is used by only a few users, all of whom are known personally to you." The project first stayed in Testing mode with 3 test users. On 2026-10-04 the user moved the Cloud project to "In production", because Testing mode ends each refresh token after 7 days (Decision 10).
+  - Google's personal-use exception applies here, because one person owns all 3 machines: "One use case is if you are the only user of your app or if your app is used by only a few users, all of whom are known personally to you." The project stays in Testing mode with 3 test users for now. The user plans to publish the Cloud project to "In production" with the current Branding links (Decision 10). A login made in Testing mode ends after 7 days, because Testing mode ends each refresh token after 7 days.
   - The chunk layout borrows the content-chunking pattern from `vrtmrz/obsidian-livesync` (MIT license). This pattern also brings chunk-level conflict handling at the chunk boundary. The project can add that project's end-to-end encryption pattern later, where the remote stores ciphertext only. This addition is optional. It is not a locked requirement of this ADR.
   - The object-storage-backed document store design borrows from `jamsocket/y-sweet` (MIT license). Upstream stewardship weakened after the Jamsocket platform ended on 2026-03-04. The project treats `y-sweet` as a design reference, not as a runtime dependency.
   - The compaction cycle borrows the snapshot-plus-scattered-updates pattern from Loro. Automerge's `StorageAdapter` contract documents the same concurrent-write safety property, for the same reason: writes append rather than overwrite.
@@ -260,9 +260,11 @@
   - Each desktop app uploads by itself, from its Electron main process (`packages/desktop/src/main/drive-files/`). The hub takes no part.
     - Scope `drive.file` only, in one consent with `access_type=offline` and `prompt=consent`, through the loopback flow with PKCE in the system browser. The app refuses a login that does not grant `drive.file`.
     - The token stays in the user data folder with mode 600, encrypted with Electron `safeStorage` when the system has a key store.
+    - Unit 26B-fix: the app writes `drive-login-status.json` into the same folder at each change of the login state, and after one token check at each start. The token check reads the token and makes one authorized Drive call. The file holds no secret. `node scripts/check-drive-login.mjs` reads it on each machine, with the mode of the token file and never its content.
     - The folder `x-editor files` is visible in Drive. Sharing stays restricted to the account of the user.
     - A resumable upload with `fetch`, in chunks of 4 MiB, with truncated exponential backoff. The limit is 100 MB for each file, checked before the upload starts.
     - Remove moves the file to the Drive trash. It never deletes a file for good.
+    - Unit 26B-fix: the File storage channels answer only the top frame of the main window on the app page. Each answer of the image scheme has `content-security-policy: default-src 'none'; sandbox` and `x-content-type-options: nosniff`.
   - The Markdown of a document keeps the Drive view address, `https://drive.google.com/file/d/<id>/view`. Only the display changes: a link shows as a chip, and the desktop app shows an image through the scheme `x-editor-file://drive/<id>`, served by the main process from a disk cache or from Drive.
   - The installed apps get the OAuth client from `google-oauth-client.json` in the user data folder. `pnpm install-fleet` writes it from the `.env` file of this Mac, on stdin. The build holds no client value.
 - **Reasons:**
@@ -272,7 +274,8 @@
   - A desktop client cannot add a scope later, and Google keeps at most 100 refresh tokens for each account and client. So the app asks once, and starts no new consent while a token works.
   - `files.create` of the Google library opens no resumable session. A small `fetch` uploader can, and it keeps the Google libraries out of the desktop app.
   - A view address opens in any browser that is signed in to the account, so an exported document keeps working links. The window allows no network image (Content-Security-Policy), and the page has no token, so only the main process can fetch the image bytes.
-  - The synced folder id lets every machine upload into the same folder. Two machines can make the folder at the same time, so each machine looks for a folder of that name first, and makes the folder again when the synced id is gone or in the trash.
+  - The synced folder id lets every machine upload into the same folder. A machine with no synced id looks for a folder of that name first, and makes the folder only when it finds none. The first search does not stop a race: two machines with no synced id can both find no folder and both make one. So each machine lists the folders again after its create, keeps the oldest folder (the smaller id for the same time), and moves its own new empty folder to the Drive trash. The synced id then converges on that folder.
+  - Each upload batch checks the folder again, so a folder that the user moved to the Drive trash gets no new file. The app then makes a new folder. A batch is a set of uploads with less than 10 seconds between them. The answer of real Drive to an upload into a folder in the trash is Not verified, so the fake Drive server models a 404 and an accepted upload, and the check covers both. `scripts/verify-drive-files.mjs` records the real answer in an observation row.
 - **Rejected alternatives:**
   - The upload through the hub: not chosen by the user for this unit.
   - One table for each document, or a new document kind: more UI for one person with one Drive folder.
@@ -281,10 +284,12 @@
   - The client secret in the build output: an installed desktop app cannot keep it secret, and the project rule keeps it out of git and every build.
 - **Consequences:**
   - The browser build shows the table and the chips and opens the links, but cannot upload, download, remove, or show a Drive image. It says that these need the desktop app.
-  - A row from a page that closed during its upload stays "uploading" until that machine starts again, and then says that the upload stopped.
+  - The uploading machine writes the time of its last progress into the row, at most once a minute. Another machine shows an uploading row with no progress for more than 15 minutes as "Stalled" in the warning colour, with Remove. The row stays "uploading" in the synced list. The uploading machine marks its own row failed at its next start, with the reason that the upload stopped. WHY 15 minutes: one chunk of 4 MiB ends in less than 15 minutes on any link faster than 5 KB/s, and the margin covers a clock difference of a few minutes between machines.
   - A Drive file that the user deletes in Drive keeps its row. Download then says that Drive does not have the file any more.
   - On Ubuntu with no keyring, the token has no encryption, only the file mode 600.
-  - The real Google path is proven by `scripts/verify-drive-files.mjs` only. Every test uses the fake Drive server (`scripts/lib/fake-drive-server.mjs`).
+  - The real Google path is proven by `scripts/verify-drive-files.mjs` only. Every test uses the fake Drive server (`scripts/lib/fake-drive-server.mjs`). Unit 26B-fix: the fake server keeps the Cloud project and the login of each file, and a token sees only the files of its project. `--second-token-dir` adds a second login of the same account with its own token folder, which must find the same folder and read the same bytes.
+  - A login made while the Cloud project is in Testing mode ends after 7 days. Settings then shows Log in again.
+  - The macOS build has no signing identity. Inference: the Keychain can ask the user again after an app update before `safeStorage` decrypts the token. The login status file shows a token check that waits, and whether a login of an earlier app works after an update. Not verified on a real install yet.
 
 ## Markdown fidelity contract
 

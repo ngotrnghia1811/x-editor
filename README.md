@@ -175,6 +175,8 @@ that uploaded it.
 - **Remove** moves the file to the Drive trash, and **Undo** brings it back. Google empties the Drive trash after 30 days.
 - In a browser with no desktop app, the table and the chips show, and a link opens. Upload, Download, Remove, and the images need the desktop app.
 - Each installed app needs the Google OAuth client file. `pnpm install-fleet` copies it from the `.env` file of the Mac that runs the install. [docs/development.md](docs/development.md) has the steps.
+- An upload of another machine with no progress for more than 15 minutes shows as `Stalled on <machine>`, in the warning colour, with **Remove**.
+- `node scripts/check-drive-login.mjs` prints the login state of File storage on each machine: logged in or not, the account, the protection of the token, and the result of the token check at the last start. It prints no token.
 
 ## Google Drive storage (optional)
 
@@ -249,6 +251,8 @@ heading, `- ` for a list, `> ` for a quote, or `**text**` for bold.
 - A pasted image file is refused, because a pasted image does not sync. Drag the image file onto the Files table, and insert it from there.
 - The Files table needs the desktop app to upload. The iPad has no upload yet.
 - On Ubuntu with no keyring, the Google token of File storage has no encryption. Only its file mode (600) protects it.
+- While the Google Cloud project of the OAuth client is in Testing mode, Google ends each login of File storage after 7 days.
+- The macOS app has no signing identity, so the Keychain can ask for access again after an app update. `node scripts/check-drive-login.mjs` shows a token check that waits.
 - The Ubuntu AppImage runs without the Chromium sandbox on Ubuntu 24.04 defaults.
 - A delete that waits in the queue does not see an edit on another machine that only removed text. That delete runs.
 - Offline edits in a document that is then deleted do not reach the Trash. The Trash holds the hub copy.

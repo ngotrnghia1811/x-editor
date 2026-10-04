@@ -82,13 +82,14 @@ that every native binary exists on disk.
 | `pnpm drive-login` | Asks Google for the Drive token of the hub. |
 | `pnpm drive-verify` | Writes, compacts, restores, and deletes real Drive chunks. |
 | `pnpm diagnostics` | Runs the webview diagnostics of ADR Decision 7. |
-| `pnpm verify-desktop` | Checks the Electron app on this machine (61 rows). |
+| `pnpm verify-desktop` | Checks the Electron app on this machine (76 rows). |
 | `pnpm verify-fleet` | Checks all three machines (46 rows). |
 | `pnpm verify-fleet-sigint` | Tests Ctrl+C of `verify-fleet` with fake machines. |
 | `pnpm verify-appimage` | Builds and checks the AppImage on the Ubuntu machine (29 rows). |
 | `pnpm build-appimage` | Builds the AppImage on the Ubuntu machine itself. |
 | `pnpm install-fleet` | Builds and installs the packaged app on all three machines. |
-| `pnpm install-fleet-harness` | Tests `install-fleet` with fake machines (32 tests). |
+| `pnpm install-fleet-harness` | Tests `install-fleet` with fake machines (45 tests). |
+| `node scripts/check-drive-login.mjs` | Prints the File storage login state of the installed app on each machine, read-only, with no token. |
 
 ## Environment variables
 
@@ -100,6 +101,7 @@ that every native binary exists on disk.
 | `X_EDITOR_DRIVE` | hub | `1` turns the Drive tier on. Any other value keeps it off. |
 | `X_EDITOR_GOOGLE_CLIENT_ID`, `X_EDITOR_GOOGLE_CLIENT_SECRET` | hub, desktop, `install-fleet`, `verify-drive-files` | The OAuth client for Drive. The desktop app reads them before `google-oauth-client.json`. |
 | `X_EDITOR_TEST_DRIVE_BASE_URL` | desktop, `verify-drive-files` | A fake Drive server for a test run, for example `http://127.0.0.1:4555`. Only a loopback `http` address with a port works. |
+| `X_EDITOR_TEST_SAFE_STORAGE` | desktop, `verify-desktop` | `1` in a test run with a fake Drive server: the token goes through Electron `safeStorage`. Use it only with the test key store of Chromium (`--use-mock-keychain` on macOS, `--password-store=basic` on Linux). |
 | `X_EDITOR_ALLOWED_ORIGINS` | hub | More allowed origins, separated by commas. |
 | `X_EDITOR_DEV` | desktop | `1` loads the Vite dev server instead of the built editor. |
 | `X_EDITOR_DIAGNOSTICS` | desktop | `1` opens the window with the diagnostics panel. |
@@ -327,6 +329,13 @@ the Google Drive of the user. The hub takes no part. The code:
   - `token-store.ts`: the token file `google-drive-token.json` in the user data folder, mode 600, encrypted with Electron `safeStorage` when the system has a key store.
   - `file-cache.ts`: the disk cache of the images, at most 256 MB, in `drive-file-cache/` of the user data folder.
   - `drive-files-electron.ts`: the IPC channels `files:*`, and the scheme `x-editor-file://drive/<id>` that serves the image bytes to the page.
+    - Unit 26B-fix: each channel answers only the top frame of the main window on the app page (`isTrustedIpcSender` of `navigation-policy.ts`). Any other frame gets an error.
+    - Unit 26B-fix: each answer of the scheme has `content-security-policy: default-src 'none'; sandbox` and `x-content-type-options: nosniff`.
+  - `login-status.ts`: the login status file `drive-login-status.json` (unit 26B-fix). See [The login status file](#the-login-status-file).
+- Unit 26B-fix, the folder `x-editor files`:
+  - Each upload batch checks the folder again. A batch is a set of uploads with less than 10 seconds between them. A folder in the Drive trash, or a deleted folder, gets a new folder.
+  - After a create, the app lists the folders again and keeps the oldest one, so two machines that make the folder at the same time use the same folder. The new empty folder of the machine goes to the Drive trash.
+- Unit 26B-fix, a stalled upload: the uploading machine writes the time of its last progress into the row (`updatedAt`), at most once a minute. Another machine shows an uploading row with no progress for more than 15 minutes as `Stalled on <machine>`.
 
 The IPC channels are `files:get-status`, `files:status-changed`,
 `files:login`, `files:cancel-login`, `files:logout`, `files:upload`,
@@ -358,6 +367,39 @@ has only the `basic_text` back end, which uses a fixed key. The app then
 keeps the token as plain JSON in the mode-600 file, and **File storage**
 says so.
 
+### The login status file
+
+Unit 26B-fix. The desktop app writes `drive-login-status.json` into its user
+data folder, with mode 600:
+
+- at the start, with the token check `running`, before the app reads the token,
+- after the token check of the start: the app reads the token and makes one authorized Drive call (`about`), with no retry,
+- at each change of the login state: Log in, Log out, and a login that Google ends.
+
+The file names the login state, the account, the protection of the token
+(`safe-storage` with the back end `keychain` or a Linux keyring, or
+`file-permissions`), the mode of the token file, the source of the OAuth
+client, the user data folder name, and the result of the token check
+(`ok`, `no-token`, `unreadable`, `login-expired`, `network`, `drive-error`, or
+`not-configured`). It also keeps the change time of the app at the login, so a
+later check can tell that a login of an earlier app works after an update.
+The file holds no token, no client id, and no client secret.
+
+`node scripts/check-drive-login.mjs` reads the file on this Mac, `my-mini`,
+and `my-linux`, over SSH, and prints one row for each machine:
+
+```sh
+node scripts/check-drive-login.mjs
+node scripts/check-drive-login.mjs --host my-mini
+node scripts/check-drive-login.mjs --local --dir <folder>
+```
+
+- It reads the status file, and only the mode and the change time of the token file and of the client file. It never reads their content.
+- It changes nothing, and it does not start, quit, or touch the app.
+- A token check that runs for more than 2 minutes shows as waiting, for example for a Keychain prompt.
+- With no status file, the app is older than unit 26B-fix, or it did not start since the install. The row then says `no` for a missing token file.
+- The exit code is 1 only when a machine gives no answer.
+
 ### The fake Drive server
 
 `scripts/lib/fake-drive-server.mjs` answers the part of Google that the
@@ -368,7 +410,10 @@ it on a free loopback port:
 - `packages/desktop/tests/drive-files-service.test.ts` runs the whole client under plain Node.
 - `pnpm verify-desktop` starts the app with `X_EDITOR_TEST_DRIVE_BASE_URL=http://127.0.0.1:<port>` and fake client values.
   - The app accepts only an `http` address on 127.0.0.1 or localhost with a port in that variable.
-  - In a test run, the app keeps the token as plain JSON, never in the Keychain, and opens no Finder window after a download.
+  - In a test run, the app never uses the Keychain or the keyring of the user, and opens no Finder window after a download.
+  - Unit 26B-fix: `verify-desktop` sets `X_EDITOR_TEST_SAFE_STORAGE=1` and the test key store of Chromium (`--use-mock-keychain` on macOS, `--password-store=basic` on Linux). The token goes through `safeStorage`, and a row makes sure that the token file decrypts with the fixed key of the test key store only. A second row makes sure that the token check after a restart decrypts the token and makes one Drive call.
+- Unit 26B-fix: the server models the access rule of `drive.file`. Each file keeps its Cloud project (the OAuth client id) and the login that made it. A token sees only the files of its project, with any login of the same account. A test fails when another project can read a file.
+- Unit 26B-fix: an upload into a folder in the Drive trash answers 404 by default. `setTrashedParentMode("accept")` puts the file into the folder, as a trashed file. The answer of real Drive is Not verified, so the tests cover both.
 
 ### Check the real Google Drive
 
@@ -381,7 +426,18 @@ your real Google Drive. It uses its own token folder,
 3. It finds or makes the folder `x-editor files`.
 4. It uploads one small text file and one small PNG with the resumable upload.
 5. It reads the metadata, downloads both files, and compares the bytes. It reads the PNG the way an inline image does, and checks the view address.
-6. It moves both files to the Drive trash, then deletes both for good. The folder stays.
+6. Unit 26B-fix, with `--second-token-dir`: a second login of the same account, with its own token folder (default `.x-editor-data/verify-drive-files-second/`). Click **Allow** a second time. The second login must find the same folder, download both files with the same bytes, and read the PNG bytes with an empty cache. This is the path of a second machine.
+7. Unit 26B-fix: it makes a test folder of its own, moves it to the Drive trash, and uploads one small file into it. An observation row names the answer of Drive (404, or accepted). It deletes both for good.
+8. It moves both files to the Drive trash, then deletes both for good. The folder stays.
+
+```sh
+node scripts/verify-drive-files.mjs --second-token-dir
+node scripts/verify-drive-files.mjs --second-token-dir <folder>
+```
+
+The second token folder must differ from the first one. In `--fake` mode the
+second login always runs, and a login of another Cloud project must see
+neither the folder nor the files.
 
 Each step prints `PASS` or `FAIL`, then a `RESULT:` line. The script never
 prints a token or the client secret. Run `node scripts/verify-drive-files.mjs --fake`
@@ -463,7 +519,7 @@ pnpm test
 pnpm build
 ```
 
-The unit tests after unit 26B: 887 tests (sync 24, editor 489, hub 261, desktop 113).
+The unit tests after unit 26B-fix: 913 tests (sync 24, editor 491, hub 271, desktop 127).
 
 ### Checks in a real browser
 
@@ -476,7 +532,7 @@ Each script does these steps:
 
 - `node scripts/verify-settings-browser.mjs` checks the Settings dialog. It opens the dialog with the gear, with `Mod+,`, with the connection status, and with **About x-editor**. It connects and disconnects, changes the theme, and checks the focus trap, every theme, and a 480 pixel window.
 - `node scripts/verify-trash-browser.mjs` checks the Trash dialog. It also proves that **Undo** leaves no copy in the trash. It also proves that a delete while the page is disconnected keeps a document that another client changed later.
-- `node scripts/verify-files-browser.mjs` checks the Files table in the browser build. It writes rows to the hub as another machine, and checks the table, Insert, the chips, the Markdown export, Copy link, Open in browser, and the messages that name the desktop app. A Playwright route answers every request to `drive.google.com`, so no request leaves the machine.
+- `node scripts/verify-files-browser.mjs` checks the Files table in the browser build. It writes rows to the hub as another machine, and checks the table, Insert, the chips, the Markdown export, Copy link, Open in browser, and the messages that name the desktop app. Unit 26B-fix: it also writes two uploading rows of other machines, and makes sure that the row with no progress for 20 minutes shows as stalled and the fresh row does not. A Playwright route answers every request to `drive.google.com`, so no request leaves the machine.
 - `node scripts/verify-offline-browser.mjs` checks the offline copy and the full-text search of quick open. It also measures a first copy of 200 documents of mixed size and the time of one search.
 - `node scripts/capture-docs-screenshots.mjs` makes the screenshots in `docs/images` again, with sample text only. Each image must be at most 1280 x 800 pixels and less than 200 KB, and all images together less than 3 MB. Pass `--out <dir>` to write them to another folder.
 
@@ -675,6 +731,7 @@ pnpm install-fleet
        - A row makes sure that each renderer process runs with the Chromium sandbox: seccomp mode 2 and a namespace of its own.
        - The row is a WARN, not a FAIL, when the `AppRun` script of the AppImage added `--no-sandbox` because unprivileged user namespaces do not work. The row names the reason, for example `kernel.apparmor_restrict_unprivileged_userns=1`.
        - Every other sandbox failure is a FAIL.
+     - Unit 26B-fix: the check copies the OAuth client file that the install wrote into the temporary profile, with mode 600. A row makes sure that the app log says `File storage uses the Google OAuth client from the user-data-file`, and that the login status file of the app names the same source and the user data folder name `@x-editor/desktop`. The row is SKIP when this Mac has no client. The profile has no Google token, so the app makes no Google request.
      - SIGTERM quits the app. All its processes must end within 20 s, and the temporary profile goes.
   8. Cleanup: the temporary folder goes, with the clone, `node_modules`, and the build output.
 - The `RESULT:` line counts WARN rows apart, for example `RESULT: 42 passed, 0 failed, 0 skipped, 1 warning`. A WARN row does not change the exit code. A run with no WARN row prints the line with no warning count.
@@ -708,6 +765,7 @@ The test runs these cases:
 - A fake builder that fails with a compile error: no retry.
 - Unit 26B: the Google OAuth client file goes to the fake machine on stdin, with the exact JSON of a fake `.env` file, and no log holds the values. A `.env` file with no client gives a SKIP row.
 - Unit 26B: the real app runs from an AppImage outside the `--dest` folder. The test install goes on and quits nothing.
+- Unit 26B-fix: the launch row of the OAuth client file passes in a normal install, is SKIP with no client in `.env`, and fails when the app finds no client file.
 
 ## Machine setup
 
