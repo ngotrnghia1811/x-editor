@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { driveFileSchemeUrl, driveIdFromSchemeUrl, placeholderSvg } from "../src/main/drive-files/drive-file-scheme"
+import { driveFileSchemeUrl, driveIdFromSchemeUrl, placeholderSvg, schemeResponseHeaders } from "../src/main/drive-files/drive-file-scheme"
 import { backoffDelayMs, DriveFilesError, kindForStatus, readErrorReason, withRetry } from "../src/main/drive-files/drive-errors"
 import { safeFileName, uniqueDownloadPath } from "../src/main/drive-files/download-target"
 import { createFileCache } from "../src/main/drive-files/file-cache"
@@ -168,6 +168,19 @@ describe("download names and the image scheme", () => {
     const taken = new Set([path.join(dir, "a.txt"), path.join(dir, "a (1).txt")])
     expect(await uniqueDownloadPath(dir, "a.txt", async (candidate) => taken.has(candidate))).toBe(path.join(dir, "a (2).txt"))
     expect(await uniqueDownloadPath(dir, "README", async () => false)).toBe(path.join(dir, "README"))
+  })
+
+  // Unit 26B-fix, F9: an SVG from Drive can hold a script. The headers
+  // keep any answer of the scheme from running one, even when a page
+  // opens the address as a document.
+  it("sends a Content-Security-Policy with sandbox and nosniff with each answer of the scheme", () => {
+    expect(schemeResponseHeaders("image/svg+xml")).toEqual({
+      "content-type": "image/svg+xml",
+      "cache-control": "no-store",
+      "content-security-policy": "default-src 'none'; sandbox",
+      "x-content-type-options": "nosniff",
+    })
+    expect(schemeResponseHeaders("image/png")["content-security-policy"]).toBe("default-src 'none'; sandbox")
   })
 
   it("reads the Drive id of a scheme address only", () => {

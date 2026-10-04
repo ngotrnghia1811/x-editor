@@ -1,7 +1,7 @@
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 import { describe, expect, it } from "vitest"
-import { isAllowedNavigationTarget, isSafeExternalUrl, type AppPageLocation } from "../src/main/navigation-policy"
+import { isAllowedNavigationTarget, isSafeExternalUrl, isTrustedIpcSender, type AppPageLocation } from "../src/main/navigation-policy"
 
 // Round 18 audit minor fix: only the app's own editor page can load in the
 // app window, and only a web or mail link can leave the app.
@@ -62,5 +62,26 @@ describe("isSafeExternalUrl", () => {
     expect(isSafeExternalUrl("javascript:alert(1)")).toBe(false)
     expect(isSafeExternalUrl("vscode://file/etc/passwd")).toBe(false)
     expect(isSafeExternalUrl("not a url")).toBe(false)
+  })
+})
+
+// Unit 26B-fix, F10: the Files channels answer only the top frame of the
+// main window, and only while it shows the app page.
+describe("isTrustedIpcSender", () => {
+  const indexHtmlPath = path.join(path.sep, "Applications", "x-editor.app", "Contents", "Resources", "editor", "index.html")
+  const appPage: AppPageLocation = { kind: "file", indexHtmlPath }
+  const appUrl = `${pathToFileURL(indexHtmlPath).href}?room=r1`
+
+  it("accepts the top frame of the main window on the app page", () => {
+    expect(isTrustedIpcSender({ frameUrl: appUrl, isMainWindow: true, isMainFrame: true }, appPage)).toBe(true)
+    expect(isTrustedIpcSender({ frameUrl: "http://localhost:5173/?diagnostics=1", isMainWindow: true, isMainFrame: true }, { kind: "dev-server", origin: "http://localhost:5173" })).toBe(true)
+  })
+
+  it("refuses a child frame, another window, another page, and a frame with no address", () => {
+    expect(isTrustedIpcSender({ frameUrl: appUrl, isMainWindow: true, isMainFrame: false }, appPage)).toBe(false)
+    expect(isTrustedIpcSender({ frameUrl: appUrl, isMainWindow: false, isMainFrame: true }, appPage)).toBe(false)
+    expect(isTrustedIpcSender({ frameUrl: "data:text/html,<p>x</p>", isMainWindow: true, isMainFrame: true }, appPage)).toBe(false)
+    expect(isTrustedIpcSender({ frameUrl: "https://example.com/", isMainWindow: true, isMainFrame: true }, appPage)).toBe(false)
+    expect(isTrustedIpcSender({ frameUrl: null, isMainWindow: true, isMainFrame: true }, appPage)).toBe(false)
   })
 })

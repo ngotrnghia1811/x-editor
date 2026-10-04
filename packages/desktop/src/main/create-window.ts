@@ -45,6 +45,12 @@ function resolveEditorIndexHtml(): string {
   return path.join(__dirname, "..", "..", "..", "editor", "dist", "index.html")
 }
 
+// Where the editor page of the window lives. Unit 26B-fix, F10: the IPC
+// handlers of the Files table use the same answer to check the sender.
+export function resolveAppPage(): AppPageLocation {
+  return process.env["X_EDITOR_DEV"] === "1" ? { kind: "dev-server", origin: DEV_SERVER_URL } : { kind: "file", indexHtmlPath: resolveEditorIndexHtml() }
+}
+
 // Opens a link in the operating system's own handler, but only for a URL
 // that `isSafeExternalUrl` allows. Every other URL is refused with a log
 // line. A failed open is logged too, never dropped.
@@ -112,10 +118,7 @@ export function createMainWindow(bounds: InitialWindowBounds): BrowserWindow {
     if (!window.isDestroyed() && !window.isVisible()) window.show()
   })
 
-  const appPage: AppPageLocation =
-    process.env["X_EDITOR_DEV"] === "1"
-      ? { kind: "dev-server", origin: DEV_SERVER_URL }
-      : { kind: "file", indexHtmlPath: resolveEditorIndexHtml() }
+  const appPage = resolveAppPage()
 
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
     callback({

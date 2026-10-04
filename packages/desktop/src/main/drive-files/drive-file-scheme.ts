@@ -32,6 +32,23 @@ export function driveIdFromSchemeUrl(url: string): string | null {
   return isDriveId(id) ? id : null
 }
 
+// Unit 26B-fix, F9: the headers of each answer of the scheme. WHY the
+// policy: Drive keeps any file, and an SVG can hold a script. An image
+// element never runs that script, but a page that opens the address as a
+// document can. `default-src 'none'; sandbox` stops every script and
+// every load of such a document, and `nosniff` keeps the browser on the
+// type that the answer names.
+export const SCHEME_CONTENT_SECURITY_POLICY = "default-src 'none'; sandbox"
+
+export function schemeResponseHeaders(mimeType: string): Record<string, string> {
+  return {
+    "content-type": mimeType,
+    "cache-control": "no-store",
+    "content-security-policy": SCHEME_CONTENT_SECURITY_POLICY,
+    "x-content-type-options": "nosniff",
+  }
+}
+
 function escapeXml(text: string): string {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
 }

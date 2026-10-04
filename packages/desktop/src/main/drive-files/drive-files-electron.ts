@@ -1,7 +1,7 @@
 import os from "node:os"
 import path from "node:path"
 import { describeError } from "@x-editor/hub"
-import { app, ipcMain, protocol, safeStorage, shell, type BrowserWindow } from "electron"
+import { app, ipcMain, protocol, safeStorage, shell, type BrowserWindow, type IpcMainInvokeEvent } from "electron"
 import {
   IPC_FILES_CANCEL_LOGIN,
   IPC_FILES_CANCEL_UPLOAD,
@@ -15,8 +15,9 @@ import {
   IPC_FILES_UPLOAD,
   IPC_FILES_UPLOAD_PROGRESS,
 } from "../../shared/ipc-channels"
-import { isSafeExternalUrl } from "../navigation-policy"
-import { DRIVE_FILE_SCHEME, driveIdFromSchemeUrl, placeholderSvg } from "./drive-file-scheme"
+import { resolveAppPage } from "../create-window"
+import { isSafeExternalUrl, isTrustedIpcSender, type IpcSenderFacts } from "../navigation-policy"
+import { DRIVE_FILE_SCHEME, driveIdFromSchemeUrl, placeholderSvg, schemeResponseHeaders } from "./drive-file-scheme"
 import { DriveFilesService } from "./drive-files-service"
 import type { DriveAnswer, DriveFilesStatus, UploadedFileInfo, UploadProgress } from "./drive-files-types"
 import { isDriveId } from "./drive-rest"
@@ -73,8 +74,22 @@ function repositoryEnvPath(): string | null {
 }
 
 function svgResponse(text: string): Response {
-  return new Response(placeholderSvg(text), { status: 200, headers: { "content-type": "image/svg+xml", "cache-control": "no-store" } })
+  return new Response(placeholderSvg(text), { status: 200, headers: schemeResponseHeaders("image/svg+xml") })
 }
+
+// Unit 26B-fix, F10: the facts of the frame that sent an IPC call.
+function senderFacts(event: IpcMainInvokeEvent, window: BrowserWindow | null): IpcSenderFacts {
+  const frame = event.senderFrame
+  const live = window !== null && !window.isDestroyed() ? window : null
+  const top = live?.webContents.mainFrame ?? null
+  return {
+    frameUrl: frame?.url ?? null,
+    isMainWindow: live !== null && event.sender === live.webContents,
+    isMainFrame: frame !== null && top !== null && frame.processId === top.processId && frame.routingId === top.routingId,
+  }
+}
+
+export const REFUSED_SENDER_MESSAGE = "x-editor refused a File storage request from a frame that is not the app page."
 
 async function createService(send: (channel: string, value: unknown) => void): Promise<DriveFilesService> {
   const userDataDir = app.getPath("userData")
@@ -138,18 +153,31 @@ export function startDriveFiles(getWindow: () => BrowserWindow | null): Promise<
       const text = answer.kind === "login-needed" ? "Log in to Google in Settings, File storage, to see this image." : answer.message
       return svgResponse(text)
     }
-    return new Response(Buffer.from(answer.bytes), { status: 200, headers: { "content-type": answer.mimeType, "cache-control": "no-store" } })
+    return new Response(Buffer.from(answer.bytes), { status: 200, headers: schemeResponseHeaders(answer.mimeType) })
   })
 
-  ipcMain.handle(IPC_FILES_GET_STATUS, (): Promise<DriveFilesStatus> => withService((service) => service.status()))
-  ipcMain.handle(IPC_FILES_LOGIN, (): Promise<DriveFilesStatus> => withService((service) => service.login()))
-  ipcMain.handle(IPC_FILES_CANCEL_LOGIN, (): Promise<void> => withService((service) => service.cancelLogin()))
-  ipcMain.handle(IPC_FILES_LOGOUT, (): Promise<DriveFilesStatus> => withService((service) => service.logout()))
-  ipcMain.handle(IPC_FILES_CLEAR_CACHE, (): Promise<DriveFilesStatus> => withService((service) => service.clearCache()))
+  // Each handler answers the top frame of the main window on the app page
+  // only (unit 26B-fix, F10). A refused call rejects with a fixed message.
+  const appPage = resolveAppPage()
+  const handle = <A extends unknown[], T>(channel: string, task: (...args: A) => T | Promise<T>): void => {
+    ipcMain.handle(channel, (event, ...args: unknown[]) => {
+      if (!isTrustedIpcSender(senderFacts(event, getWindow()), appPage)) {
+        console.warn(`[desktop] refused ${channel} from ${event.senderFrame?.url ?? "a frame with no address"}`)
+        throw new Error(REFUSED_SENDER_MESSAGE)
+      }
+      return task(...(args as A))
+    })
+  }
 
-  ipcMain.handle(
+  handle(IPC_FILES_GET_STATUS, (): Promise<DriveFilesStatus> => withService((service) => service.status()))
+  handle(IPC_FILES_LOGIN, (): Promise<DriveFilesStatus> => withService((service) => service.login()))
+  handle(IPC_FILES_CANCEL_LOGIN, (): Promise<void> => withService((service) => service.cancelLogin()))
+  handle(IPC_FILES_LOGOUT, (): Promise<DriveFilesStatus> => withService((service) => service.logout()))
+  handle(IPC_FILES_CLEAR_CACHE, (): Promise<DriveFilesStatus> => withService((service) => service.clearCache()))
+
+  handle(
     IPC_FILES_UPLOAD,
-    async (_event, uploadId: unknown, filePath: unknown, mimeType: unknown, folderId: unknown): Promise<DriveAnswer<{ file: UploadedFileInfo; folderId: string }>> => {
+    async (uploadId: unknown, filePath: unknown, mimeType: unknown, folderId: unknown): Promise<DriveAnswer<{ file: UploadedFileInfo; folderId: string }>> => {
       if (typeof uploadId !== "string" || !UPLOAD_ID_PATTERN.test(uploadId)) return { ok: false, kind: "other", message: "The upload id is not valid." }
       // An empty path: the File object has no file on the disk, for example
       // an image that a web page gave to the drag.
@@ -168,14 +196,14 @@ export function startDriveFiles(getWindow: () => BrowserWindow | null): Promise<
       }))
     },
   )
-  ipcMain.handle(IPC_FILES_CANCEL_UPLOAD, (_event, uploadId: unknown): void => {
+  handle(IPC_FILES_CANCEL_UPLOAD, (uploadId: unknown): void => {
     if (typeof uploadId === "string") void withService((service) => service.cancelUpload(uploadId))
   })
-  ipcMain.handle(IPC_FILES_DOWNLOAD, (_event, driveId: unknown, name: unknown): Promise<DriveAnswer<{ path: string }>> => {
+  handle(IPC_FILES_DOWNLOAD, (driveId: unknown, name: unknown): Promise<DriveAnswer<{ path: string }>> => {
     if (!isDriveId(driveId)) return Promise.resolve({ ok: false, kind: "other", message: "The file id is not valid." })
     return withService((service) => service.download(driveId, typeof name === "string" ? name : driveId))
   })
-  ipcMain.handle(IPC_FILES_SET_TRASHED, (_event, driveId: unknown, trashed: unknown): Promise<DriveAnswer> => {
+  handle(IPC_FILES_SET_TRASHED, (driveId: unknown, trashed: unknown): Promise<DriveAnswer> => {
     if (!isDriveId(driveId) || typeof trashed !== "boolean") return Promise.resolve({ ok: false, kind: "other", message: "The request is not valid." })
     return withService((service) => service.setTrashed(driveId, trashed))
   })

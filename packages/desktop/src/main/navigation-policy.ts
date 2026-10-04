@@ -44,6 +44,25 @@ export function isAllowedNavigationTarget(url: string, appPage: AppPageLocation)
   return path.resolve(targetPath) === path.resolve(appPage.indexHtmlPath)
 }
 
+// Unit 26B-fix, F10: the facts of the frame that sent an IPC call, read
+// from `event.senderFrame` in the main process.
+export interface IpcSenderFacts {
+  frameUrl: string | null
+  // The sender is the web contents of the main window.
+  isMainWindow: boolean
+  // The sender frame is the top frame of that window.
+  isMainFrame: boolean
+}
+
+// Returns `true` only for the top frame of the main window while it shows
+// the app page, the same rule as `isAllowedNavigationTarget`. WHY: the
+// Files channels can log in, upload a file from the disk, and download a
+// file. A child frame, another window, or another page must not reach
+// them, even with the preload script.
+export function isTrustedIpcSender(sender: IpcSenderFacts, appPage: AppPageLocation): boolean {
+  return sender.isMainWindow && sender.isMainFrame && sender.frameUrl !== null && isAllowedNavigationTarget(sender.frameUrl, appPage)
+}
+
 // Returns `true` for a URL that the app can hand to the operating system,
 // which opens it outside the app.
 // WHY only these three schemes: `shell.openExternal` hands a `file://` URL

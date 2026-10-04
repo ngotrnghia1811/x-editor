@@ -2306,6 +2306,61 @@ async function dropFilesOnTable(page, paths) {
   })
 }
 
+// Unit 26B-fix, F9: each answer of the x-editor-file scheme carries a
+// Content-Security-Policy with sandbox and nosniff. The main process asks
+// the scheme with `net.fetch`, the image and the placeholder of a bad id.
+async function runSchemeHeaderCheck(rows, electronApp, pixelId) {
+  const answers = await electronApp
+    .evaluate(async ({ net }, urls) => {
+      const read = async (url) => {
+        const response = await net.fetch(url)
+        await response.arrayBuffer()
+        return { status: response.status, headers: Object.fromEntries(response.headers.entries()) }
+      }
+      return { image: await read(urls[0]), placeholder: await read(urls[1]) }
+    }, [`x-editor-file://drive/${pixelId}`, "x-editor-file://drive/not*valid"])
+    .catch((error) => ({ error: String(error) }))
+  const good = (answer, type) =>
+    answer?.status === 200 &&
+    answer.headers["content-type"] === type &&
+    answer.headers["content-security-policy"] === "default-src 'none'; sandbox" &&
+    answer.headers["x-content-type-options"] === "nosniff"
+  addResult(
+    rows,
+    "Files: each answer of the x-editor-file scheme, the image and the placeholder, has the headers content-security-policy: default-src 'none'; sandbox and x-content-type-options: nosniff",
+    good(answers.image, "image/png") && good(answers.placeholder, "image/svg+xml"),
+    JSON.stringify(answers),
+  )
+}
+
+// Unit 26B-fix, F10: the Files channels answer only the top frame of the
+// main window on the app page. A second hidden window with the same
+// preload script and a data: page asks for the status, and the main
+// process refuses it. Every other Files row proves that the app page
+// still gets its answers.
+async function runFilesSenderCheck(rows, electronApp) {
+  const preloadPath = path.join(DESKTOP_DIR, "dist", "preload", "index.js")
+  const result = await electronApp
+    .evaluate(async ({ BrowserWindow }, preload) => {
+      const other = new BrowserWindow({ show: false, webPreferences: { preload, contextIsolation: true, sandbox: true, nodeIntegration: false } })
+      try {
+        await other.loadURL("data:text/html,<p>not the app page</p>")
+        return await other.webContents.executeJavaScript(
+          "typeof window.xEditorHostFiles === 'object' ? window.xEditorHostFiles.getStatus().then(() => 'answered', (error) => 'refused: ' + String(error && error.message)) : 'no bridge'",
+        )
+      } finally {
+        other.destroy()
+      }
+    }, preloadPath)
+    .catch((error) => `evaluate failed: ${String(error)}`)
+  addResult(
+    rows,
+    "Files: a window that is not the app page gets no answer from the File storage channels, even with the preload script",
+    typeof result === "string" && result.startsWith("refused: ") && result.includes("x-editor refused a File storage request from a frame that is not the app page."),
+    `answer to the data: page=${JSON.stringify(result)}`,
+  )
+}
+
 async function runFilesChecks(rows, page, electronApp, context) {
   const { fakeDrive, filesDir, downloadsDir, userDataDir, hub } = context
   const notes = path.join(filesDir, "verify-notes.txt")
@@ -2454,6 +2509,10 @@ async function runFilesChecks(rows, page, electronApp, context) {
     image !== null && image.width === 1 && exported.includes(`![verify-pixel.png](https://drive.google.com/file/d/${pixelId}/view)`) && exported.includes(`[verify-notes.txt](https://drive.google.com/file/d/${notesId}/view)`),
     `image=${JSON.stringify(image)}, export text=${JSON.stringify(exported.slice(0, 260))}`,
   )
+
+  // Unit 26B-fix, F9 and F10.
+  await runSchemeHeaderCheck(rows, electronApp, pixelId)
+  await runFilesSenderCheck(rows, electronApp)
 
   // 7. Download.
   await openFilesView(page)
