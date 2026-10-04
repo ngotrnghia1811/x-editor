@@ -643,6 +643,7 @@ pnpm install-fleet
 - Phases, in order:
   1. Preflight: the local git state, a `git bundle` of HEAD, and a new temporary folder on each machine.
   2. Running app check: a machine where x-editor runs is skipped, with a message.
+     - With `--dest`, only an app inside that folder counts. The real app in `/Applications` or `~/Applications` keeps running next to the test install. On Ubuntu, the check reads the path of each running AppImage file from the process list.
      - With `--restart`, the script sends the app a normal quit signal just before the install.
      - The script never stops the app by force. If the app does not quit within 20 s, that machine is skipped.
   3. Code sync: the bundle goes to each machine over scp, the same way as `pnpm verify-fleet`.
@@ -706,6 +707,7 @@ The test runs these cases:
 - A fake builder that fails two times with `ENOTFOUND`: a FAIL row that names the retry.
 - A fake builder that fails with a compile error: no retry.
 - Unit 26B: the Google OAuth client file goes to the fake machine on stdin, with the exact JSON of a fake `.env` file, and no log holds the values. A `.env` file with no client gives a SKIP row.
+- Unit 26B: the real app runs from an AppImage outside the `--dest` folder. The test install goes on and quits nothing.
 
 ## Machine setup
 

@@ -10,6 +10,8 @@
 //    platform and a new temporary folder on every machine.
 // 2. Running: a machine where the packaged app runs is skipped, unless
 //    `--restart` asks to quit the app before the install and start it after.
+//    Unit 26B: with `--dest`, only an app inside that folder counts, so a
+//    test install runs next to the real app and never quits it.
 // 3. Code sync: the bundle goes over scp (the same way as `verify-fleet`),
 //    and a clone of it goes into the temporary folder. HEAD must match.
 // 4. Build: `pnpm install --frozen-lockfile`, the editor, the desktop main
@@ -99,6 +101,7 @@ import {
   evaluateOAuthClientInstall,
   parseBuildLines,
   parseInstallArgs,
+  parseRunningAppImages,
   parseRunningLines,
   QUIT_LIMIT_SECONDS,
   RUNNING_PROBE_SCRIPT,
@@ -356,7 +359,7 @@ async function hostPreflight(run, host, localOk) {
 
 async function probeRunning(run, host) {
   const result = await runScript(run, host, "running", "find a running x-editor", RUNNING_PROBE_SCRIPT, QUICK_MS)
-  return { result, running: parseRunningLines(result.stdout), ok: result.code === 0 && result.stdout.includes("RUNNING_PROBE=1") }
+  return { result, running: parseRunningLines(result.stdout), appImages: parseRunningAppImages(result.stdout), ok: result.code === 0 && result.stdout.includes("RUNNING_PROBE=1") }
 }
 
 async function runningCheck(run, host) {
@@ -367,7 +370,7 @@ async function runningCheck(run, host) {
     addRow(run, host, "running", check, "FAIL", `the process probe failed: ${processEvidence(probe.result)}`, [probe.result])
     return
   }
-  const decision = decideRunningAction({ host, running: probe.running, restart: run.args.restart })
+  const decision = decideRunningAction({ host, running: probe.running, restart: run.args.restart, dest: run.args.dest, appImages: probe.appImages })
   run.running[host] = decision.action
   const detail = probe.running.map((entry) => `${entry.pid} ${entry.command}`).join("; ")
   addRow(run, host, "running", check, decision.action === "skip" ? "SKIP" : "PASS", `${decision.message}${detail ? `. Processes: ${detail}` : ""}`, [probe.result])
@@ -441,7 +444,7 @@ async function installApp(run, host, iconSha256) {
   }
   // The app can start during the build, so the check runs again here.
   const probe = await probeRunning(run, host)
-  const decision = decideRunningAction({ host, running: probe.running, restart: run.args.restart })
+  const decision = decideRunningAction({ host, running: probe.running, restart: run.args.restart, dest: run.args.dest, appImages: probe.appImages })
   let guiExports = ""
   if (decision.action === "skip" || !probe.ok) {
     addRow(run, host, "install", checks[0], probe.ok ? "SKIP" : "FAIL", probe.ok ? decision.message : `the process probe failed: ${processEvidence(probe.result)}`, [probe.result])

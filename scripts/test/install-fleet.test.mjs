@@ -38,6 +38,8 @@
 //   no row, and no output holds the fake secret.
 // 11. The `.env` file has no Google OAuth client: the row is SKIP with the
 //    reason, and the run exits 0.
+// 12. The real app runs from a file outside the --dest folder: the test
+//    install goes on, and never quits the real app.
 import assert from "node:assert/strict"
 import { spawn, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
@@ -113,7 +115,7 @@ const out = (lines) => console.log(lines.join("\n"))
 if (kind === "preflight") {
   out(["UNAME_S=Linux", "UNAME_M=x86_64", "OS_VERSION=Ubuntu 24.04.5 LTS", "NODE_VERSION=v24.21.0", "PNPM_VERSION=12.5.1", "INSTALL_TMP=" + tmp])
 } else if (kind === "running-probe") {
-  out(["RUNNING_PROBE=1", ...(appRuns ? ["RUNNING=4242 /tmp/.mount_x-ediFAKE/x-editor"] : [])])
+  out(["RUNNING_PROBE=1", ...(appRuns ? ["RUNNING=4242 /tmp/.mount_x-ediFAKE/x-editor", ...(process.env.FAKE_RUNNING_APPIMAGE ? ["RUNNING_APPIMAGE_FILE=" + process.env.FAKE_RUNNING_APPIMAGE] : [])] : [])])
 } else if (kind === "sync") {
   out(["SYNC_ACTION=cloned", "REMOTE_HEAD=" + process.env.FAKE_HEAD, "REMOTE_BRANCH=master"])
 } else if (kind === "build") {
@@ -236,7 +238,7 @@ async function waitFor(condition, what) {
 
 // One run of install-fleet with the fake programs. `interruptAt` names the
 // kind of step at whose start the harness sends SIGINT, or null.
-async function runInstall(label, { extraArgs = [], running = false, buildMs = 50, interruptAt = null, launch = "ok", build = "ok", envFile = "client" }) {
+async function runInstall(label, { extraArgs = [], running = false, runningAppImage = "", buildMs = 50, interruptAt = null, launch = "ok", build = "ok", envFile = "client" }) {
   const result = { dir: null, output: "", exit: null, calls: [], summary: null }
   result.dir = mkdtempSync(path.join(os.tmpdir(), `x-editor-install-fleet-${label}-`))
   const binDir = path.join(result.dir, "bin")
@@ -263,6 +265,7 @@ async function runInstall(label, { extraArgs = [], running = false, buildMs = 50
     FAKE_HEAD: HEAD,
     FAKE_ICON_SHA256: ICON_SHA256,
     FAKE_RUNNING: running ? "1" : "0",
+    FAKE_RUNNING_APPIMAGE: runningAppImage,
     FAKE_BUILD_MS: String(buildMs),
     FAKE_CLEANUP_MS: interruptAt ? "1500" : "10",
     FAKE_LAUNCH: launch,
@@ -428,6 +431,16 @@ describeRun("the app runs, with no --restart", { running: true }, ({ state, rows
     assert.match(running?.evidence ?? "", /x-editor runs on fake-install-a \(pid 4242\).*--restart/)
     assert.ok(!kinds().includes("build") && !kinds().includes("install") && !kinds().includes("quit"), JSON.stringify(kinds()))
     assert.ok(rows().filter((row) => row.phase === "install").every((row) => row.status === "SKIP"))
+  })
+})
+
+describeRun("the real app runs outside the --dest folder", { running: true, runningAppImage: "/home/fake/Applications/x-editor.AppImage" }, ({ state, rows, kinds }) => {
+  test("installs into the test folder next to the running app, and quits nothing", () => {
+    assert.deepEqual(state().exit, { code: 0, signal: null }, state().output)
+    const running = rows().find((row) => row.phase === "running")
+    assert.equal(running?.status, "PASS")
+    assert.match(running?.evidence ?? "", /outside the --dest folder \(4242 \/tmp\/\.mount_x-ediFAKE\/x-editor, \/home\/fake\/Applications\/x-editor\.AppImage\), and the test install leaves it as it is/)
+    assert.ok(kinds().includes("install") && !kinds().includes("quit") && !kinds().includes("start"), JSON.stringify(kinds()))
   })
 })
 

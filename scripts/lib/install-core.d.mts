@@ -55,7 +55,9 @@ export interface RunningDecision {
   action: "proceed" | "skip" | "restart"
   message: string
 }
-export declare function decideRunningAction(options: { host: string; running: RunningProcess[]; restart: boolean }): RunningDecision
+export declare function decideRunningAction(options: { host: string; running: RunningProcess[]; restart: boolean; dest?: string | null; appImages?: string[] }): RunningDecision
+export declare function parseRunningAppImages(stdout: string): string[]
+export declare function blockingRunning(running: RunningProcess[], dest: string | null, appImages?: string[]): RunningProcess[]
 
 export declare function buildInstallBuildScript(options: { repo: string; platform: "mac" | "linux"; arch: string | null }): string
 export interface BuildFacts {

@@ -44,7 +44,8 @@ export const INSTALL_USAGE_TEXT = [
   "                   name, for example my-mini. Default: local, my-mini, my-linux.",
   "  --dest <folder>  Install into this folder instead. On Ubuntu, the desktop entry",
   "                   and the icon then go into <folder>/share. The folder must be an",
-  "                   absolute path or start with ~/.",
+  "                   absolute path or start with ~/. A running x-editor outside the",
+  "                   folder does not block this test install, and keeps running.",
   "  --restart        Quit a running x-editor gracefully, install, and start it again.",
   "                   Without this option, a machine where x-editor runs is skipped.",
   "  --out <dir>      The log folder. Default: .fleet-logs/<timestamp>-install.",
@@ -214,9 +215,15 @@ export const INSTALL_PREFLIGHT_SCRIPT = [
 //   (`appimage_extracted_.../x-editor`).
 // `pnpm verify-desktop` runs the unpacked Electron binary, which is named
 // `Electron` or `electron`, so it does not count.
+// Unit 26B: on Linux, each `RUNNING_APPIMAGE_FILE=<path>` line names one
+// running AppImage file: the AppImage runtime keeps running with that path
+// as its command, while the app itself runs from the FUSE mount. WHY not the
+// `APPIMAGE` variable of the app: Chromium makes its process not dumpable,
+// so `/proc/<pid>/environ` reads empty.
 export const RUNNING_PROBE_SCRIPT = [
   "echo RUNNING_PROBE=1",
   String.raw`ps -Ao pid=,args= 2>/dev/null | grep -E '(x-editor\.app/Contents/MacOS/x-editor|/\.mount_x-edi[^/]*/x-editor|/appimage_extracted_[^/]*/x-editor)( |$)' | grep -v -- '--type=' | grep -v grep | sed 's/^ *//' | sed 's/^/RUNNING=/'`,
+  String.raw`ps -Ao args= 2>/dev/null | grep -E '^[^ ]*x-editor[^ /]*\.AppImage( |$)' | grep -v grep | awk '{print "RUNNING_APPIMAGE_FILE=" $1}'`,
   ":",
 ].join("\n")
 
@@ -232,14 +239,52 @@ export function parseRunningLines(stdout) {
 }
 
 /**
+ * Unit 26B: reads the `RUNNING_APPIMAGE_FILE=` lines.
+ */
+export function parseRunningAppImages(stdout) {
+  return String(stdout)
+    .split(/\r?\n/)
+    .map((line) => /^RUNNING_APPIMAGE_FILE=(.+)$/.exec(line.trim()))
+    .filter((match) => match !== null)
+    .map((match) => match[1])
+}
+
+/**
+ * Unit 26B: with --dest, only an app inside the test folder blocks the
+ * install, or an app whose file the probe could not tell. A real app in
+ * /Applications or ~/Applications keeps running, because the test install
+ * never replaces it, and the launch check uses a profile of its own.
+ * - macOS: the command names the `.app` bundle.
+ * - Linux: the command names the FUSE mount only, so every running AppImage
+ *   file must be outside the test folder.
+ */
+export function blockingRunning(running, dest, appImages = []) {
+  if (!dest) return running
+  const folder = dest.replace(/\/+$/, "")
+  const inDest = (appPath) => (folder.startsWith("~/") ? appPath.includes(`${folder.slice(1)}/`) : appPath.startsWith(`${folder}/`))
+  return running.filter((entry) => {
+    const bundle = /^(.*\/x-editor\.app)\/Contents\/MacOS\/x-editor(?: |$)/.exec(entry.command)
+    if (bundle) return inDest(bundle[1])
+    if (appImages.length === 0) return true
+    return appImages.some(inDest)
+  })
+}
+
+/**
  * What to do on a machine where the app runs, or does not.
  * - "proceed": the app does not run.
  * - "skip": the app runs, and `--restart` is absent.
  * - "restart": the app runs, and `--restart` asks to quit it before the
  *   install and to start it again after.
  */
-export function decideRunningAction({ host, running, restart }) {
-  if (running.length === 0) return { action: "proceed", message: "x-editor does not run on this machine" }
+export function decideRunningAction({ host, running, restart, dest = null, appImages = [] }) {
+  const blocking = blockingRunning(running, dest, appImages)
+  if (blocking.length === 0) {
+    if (running.length === 0) return { action: "proceed", message: "x-editor does not run on this machine" }
+    const outside = [...running.map((entry) => `${entry.pid} ${entry.command}`), ...appImages].join(", ")
+    return { action: "proceed", message: `x-editor runs on ${host} outside the --dest folder (${outside}), and the test install leaves it as it is` }
+  }
+  running = blocking
   const pids = running.map((entry) => entry.pid).join(", ")
   if (!restart) {
     return {

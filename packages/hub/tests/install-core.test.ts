@@ -41,6 +41,8 @@ import {
   OAUTH_CLIENT_CHECK,
   oauthClientDirExpr,
   oauthClientFromEnvText,
+  blockingRunning,
+  parseRunningAppImages,
 } from "../../../scripts/lib/install-core.mjs"
 
 describe("parseInstallArgs (Unit 24A, D5)", () => {
@@ -546,5 +548,33 @@ describe("the Google OAuth client file of File storage (Unit 26B)", () => {
     expect(evaluateOAuthClientInstall({ ...good, OAUTH_CLIENT_MODE: "644" }, 40).status).toBe("FAIL")
     expect(evaluateOAuthClientInstall(good, 41).status).toBe("FAIL")
     expect(evaluateOAuthClientInstall({ ...good, OAUTH_CLIENT_HAS_SECRET: "0" }, 40).status).toBe("FAIL")
+  })
+})
+
+describe("a running app and --dest (Unit 26B)", () => {
+  const mac = { pid: 1, command: "/Applications/x-editor.app/Contents/MacOS/x-editor" }
+  const linux = { pid: 2, command: "/tmp/.mount_x-editAB/x-editor --no-sandbox" }
+
+  it("reads the running AppImage files", () => {
+    expect(parseRunningAppImages("RUNNING_PROBE=1\nRUNNING=2 /tmp/.mount_x/x-editor\nRUNNING_APPIMAGE_FILE=/home/u/Applications/x-editor.AppImage\n")).toEqual(["/home/u/Applications/x-editor.AppImage"])
+  })
+
+  it("keeps every running app as a block with no --dest", () => {
+    expect(blockingRunning([mac, linux], null, ["/home/u/Applications/x-editor.AppImage"])).toEqual([mac, linux])
+  })
+
+  it("lets a test install go on next to the real app, and blocks an app inside the test folder or an app of no known file", () => {
+    expect(blockingRunning([mac], "/tmp/xe-install-test", [])).toEqual([])
+    expect(blockingRunning([{ pid: 3, command: "/tmp/xe-install-test/x-editor.app/Contents/MacOS/x-editor" }], "/tmp/xe-install-test/", [])).toHaveLength(1)
+    expect(blockingRunning([linux], "/tmp/xe-install-test", ["/home/u/Applications/x-editor.AppImage"])).toEqual([])
+    expect(blockingRunning([linux], "/tmp/xe-install-test", ["/tmp/xe-install-test/x-editor.AppImage"])).toEqual([linux])
+    expect(blockingRunning([linux], "/tmp/xe-install-test", [])).toEqual([linux])
+    expect(blockingRunning([linux], "~/Apps-test", ["/home/u/Apps-test/x-editor.AppImage"])).toEqual([linux])
+  })
+
+  it("names the running app in the decision with --dest, and still skips with no --dest", () => {
+    expect(decideRunningAction({ host: "my-mini", running: [mac], restart: false, dest: "/tmp/t" })).toMatchObject({ action: "proceed" })
+    expect(decideRunningAction({ host: "my-mini", running: [mac], restart: false, dest: "/tmp/t" }).message).toMatch(/outside the --dest folder/)
+    expect(decideRunningAction({ host: "my-mini", running: [mac], restart: false }).action).toBe("skip")
   })
 })
