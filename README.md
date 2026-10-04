@@ -3,8 +3,9 @@
 x-editor is a Markdown editor for one person with a few personal machines.
 Each machine keeps a full copy of every document, so you can write with no
 network. When the machines share a local network, a small hub on one of them
-syncs every edit in real time. Google Drive can keep an extra copy of the
-hub data, but only when you turn it on.
+syncs every edit in real time. The Files table keeps your files in a folder of
+your Google Drive, and a document can link to them. Google Drive can also keep
+an extra copy of the hub data, but only when you turn it on.
 
 ![The editor with a document, the document list, and the toolbar](docs/images/first-document.png)
 
@@ -24,12 +25,17 @@ Version 1.0.0. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
   - Undo for a delete, and a Trash that keeps a deleted document for 30 days.
   - Quick open that searches the titles and the text of every document.
   - A command palette with every toolbar command and the app commands.
-  - One Settings dialog for the hub connection, the theme, the offline copy, the keyboard shortcuts, and About. Open it with the gear (⚙) at the top of the document list, or with `Mod+,`.
+  - One Settings dialog for the hub connection, the theme, the offline copy, File storage, the keyboard shortcuts, and About. Open it with the gear (⚙) at the top of the document list, or with `Mod+,`.
   - Import and export of `.md` files.
 - Sync and hub
   - Real-time sync between your machines through a hub on your local network.
   - Live cursors of the other machines.
   - The desktop app can act as the hub, or the hub runs as its own process.
+- Files
+  - One Files table for every file, opened from the pinned **Files** row at the top of the document list.
+  - Drag files onto the table. The desktop app uploads each file to the folder `x-editor files` of your Google Drive, with a progress bar. The limit is 100 MB for each file.
+  - Copy link, Insert in the open document, Open in browser, Download, and Remove (with Undo) on each row.
+  - A file shows as a link chip in a document. An image shows in the document.
 - Storage
   - A local copy of every document on every machine, for work with no network.
   - Optional storage of the hub data in Google Drive (`appDataFolder`).
@@ -149,6 +155,27 @@ The desktop app also lists the hubs that it finds on the local network.
 - On Ubuntu, allow the port with `sudo ufw allow 17017/tcp`.
 - On macOS, allow the incoming connection the first time that the prompt shows.
 
+## Files
+
+![The Files table with the files of three machines and one upload](docs/images/files.png)
+
+Click **Files** at the top of the document list. The Files table shows every
+file of x-editor, newest first, with its type, size, date, and the machine
+that uploaded it.
+
+1. Open Settings at **File storage**, and click **Log in** one time on each machine. A Google page opens in your browser. Click **Allow**.
+2. Drag files onto the table, or click **Upload files**.
+3. Click **Insert** on a row to add the file to the open document. A file shows as a link chip, and an image shows in the text.
+
+- Each desktop app uploads by itself, with its own Google login. The hub does not take part.
+- The app keeps the login, so you log in again only after **Log out**, or when Google ends the login. Settings then shows **Log in again**.
+- The app asks for the `drive.file` scope only. It sees only the files and the folder that x-editor made.
+- Only your own Google account can open a link. Another account sees a page that asks for access.
+- The Markdown of a document holds the Drive address of each file, for example `https://drive.google.com/file/d/<id>/view`. An exported `.md` file keeps working links.
+- **Remove** moves the file to the Drive trash, and **Undo** brings it back. Google empties the Drive trash after 30 days.
+- In a browser with no desktop app, the table and the chips show, and a link opens. Upload, Download, Remove, and the images need the desktop app.
+- Each installed app needs the Google OAuth client file. `pnpm install-fleet` copies it from the `.env` file of the Mac that runs the install. [docs/development.md](docs/development.md) has the steps.
+
 ## Google Drive storage (optional)
 
 Drive storage is off unless you start the hub with `X_EDITOR_DRIVE=1`. It
@@ -219,7 +246,9 @@ heading, `- ` for a list, `> ` for a quote, or `**text**` for bold.
 
 ## Known limits
 
-- A pasted image file is refused, because image files do not sync yet. Use an image from a web address.
+- A pasted image file is refused, because a pasted image does not sync. Drag the image file onto the Files table, and insert it from there.
+- The Files table needs the desktop app to upload. The iPad has no upload yet.
+- On Ubuntu with no keyring, the Google token of File storage has no encryption. Only its file mode (600) protects it.
 - The Ubuntu AppImage runs without the Chromium sandbox on Ubuntu 24.04 defaults.
 - A delete that waits in the queue does not see an edit on another machine that only removed text. That delete runs.
 - Offline edits in a document that is then deleted do not reach the Trash. The Trash holds the hub copy.

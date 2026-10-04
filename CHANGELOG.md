@@ -2,9 +2,24 @@
 
 ## Unreleased
 
+### Files
+
+- One **Files** table for every file. The pinned **Files** row at the top of the document list opens it in place of the document.
+- Drag files onto the table, or click **Upload files**. The desktop app uploads each file to the folder `x-editor files` of your Google Drive, with a progress bar on the row.
+- The limit is 100 MB for each file. The app refuses a larger file before the upload starts.
+- Each row has **Copy link**, **Insert**, **Open in browser**, **Download**, and **Remove**. **Remove** moves the file to the Drive trash, with **Undo** for 7 seconds.
+- **Insert** adds a link chip for a file and an image for an image file. The Markdown keeps the Drive address, so an export keeps working links.
+- The rows sync to every machine through the hub, in the reserved `__files` room.
+- A new Settings section, **File storage**: **Log in**, **Log out**, **Log in again** after Google ends a login, the folder link, the limit, and the image cache with **Clear cache**.
+- Each desktop app logs in to Google one time with the `drive.file` scope, and keeps the token, encrypted when the system has a key store.
+- In a browser, the table and the chips show and the links open. Upload, Download, Remove, and the images say that they need the desktop app.
+- A pasted image file is still refused. The message now points to the Files table.
+- `pnpm install-fleet` writes the Google OAuth client file `google-oauth-client.json` into the user data folder of each installed app, from the `.env` file of this Mac.
+- New checks: `node scripts/verify-files-browser.mjs`, `node scripts/verify-drive-files.mjs` (the real Drive check), and 11 rows in `pnpm verify-desktop` against a fake Drive server.
+
 ### Settings
 
-- One Settings dialog with five sections: **Hub connection**, **Theme**, **Offline copy**, **Keyboard shortcuts**, and **About**.
+- One Settings dialog with six sections: **Hub connection**, **Theme**, **Offline copy**, **File storage**, **Keyboard shortcuts**, and **About**.
 - Open it with the gear (⚙) at the top of the document list, with `Mod+,`, or with the palette command **Open settings**.
 - The desktop app has a **Settings…** item in its menu: in the app menu with `Cmd+,` on macOS, and in the File menu with `Ctrl+,` on Ubuntu.
 - The hub address, **Connect**, **Disconnect**, **Retry now**, and **Act as hub** moved from the popover of the connection status into **Hub connection**.

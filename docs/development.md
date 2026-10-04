@@ -98,12 +98,14 @@ that every native binary exists on disk.
 | `X_EDITOR_HUB_HOST` | hub | The address that the hub listens on. The default is `0.0.0.0`. |
 | `X_EDITOR_HUB_DATA_DIR` | hub, desktop | The hub data folder. The default is `.x-editor-data/` for `pnpm hub`, and `hub-data` in the `userData` folder for **Act as hub**. |
 | `X_EDITOR_DRIVE` | hub | `1` turns the Drive tier on. Any other value keeps it off. |
-| `X_EDITOR_GOOGLE_CLIENT_ID`, `X_EDITOR_GOOGLE_CLIENT_SECRET` | hub | The OAuth client for Drive. |
+| `X_EDITOR_GOOGLE_CLIENT_ID`, `X_EDITOR_GOOGLE_CLIENT_SECRET` | hub, desktop, `install-fleet`, `verify-drive-files` | The OAuth client for Drive. The desktop app reads them before `google-oauth-client.json`. |
+| `X_EDITOR_TEST_DRIVE_BASE_URL` | desktop, `verify-drive-files` | A fake Drive server for a test run, for example `http://127.0.0.1:4555`. Only a loopback `http` address with a port works. |
 | `X_EDITOR_ALLOWED_ORIGINS` | hub | More allowed origins, separated by commas. |
 | `X_EDITOR_DEV` | desktop | `1` loads the Vite dev server instead of the built editor. |
 | `X_EDITOR_DIAGNOSTICS` | desktop | `1` opens the window with the diagnostics panel. |
 | `X_EDITOR_VERIFY_ELECTRON_ARGS` | `verify-desktop`, `diagnose-text-reload` | Extra Electron arguments for a test run only. |
 | `X_EDITOR_INSTALL_RETRY_DELAY_MS` | `install-fleet` | The wait before the build retry. Only the harness sets it. The default is 10000. |
+| `X_EDITOR_INSTALL_ENV_FILE` | `install-fleet` | The `.env` file with the Google OAuth client. Only the harness sets it. The default is the root `.env` file. |
 
 ## The `.env` file
 
@@ -254,14 +256,15 @@ starts with Drive off.
 
 1. Open the Google Cloud console and create a project.
 2. Turn on the Google Drive API for that project.
-3. Configure the OAuth consent screen. Choose External, and keep the app in Testing mode.
-4. Add your own Google account as a test user.
+3. Configure the OAuth consent screen. Choose External.
+4. Set the publishing status to **In production**. In Testing mode, Google ends each refresh token after 7 days.
 5. Create an OAuth client of type Desktop app.
 6. Copy the client ID and the client secret into `.env`.
 
-Testing mode with a few known test users needs no Google security
-assessment. The hub asks only for the `drive.appdata` scope, and Google
-classifies that scope as non-sensitive.
+The hub asks only for the `drive.appdata` scope. The desktop app (File
+storage) asks only for the `drive.file` scope. Google classifies both scopes
+as non-sensitive, so **In production** needs no Google verification. The
+hub and the desktop app use the same OAuth client.
 
 ### Grant access and start the hub with Drive on
 
@@ -307,6 +310,85 @@ pnpm drive-verify
 
 Each step prints `PASS` or `FAIL`, and a final line names the total.
 
+## File storage (the Files table)
+
+Unit 26B. Each desktop app uploads files to the folder `x-editor files` of
+the Google Drive of the user. The hub takes no part. The code:
+
+- `packages/editor/src/files/`: the Files table, the synced list, the upload queue, and Remove with Undo.
+  - `files-index.ts` keeps the rows and the folder id in the reserved `__files` room, with the unload journal, the same way as the document index.
+  - `host-files-bridge.ts` names the preload bridge `window.xEditorHostFiles`.
+- `packages/editor/src/settings/file-storage-section.ts`: the **File storage** section of Settings.
+- `packages/editor/src/editor/drive-file-display.ts`: the chip click, and the display address of a Drive image.
+- `packages/desktop/src/main/drive-files/`: the desktop Drive client in the main process, with `fetch` and no Google library.
+  - `google-oauth.ts`: the loopback login with PKCE, the `drive.file` scope check, the refresh, and the revoke.
+  - `resumable-upload.ts`: the resumable upload, in chunks of 4 MiB (a multiple of 256 KiB), with a retry after a network error, a 5xx answer, or a rate limit.
+  - `drive-files-service.ts`: the folder, the upload with the 100 MB limit, the download, the Drive trash, and the image bytes.
+  - `token-store.ts`: the token file `google-drive-token.json` in the user data folder, mode 600, encrypted with Electron `safeStorage` when the system has a key store.
+  - `file-cache.ts`: the disk cache of the images, at most 256 MB, in `drive-file-cache/` of the user data folder.
+  - `drive-files-electron.ts`: the IPC channels `files:*`, and the scheme `x-editor-file://drive/<id>` that serves the image bytes to the page.
+
+The IPC channels are `files:get-status`, `files:status-changed`,
+`files:login`, `files:cancel-login`, `files:logout`, `files:upload`,
+`files:upload-progress`, `files:cancel-upload`, `files:download`,
+`files:set-trashed`, and `files:clear-cache`.
+
+### The Google OAuth client of the desktop app
+
+The desktop app reads the client ID and the client secret from the first of
+these places that has both:
+
+1. The variables `X_EDITOR_GOOGLE_CLIENT_ID` and `X_EDITOR_GOOGLE_CLIENT_SECRET` of the process.
+2. The file `google-oauth-client.json` in the user data folder of the app, with `client_id` and `client_secret`.
+   - macOS: `~/Library/Application Support/@x-editor/desktop/google-oauth-client.json`.
+   - Ubuntu: `~/.config/@x-editor/desktop/google-oauth-client.json`.
+3. Only for a run from the repository (`pnpm --filter @x-editor/desktop start`): the root `.env` file.
+
+`pnpm install-fleet` writes the file of step 2 on each machine, from the
+`.env` file of this Mac. The values go to each machine on stdin. The logs
+keep the script and the command line, never the values. Do not print, share,
+or commit the file. With no client, **File storage** says so, and the Files
+table shows the files but cannot upload.
+
+### The token on Ubuntu with no keyring
+
+Electron `safeStorage` encrypts the token with the Keychain on macOS, and
+with GNOME Keyring or KWallet on Ubuntu. On Ubuntu with no keyring, Electron
+has only the `basic_text` back end, which uses a fixed key. The app then
+keeps the token as plain JSON in the mode-600 file, and **File storage**
+says so.
+
+### The fake Drive server
+
+`scripts/lib/fake-drive-server.mjs` answers the part of Google that the
+desktop Drive client uses: the consent page, the token address, the revoke
+address, Drive v3 files, and the resumable upload. Every test runs against
+it on a free loopback port:
+
+- `packages/desktop/tests/drive-files-service.test.ts` runs the whole client under plain Node.
+- `pnpm verify-desktop` starts the app with `X_EDITOR_TEST_DRIVE_BASE_URL=http://127.0.0.1:<port>` and fake client values.
+  - The app accepts only an `http` address on 127.0.0.1 or localhost with a port in that variable.
+  - In a test run, the app keeps the token as plain JSON, never in the Keychain, and opens no Finder window after a download.
+
+### Check the real Google Drive
+
+`node scripts/verify-drive-files.mjs` runs the desktop Drive client against
+your real Google Drive. It uses its own token folder,
+`.x-editor-data/verify-drive-files/`, never the token of the app.
+
+1. It reads the OAuth client from the variables or from the root `.env` file.
+2. With no saved token, it opens the Google login in your browser. Click **Allow**.
+3. It finds or makes the folder `x-editor files`.
+4. It uploads one small text file and one small PNG with the resumable upload.
+5. It reads the metadata, downloads both files, and compares the bytes. It reads the PNG the way an inline image does, and checks the view address.
+6. It moves both files to the Drive trash, then deletes both for good. The folder stays.
+
+Each step prints `PASS` or `FAIL`, then a `RESULT:` line. The script never
+prints a token or the client secret. Run `node scripts/verify-drive-files.mjs --fake`
+to prove the script against the fake Drive server, with no Google account.
+`node --test scripts/test/verify-drive-files.test.mjs` runs that proof and
+fails if the output holds a fake secret.
+
 ## Desktop app
 
 `packages/desktop` wraps the editor in an Electron window. It adds a native
@@ -348,6 +430,7 @@ The gear at the top of the document list, `Mod+,`, the palette command
   - `hub`: the hub controls of the open document (`collab/connection-panel.ts`). Each document session builds them, and `main.ts` attaches them after each switch.
   - `theme`: the synced theme of the open document, and the theme picker.
   - `offline`: the same count as the line under the document list.
+  - `file-storage`: the Google login of the Files table, the folder, the limit, and the image cache.
   - `shortcuts`: the rows of `settings/shortcut-list.ts`.
   - `about`: the version and the hub state.
 - To add a section, write one module and add one `settingsRegistry.register(...)` call in `main.ts`.
@@ -380,7 +463,7 @@ pnpm test
 pnpm build
 ```
 
-The unit tests after unit 26A: 827 tests (sync 24, editor 472, hub 253, desktop 78).
+The unit tests after unit 26B: 883 tests (sync 24, editor 489, hub 257, desktop 113).
 
 ### Checks in a real browser
 
@@ -393,6 +476,7 @@ Each script does these steps:
 
 - `node scripts/verify-settings-browser.mjs` checks the Settings dialog. It opens the dialog with the gear, with `Mod+,`, with the connection status, and with **About x-editor**. It connects and disconnects, changes the theme, and checks the focus trap, every theme, and a 480 pixel window.
 - `node scripts/verify-trash-browser.mjs` checks the Trash dialog. It also proves that **Undo** leaves no copy in the trash. It also proves that a delete while the page is disconnected keeps a document that another client changed later.
+- `node scripts/verify-files-browser.mjs` checks the Files table in the browser build. It writes rows to the hub as another machine, and checks the table, Insert, the chips, the Markdown export, Copy link, Open in browser, and the messages that name the desktop app. A Playwright route answers every request to `drive.google.com`, so no request leaves the machine.
 - `node scripts/verify-offline-browser.mjs` checks the offline copy and the full-text search of quick open. It also measures a first copy of 200 documents of mixed size and the time of one search.
 - `node scripts/capture-docs-screenshots.mjs` makes the screenshots in `docs/images` again, with sample text only. Each image must be at most 1280 x 800 pixels and less than 200 KB, and all images together less than 3 MB. Pass `--out <dir>` to write them to another folder.
 
@@ -570,7 +654,12 @@ pnpm install-fleet
      - An app that is already at the target becomes one backup: `x-editor.app.previous` or `x-editor.AppImage.previous`. The install replaces an older backup.
      - macOS copies the app with `ditto`.
      - A table row makes sure that the installed app matches the build, with the same app id and product name. On macOS, the row names the version of the installed bundle.
-  6. Launch check, right after each install. With `--restart`, it runs before the real app starts again.
+  6. Google OAuth client file, right after each install: `google-oauth-client.json` with mode 600 in the user data folder of the app (see [File storage](#the-google-oauth-client-of-the-desktop-app)).
+     - The values come from `X_EDITOR_GOOGLE_CLIENT_ID` and `X_EDITOR_GOOGLE_CLIENT_SECRET` in the `.env` file of this Mac.
+     - They go to each machine on stdin. The logs show `stdin: not logged`.
+     - With `--dest <folder>`, the file goes into `<folder>/x-editor-user-data/` instead, so a test install never writes to the real user data folder.
+     - With no values in `.env`, the row is SKIP, and File storage stays off on that machine.
+  7. Launch check, right after each install. With `--restart`, it runs before the real app starts again.
      - The installed app starts with a temporary profile (`--user-data-dir` in the build folder).
        - Your documents and settings stay untouched.
        - A running x-editor does not block the check, because the profile folder differs.
@@ -586,9 +675,9 @@ pnpm install-fleet
        - The row is a WARN, not a FAIL, when the `AppRun` script of the AppImage added `--no-sandbox` because unprivileged user namespaces do not work. The row names the reason, for example `kernel.apparmor_restrict_unprivileged_userns=1`.
        - Every other sandbox failure is a FAIL.
      - SIGTERM quits the app. All its processes must end within 20 s, and the temporary profile goes.
-  7. Cleanup: the temporary folder goes, with the clone, `node_modules`, and the build output.
+  8. Cleanup: the temporary folder goes, with the clone, `node_modules`, and the build output.
 - The `RESULT:` line counts WARN rows apart, for example `RESULT: 42 passed, 0 failed, 0 skipped, 1 warning`. A WARN row does not change the exit code. A run with no WARN row prints the line with no warning count.
-- Your documents stay. The install never touches the `userData` folder of the app. It never changes the app id (`com.x-editor.desktop`) or the product name (`x-editor`), so the new app reads the same folder.
+- Your documents stay. In the `userData` folder of the app (`@x-editor/desktop`), the install writes `google-oauth-client.json` only, and touches no other file. It never changes the app id (`com.x-editor.desktop`) or the product name (`x-editor`), so the new app reads the same folder.
 - The app is not signed. This is a personal project for three known machines.
 - Ubuntu 24.04 blocks the user namespaces that the Chromium sandbox can use:
   - The desktop entry does not turn the sandbox off.
@@ -616,6 +705,7 @@ The test runs these cases:
 - A fake builder that fails one time with `getaddrinfo ENOTFOUND github.com`: one retry, and a PASS row that names it.
 - A fake builder that fails two times with `ENOTFOUND`: a FAIL row that names the retry.
 - A fake builder that fails with a compile error: no retry.
+- Unit 26B: the Google OAuth client file goes to the fake machine on stdin, with the exact JSON of a fake `.env` file, and no log holds the values. A `.env` file with no client gives a SKIP row.
 
 ## Machine setup
 

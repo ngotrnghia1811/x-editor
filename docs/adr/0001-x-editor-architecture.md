@@ -1,7 +1,7 @@
 # ADR 0001: x-editor Architecture
 
 **Date:** 2026-09-14
-**Status:** Accepted for Decision 1 through Decision 9. Decision 7 accepted 2026-09-21. Decision 8 and Decision 9 accepted 2026-09-28.
+**Status:** Accepted for Decision 1 through Decision 10. Decision 7 accepted 2026-09-21. Decision 8 and Decision 9 accepted 2026-09-28. Decision 10 accepted 2026-10-04.
 
 ## Context
 
@@ -88,7 +88,7 @@
   - Notification channels expire in at most 1 day for `files` and 1 week for `changes`, and they never renew on their own.
   - Drive v3 exposes no `etag` on the `File` resource and no conditional-write precondition. Concurrent writers overwrite each other, with no server-enforced lock and no transaction. An append-only chunk log avoids this problem, because each write creates a new immutable object. No write overwrites shared state.
   - Google classifies `drive.appdata` and `drive.file` as non-sensitive scopes, and Google states that a non-sensitive scope needs no additional security assessment. Restricted scopes such as `drive`, `drive.readonly`, and `drive.metadata` need an annual CASA security assessment, so the project avoids them.
-  - Google's personal-use exception applies here, because one person owns all 3 machines: "One use case is if you are the only user of your app or if your app is used by only a few users, all of whom are known personally to you." The project stays in Testing mode with 3 test users.
+  - Google's personal-use exception applies here, because one person owns all 3 machines: "One use case is if you are the only user of your app or if your app is used by only a few users, all of whom are known personally to you." The project first stayed in Testing mode with 3 test users. On 2026-10-04 the user moved the Cloud project to "In production", because Testing mode ends each refresh token after 7 days (Decision 10).
   - The chunk layout borrows the content-chunking pattern from `vrtmrz/obsidian-livesync` (MIT license). This pattern also brings chunk-level conflict handling at the chunk boundary. The project can add that project's end-to-end encryption pattern later, where the remote stores ciphertext only. This addition is optional. It is not a locked requirement of this ADR.
   - The object-storage-backed document store design borrows from `jamsocket/y-sweet` (MIT license). Upstream stewardship weakened after the Jamsocket platform ended on 2026-03-04. The project treats `y-sweet` as a design reference, not as a runtime dependency.
   - The compaction cycle borrows the snapshot-plus-scattered-updates pattern from Loro. Automerge's `StorageAdapter` contract documents the same concurrent-write safety property, for the same reason: writes append rather than overwrite.
@@ -251,6 +251,41 @@
   - The hub keeps one line for each deleted room name, with no purge. The editor names each document with a new random UUID, so a name never comes back.
   - An old room of an undo stays on the hub until the new room reaches the hub. A new room that never reaches the hub keeps the old room on the hub, and the queue asks again every 5 minutes.
 
+## Decision 10: The Files table, with one synced index and a Drive client in each desktop app
+
+- **Status:** Accepted, 2026-10-04 (Unit 26B).
+- **Decision:**
+  - One Files table holds every file of x-editor. A pinned "Files" row at the top of the document list opens it in place of the document.
+  - The rows live in a reserved Yjs room, `__files`, the same way as the document index: the same hub WebSocket, the same IndexedDB copy, and the unload journal (`packages/editor/src/files/files-index.ts`). Each row holds the Drive file id, the name, the size, the MIME type, the upload time, the machine name, and the state. The same document holds the Drive id of the folder.
+  - Each desktop app uploads by itself, from its Electron main process (`packages/desktop/src/main/drive-files/`). The hub takes no part.
+    - Scope `drive.file` only, in one consent with `access_type=offline` and `prompt=consent`, through the loopback flow with PKCE in the system browser. The app refuses a login that does not grant `drive.file`.
+    - The token stays in the user data folder with mode 600, encrypted with Electron `safeStorage` when the system has a key store.
+    - The folder `x-editor files` is visible in Drive. Sharing stays restricted to the account of the user.
+    - A resumable upload with `fetch`, in chunks of 4 MiB, with truncated exponential backoff. The limit is 100 MB for each file, checked before the upload starts.
+    - Remove moves the file to the Drive trash. It never deletes a file for good.
+  - The Markdown of a document keeps the Drive view address, `https://drive.google.com/file/d/<id>/view`. Only the display changes: a link shows as a chip, and the desktop app shows an image through the scheme `x-editor-file://drive/<id>`, served by the main process from a disk cache or from Drive.
+  - The installed apps get the OAuth client from `google-oauth-client.json` in the user data folder. `pnpm install-fleet` writes it from the `.env` file of this Mac, on stdin. The build holds no client value.
+- **Reasons:**
+  - The user asked for "a separate file storage tab. I will drag file into that tab. treat it like a spreadsheet document", and chose one table over a new kind of document.
+  - The user chose an upload from each desktop app, not through the hub. The hub path waits for the iPad unit.
+  - `drive.file` is non-sensitive, needs no verification in production, and access is per Cloud project, so machine B reads a file that machine A uploaded with the same client.
+  - A desktop client cannot add a scope later, and Google keeps at most 100 refresh tokens for each account and client. So the app asks once, and starts no new consent while a token works.
+  - `files.create` of the Google library opens no resumable session. A small `fetch` uploader can, and it keeps the Google libraries out of the desktop app.
+  - A view address opens in any browser that is signed in to the account, so an exported document keeps working links. The window allows no network image (Content-Security-Policy), and the page has no token, so only the main process can fetch the image bytes.
+  - The synced folder id lets every machine upload into the same folder. Two machines can make the folder at the same time, so each machine looks for a folder of that name first, and makes the folder again when the synced id is gone or in the trash.
+- **Rejected alternatives:**
+  - The upload through the hub: not chosen by the user for this unit.
+  - One table for each document, or a new document kind: more UI for one person with one Drive folder.
+  - The images as `data:` addresses in the Markdown: a document grows by the size of each image, and every machine syncs the bytes.
+  - A link that anyone can open: the user chose a restricted link.
+  - The client secret in the build output: an installed desktop app cannot keep it secret, and the project rule keeps it out of git and every build.
+- **Consequences:**
+  - The browser build shows the table and the chips and opens the links, but cannot upload, download, remove, or show a Drive image. It says that these need the desktop app.
+  - A row from a page that closed during its upload stays "uploading" until that machine starts again, and then says that the upload stopped.
+  - A Drive file that the user deletes in Drive keeps its row. Download then says that Drive does not have the file any more.
+  - On Ubuntu with no keyring, the token has no encryption, only the file mode 600.
+  - The real Google path is proven by `scripts/verify-drive-files.mjs` only. Every test uses the fake Drive server (`scripts/lib/fake-drive-server.mjs`).
+
 ## Markdown fidelity contract
 
 - `remark-stringify` promises compatibility with the Markdown format. It does not promise byte-for-byte stability. Read every "Yes" in this table as "yes, subject to the idempotency test required in Decision 5."
@@ -295,6 +330,7 @@
 - **Decision 5, Markdown fidelity contract:** reopens if the required idempotency property test finds a round-trip loss in the locked block or mark set, beyond the known Shift+Enter break defect.
 - **Decision 6, Milkdown Crepe:** reopens if the Vue dependency that `@milkdown/crepe` pulls in becomes unacceptable for the chosen shell. Tiptap v3 is the recorded fallback for that case.
 - **Decision 7, desktop shell:** locked to Electron on 2026-09-21 by direct user instruction, with the trigger test recorded above skipped, not run. Reopens only if a future Ubuntu release changes the WebKitGTK picture enough to revisit Tauri.
+- **Decision 10, Files table:** reopens when the iPad app needs uploads, because the iPad has no desktop main process. The hub path of Unit 26C then needs the `drive.file` scope too.
 
 ## Open questions
 

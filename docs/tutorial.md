@@ -68,8 +68,10 @@ To add a link:
 To add an image, click the image button in the toolbar, or press
 `Mod+Alt+M`. The **Insert image** form asks for a web address of the image.
 
-The editor refuses an image file that you paste or drop, because image files
-do not sync yet. A message at the top says so. Click **Dismiss** to close it.
+The editor refuses an image file that you paste or drop, because a pasted
+image does not sync. A message at the top says so, and names the Files
+table. Click **Dismiss** to close it. Step 17 shows how to add an image file
+through the Files table.
 
 ![The message after a pasted image file](images/image-refused.png)
 
@@ -123,8 +125,8 @@ the state of the hub.
 
 ## 9. Open Settings
 
-Settings holds the hub connection, the theme, the offline copy, the
-keyboard shortcuts, and About.
+Settings holds the hub connection, the theme, the offline copy, File
+storage, the keyboard shortcuts, and About.
 
 1. Click the gear (⚙) at the top of the document list, or press `Mod+,`, or run **Open settings** from the palette.
 2. Click a section in the list on the left.
@@ -138,6 +140,7 @@ In the desktop app, the app menu also has **Settings…** (`Cmd+,` on macOS,
 - **Hub connection** holds the hub address, **Connect**, **Disconnect**, and **Act as hub** in the desktop app.
 - **Theme** sets the theme of the open document, the same as the toolbar list.
 - **Offline copy** shows the same count as the line under the document list.
+- **File storage** holds the Google login of the Files table (step 17).
 - **Keyboard shortcuts** lists every key of the app.
 - **About** shows the version and the state of the hub.
 
@@ -250,7 +253,51 @@ the hub later. The hub keeps the document if another machine changed it
 after your delete. The document then comes back to your list, with a
 message.
 
-## 17. Google Drive (optional)
+## 17. Keep files in the Files table
+
+The Files table keeps your files in the folder `x-editor files` of your
+Google Drive. Every machine sees the same table. A document can link to a
+file, and an image shows in the text. Upload, Download, Remove, and the
+images need the desktop app.
+
+First, log in to Google one time on each machine:
+
+1. Open Settings at **File storage**.
+2. Click **Log in**. A Google page opens in your browser.
+3. Choose your account, then click **Allow**. Keep the Google Drive box selected.
+4. Go back to the app. The section says `Logged in to Google as <your address>`.
+
+![File storage in Settings, logged in](images/file-storage.png)
+
+The app keeps the login. You log in again only after **Log out**, or when
+Google ends the login. The section then shows **Log in again**.
+
+Then upload and use files:
+
+1. Click **Files** at the top of the document list. The Files table takes the place of the document.
+2. Drag files from Finder or the file manager onto the table, or click **Upload files**. Each row shows a progress bar during its upload.
+3. Click **Insert** on a row. The app goes back to the document, and adds the file at the cursor.
+4. Click **Back to the document**, or press Escape, to leave the table.
+
+![The Files table with the files of three machines and one upload](images/files.png)
+
+A file shows in the document as a link chip. A click on the chip opens the
+Drive page of the file in your browser. An image file shows as an image.
+
+![A file chip in a document](images/file-chip.png)
+
+Each row also has these buttons:
+
+- **Copy link** copies the Drive address of the file.
+- **Open in browser** opens the Drive page of the file.
+- **Download** saves the file in your Downloads folder, and shows it in Finder or the file manager.
+- **Remove** moves the file to the Drive trash and removes the row. A message shows **Undo** for 7 seconds.
+
+- The limit is 100 MB for each file. The app refuses a larger file before the upload starts.
+- Only your own Google account can open a link.
+- An exported `.md` file holds the Drive address of each file, so its links keep working.
+
+## 18. Google Drive storage of the hub (optional)
 
 The hub that `pnpm hub` starts can also keep its data in the hidden
 `appDataFolder` of your Google Drive. It is off by default. The **Act as
@@ -343,6 +390,17 @@ A theme that another machine chooses while the picker is open moves the
 - The connection status shows the state of the hub connection: `Offline`, `Connecting`, `Connected`, `Synced`, or `Error`.
 - Click the status, or press Enter or Space on it, to open Settings at **Hub connection**. The section holds the explanation of the state, **Retry now**, the count of other machines, the hub address field, **Connect**, **Disconnect**, and **Show diagnostics**.
 - After 10 seconds with no answer from the hub, the section shows how long it waited.
+
+### Files table
+
+- The table sorts the files by the upload time, newest first.
+- The columns are Name, Type, Size, Date, Machine, and Actions.
+- A row that another machine uploads now says `Uploading on <machine>`.
+- A failed upload keeps its row with the reason. **Remove** takes the row away.
+- If the app closes during an upload, the row says `The upload stopped because the app closed.` at the next start.
+- **Clear cache** in **File storage** removes the copies of the images on this machine. The app downloads an image again when a document shows it.
+- The app asks Google for the `drive.file` scope only. It sees only the files and the folder that x-editor made.
+- The token of each machine stays in the user data folder of the app, with mode 600. On macOS, the Keychain encrypts it. On Ubuntu, the keyring encrypts it. With no keyring, only the file mode protects it, and **File storage** says so.
 
 ### Settings
 
