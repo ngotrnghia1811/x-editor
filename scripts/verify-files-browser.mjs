@@ -12,7 +12,9 @@
 //    keeps the Drive links,
 // 5. Open in browser, a click on a chip, and Copy link,
 // 6. Settings, File storage, names the desktop app,
-// 7. Escape goes back to the document, every theme, and the console.
+// 7. Escape goes back to the document, every theme, and the console,
+// 8. unit 26B-fix, F11: an upload of another machine with no progress for
+//    more than 15 minutes shows as stalled, and a fresh one does not.
 //
 // No request reaches Google: every request to drive.google.com gets a local
 // answer from a Playwright route.
@@ -320,8 +322,39 @@ async function main() {
     const viewHidden = await view.isHidden()
     record("Escape in the Files view goes back to the document, with the focus in the editor", viewHidden && afterEscape.includes("ProseMirror"), `view hidden=${viewHidden}, focus="${afterEscape}"`)
 
-    // Every theme: the table takes the chrome colours of the theme.
+    // 8. Unit 26B-fix, F11: two uploads of other machines, one with no
+    // progress for 20 minutes and one with progress now.
+    const stalledAt = Date.now()
+    await addRemoteFileRows(hubUrl, [
+      { id: "row-stalled", name: "stalled.zip", size: 5_000_000, mimeType: "application/zip", uploadedAt: stalledAt - 25 * 60_000, updatedAt: stalledAt - 20 * 60_000, machine: "my-linux", state: "uploading" },
+      { id: "row-live", name: "live.zip", size: 5_000_000, mimeType: "application/zip", uploadedAt: stalledAt - 25 * 60_000, updatedAt: stalledAt, machine: "my-mini", state: "uploading" },
+    ])
     await filesRow.click()
+    const stalledRow = page.locator(".x-files-row[data-file-id='row-stalled']")
+    const liveRow = page.locator(".x-files-row[data-file-id='row-live']")
+    const bothShown = await settled(Promise.all([stalledRow.waitFor({ timeout: TIMEOUT_MS }), liveRow.waitFor({ timeout: TIMEOUT_MS })]))
+    const readStalled = (row) =>
+      row.evaluate((element) => ({
+        stalled: element.getAttribute("data-stalled"),
+        status: element.querySelector(".x-files-row-status")?.textContent ?? "",
+        colour: getComputedStyle(element.querySelector(".x-files-row-status")).color,
+        actions: [...element.querySelectorAll(".x-files-action")].map((button) => button.textContent),
+      }))
+    const stalledFacts = bothShown ? await readStalled(stalledRow) : null
+    const liveFacts = bothShown ? await readStalled(liveRow) : null
+    record(
+      "An upload of another machine with no progress for more than 15 minutes shows as stalled in the warning colour, with Remove, and a fresh upload shows Uploading on that machine",
+      stalledFacts?.stalled === "true" &&
+        stalledFacts.status.startsWith("Stalled on my-linux: no progress for more than 15 minutes.") &&
+        JSON.stringify(stalledFacts.actions) === JSON.stringify(["Remove"]) &&
+        liveFacts?.stalled === "false" &&
+        liveFacts.status === "Uploading on my-mini" &&
+        stalledFacts.colour !== liveFacts.colour,
+      `stalled row=${JSON.stringify(stalledFacts)}, fresh row=${JSON.stringify(liveFacts)}`,
+    )
+
+    // Every theme: the table takes the chrome colours of the theme.
+    if (await view.isHidden()) await filesRow.click()
     const themes = await page.evaluate(() => {
       const select = document.querySelector(".x-toolbar select[aria-label='Document theme']")
       return select ? [...select.querySelectorAll("option")].map((option) => option.value) : []

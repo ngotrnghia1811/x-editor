@@ -15,11 +15,12 @@ import {
   restoreFileRow,
   snapshotFileRow,
   staleUploadRowIds,
+  touchUploadRow,
   writeFolderId,
   type FileRow,
   type FilesMap,
 } from "../src/files/files-index"
-import { fileTypeLabel, formatFileSize, planUploads, progressPercent, rowActions, rowStatusText } from "../src/files/files-view-logic"
+import { fileTypeLabel, formatFileSize, isStalledUpload, planUploads, progressPercent, rowActions, rowStatusText, STALLED_UPLOAD_AGE_MS } from "../src/files/files-view-logic"
 import type { DriveAnswer } from "../src/files/host-files-bridge"
 import { createUploadQueue, type UploadQueueDependencies } from "../src/files/upload-queue"
 import { fileStorageText } from "../src/settings/file-storage-section"
@@ -32,7 +33,7 @@ function filesDoc(): { doc: Y.Doc; files: FilesMap; meta: Y.Map<unknown> } {
 }
 
 function readyRow(overrides: Partial<FileRow> = {}): FileRow {
-  return { id: "row1", driveId: "drive1", name: "a.txt", size: 3, mimeType: "text/plain", uploadedAt: 10, machine: "mac", state: "ready", error: null, ...overrides }
+  return { id: "row1", driveId: "drive1", name: "a.txt", size: 3, mimeType: "text/plain", uploadedAt: 10, updatedAt: 10, machine: "mac", state: "ready", error: null, ...overrides }
 }
 
 describe("Drive links and Markdown", () => {
@@ -113,6 +114,21 @@ describe("files index", () => {
     ]
     expect(staleUploadRowIds(rows, "mac", new Set(["b"]))).toEqual(["a"])
   })
+
+  // Unit 26B-fix, F11: the uploading machine writes the time of its last
+  // progress into the row, so other machines can see an upload that stalled.
+  it("keeps the time of the last progress of an uploading row, and changes no other row", () => {
+    const { files } = filesDoc()
+    addUploadingRow(files, { id: "r1", name: "a.txt", size: 1, mimeType: "text/plain", machine: "mac", now: 100 })
+    expect(snapshotFileRow(files, "r1")?.updatedAt).toBe(100)
+    expect(touchUploadRow(files, "r1", 500)).toBe(true)
+    expect(snapshotFileRow(files, "r1")?.updatedAt).toBe(500)
+    completeUploadRow(files, "r1", { driveId: "d1", name: "a.txt", size: 1, mimeType: "text/plain", uploadedAt: 600 })
+    expect(touchUploadRow(files, "r1", 900)).toBe(false)
+    expect(touchUploadRow(files, "gone", 900)).toBe(false)
+    // A ready row keeps no progress time: its upload time counts.
+    expect(listFiles(files)[0]?.updatedAt).toBe(600)
+  })
 })
 
 describe("table text", () => {
@@ -132,7 +148,18 @@ describe("table text", () => {
     expect(rowStatusText(readyRow(), "mac", null, false)).toBeNull()
     expect(rowStatusText(uploading, "mac", { sent: 50, total: 200 }, false)).toBe("Uploading, 25%")
     expect(rowStatusText(uploading, "mac", null, true)).toBe("Waiting to upload")
-    expect(rowStatusText(uploading, "ubuntu", null, false)).toBe("Uploading on mac")
+    expect(rowStatusText(uploading, "ubuntu", null, false, 20)).toBe("Uploading on mac")
+    // Unit 26B-fix, F11: no progress for more than 15 minutes.
+    const stalled = readyRow({ state: "uploading", driveId: null, uploadedAt: 0, updatedAt: 1_000 })
+    const now = 1_000 + STALLED_UPLOAD_AGE_MS + 1
+    expect(STALLED_UPLOAD_AGE_MS).toBe(15 * 60 * 1000)
+    expect(isStalledUpload(stalled, "ubuntu", now)).toBe(true)
+    expect(isStalledUpload(stalled, "ubuntu", now - 2)).toBe(false)
+    expect(isStalledUpload(stalled, "mac", now)).toBe(false)
+    expect(isStalledUpload(readyRow({ updatedAt: 0 }), "ubuntu", now)).toBe(false)
+    expect(rowStatusText(stalled, "ubuntu", null, false, now)).toBe("Stalled on mac: no progress for more than 15 minutes. That machine closed the app or lost its network. Remove the row, or wait.")
+    expect(rowStatusText(stalled, "ubuntu", null, false, now - 2)).toBe("Uploading on mac")
+    expect(rowActions(stalled, "ubuntu", false)).toEqual(["remove"])
     expect(rowStatusText(readyRow({ state: "failed", error: "Drive is full." }), "mac", null, false)).toBe("Upload failed. Drive is full.")
     expect(progressPercent({ sent: 3, total: 0 })).toBe(0)
     expect(rowActions(readyRow(), "mac", false)).toEqual(["copy-link", "insert", "open", "download", "remove"])
@@ -214,6 +241,43 @@ describe("upload queue", () => {
     expect(queue.progress(first ?? "")).toEqual({ uploadId: first, sent: 1, total: 2 })
     queue.cancel(first ?? "")
     expect(deps.cancelUpload).toHaveBeenCalledWith(first)
+    await queue.idle()
+  })
+
+  // Unit 26B-fix, F11: one write of the progress time each minute at most.
+  it("writes the time of the progress into the row at most once a minute", async () => {
+    const { files, meta } = filesDoc()
+    let clock = 10_000
+    let finish: (answer: DriveAnswer<{ file: { driveId: string; name: string; size: number; mimeType: string; createdTime: number }; folderId: string }>) => void = () => undefined
+    const touched: number[] = []
+    const queue = createUploadQueue<{ name: string; size: number; type: string }>({
+      upload: () => new Promise((resolve) => (finish = resolve)),
+      cancelUpload: vi.fn(),
+      newId: () => "id1",
+      now: () => clock,
+      machine: () => "mac",
+      folderId: () => readFolderId(meta),
+      setFolderId: (id) => void writeFolderId(meta, id),
+      addRow: (row) => addUploadingRow(files, row),
+      completeRow: (id, file) => completeUploadRow(files, id, file),
+      failRow: (id, message) => void failUploadRow(files, id, message),
+      removeRow: (id) => removeFileRow(files, id),
+      touchRow: (id, now) => {
+        touched.push(now)
+        touchUploadRow(files, id, now)
+      },
+      onChange: () => undefined,
+    })
+    queue.enqueue([{ name: "a", size: 10, type: "" }])
+    clock += 30_000
+    queue.noteProgress({ uploadId: "id1", sent: 1, total: 10 })
+    clock += 31_000
+    queue.noteProgress({ uploadId: "id1", sent: 2, total: 10 })
+    clock += 10_000
+    queue.noteProgress({ uploadId: "id1", sent: 3, total: 10 })
+    expect(touched).toEqual([71_000])
+    expect(snapshotFileRow(files, "id1")?.updatedAt).toBe(71_000)
+    finish({ ok: true, folderId: "f", file: { driveId: "d1", name: "a", size: 10, mimeType: "x", createdTime: 1 } })
     await queue.idle()
   })
 })

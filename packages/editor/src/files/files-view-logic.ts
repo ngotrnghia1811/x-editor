@@ -53,11 +53,25 @@ export interface RowProgress {
   total: number
 }
 
+// Unit 26B-fix, F11: an uploading row of another machine with no progress
+// for this long shows as stalled. WHY 15 minutes: the uploading machine
+// writes the time of its progress at most once a minute
+// (`UPLOAD_PROGRESS_WRITE_MS` of `./upload-queue.ts`), and one chunk of
+// 4 MiB takes less than 15 minutes on any link faster than 5 KB/s. The
+// margin also covers a clock difference of a few minutes between machines.
+export const STALLED_UPLOAD_AGE_MS = 15 * 60 * 1000
+
+export function isStalledUpload(row: FileRow, thisMachine: string | null, now: number): boolean {
+  return row.state === "uploading" && row.machine !== thisMachine && row.updatedAt > 0 && now - row.updatedAt > STALLED_UPLOAD_AGE_MS
+}
+
 // The status text of a row that is not ready, or null for a ready row.
-export function rowStatusText(row: FileRow, thisMachine: string | null, progress: RowProgress | null, waiting: boolean): string | null {
+export function rowStatusText(row: FileRow, thisMachine: string | null, progress: RowProgress | null, waiting: boolean, now: number = Date.now()): string | null {
   if (row.state === "ready") return null
   if (row.state === "failed") return `Upload failed. ${row.error ?? ""}`.trim()
-  if (row.machine !== thisMachine) return `Uploading on ${row.machine || "another machine"}`
+  const machine = row.machine || "another machine"
+  if (isStalledUpload(row, thisMachine, now)) return `Stalled on ${machine}: no progress for more than ${STALLED_UPLOAD_AGE_MS / 60_000} minutes. That machine closed the app or lost its network. Remove the row, or wait.`
+  if (row.machine !== thisMachine) return `Uploading on ${machine}`
   if (waiting) return "Waiting to upload"
   if (!progress || progress.total === 0) return "Uploading"
   return `Uploading, ${progressPercent(progress)}%`

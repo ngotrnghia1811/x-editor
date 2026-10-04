@@ -5,7 +5,7 @@ import { driveViewUrl, fileInsertion, type FileInsertion } from "./drive-links"
 import { createFileRemoveUndo } from "./file-remove-undo"
 import { staleUploadRowIds, type FileRow, type FilesIndexClient } from "./files-index"
 import { createFilesView, type FilesView } from "./files-view"
-import { formatFileSize, planUploads, type RowAction } from "./files-view-logic"
+import { formatFileSize, planUploads, STALLED_UPLOAD_AGE_MS, type RowAction } from "./files-view-logic"
 import { DESKTOP_ONLY_MESSAGE, UPLOAD_LIMIT_BYTES, type DriveErrorKind, type HostFilesBridge } from "./host-files-bridge"
 import { createUploadQueue } from "./upload-queue"
 
@@ -72,6 +72,7 @@ export function createFilesWorkspace(options: FilesWorkspaceOptions): FilesWorks
       console.error(`[x-editor] a file upload failed: ${message}`)
     },
     removeRow: (id) => filesIndex.remove(id),
+    touchRow: (id, now) => void filesIndex.touch(id, now),
     onChange: () => view?.render(),
     // Another machine removed the row during the upload. The file is in
     // Drive, so the row comes back.
@@ -83,6 +84,7 @@ export function createFilesWorkspace(options: FilesWorkspaceOptions): FilesWorks
         size: file.size,
         mimeType: file.mimeType,
         uploadedAt: file.createdTime,
+        updatedAt: file.createdTime,
         machine: machine ?? "",
         state: "ready",
         error: null,
@@ -227,9 +229,19 @@ export function createFilesWorkspace(options: FilesWorkspaceOptions): FilesWorks
   filesIndex.subscribe(refresh)
   refresh()
 
+  // Unit 26B-fix, F11: a row of another machine turns "stalled" with time
+  // only, with no change in the synced list, so the table renders again
+  // each minute while such a row exists.
+  setInterval(() => {
+    if (isOpen() && filesIndex.list().some((row) => row.state === "uploading" && row.machine !== machine)) view?.render()
+  }, Math.min(60_000, STALLED_UPLOAD_AGE_MS))
+
   bridge?.onUploadProgress((progress) => queue.noteProgress(progress))
   // The name of this machine, and the rows of this machine that show
-  // "uploading" from a page that closed during the upload.
+  // "uploading" from a page that closed during the upload. Each machine
+  // marks only its own rows: a row of another machine shows as stalled
+  // after 15 minutes with no progress, and that machine marks it failed at
+  // its next start.
   bridge
     ?.getStatus()
     .then((status) => {

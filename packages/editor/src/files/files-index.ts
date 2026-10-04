@@ -33,6 +33,11 @@ export interface FileRow {
   // The upload time, in milliseconds since 1970. For a row that uploads
   // now, the start of the upload.
   uploadedAt: number
+  // Unit 26B-fix, F11: for an uploading row, the time of the last
+  // progress that the uploading machine wrote. Other machines show the row
+  // as stalled when this time is old. A row with no such time, for example
+  // a ready row or a row of an older app, uses `uploadedAt`.
+  updatedAt: number
   // The name of the machine that uploaded the file.
   machine: string
   state: FileRowState
@@ -54,6 +59,7 @@ function readRow(id: string, entry: FileEntry): FileRow {
   }
   const driveId = entry.get("driveId")
   const state = entry.get("state")
+  const updatedAt = number("updatedAt")
   return {
     id,
     driveId: isDriveId(driveId) ? driveId : null,
@@ -61,6 +67,7 @@ function readRow(id: string, entry: FileEntry): FileRow {
     size: number("size"),
     mimeType: text("mimeType", "application/octet-stream"),
     uploadedAt: number("uploadedAt"),
+    updatedAt: updatedAt > 0 ? updatedAt : number("uploadedAt"),
     machine: text("machine", ""),
     state: state === "uploading" || state === "failed" ? state : "ready",
     error: typeof entry.get("error") === "string" ? (entry.get("error") as string) : null,
@@ -99,9 +106,19 @@ export function addUploadingRow(files: FilesMap, row: NewUploadRow): void {
   entry.set("size", row.size)
   entry.set("mimeType", row.mimeType || "application/octet-stream")
   entry.set("uploadedAt", row.now)
+  entry.set("updatedAt", row.now)
   entry.set("machine", row.machine)
   entry.set("state", "uploading")
   files.set(row.id, entry)
+}
+
+// Unit 26B-fix, F11: writes the time of the last progress of an uploading
+// row. False when the row is gone or no longer uploading.
+export function touchUploadRow(files: FilesMap, id: string, now: number): boolean {
+  const entry = files.get(id)
+  if (!entry || entry.get("state") !== "uploading") return false
+  entry.set("updatedAt", now)
+  return true
 }
 
 export interface UploadedFile {
@@ -127,6 +144,7 @@ export function completeUploadRow(files: FilesMap, id: string, file: UploadedFil
     entry.set("uploadedAt", file.uploadedAt)
     entry.set("state", "ready")
     entry.delete("error")
+    entry.delete("updatedAt")
   }
   if (entry.doc) entry.doc.transact(apply)
   else apply()
@@ -154,6 +172,7 @@ export function restoreFileRow(files: FilesMap, row: FileRow): void {
   entry.set("size", row.size)
   entry.set("mimeType", row.mimeType)
   entry.set("uploadedAt", row.uploadedAt)
+  if (row.updatedAt !== row.uploadedAt) entry.set("updatedAt", row.updatedAt)
   entry.set("machine", row.machine)
   entry.set("state", row.state)
   if (row.error) entry.set("error", row.error)
@@ -193,6 +212,7 @@ export interface FilesIndexClient {
   addUploading(row: NewUploadRow): void
   complete(id: string, file: UploadedFile): boolean
   fail(id: string, message: string): boolean
+  touch(id: string, now: number): boolean
   remove(id: string): void
   restore(row: FileRow): void
   folderId(): string | null
@@ -222,6 +242,7 @@ export function createFilesIndexClient(): FilesIndexClient {
     addUploading: (row) => addUploadingRow(files, row),
     complete: (id, file) => completeUploadRow(files, id, file),
     fail: (id, message) => failUploadRow(files, id, message),
+    touch: (id, now) => touchUploadRow(files, id, now),
     remove: (id) => removeFileRow(files, id),
     restore: (row) => restoreFileRow(files, row),
     folderId: () => readFolderId(meta),

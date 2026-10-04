@@ -3,6 +3,7 @@ import {
   fileTypeLabel,
   formatFileSize,
   formatUploadDate,
+  isStalledUpload,
   progressPercent,
   rowActions,
   rowStatusText,
@@ -267,8 +268,12 @@ export function createFilesView(options: FilesViewOptions): FilesView {
     const thisMachine = options.machine()
     const progress = options.progress(file.id)
     const own = options.isOwnUpload(file.id)
-    const statusText = rowStatusText(file, thisMachine, progress, options.isWaiting(file.id))
+    const now = Date.now()
+    const statusText = rowStatusText(file, thisMachine, progress, options.isWaiting(file.id), now)
     elements.row.dataset["state"] = file.state
+    // Unit 26B-fix, F11: an upload of another machine with no progress for
+    // 15 minutes shows its status in the warning colour.
+    elements.row.dataset["stalled"] = String(isStalledUpload(file, thisMachine, now))
     elements.name.textContent = file.name
     elements.name.title = file.name
     elements.status.textContent = statusText ?? ""

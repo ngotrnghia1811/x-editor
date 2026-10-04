@@ -125,11 +125,13 @@ export async function addRemoteFileRows(hubUrl, rows, { folderId } = {}) {
     const map = doc.getMap("files")
     for (const row of rows) {
       const entry = new Y.Map()
-      entry.set("driveId", row.driveId)
+      if (row.driveId) entry.set("driveId", row.driveId)
       entry.set("name", row.name)
       entry.set("size", row.size)
       entry.set("mimeType", row.mimeType)
       entry.set("uploadedAt", row.uploadedAt)
+      // Unit 26B-fix: the time of the last progress of an uploading row.
+      if (row.updatedAt) entry.set("updatedAt", row.updatedAt)
       entry.set("machine", row.machine)
       entry.set("state", row.state ?? "ready")
       map.set(row.id, entry)

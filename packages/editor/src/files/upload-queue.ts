@@ -10,6 +10,11 @@ import type { DriveAnswer, UploadedFileInfo, UploadProgress } from "./host-files
 // Every effect is a dependency, so `tests/upload-queue.test.ts` runs the
 // queue under plain Node with fake files.
 
+// Unit 26B-fix, F11: the shortest time between two writes of the progress
+// time into the synced row. Other machines use that time to show a
+// stalled upload (`STALLED_UPLOAD_AGE_MS` of `./files-view-logic.ts`).
+export const UPLOAD_PROGRESS_WRITE_MS = 60_000
+
 export interface QueueFile {
   name: string
   size: number
@@ -28,6 +33,8 @@ export interface UploadQueueDependencies<F extends QueueFile> {
   completeRow(id: string, file: UploadedFile): boolean
   failRow(id: string, message: string): void
   removeRow(id: string): void
+  // Writes the time of the last progress into the synced row.
+  touchRow?(id: string, now: number): void
   onChange(): void
   // The upload of a row that another machine removed in the meantime.
   onOrphan?(file: UploadedFileInfo): void
@@ -50,6 +57,7 @@ export function createUploadQueue<F extends QueueFile>(deps: UploadQueueDependen
   const waiting: Array<{ id: string; file: F }> = []
   const own = new Set<string>()
   const progress = new Map<string, UploadProgress>()
+  const lastWrite = new Map<string, number>()
   let running: string | null = null
   let idleWaiters: Array<() => void> = []
 
@@ -63,6 +71,7 @@ export function createUploadQueue<F extends QueueFile>(deps: UploadQueueDependen
       return
     }
     running = next.id
+    lastWrite.set(next.id, deps.now())
     deps.onChange()
     let answer: DriveAnswer<{ file: UploadedFileInfo; folderId: string }>
     try {
@@ -87,6 +96,7 @@ export function createUploadQueue<F extends QueueFile>(deps: UploadQueueDependen
     }
     own.delete(next.id)
     progress.delete(next.id)
+    lastWrite.delete(next.id)
     running = null
     deps.onChange()
     await runNext()
@@ -128,6 +138,13 @@ export function createUploadQueue<F extends QueueFile>(deps: UploadQueueDependen
     noteProgress(value) {
       if (!own.has(value.uploadId)) return
       progress.set(value.uploadId, value)
+      const now = deps.now()
+      const last = lastWrite.get(value.uploadId)
+      if (deps.touchRow && last !== undefined && now - last >= UPLOAD_PROGRESS_WRITE_MS) {
+        lastWrite.set(value.uploadId, now)
+        // The files that wait behind this upload are alive too.
+        for (const id of [value.uploadId, ...waiting.map((entry) => entry.id)]) deps.touchRow(id, now)
+      }
       deps.onChange()
     },
 
