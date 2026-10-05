@@ -82,13 +82,14 @@ that every native binary exists on disk.
 | `pnpm drive-login` | Asks Google for the Drive token of the hub. |
 | `pnpm drive-verify` | Writes, compacts, restores, and deletes real Drive chunks. |
 | `pnpm diagnostics` | Runs the webview diagnostics of ADR Decision 7. |
-| `pnpm verify-desktop` | Checks the Electron app on this machine (76 rows). |
+| `pnpm verify-desktop` | Checks the Electron app on this machine (81 rows). |
 | `pnpm verify-fleet` | Checks all three machines (46 rows). |
 | `pnpm verify-fleet-sigint` | Tests Ctrl+C of `verify-fleet` with fake machines. |
 | `pnpm verify-appimage` | Builds and checks the AppImage on the Ubuntu machine (29 rows). |
 | `pnpm build-appimage` | Builds the AppImage on the Ubuntu machine itself. |
 | `pnpm install-fleet` | Builds and installs the packaged app on all three machines. |
-| `pnpm install-fleet-harness` | Tests `install-fleet` with fake machines (45 tests). |
+| `pnpm install-fleet-harness` | Tests `install-fleet` with fake machines (50 tests). |
+| `node scripts/ipad-cert.mjs` | Makes the TLS certificate of the iPad web app with mkcert. |
 | `node scripts/check-drive-login.mjs` | Prints the File storage login state of the installed app on each machine, read-only, with no token. |
 
 ## Environment variables
@@ -502,6 +503,42 @@ The desktop app sets its own app menu (`packages/desktop/src/main/app-menu.ts`).
 - The item sends `menu:open-settings` to the page through the preload bridge `window.xEditorHostMenu`.
 - The menu keeps the Edit, View, and Window menus of the default Electron menu. It has no Help menu.
 
+### The iPad web app
+
+ADR 0001, Decision 11, holds the reasons. The parts:
+
+- `packages/hub/src/web-app/`:
+  - `static-files.ts`: the path rules, the file list of the app shell, the build id, the tags that the hub adds to `index.html`, and the manifest.
+  - `service-worker.ts`: the text of `sw.js`, with the build id and the file list.
+  - `web-app-files.ts`: serves the shell on the TLS listener, with a Content-Security-Policy on the page.
+  - `setup-page.ts`: `/ipad-setup` and `/ipad-setup/x-editor-ca.crt` on both listeners.
+  - `web-app-origins.ts`: the names of the certificate, and one origin for each name.
+- `startWebApp` and `stopWebApp` of `packages/hub/src/server.ts`: the TLS listener with its own WebSocket server. It shares the rooms and the routes of the plain listener.
+- `packages/desktop/src/main/web-app/`:
+  - `web-app-tls.ts`: reads and checks `cert.pem`, `key.pem`, and `ca.pem` in `<userData>/ipad-tls/`. The key file must have no access for other users.
+  - `hub-file-routes.ts`: `/files/status`, `/files/upload`, `/files/download/<id>`, and `/files/image/<id>`, with the Drive client of the desktop app.
+- `InProcessHubController` (`packages/desktop/src/main/in-process-hub.ts`) starts the TLS listener after the hub, and puts its state into the hub state of Settings.
+- `packages/editor/src/web-app/`:
+  - `web-app-mode.ts`: reads the marker tag, stores the hub address of the page, puts the Files bridge of the hub on `window`, and registers the service worker.
+  - `hub-files-bridge.ts`: upload with `XMLHttpRequest` and progress, download, the image address, and the File storage state of the hub machine.
+- `packages/editor/public/icons/`: the app icon with the blue tile on the whole square, at 180, 192, and 512 pixels, made from `packages/desktop/build-resources/icon.svg`.
+
+Make the certificate on the Mac that acts as hub:
+
+```sh
+node scripts/ipad-cert.mjs --user-data-dir "$HOME/Library/Application Support/@x-editor/desktop"
+```
+
+- `--dest <folder>` writes the three files into that folder instead. `--caroot <folder>` uses another mkcert CA folder. A test always passes both, with temporary folders.
+- The tool refuses a folder inside the repository.
+- The tool prints the end date, the number of days (823 with mkcert 1.4.4), and the SHA-256 fingerprint of the CA. It never prints a key.
+- Then turn **Act as hub** off and on.
+
+| Variable | Meaning |
+|---|---|
+| `X_EDITOR_WEBAPP_PORT` | The port of the TLS listener. The default is 17018. Only `verify-desktop` sets it, to a free port. |
+| `X_EDITOR_WEBAPP_TLS_DIR` | The certificate folder. The default is `ipad-tls` in the `userData` folder. Only `verify-desktop` sets it, to a temporary folder. |
+
 ### The version
 
 The version of the app comes from the `version` field of each package. The
@@ -536,6 +573,8 @@ Each script does these steps:
 - `node scripts/verify-trash-browser.mjs` checks the Trash dialog. It also proves that **Undo** leaves no copy in the trash. It also proves that a delete while the page is disconnected keeps a document that another client changed later.
 - `node scripts/verify-files-browser.mjs` checks the Files table in the browser build. It writes rows to the hub as another machine, and checks the table, Insert, the chips, the Markdown export, Copy link, Open in browser, and the messages that name the desktop app. Unit 26B-fix: it also writes two uploading rows of other machines, and makes sure that the row with no progress for 20 minutes shows as stalled and the fresh row does not. A Playwright route answers every request to `drive.google.com`, so no request leaves the machine.
 - `node scripts/verify-offline-browser.mjs` checks the offline copy and the full-text search of quick open. It also measures a first copy of 200 documents of mixed size and the time of one search.
+- `node scripts/verify-ipad-browser.mjs` checks the iPad web app in Playwright WebKit with the `iPad Pro 11` profile. It does not use `vite preview`. It makes a certificate with the real mkcert and a temporary CAROOT, starts the hub of `packages/hub/dist` with the TLS listener on free ports, and the Files routes of `packages/desktop/dist` with the fake Drive server. It checks the trust chain in Node, the page over `https`, the manifest and the service worker, sync over `wss`, an upload through the hub, Download, Insert with the image, the 100 MB check, and a reload with the hub stopped (11 rows). Run `pnpm exec playwright install webkit` one time first.
+  - WebKit runs with `ignoreHTTPSErrors`, because Playwright WebKit trusts only the macOS trust store, and the test CA stays out of it. A row proves that WebKit refuses the page without the flag, and a row proves the chain in Node with the test CA.
 - `node scripts/capture-docs-screenshots.mjs` makes the screenshots in `docs/images` again, with sample text only. Each image must be at most 1280 x 800 pixels and less than 200 KB, and all images together less than 3 MB. Pass `--out <dir>` to write them to another folder.
 
 Check that typed text survives a reload or a quit right after the last key,

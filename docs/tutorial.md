@@ -326,6 +326,58 @@ The token goes to `.x-editor-data/google-token.json`. Do not print, share,
 or commit it. The Drive copy is not encrypted.
 [docs/development.md](development.md#google-drive-tier) has the details.
 
+## 19. Use x-editor on the iPad
+
+The iPad gets x-editor as a Home Screen web app. The Mac that acts as hub
+serves it on your Wi-Fi only. The iPad needs iPadOS 26 or later, and the
+same Wi-Fi as the Mac. This step has no screenshot.
+
+First, on the Mac that acts as hub, make the certificate one time. Run this
+command in the x-editor repository:
+
+```sh
+node scripts/ipad-cert.mjs --user-data-dir "$HOME/Library/Application Support/@x-editor/desktop"
+```
+
+Then, on the Mac:
+
+1. Open the desktop app.
+2. Open Settings at **Hub connection**.
+3. Turn on **Act as hub**. If it is on already, turn it off and on again.
+4. Read the lines under the checkbox. They show `iPad web app: on at https://my-mac.local:17018`, the setup page, and the end date of the certificate.
+
+Then, on the iPad:
+
+1. Open Safari.
+2. Go to the setup page, for example `http://my-mac.local:17017/ipad-setup`.
+3. Tap **Download the certificate**.
+4. When Safari asks to download a configuration profile, tap **Allow**.
+5. Tap **Close**.
+6. Open the **Settings** app.
+7. Tap **Profile Downloaded**, below your name. Do this within 8 minutes.
+8. Tap **Install** in the upper-right corner.
+9. Enter the passcode of the iPad.
+10. Tap **Install** on each warning, then tap **Done**.
+11. In Settings, tap **General**, then **About**, then **Certificate Trust Settings**.
+12. Under "Enable full trust for root certificates", turn on the switch for the mkcert certificate.
+13. Tap **Continue**.
+14. Open Safari, and go to `https://my-mac.local:17018`.
+15. Wait until the editor shows your documents.
+16. Tap the **More** button (three dots) next to the address, then tap **Share**.
+17. Tap **Add to Home Screen**.
+18. Turn on **Open as Web App**, then tap **Add**.
+19. Open x-editor from the new Home Screen icon.
+20. Keep it open on the Wi-Fi until the line under the document list says that every document is available offline.
+
+Use it:
+
+- Open x-editor from the Home Screen icon only.
+- Away from home, the app starts with no hub. You can open and edit each document that the iPad copied.
+- Back on the Wi-Fi with the Mac on, the edits sync by themselves.
+- The Files table uploads through the Mac. The Mac must be logged in to Google in Settings, File storage.
+- Insert, Download, and the images work on the iPad. Remove works on the desktop app only.
+- Any device on the Wi-Fi that trusts the certificate can open the web app and read your documents. The setup page and Settings name this risk.
+
 ## Reference
 
 ### Title field

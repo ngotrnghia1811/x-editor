@@ -31,6 +31,7 @@ Version 1.0.0. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
   - Real-time sync between your machines through a hub on your local network.
   - Live cursors of the other machines.
   - The desktop app can act as the hub, or the hub runs as its own process.
+  - An iPad web app that the hub serves on your Wi-Fi, with work offline and sync later.
 - Files
   - One Files table for every file, opened from the pinned **Files** row at the top of the document list.
   - Drag files onto the table. The desktop app uploads each file to the folder `x-editor files` of your Google Drive, with a progress bar. The limit is 100 MB for each file.
@@ -178,6 +179,23 @@ that uploaded it.
 - Each installed app needs the Google OAuth client file. `pnpm install-fleet` copies it from the `.env` file of the Mac that runs the install. [docs/development.md](docs/development.md) has the steps.
 - An upload of another machine with no progress for more than 15 minutes shows as `Stalled on <machine>`, in the warning colour, with **Remove**.
 - `node scripts/check-drive-login.mjs` prints the login state of File storage on each machine: logged in or not, the account, the protection of the token, and the result of the token check at the last start. It prints no token.
+
+## iPad web app
+
+The Mac that acts as hub can serve x-editor to an iPad on the same Wi-Fi, as
+a Home Screen web app. No App Store app and no Apple developer account are
+needed.
+
+1. On the Mac, make the certificate one time: `node scripts/ipad-cert.mjs --user-data-dir "$HOME/Library/Application Support/@x-editor/desktop"`.
+2. In the desktop app, turn **Act as hub** off and on. Settings, Hub connection, then shows the web app address, the setup page, and the end date of the certificate.
+3. On the iPad, open the setup page in Safari, for example `http://my-mac.local:17017/ipad-setup`, and follow its steps.
+
+- The web app runs over `https` and `wss` on port 17018. The desktops keep port 17017.
+- mkcert makes the certificate. The tool never runs `mkcert -install`, and the CA key stays on the Mac.
+- The web app starts from its Home Screen icon with no hub, and opens and edits each copied document. The edits sync when the iPad is back on the Wi-Fi with the hub on.
+- Uploads from the iPad go through the Mac, with the Google login of the Mac. Remove, Log in, and Log out stay on the desktop app.
+- No pairing: any device on the Wi-Fi that trusts the certificate can read your documents and upload into your Drive.
+- [docs/tutorial.md](docs/tutorial.md) step 19 lists every step on the iPad.
 
 ## Google Drive storage (optional)
 

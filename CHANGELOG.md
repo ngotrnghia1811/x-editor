@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### iPad web app (unit 26C-1)
+
+- **Act as hub** can serve x-editor to an iPad on the same Wi-Fi, as a Home Screen web app. It needs no App Store app and no Apple developer account.
+- A second hub port, 17018, serves `https` and `wss` on one origin. The desktops keep plain `ws` on port 17017.
+- The second port starts only with a certificate in `ipad-tls` of the user data folder. With no certificate, a busy port, or no editor files, Settings, Hub connection, shows the reason, and port 17017 keeps working.
+- New: `node scripts/ipad-cert.mjs` makes the certificate with mkcert, for `my-mac.local`, `192.0.2.14`, and `localhost`. It never runs `mkcert -install`, and it never reads the CA key. The files get mode 600.
+- New: the setup page `http://<hub>:17017/ipad-setup` gives the CA certificate and the steps for iPadOS 26.
+- Settings, Hub connection, shows the state of the iPad web app, the setup page, and the end date of the certificate.
+- The web app uses its own origin as the hub address. A service worker keeps the app shell, so the app starts from the Home Screen icon with no hub. The offline copy of every document runs on the iPad too.
+- The Files table on the iPad uploads through the hub, with progress, and the desktop app of the hub uploads each file with its own Google login. Insert, Download, and the images work on the iPad. The 100 MB limit applies on the iPad and on the hub.
+- No pairing: any device on the Wi-Fi that trusts the certificate can read the documents and upload into Drive.
+- New checks: `node scripts/verify-ipad-browser.mjs` (Playwright WebKit with an iPad profile, 11 rows), and 5 rows in `pnpm verify-desktop` (81 rows).
+
 ### Files
 
 - One **Files** table for every file. The pinned **Files** row at the top of the document list opens it in place of the document.
