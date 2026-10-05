@@ -33,12 +33,15 @@ export function placeholderImageUrl(text: string): string {
 }
 
 // The `proxyDomURL` of the image components. Any address that is not a
-// Drive view address stays as it is.
-export function driveImageProxy(hasDesktopClient: () => boolean): (url: string) => string {
+// Drive view address stays as it is. Unit 26C-1: a client with its own
+// image address (the iPad web app, through the hub) gives that address.
+export function driveImageProxy(client: () => { imageUrl?(driveId: string): string } | undefined): (url: string) => string {
   return (url) => {
     const id = driveIdFromViewUrl(url)
     if (id === null) return url
-    return hasDesktopClient() ? driveImageDisplayUrl(id) : placeholderImageUrl(BROWSER_IMAGE_TEXT)
+    const current = client()
+    if (!current) return placeholderImageUrl(BROWSER_IMAGE_TEXT)
+    return current.imageUrl ? current.imageUrl(id) : driveImageDisplayUrl(id)
   }
 }
 

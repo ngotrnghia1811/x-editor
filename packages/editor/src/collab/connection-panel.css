@@ -196,3 +196,17 @@
 .x-hub-toggle-error {
   color: var(--x-danger-color, #b3261e);
 }
+
+/* Unit 26C-1: the iPad web app lines under "Act as hub", one line each. */
+.x-hub-webapp {
+  display: flex;
+  flex-direction: column;
+  flex-basis: 100%;
+  gap: 0.15rem;
+  color: var(--x-chrome-muted-color, #666666);
+  overflow-wrap: anywhere;
+}
+
+.x-hub-webapp-state[data-status="error"] {
+  color: var(--x-danger-color, #b3261e);
+}

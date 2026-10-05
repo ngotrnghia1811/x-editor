@@ -132,6 +132,9 @@ describe("InProcessHubController", () => {
           port: hub.port,
           host: hub.host,
           loadedRooms: () => hub.loadedRooms(),
+          startWebApp: (webOptions) => hub.startWebApp(webOptions),
+          stopWebApp: () => hub.stopWebApp(),
+          setIpadSetup: (info) => hub.setIpadSetup(info),
           async close(): Promise<void> {
             await hub.close()
             throw new Error("simulated close failure")

@@ -13,7 +13,11 @@
 // comment for why a compiled, CommonJS build exists at all: the Electron
 // main process that imports this loads compiled CommonJs, never a `.ts`
 // source file or an ESM module a bare `require()` cannot load.
-export { startHub, cleanupDriveForRoom, type Hub, type HubOptions } from "./server"
+export { startHub, cleanupDriveForRoom, type Hub, type HubOptions, type WebAppListener, type WebAppOptions } from "./server"
+// Unit 26C-1: the iPad web app. The desktop app reads the names of its
+// certificate and builds the origins and the address with these.
+export { certificateNames, primaryWebAppHost, webAppOrigins, webAppUrl, type CertificateNames } from "./web-app/web-app-origins"
+export { SETUP_PAGE_PATH, type IpadSetupInfo } from "./web-app/setup-page"
 export { buildPortBusyMessage } from "./port-busy-message"
 export { listLanAddresses } from "./banner"
 export { DEFAULT_HUB_PORT } from "./hub-config"

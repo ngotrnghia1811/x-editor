@@ -1,13 +1,21 @@
 import { randomUUID } from "node:crypto"
+import { access } from "node:fs/promises"
+import type { IncomingMessage, ServerResponse } from "node:http"
+import path from "node:path"
 import {
   buildPortBusyMessage,
   describeError,
   listLanAddresses,
+  primaryWebAppHost,
+  SETUP_PAGE_PATH,
   startAnnouncing,
   startHub,
+  webAppOrigins,
+  webAppUrl,
   type Announcer,
   type Hub,
 } from "@x-editor/hub"
+import { readWebAppTls, type WebAppTlsResult } from "./web-app/web-app-tls"
 
 // Section 2.1 of the brief (round 16): when the "Act as hub" toggle is
 // on, this shape is what the renderer's connection panel shows: the
@@ -22,15 +30,47 @@ export interface HubToggleAddress {
   lanAddresses: string[]
 }
 
+// Unit 26C-1: the state of the iPad web app (the TLS listener on port
+// 17018), for Settings, Hub connection:
+// - "off": no certificate, so no TLS listener. `reason` says why and how
+//   to make one.
+// - "on": the listener runs at `url`.
+// - "error": the listener did not start, for example a busy port or no
+//   editor files. The hub keeps its plain port either way.
+export interface WebAppState {
+  status: "off" | "on" | "error"
+  url: string | null
+  setupUrl: string | null
+  certificateExpiresAt: string | null
+  reason: string | null
+}
+
 export interface HubToggleState {
   enabled: boolean
   address: HubToggleAddress | null
   error: string | null
+  // Unit 26C-1: present while the hub runs with the web app options.
+  webApp?: WebAppState
+}
+
+export interface StartWebAppOptions {
+  // Must be a real port, not 0: the origins of the page hold the port.
+  port: number
+  // The folder of `cert.pem`, `key.pem`, and `ca.pem`.
+  tlsDir: string
+  // The built editor.
+  staticDir: string
+  routes?: (request: IncomingMessage, response: ServerResponse) => boolean
+  // Test-only seam: a reader with a fixed clock.
+  readTls?: (dir: string) => Promise<WebAppTlsResult>
 }
 
 export interface StartInProcessHubOptions {
   port: number
   dataDir: string
+  // Unit 26C-1: the iPad web app. With no value, the hub has no TLS
+  // listener and serves the setup page with the reason "not set up".
+  webApp?: StartWebAppOptions
 }
 
 export interface InProcessHubControllerOptions {
@@ -119,12 +159,54 @@ export class InProcessHubController {
 
     this.#hub = hub
     this.#announcer = announcer
+    const webApp = options.webApp ? await this.#startWebApp(hub, options.webApp) : undefined
     this.#state = {
       enabled: true,
       address: { host: hub.host, port: hub.port, lanAddresses: listLanAddresses() },
       error: null,
+      ...(webApp ? { webApp } : {}),
     }
     return this.#state
+  }
+
+  // Unit 26C-1: starts the TLS listener of the iPad web app on the running
+  // hub. Never throws: a missing certificate, missing editor files, or a
+  // busy port give a state with the reason, and the plain port keeps
+  // working (work item 1).
+  async #startWebApp(hub: Hub, options: StartWebAppOptions): Promise<WebAppState> {
+    const lan = listLanAddresses()
+    const setupHost = (host: string): string => `http://${host.includes(":") ? `[${host}]` : host}:${hub.port}${SETUP_PAGE_PATH}`
+    const read = await (options.readTls ?? readWebAppTls)(options.tlsDir)
+    if (!read.ok) {
+      hub.setIpadSetup({ webAppUrl: null, caPem: null, reason: read.reason, certificateExpiresAt: null })
+      return { status: "off", url: null, setupUrl: setupHost(lan[0] ?? "127.0.0.1"), certificateExpiresAt: null, reason: read.reason }
+    }
+    const { tls } = read
+    const host = primaryWebAppHost(tls.names) ?? lan[0] ?? "127.0.0.1"
+    const url = webAppUrl(host, options.port)
+    const setupUrl = setupHost(host)
+    const fail = (reason: string): WebAppState => {
+      console.error(`[desktop] ${reason}`)
+      hub.setIpadSetup({ webAppUrl: null, caPem: tls.caPem, reason, certificateExpiresAt: tls.expiresAt })
+      return { status: "error", url: null, setupUrl, certificateExpiresAt: tls.expiresAt, reason }
+    }
+    try {
+      await access(path.join(options.staticDir, "index.html"))
+    } catch {
+      return fail(`The iPad web app is off: the editor files are missing in ${options.staticDir}. Install the app again.`)
+    }
+    try {
+      await hub.startWebApp({ port: options.port, key: tls.key, cert: tls.cert, staticDir: options.staticDir, origins: webAppOrigins(tls.names, options.port), routes: options.routes })
+    } catch (error) {
+      if (isAddrInUseError(error)) {
+        return fail(`The iPad web app is off: port ${options.port} is in use by another program. Desktops still connect on port ${hub.port}. Quit the other program, then turn Act as hub off and on.`)
+      }
+      return fail(`The iPad web app is off: its listener did not start. ${describeError(error)}`)
+    }
+    const reason = tls.caPem === null ? "The certificate folder has no ca.pem, so the setup page cannot give the CA certificate to the iPad." : null
+    hub.setIpadSetup({ webAppUrl: url, caPem: tls.caPem, reason, certificateExpiresAt: tls.expiresAt })
+    console.log(`[desktop] the iPad web app runs at ${url}, setup page ${setupUrl}`)
+    return { status: "on", url, setupUrl, certificateExpiresAt: tls.expiresAt, reason }
   }
 
   // Audit Major 3 (round 18): this method never throws, and it always

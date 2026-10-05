@@ -85,6 +85,7 @@ import { windowTitleFor } from "./title/title-field-logic"
 import { createUndoToast } from "./undo-toast/undo-toast"
 import { createAppAlert } from "./workspace/app-alert"
 import { describeError } from "./workspace/describe-error"
+import { setUpWebAppMode } from "./web-app/web-app-mode"
 import { createDeleteUndo } from "./workspace/delete-undo"
 import { createHubDeleteQueue, HUB_DELETE_RETRY_MS, summaryOfQueuedDelete } from "./workspace/hub-delete-queue"
 import { deleteRoomOnHub, roomDeleteMetadata } from "./workspace/hub-http"
@@ -114,6 +115,10 @@ function requireElement(id: string): HTMLElement {
 }
 
 async function main(): Promise<void> {
+  // Unit 26C-1: in the iPad web app (a page that the hub served), the hub
+  // address and the Files bridge must exist before the first sync client.
+  setUpWebAppMode()
+
   const sidebarRoot = requireElement("sidebar-root")
   const mainRoot = requireElement("main-root")
   const toolbarRoot = requireElement("toolbar-root")

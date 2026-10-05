@@ -3,15 +3,18 @@ import { DEFAULT_HUB_PORT, describeError } from "@x-editor/hub"
 import { app, BrowserWindow, clipboard, ipcMain, Menu, screen } from "electron"
 import { buildAppMenuTemplate } from "./app-menu"
 import { writeClipboardText } from "./clipboard-write"
-import { createMainWindow } from "./create-window"
+import { createMainWindow, resolveEditorDir } from "./create-window"
 import { registerDriveFileScheme, startDriveFiles } from "./drive-files/drive-files-electron"
+import type { DriveFilesService } from "./drive-files/drive-files-service"
 import type { DiscoveredHub } from "./discovery-packet"
 import { startHubDiscoveryListener, type HubDiscoveryListener } from "./hub-discovery"
 import { resolveHubAutoStart, type HubAutoStartOutcome } from "./hub-auto-start"
 import { deleteRoomFromMain, type HubStatusAnswer } from "./hub-room-delete"
 import { listTrashFromMain, restoreTrashFromMain, type HubJsonAnswer } from "./hub-trash"
 import { loadHubSettings, saveHubSettings } from "./hub-settings"
-import { InProcessHubController, type HubToggleState } from "./in-process-hub"
+import { InProcessHubController, type HubToggleState, type StartInProcessHubOptions } from "./in-process-hub"
+import { createHubFileRoutes } from "./web-app/hub-file-routes"
+import { DEFAULT_WEB_APP_PORT, WEB_APP_TLS_FOLDER_NAME } from "./web-app/web-app-tls"
 import { boundsToSave, canSetWindowPosition, loadWindowBounds, resolveInitialWindowBounds, saveWindowBounds } from "./window-bounds"
 import {
   IPC_CLIPBOARD_READ_TEXT,
@@ -99,6 +102,39 @@ function resolveHubDataDir(): string {
   return process.env["X_EDITOR_HUB_DATA_DIR"] ?? path.join(app.getPath("userData"), "hub-data")
 }
 
+// Unit 26C-1: the port and the certificate folder of the iPad web app.
+// `X_EDITOR_WEBAPP_PORT` and `X_EDITOR_WEBAPP_TLS_DIR` exist for
+// `scripts/verify-desktop.mjs`, which uses a free port and a test
+// certificate in a temporary folder. A real launch sets neither.
+function resolveWebAppPort(): number {
+  const parsed = Number.parseInt(process.env["X_EDITOR_WEBAPP_PORT"] ?? "", 10)
+  return Number.isInteger(parsed) && parsed > 0 && parsed < 65536 ? parsed : DEFAULT_WEB_APP_PORT
+}
+
+function resolveWebAppTlsDir(): string {
+  return process.env["X_EDITOR_WEBAPP_TLS_DIR"] ?? path.join(app.getPath("userData"), WEB_APP_TLS_FOLDER_NAME)
+}
+
+// Unit 26C-1: the Drive client of this machine serves the Files routes of
+// the iPad web app. Set once `app` is ready.
+let driveFilesReady: Promise<DriveFilesService> | null = null
+
+function hubStartOptions(): StartInProcessHubOptions {
+  return {
+    port: resolveHubPort(),
+    dataDir: resolveHubDataDir(),
+    webApp: {
+      port: resolveWebAppPort(),
+      tlsDir: resolveWebAppTlsDir(),
+      staticDir: resolveEditorDir(),
+      routes: createHubFileRoutes({
+        service: () => driveFilesReady ?? Promise.reject(new Error("File storage did not start yet.")),
+        tmpDir: app.getPath("temp"),
+      }),
+    },
+  }
+}
+
 function broadcastHubState(state: HubToggleState): void {
   mainWindow?.webContents.send(IPC_HUB_STATE_CHANGED, state)
 }
@@ -110,9 +146,7 @@ ipcMain.handle(IPC_HUB_SET_ENABLED, async (_event, enabled: unknown): Promise<Hu
   // A click on the toggle replaces the launch failure with its own result.
   launchFailureState = null
 
-  const state = enabled
-    ? await hubController.start({ port: resolveHubPort(), dataDir: resolveHubDataDir() })
-    : await hubController.stop()
+  const state = enabled ? await hubController.start(hubStartOptions()) : await hubController.stop()
 
   // Persists what actually happened, not the user's raw click: a start
   // that failed (for example the port is already in use) saves
@@ -181,7 +215,8 @@ void app.whenReady().then(() => {
   )
   // Unit 26B: the desktop Drive client of the Files table. Its IPC handlers
   // register at once, before the window loads the page.
-  startDriveFiles(() => mainWindow).catch((error: unknown) => {
+  driveFilesReady = startDriveFiles(() => mainWindow)
+  driveFilesReady.catch((error: unknown) => {
     console.error(`[desktop] File storage did not start: ${describeError(error)}`)
   })
   createWindow()
@@ -210,7 +245,7 @@ void app.whenReady().then(() => {
       }
       broadcastHubState(result.displayState)
     }
-    hubController.start({ port: resolveHubPort(), dataDir: resolveHubDataDir() }).then(
+    hubController.start(hubStartOptions()).then(
       (state) => showOutcome({ kind: "resolved", state }),
       // Round 19, L3: `start()` rejects for every start failure except a
       // busy port, for example `EACCES` on a port below 1024.

@@ -45,6 +45,12 @@ function resolveEditorIndexHtml(): string {
   return path.join(__dirname, "..", "..", "..", "editor", "dist", "index.html")
 }
 
+// Unit 26C-1: the folder of the built editor, which the TLS listener of the
+// iPad web app serves.
+export function resolveEditorDir(): string {
+  return path.dirname(resolveEditorIndexHtml())
+}
+
 // Where the editor page of the window lives. Unit 26B-fix, F10: the IPC
 // handlers of the Files table use the same answer to check the sender.
 export function resolveAppPage(): AppPageLocation {

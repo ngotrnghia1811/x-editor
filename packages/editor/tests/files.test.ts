@@ -60,10 +60,12 @@ describe("Drive links and Markdown", () => {
 
   it("shows a Drive image through the desktop scheme, a note in a browser, and any other image as it is", () => {
     const url = driveViewUrl("img1")
-    expect(driveImageProxy(() => true)(url)).toBe("x-editor-file://drive/img1")
-    expect(driveImageProxy(() => false)(url)).toBe(placeholderImageUrl(BROWSER_IMAGE_TEXT))
+    expect(driveImageProxy(() => ({}))(url)).toBe("x-editor-file://drive/img1")
+    expect(driveImageProxy(() => undefined)(url)).toBe(placeholderImageUrl(BROWSER_IMAGE_TEXT))
+    // Unit 26C-1: the iPad web app shows the image through the hub.
+    expect(driveImageProxy(() => ({ imageUrl: (id) => `https://hub.local:17018/files/image/${id}` }))(url)).toBe("https://hub.local:17018/files/image/img1")
     expect(decodeURIComponent(placeholderImageUrl(BROWSER_IMAGE_TEXT))).toContain("desktop app")
-    expect(driveImageProxy(() => true)("https://example.com/a.png")).toBe("https://example.com/a.png")
+    expect(driveImageProxy(() => ({}))("https://example.com/a.png")).toBe("https://example.com/a.png")
   })
 })
 

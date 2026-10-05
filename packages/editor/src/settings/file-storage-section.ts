@@ -13,7 +13,8 @@ export const FILE_STORAGE_SECTION_ID = "file-storage"
 
 export interface FileStorageText {
   // One of "browser", "unavailable", "logged-out", "logging-in",
-  // "logged-in", "login-expired", for the checks.
+  // "logged-in", "login-expired", and in the iPad web app "hub" and
+  // "hub-logged-out", for the checks.
   state: string
   summary: string
   protection: string
@@ -31,8 +32,18 @@ export const LOGOUT_NOTE =
   'To remove the access of x-editor on all machines, open your Google Account, then Security, then "Your connections to third-party apps and services" (https://myaccount.google.com/connections).'
 
 // Pure, for `tests/settings-sections.test.ts`.
-export function fileStorageText(status: DriveFilesStatus | null, hasDesktop: boolean): FileStorageText {
+// Unit 26C-1: `viaHub` is true in the iPad web app. The machine that acts
+// as hub holds the Google login there, so the section has no button.
+export function fileStorageText(status: DriveFilesStatus | null, hasDesktop: boolean, viaHub = false): FileStorageText {
   const none = { protection: "", showLogin: false, loginLabel: "Log in", showCancel: false, showLogout: false, logoutNote: "", showCache: false }
+  if (viaHub) {
+    if (status === null) return { ...none, state: "loading", summary: "Reading the state of File storage from the hub." }
+    if (!status.available) return { ...none, state: "unavailable", summary: status.unavailableReason ?? "File storage of the hub is not available." }
+    const hub = status.hubMachineName ?? "the hub machine"
+    return status.state === "logged-in"
+      ? { ...none, state: "hub", summary: `Files go through ${hub}, the machine that acts as hub. It is logged in to Google${status.email ? ` as ${status.email}` : ""}.` }
+      : { ...none, state: "hub-logged-out", summary: `Files go through ${hub}, the machine that acts as hub. It is not logged in to Google. On that machine, open Settings, File storage, and press Log in.` }
+  }
   if (!hasDesktop) {
     return {
       ...none,
@@ -152,7 +163,7 @@ export function createFileStorageSection(options: FileStorageSectionOptions): Se
   let busy = false
 
   function paint(): void {
-    const text = fileStorageText(status, bridge !== undefined)
+    const text = fileStorageText(status, bridge !== undefined, bridge?.viaHub === true)
     root.dataset["state"] = text.state
     summary.textContent = text.summary
     message.textContent = status?.message ?? ""
@@ -173,6 +184,9 @@ export function createFileStorageSection(options: FileStorageSectionOptions): Se
     protection.hidden = text.protection.length === 0
     cache.hidden = !text.showCache
     cacheText.textContent = `Image cache on this machine: ${formatFileSize(status?.cacheBytes ?? 0)}. `
+    // Unit 26C-1: the folder link works on the iPad too, but the limit text
+    // names the hub.
+    if (bridge?.viaHub) limit.textContent = "Limit: 100 MB for each file. The hub machine uploads each file into its Google Drive."
   }
 
   async function run(task: () => Promise<DriveFilesStatus | void>): Promise<void> {

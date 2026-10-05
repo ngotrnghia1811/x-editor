@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { readFile } from "node:fs/promises"
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "node:http"
+import { createServer as createHttpsServer, type Server as HttpsServer } from "node:https"
 import WebSocket, { WebSocketServer } from "ws"
 import * as encoding from "lib0/encoding"
 import * as decoding from "lib0/decoding"
@@ -14,6 +15,8 @@ import { readAllowedOrigins } from "./hub-config"
 import { isAllowedOrigin } from "./origin-policy"
 import { createRoomPersistence, deleteRoomFile, roomFilePath, type RoomPersistence } from "./persistence"
 import { validateRoomName } from "./room-name"
+import { CA_CONTENT_TYPE, CA_DOWNLOAD_PATH, caCertificateDer, SETUP_PAGE_PATH, setupPageHtml, type IpadSetupInfo } from "./web-app/setup-page"
+import { createWebAppFiles, type WebAppFiles } from "./web-app/web-app-files"
 import {
   isTrashId,
   listTrash,
@@ -118,12 +121,47 @@ export interface HubOptions {
   roomUnloadGraceMs?: number
 }
 
+// Unit 26C-1: the TLS listener of the iPad web app (port 17018 in the
+// desktop app). It shares the rooms, the routes, the unload, and the
+// deleted-room guard of the plain listener, and it also serves the app
+// shell of the editor.
+export interface WebAppOptions {
+  port: number
+  host?: string
+  key: string | Buffer
+  cert: string | Buffer
+  // The built editor (`packages/editor/dist`).
+  staticDir: string
+  // The page origins of the web app, for example
+  // `https://my-mac.local:17018`. The listener allows these on top
+  // of the rules of `origin-policy.ts`.
+  origins: readonly string[]
+  // More routes of this listener, for example the Drive files of the
+  // desktop app. Returns true when it answers the request.
+  routes?: (request: IncomingMessage, response: ServerResponse) => boolean
+}
+
+export interface WebAppListener {
+  readonly port: number
+  readonly origins: readonly string[]
+  readonly build: string
+}
+
 export interface Hub {
   readonly port: number
   readonly host: string
   // Unit 25A: the names of the rooms in hub memory now, for tests and for
   // `scripts/measure-hub-memory.mjs`.
   loadedRooms(): string[]
+  // Unit 26C-1: starts the TLS listener. Rejects with the error of the
+  // listen (for example `EADDRINUSE`) and leaves the plain listener as it
+  // is. Only one TLS listener runs at a time.
+  startWebApp(options: WebAppOptions): Promise<WebAppListener>
+  // Unit 26C-1: stops the TLS listener and drops its sockets. The rooms
+  // stay.
+  stopWebApp(): Promise<void>
+  // Unit 26C-1: the facts of the setup page at `/ipad-setup`.
+  setIpadSetup(info: IpadSetupInfo | null): void
   close(): Promise<void>
 }
 
@@ -755,7 +793,53 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     return false
   }
 
-  const httpServer: HttpServer = createServer((req, res) => {
+  // Unit 26C-1: the rules of one listener. The plain listener allows the
+  // origins of `origin-policy.ts`. The TLS listener of the web app also
+  // allows the page origins of the web app, and serves the app shell and
+  // the extra routes.
+  interface ListenerPolicy {
+    allowedOrigins: readonly string[]
+    web: { files: WebAppFiles; routes: WebAppOptions["routes"] } | null
+  }
+  const plainPolicy: ListenerPolicy = { allowedOrigins, web: null }
+  let ipadSetup: IpadSetupInfo | null = null
+
+  // Unit 26C-1: `GET /ipad-setup` and the CA download. Both answer on
+  // every listener, for any origin, because they hold no document and no
+  // secret.
+  function handleSetupRequest(req: IncomingMessage, res: ServerResponse): boolean {
+    if (req.method !== "GET" && req.method !== "HEAD") return false
+    const pathname = pathnameOf(req.url)
+    if (pathname === SETUP_PAGE_PATH || pathname === `${SETUP_PAGE_PATH}/`) {
+      const body = setupPageHtml(ipadSetup)
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" })
+      res.end(req.method === "HEAD" ? undefined : body)
+      return true
+    }
+    if (pathname === CA_DOWNLOAD_PATH) {
+      const pem = ipadSetup?.caPem ?? null
+      if (pem === null) {
+        res.writeHead(404, { "content-type": "text/plain; charset=utf-8" })
+        res.end("The hub has no CA certificate for the iPad web app.\n")
+        return true
+      }
+      let der: Buffer
+      try {
+        der = caCertificateDer(pem)
+      } catch (error) {
+        console.error(`[hub] the CA certificate of the iPad web app does not parse: ${describeError(error)}`)
+        res.writeHead(500, { "content-type": "text/plain; charset=utf-8" })
+        res.end("The CA certificate of the hub does not parse.\n")
+        return true
+      }
+      res.writeHead(200, { "content-type": CA_CONTENT_TYPE, "content-length": String(der.length), "cache-control": "no-store" })
+      res.end(req.method === "HEAD" ? undefined : der)
+      return true
+    }
+    return false
+  }
+
+  function handleHttp(req: IncomingMessage, res: ServerResponse, policy: ListenerPolicy): void {
     // WHY CORS headers exist at all: the editor page and the hub are two
     // different origins (the Vite dev server on one port, this hub on
     // another), and `DELETE` is not a CORS "simple method". A browser
@@ -773,7 +857,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     // comes from a non-browser client, which ignores CORS headers, so the
     // hub sets none for it.
     const origin = req.headers.origin
-    const originAllowed = isAllowedOrigin(origin, allowedOrigins)
+    const originAllowed = isAllowedOrigin(origin, policy.allowedOrigins)
     // WHY `vary: origin`: the CORS headers of a response now depend on the
     // request origin. This header stops a cache from serving a response
     // built for one origin to a request from another origin.
@@ -814,9 +898,53 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       return
     }
     if (handleTrashRequest(req, res)) return
+    if (handleSetupRequest(req, res)) return
+    const web = policy.web
+    if (web) {
+      if (web.routes?.(req, res)) return
+      web.files.serve(req, res).then(
+        (served) => {
+          if (served) return
+          res.writeHead(404, { "content-type": "text/plain; charset=utf-8" })
+          res.end("Not found\n")
+        },
+        (error: unknown) => {
+          console.error(`[hub] a web app file did not load: ${describeError(error)}`)
+          if (!res.headersSent) {
+            res.writeHead(500, { "content-type": "text/plain; charset=utf-8" })
+            res.end("The hub could not read the file.\n")
+          } else {
+            res.destroy()
+          }
+        },
+      )
+      return
+    }
     res.writeHead(200, { "content-type": "text/plain" })
     res.end("x-editor hub\n")
-  })
+  }
+
+  const httpServer: HttpServer = createServer((req, res) => handleHttp(req, res, plainPolicy))
+
+  // Unit 26C-1: one WebSocket server for each listener, each with the
+  // origin rule of its listener. Both hand a socket to `handleConnection`,
+  // so both reach the same rooms.
+  function createWebSocketServer(server: HttpServer | HttpsServer, policy: ListenerPolicy): WebSocketServer {
+    const socketServer = new WebSocketServer({
+      server,
+      verifyClient: (info, callback) => {
+        const origin: string | undefined = info.origin
+        if (isAllowedOrigin(origin, policy.allowedOrigins)) {
+          callback(true)
+          return
+        }
+        logRefusedOrigin("a WebSocket upgrade", origin)
+        callback(false, 403, "Forbidden origin")
+      },
+    })
+    socketServer.on("connection", handleConnection)
+    return socketServer
+  }
 
   const wss = new WebSocketServer({
     server: httpServer,
@@ -865,7 +993,9 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     }
   })
 
-  wss.on("connection", (socket: WebSocket, request) => {
+  wss.on("connection", handleConnection)
+
+  function handleConnection(socket: WebSocket, request: IncomingMessage): void {
     const roomName = roomNameFromUrl(request.url)
 
     const validation = validateRoomName(roomName)
@@ -937,7 +1067,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         socket.close(1011, "The hub could not open the room")
       },
     )
-  })
+  }
 
   function refuseDeletedRoom(socket: WebSocket, roomName: string): void {
     console.log(`[hub] refused a connection to deleted room "${roomName}"`)
@@ -1062,11 +1192,82 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   const purgeTimer = setInterval(() => void runTrashPurge(), options.trashPurgeIntervalMs ?? TRASH_PURGE_INTERVAL_MS)
   purgeTimer.unref()
 
+  // Unit 26C-1: the TLS listener of the web app, or null.
+  let webApp: { server: HttpsServer; wss: WebSocketServer; listener: WebAppListener } | null = null
+  let webAppStarting = false
+
+  async function startWebApp(webOptions: WebAppOptions): Promise<WebAppListener> {
+    if (closing) throw new Error("The hub is closing, so the web app listener did not start.")
+    if (webApp || webAppStarting) throw new Error("The web app listener runs already.")
+    webAppStarting = true
+    try {
+      const files = await createWebAppFiles(webOptions.staticDir, webOptions.origins)
+      const policy: ListenerPolicy = { allowedOrigins: [...allowedOrigins, ...webOptions.origins], web: { files, routes: webOptions.routes } }
+      const server = createHttpsServer({ key: webOptions.key, cert: webOptions.cert }, (req, res) => handleHttp(req, res, policy))
+      // A client that does not finish the TLS handshake, for example a
+      // browser that does not trust the certificate yet, costs one log line.
+      server.on("tlsClientError", (error) => {
+        console.warn(`[hub] a TLS handshake on the web app listener failed: ${describeError(error)}`)
+      })
+      const socketServer = createWebSocketServer(server, policy)
+      // The same reason as the `error` listener of the plain listener: `ws`
+      // re-emits each error of the server, and an unhandled `error` event
+      // ends the process.
+      let settled = false
+      socketServer.on("error", (error: Error) => {
+        if (settled) console.error(`[hub] web app websocket server error: ${describeError(error)}`)
+      })
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const onError = (error: Error): void => {
+            settled = true
+            reject(error)
+          }
+          socketServer.once("error", onError)
+          server.listen(webOptions.port, webOptions.host ?? host, () => {
+            socketServer.off("error", onError)
+            settled = true
+            resolve()
+          })
+        })
+      } catch (error) {
+        socketServer.close()
+        server.close()
+        throw error
+      }
+      const webAddress = server.address()
+      const webPort = typeof webAddress === "object" && webAddress !== null ? webAddress.port : webOptions.port
+      const listener: WebAppListener = { port: webPort, origins: [...webOptions.origins], build: files.build }
+      webApp = { server, wss: socketServer, listener }
+      return listener
+    } finally {
+      webAppStarting = false
+    }
+  }
+
+  async function stopWebApp(): Promise<void> {
+    const current = webApp
+    webApp = null
+    if (!current) return
+    const socketsClosed = new Promise<void>((resolve) => current.wss.close(() => resolve()))
+    const serverClosed = new Promise<void>((resolve) => current.server.close(() => resolve()))
+    // The rooms stay in memory. Each dropped socket leaves its room, and the
+    // unload grace of that room starts as usual.
+    for (const client of current.wss.clients) client.terminate()
+    current.server.closeAllConnections()
+    await Promise.all([socketsClosed, serverClosed])
+  }
+
   return {
     port,
     host,
     loadedRooms(): string[] {
       return [...rooms.keys()]
+    },
+    startWebApp,
+    stopWebApp,
+    setIpadSetup(info: IpadSetupInfo | null): void {
+      ipadSetup = info
     },
     async close(): Promise<void> {
       clearInterval(purgeTimer)
@@ -1077,6 +1278,9 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         if (room.unloadTimer) clearTimeout(room.unloadTimer)
         room.unloadTimer = null
       }
+      // Unit 26C-1: the TLS listener stops first. It drops its sockets at
+      // once, and the flush below still writes every room.
+      const webAppClosed = stopWebApp()
       // Order matters (Part 1.3 of the brief): stop accepting new work
       // first, then flush, then release handles. These two calls only
       // REGISTER the close intent, they do not wait for it, so no new
@@ -1122,7 +1326,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       // a connection like that to end on its own timing, with no bound.
       httpServer.closeAllConnections()
 
-      await Promise.all([wssClosed, httpClosed])
+      await Promise.all([wssClosed, httpClosed, webAppClosed])
     },
   }
 }

@@ -16,10 +16,21 @@ export interface HubToggleAddress {
   lanAddresses: string[]
 }
 
+// Unit 26C-1: the iPad web app of the hub (`WebAppState` of
+// `packages/desktop/src/main/in-process-hub.ts`).
+export interface WebAppState {
+  status: "off" | "on" | "error"
+  url: string | null
+  setupUrl: string | null
+  certificateExpiresAt: string | null
+  reason: string | null
+}
+
 export interface HubToggleState {
   enabled: boolean
   address: HubToggleAddress | null
   error: string | null
+  webApp?: WebAppState
 }
 
 export interface HostHubBridge {

@@ -35,6 +35,9 @@ export interface DriveFilesStatus {
   limitBytes: number
   cacheBytes: number
   message: string | null
+  // Unit 26C-1: in the iPad web app, the name of the machine that acts as
+  // hub and uploads the files. `machineName` is then the name of the iPad.
+  hubMachineName?: string
 }
 
 export type DriveAnswer<T extends object = object> = ({ ok: true } & T) | { ok: false; kind: DriveErrorKind; message: string }
@@ -54,6 +57,14 @@ export interface UploadProgress {
 }
 
 export interface HostFilesBridge {
+  // Unit 26C-1: true for the bridge of the iPad web app, which sends each
+  // request to the hub (`../web-app/hub-files-bridge.ts`). That machine
+  // holds the Google login, so this page has no Log in and no Remove.
+  readonly viaHub?: boolean
+  // Unit 26C-1: the address of the bytes of a Drive image for this page.
+  // With no value, the desktop scheme `x-editor-file://drive/<id>` shows
+  // the image.
+  imageUrl?(driveId: string): string
   getStatus(): Promise<DriveFilesStatus>
   // Returns the unsubscribe function.
   onStatusChanged(callback: (status: DriveFilesStatus) => void): () => void
@@ -84,3 +95,10 @@ export const UPLOAD_LIMIT_BYTES = 100 * 1024 * 1024
 // The one sentence of the browser build for an action that needs the
 // desktop app.
 export const DESKTOP_ONLY_MESSAGE = "This needs the x-editor desktop app. In a browser, the Files table shows the files and opens their links only."
+
+// Unit 26C-1: the sentences of the iPad web app.
+export const HUB_REMOVE_MESSAGE = "Remove works in the desktop app only. The iPad web app can upload, insert, download, and show files."
+export const HUB_LOGIN_MESSAGE =
+  "The Mac that acts as hub is not logged in to Google, so no file uploaded. On that Mac, open Settings, File storage, and press Log in."
+export const HUB_UNREACHABLE_MESSAGE =
+  "The hub does not answer, so File storage does not work now. It works on the Wi-Fi of the hub while Act as hub is on."

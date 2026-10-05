@@ -12,15 +12,17 @@
 import { spawn, spawnSync } from "node:child_process"
 import { createDecipheriv, pbkdf2Sync } from "node:crypto"
 import { existsSync } from "node:fs"
-import { mkdtemp, readdir, readFile, rm, stat, truncate, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, truncate, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import net from "node:net"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { _electron } from "playwright"
+import { request as httpsRequest } from "node:https"
 import { startFakeDriveServer } from "./lib/fake-drive-server.mjs"
-import { createRemoteDocuments, deleteRemoteDocument, readRemoteFileRows } from "./lib/remote-documents.mjs"
+import { createRemoteDocuments, deleteRemoteDocument, editRoom, readRemoteFileRows } from "./lib/remote-documents.mjs"
+import { createTestTls } from "./lib/test-tls.mjs"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, "..")
@@ -899,6 +901,181 @@ async function runHubToggleOffCheck(rows, page, port) {
 
   const free = await isPortFree(port)
   addResult(rows, "Act as hub toggle turns off and frees the port", free, `bound port ${port} again successfully = ${free}`)
+}
+
+// Unit 26C-1: the iPad web app of "Act as hub". The app runs with
+// `X_EDITOR_WEBAPP_PORT` (a free port, never 17018) and
+// `X_EDITOR_WEBAPP_TLS_DIR` (a temporary folder). The folder is empty for
+// the first toggle, then holds a test certificate from a test CA in another
+// temporary folder (`lib/test-tls.mjs`).
+function httpsCall(url, ca, { method = "GET", headers = {}, body } = {}) {
+  return new Promise((resolve) => {
+    const request = httpsRequest(new URL(url), { method, headers, ca }, (response) => {
+      const chunks = []
+      response.on("data", (chunk) => chunks.push(chunk))
+      response.on("end", () => resolve({ status: response.statusCode ?? 0, headers: response.headers, body: Buffer.concat(chunks) }))
+      response.on("error", (error) => resolve({ status: 0, headers: {}, body: Buffer.from(String(error)) }))
+    })
+    request.on("error", (error) => resolve({ status: 0, headers: {}, body: Buffer.from(`${error.code ?? ""} ${error.message}`) }))
+    request.end(body)
+  })
+}
+
+async function readWebAppLines(page, status) {
+  await page
+    .waitForFunction((wanted) => document.querySelector(".x-hub-webapp-state")?.getAttribute("data-status") === wanted, status, { timeout: 15000 })
+    .catch(() => {})
+  return page.locator(".x-hub-webapp-line").allTextContents()
+}
+
+async function setActAsHub(page, on) {
+  const checkbox = page.getByRole("checkbox", { name: "Act as hub" })
+  await openConnectionSettings(page)
+  if (on) await checkbox.check()
+  else await checkbox.uncheck()
+  await page
+    .waitForFunction((wanted) => {
+      const box = document.querySelector(".x-hub-toggle-checkbox")
+      return box instanceof HTMLInputElement && box.checked === wanted
+    }, on, { timeout: 10000 })
+    .catch(() => {})
+}
+
+async function runIpadWebAppChecks(rows, page, { webAppPort, webAppTlsDir, hubPort, fakeDrive }) {
+  const labels = {
+    off: "iPad web app: with no certificate, Act as hub keeps the TLS listener off, Settings names the reason, and the port stays free",
+    page: "iPad web app: the TLS listener serves the page over https on a free port with a test certificate, and Settings shows the address, the setup page, and the end of the certificate",
+    sync: "iPad web app: a wss client of the TLS listener and a ws client of the hub port (17017 style) share one room",
+    upload: "iPad web app: an upload on the web-app path reaches the fake Drive through the hub, and another origin gets 403",
+    stop: "iPad web app: Act as hub off stops the TLS listener and frees its port",
+  }
+  const testTls = createTestTls({ names: ["localhost", "127.0.0.1"] })
+  try {
+    // 1. No certificate.
+    await setActAsHub(page, true)
+    const offLines = await readWebAppLines(page, "off")
+    const offFree = await isPortFree(webAppPort)
+    const setupOff = await fetch(`http://127.0.0.1:${hubPort}/ipad-setup`).then((response) => response.text()).catch((error) => String(error))
+    addResult(
+      rows,
+      labels.off,
+      offLines.some((line) => line.startsWith("iPad web app: off. No certificate for the iPad web app")) && offFree && setupOff.includes("The iPad web app is off."),
+      `Settings lines=${JSON.stringify(offLines)}, port ${webAppPort} free=${offFree}, setup page says off=${setupOff.includes("The iPad web app is off.")}`,
+    )
+    await setActAsHub(page, false)
+    await closeSettings(page)
+
+    // 2. A test certificate, then Act as hub again.
+    await mkdir(webAppTlsDir, { recursive: true, mode: 0o700 })
+    await writeFile(path.join(webAppTlsDir, "cert.pem"), testTls.certPem, { mode: 0o600 })
+    await writeFile(path.join(webAppTlsDir, "key.pem"), testTls.keyPem, { mode: 0o600 })
+    await writeFile(path.join(webAppTlsDir, "ca.pem"), testTls.caPem, { mode: 0o600 })
+    await setActAsHub(page, true)
+    const onLines = await readWebAppLines(page, "on")
+    await closeSettings(page)
+    const origin = `https://localhost:${webAppPort}`
+    const pageAnswer = await httpsCall(`${origin}/`, testTls.caPem)
+    const worker = await httpsCall(`${origin}/sw.js`, testTls.caPem)
+    const untrusted = await httpsCall(`${origin}/`, undefined)
+    const setup = await fetch(`http://127.0.0.1:${hubPort}/ipad-setup`).then((response) => response.text()).catch((error) => String(error))
+    const caDownload = await fetch(`http://127.0.0.1:${hubPort}/ipad-setup/x-editor-ca.crt`).then(async (response) => ({ status: response.status, type: response.headers.get("content-type"), bytes: Buffer.from(await response.arrayBuffer()) }))
+    const { X509Certificate } = await import("node:crypto")
+    const caMatches = caDownload.status === 200 && new X509Certificate(caDownload.bytes).fingerprint256 === new X509Certificate(testTls.caPem).fingerprint256
+    addResult(
+      rows,
+      labels.page,
+      pageAnswer.status === 200 &&
+        pageAnswer.body.toString().includes('name="x-editor-web-app"') &&
+        worker.status === 200 &&
+        untrusted.status === 0 &&
+        onLines.includes(`iPad web app: on at ${origin}`) &&
+        onLines.includes(`Setup page for the iPad: http://localhost:${hubPort}/ipad-setup`) &&
+        onLines.some((line) => /^Certificate valid until \d{4}-\d{2}-\d{2}\.$/.test(line)) &&
+        setup.includes("Certificate Trust Settings") &&
+        caMatches,
+      `page ${pageAnswer.status} with marker=${pageAnswer.body.toString().includes('name="x-editor-web-app"')}, sw.js ${worker.status}, with no test CA: ${untrusted.body.toString().trim().slice(0, 80)}, Settings lines=${JSON.stringify(onLines)}, setup page steps=${setup.includes("Certificate Trust Settings")}, CA download ${caDownload.status} ${caDownload.type} same CA=${caMatches}`,
+    )
+
+    // 3. One room, two listeners.
+    const hubRequire = createRequire(path.join(HUB_DIR, "package.json"))
+    const WS = hubRequire("ws")
+    const Y = hubRequire("yjs")
+    const encoding = hubRequire("lib0/encoding")
+    const syncProtocol = hubRequire("y-protocols/sync")
+    const room = `verify-desktop-ipad-${Date.now().toString(36)}`
+    const word = `wsswrite${Date.now().toString(36)}`
+    const pushed = await new Promise((resolve) => {
+      const socket = new WS(`wss://localhost:${webAppPort}/${room}`, { ca: testTls.caPem, headers: { origin } })
+      const timer = setTimeout(() => {
+        socket.terminate()
+        resolve("timed out")
+      }, 10000)
+      socket.on("error", (error) => {
+        clearTimeout(timer)
+        resolve(error.message)
+      })
+      socket.on("open", () => {
+        const doc = new Y.Doc()
+        doc.getXmlFragment("prosemirror").insert(0, [new Y.XmlText(word)])
+        const encoder = encoding.createEncoder()
+        encoding.writeVarUint(encoder, 0)
+        syncProtocol.writeUpdate(encoder, Y.encodeStateAsUpdate(doc))
+        socket.send(encoding.toUint8Array(encoder), () => {
+          setTimeout(() => {
+            clearTimeout(timer)
+            socket.close()
+            resolve("sent")
+          }, 300)
+        })
+      })
+    })
+    let plainText = ""
+    await editRoom(`ws://127.0.0.1:${hubPort}`, room, (doc) => {
+      plainText = doc.getXmlFragment("prosemirror").toString()
+    }).catch((error) => {
+      plainText = `read failed: ${error instanceof Error ? error.message : String(error)}`
+    })
+    addResult(rows, labels.sync, pushed === "sent" && plainText.includes(word), `wss write=${pushed}, room ${room} on ws://127.0.0.1:${hubPort} holds ${JSON.stringify(plainText.slice(0, 120))}`)
+
+    // 4. The upload path of the web app, with the Drive client of the app.
+    const bytes = Buffer.alloc(200 * 1024)
+    for (let index = 0; index < bytes.length; index += 1) bytes[index] = (index * 7 + 3) % 251
+    const upload = await httpsCall(`${origin}/files/upload?uploadId=verify-ipad-1&name=verify-ipad.bin&type=application%2Foctet-stream`, testTls.caPem, {
+      method: "POST",
+      headers: { origin, "content-type": "application/octet-stream", "content-length": String(bytes.length) },
+      body: bytes,
+    })
+    const lines = upload.body.toString().split("\n").filter((line) => line.length > 0)
+    let answer = null
+    try {
+      answer = JSON.parse(lines.at(-1) ?? "null")?.answer ?? null
+    } catch {
+      answer = null
+    }
+    const stored = answer?.ok ? fakeDrive.file(answer.file.driveId) : null
+    const folder = stored ? fakeDrive.file(stored.parents[0]) : null
+    const foreign = await httpsCall(`${origin}/files/upload?uploadId=verify-ipad-2&name=x.bin`, testTls.caPem, { method: "POST", headers: { origin: "https://evil.example", "content-length": "1" }, body: Buffer.from("x") })
+    addResult(
+      rows,
+      labels.upload,
+      upload.status === 200 && answer?.ok === true && Boolean(stored?.bytes?.equals(bytes)) && folder?.name === "x-editor files" && foreign.status === 403,
+      `status ${upload.status}, ${lines.length - 1} progress lines, answer ${JSON.stringify(answer)}, Drive bytes equal=${Boolean(stored?.bytes?.equals(bytes))}, folder ${JSON.stringify(folder?.name ?? null)}, another origin ${foreign.status}`,
+    )
+
+    // 5. Off again.
+    await setActAsHub(page, false)
+    await closeSettings(page)
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    const freeAfter = await isPortFree(webAppPort)
+    addResult(rows, labels.stop, freeAfter, `bound port ${webAppPort} again successfully = ${freeAfter}`)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    for (const label of Object.values(labels)) {
+      if (!rows.some((row) => row.check === label)) addResult(rows, label, false, `the check stopped: ${message}`)
+    }
+  } finally {
+    testTls.remove()
+  }
 }
 
 // Part 4, check 10 of the brief (round 16): "Theme switching. Switch to
@@ -3218,6 +3395,7 @@ async function main() {
   let electronApp
   let electronUserDataDir
   let inProcessHubDataDir
+  let webAppTlsParent
   // Unit 26B: the fake Drive server, the test files, and the Downloads
   // folder of the File storage checks.
   let fakeDrive
@@ -3251,6 +3429,12 @@ async function main() {
     // this script starts.
     const inProcessHubPort = await getFreePort()
     inProcessHubDataDir = await mkdtemp(path.join(os.tmpdir(), "x-editor-verify-desktop-in-process-hub-"))
+    // Unit 26C-1: the TLS listener of the iPad web app gets its own free
+    // port (never 17018) and an empty temporary certificate folder.
+    let webAppPort = await getFreePort()
+    while (webAppPort === inProcessHubPort) webAppPort = await getFreePort()
+    webAppTlsParent = await mkdtemp(path.join(os.tmpdir(), "x-editor-verify-desktop-ipad-tls-"))
+    const webAppTlsDir = path.join(webAppTlsParent, "ipad-tls")
 
     // A fresh `--user-data-dir` every run, never Electron's default,
     // persistent, per-machine profile folder. Without this, a document
@@ -3283,6 +3467,8 @@ async function main() {
           // the in-process hub's own `drive: null` default.
           X_EDITOR_HUB_PORT: String(inProcessHubPort),
           X_EDITOR_HUB_DATA_DIR: inProcessHubDataDir,
+          X_EDITOR_WEBAPP_PORT: String(webAppPort),
+          X_EDITOR_WEBAPP_TLS_DIR: webAppTlsDir,
           X_EDITOR_DRIVE: "0",
           // Unit 26B: File storage talks to the fake Drive server only, with
           // fake client values. These win over any real client file.
@@ -3340,6 +3526,9 @@ async function main() {
     const inProcessHubUrl = await runHubToggleOnCheck(rows, page, inProcessHubPort)
     await runInProcessHubOriginCheck(rows, inProcessHubUrl)
     await runHubToggleOffCheck(rows, page, inProcessHubPort)
+    // Unit 26C-1: after the Files checks, so the app is logged in to the fake
+    // Drive, and after the toggle checks, so the hub is off.
+    await runIpadWebAppChecks(rows, page, { webAppPort, webAppTlsDir, hubPort: inProcessHubPort, fakeDrive })
     await runThemeSwitchCheck(rows, page)
     await runEveryThemeAppliesCheck(rows, page, consoleErrors)
     await runChromeThemeCheck(rows, page)
@@ -3388,6 +3577,7 @@ async function main() {
     await stopTestHub(hub)
     if (electronUserDataDir) await rm(electronUserDataDir, { recursive: true, force: true })
     if (inProcessHubDataDir) await rm(inProcessHubDataDir, { recursive: true, force: true })
+    if (webAppTlsParent) await rm(webAppTlsParent, { recursive: true, force: true })
     await fakeDrive?.close()
     if (filesDir) await rm(filesDir, { recursive: true, force: true })
     if (downloadsDir) await rm(downloadsDir, { recursive: true, force: true })

@@ -5,6 +5,8 @@ import { describeConnectionStatus, focusTargetWhenRetryRepaints } from "./connec
 import { describeDiscoveredHub, resolveManualFieldValue } from "./discovered-hubs"
 import { getHostDiscoveryBridge, type DiscoveredHub } from "./host-discovery-bridge"
 import { getHostHubBridge, type HubToggleAddress, type HubToggleState } from "./host-hub-bridge"
+import { webAppStatusLines } from "./web-app-status"
+import { isHubWebApp } from "../web-app/web-app-mode"
 
 export interface ConnectionPanel {
   // The connection status for the status row: the coloured dot and the
@@ -125,6 +127,15 @@ export function createConnectionPanel(client: SyncClient, options: ConnectionPan
   input.placeholder = "ws://host:port"
   input.value = client.getHubUrl() ?? ""
   input.setAttribute("aria-label", "Hub address")
+  // Unit 26C-1: the iPad web app always uses the hub that served it, so the
+  // address stays fixed. Connect and Disconnect still work.
+  const webAppPage = isHubWebApp()
+  const webAppNote = document.createElement("p")
+  webAppNote.className = "x-settings-note x-connection-web-app-note"
+  if (webAppPage) {
+    input.readOnly = true
+    webAppNote.textContent = "This web app uses the hub that serves it. It works with no hub too, and your changes sync when the hub is back."
+  }
 
   // WHY this list is desktop-only by nature: a browser has no UDP API at
   // all, so `getHostDiscoveryBridge()` returns `undefined` in a plain
@@ -193,6 +204,9 @@ export function createConnectionPanel(client: SyncClient, options: ConnectionPan
   const hubToggleWarning = document.createElement("span")
   const hubToggleAddress = document.createElement("span")
   const hubToggleError = document.createElement("span")
+  // Unit 26C-1: the state of the iPad web app, its setup page, and the end
+  // of its certificate.
+  const hubWebApp = document.createElement("span")
 
   if (hubBridge) {
     hubToggleWrap.className = "x-hub-toggle"
@@ -217,7 +231,8 @@ export function createConnectionPanel(client: SyncClient, options: ConnectionPan
     // a screen reader user at once. The element exists before any error,
     // so the text that arrives later is what the screen reader announces.
     hubToggleError.setAttribute("role", "alert")
-    hubToggleWrap.append(hubToggleCheckbox, hubToggleLabelText, hubToggleWarning, hubToggleAddress, hubToggleError)
+    hubWebApp.className = "x-hub-webapp"
+    hubToggleWrap.append(hubToggleCheckbox, hubToggleLabelText, hubToggleWarning, hubToggleAddress, hubToggleError, hubWebApp)
   }
 
   function formatHubAddress(address: HubToggleAddress): string {
@@ -232,6 +247,17 @@ export function createConnectionPanel(client: SyncClient, options: ConnectionPan
     hubToggleAddress.textContent = state.address ? `Other machines connect at: ${formatHubAddress(state.address)}` : ""
     hubToggleError.style.display = state.error ? "" : "none"
     hubToggleError.textContent = state.error ?? ""
+    const webAppLines = state.enabled ? webAppStatusLines(state.webApp) : []
+    hubWebApp.replaceChildren(
+      ...webAppLines.map((line) => {
+        const element = document.createElement("span")
+        element.className = `x-hub-webapp-line x-hub-webapp-${line.kind}`
+        if (line.kind === "state") element.dataset["status"] = state.webApp?.status ?? ""
+        element.textContent = line.text
+        return element
+      }),
+    )
+    hubWebApp.style.display = webAppLines.length > 0 ? "" : "none"
   }
 
   // Audit Major 3 (round 18): a rejected IPC call, for example a main
@@ -418,6 +444,7 @@ export function createConnectionPanel(client: SyncClient, options: ConnectionPan
   addressRow.append(input, connectButton, disconnectButton)
 
   settingsRoot.append(settingsStateRow, detailCopy, stateRow, addressRow, errorText)
+  if (webAppPage) settingsRoot.append(webAppNote)
   if (hubBridge) settingsRoot.append(hubToggleWrap)
   settingsRoot.append(diagnosticsLink)
   root.append(toggleButton, stateElement)

@@ -44,7 +44,7 @@ export function createEditor(options: CreateEditorOptions): Crepe {
       // keeps the Drive view address.
       [Crepe.Feature.ImageBlock]: {
         onUpload: refuseImageUpload(options.onImageRefused),
-        proxyDomURL: driveImageProxy(() => getHostFilesBridge() !== undefined),
+        proxyDomURL: driveImageProxy(() => getHostFilesBridge()),
       },
     },
   })

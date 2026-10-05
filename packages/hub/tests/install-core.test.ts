@@ -757,3 +757,41 @@ describe("a running app and --dest (Unit 26B)", () => {
     expect(decideRunningAction({ host: "my-mini", running: [mac], restart: false }).action).toBe("skip")
   })
 })
+
+// Unit 26C-1: install-fleet keeps the certificate folder of the iPad web app
+// (`<userData>/ipad-tls/`). The install replaces the app only, and writes
+// one file into the user data folder.
+describe("the certificate folder of the iPad web app (Unit 26C-1)", () => {
+  it("names no ipad-tls folder and removes nothing in the user data folder in any install script", () => {
+    for (const unameS of ["Darwin", "Linux"]) {
+      const plan = installPlan({ unameS, dest: null })
+      if (!plan) throw new Error("no plan")
+      const scripts = [
+        buildInstallScript({ plan, builtPath: "/tmp/x-editor-install.abc/repo/release/x", iconSource: "/tmp/x-editor-install.abc/icon.png" }),
+        buildInstallCleanupScript({ tmp: "/tmp/x-editor-install.abc", targetExpr: plan.targetExpr }),
+        buildOAuthClientInstallScript({ dirExpr: oauthClientDirExpr({ platform: plan.platform, dest: null }) }),
+      ]
+      for (const script of scripts) {
+        expect(script).not.toContain("ipad-tls")
+        for (const line of script.split("\n").filter((text) => /\brm\b/.test(text))) {
+          expect(line).not.toMatch(/Application Support|\.config|\$DIR|@x-editor/)
+        }
+      }
+    }
+  })
+
+  it("keeps cert.pem, key.pem, and ca.pem when the client file goes into the same user data folder, in a real shell", () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "x-editor-keep-ipad-tls-"))
+    try {
+      const userData = path.join(dir, "user data")
+      mkdirSync(path.join(userData, "ipad-tls"), { recursive: true })
+      for (const name of ["cert.pem", "key.pem", "ca.pem"]) writeFileSync(path.join(userData, "ipad-tls", name), `${name} text`, { mode: 0o600 })
+      const result = spawnSync("bash", ["-c", buildOAuthClientInstallScript({ dirExpr: `'${userData}'` })], { input: buildOAuthClientJson({ clientId: "a", clientSecret: "b" }), encoding: "utf-8" })
+      expect(result.status).toBe(0)
+      expect(readdirSync(path.join(userData, "ipad-tls")).sort()).toEqual(["ca.pem", "cert.pem", "key.pem"])
+      for (const name of ["cert.pem", "key.pem", "ca.pem"]) expect(readFileSync(path.join(userData, "ipad-tls", name), "utf-8")).toBe(`${name} text`)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})

@@ -6,7 +6,7 @@ import { createFileRemoveUndo } from "./file-remove-undo"
 import { staleUploadRowIds, type FileRow, type FilesIndexClient } from "./files-index"
 import { createFilesView, type FilesView } from "./files-view"
 import { formatFileSize, planUploads, STALLED_UPLOAD_AGE_MS, type RowAction } from "./files-view-logic"
-import { DESKTOP_ONLY_MESSAGE, UPLOAD_LIMIT_BYTES, type DriveErrorKind, type HostFilesBridge } from "./host-files-bridge"
+import { DESKTOP_ONLY_MESSAGE, HUB_LOGIN_MESSAGE, HUB_REMOVE_MESSAGE, UPLOAD_LIMIT_BYTES, type DriveErrorKind, type HostFilesBridge } from "./host-files-bridge"
 import { createUploadQueue } from "./upload-queue"
 
 // Unit 26B: the Files view of the main area, with its actions. `main.ts`
@@ -49,6 +49,9 @@ const LOGIN_KINDS: ReadonlySet<DriveErrorKind> = new Set(["login-needed", "auth"
 
 export function createFilesWorkspace(options: FilesWorkspaceOptions): FilesWorkspace {
   const { filesIndex, bridge, root, mainRoot } = options
+  // Unit 26C-1: the iPad web app, where the hub machine holds the login.
+  const viaHub = bridge?.viaHub === true
+  const removeOnlyMessage = viaHub ? HUB_REMOVE_MESSAGE : DESKTOP_ONLY_MESSAGE
   let machine: string | null = null
   let view: FilesView | null = null
 
@@ -96,7 +99,7 @@ export function createFilesWorkspace(options: FilesWorkspaceOptions): FilesWorks
     removeRow: (id) => filesIndex.remove(id),
     restoreRow: (row) => filesIndex.restore(row),
     hasRow: (id) => filesIndex.snapshot(id) !== null,
-    setTrashed: bridge ? (driveId, trashed) => bridge.setTrashed(driveId, trashed) : null,
+    setTrashed: bridge && !viaHub ? (driveId, trashed) => bridge.setTrashed(driveId, trashed) : null,
     onRemoved: (row, byKeyboard) => {
       options.beforeToast()
       options.undoToast.show({
@@ -110,9 +113,9 @@ export function createFilesWorkspace(options: FilesWorkspaceOptions): FilesWorks
     onError: (message) => {
       showMessage(message)
       // The desktop-only note is no failure, so it needs no log line.
-      if (message !== DESKTOP_ONLY_MESSAGE) console.error(`[x-editor] ${message}`)
+      if (message !== removeOnlyMessage) console.error(`[x-editor] ${message}`)
     },
-    desktopOnlyMessage: DESKTOP_ONLY_MESSAGE,
+    desktopOnlyMessage: removeOnlyMessage,
   })
 
   async function undoRemove(): Promise<void> {
@@ -143,6 +146,10 @@ export function createFilesWorkspace(options: FilesWorkspaceOptions): FilesWorks
     machine = status.machineName
     if (!status.available) {
       showMessage(status.unavailableReason ?? "File storage is not available on this machine.")
+      return
+    }
+    if (status.state !== "logged-in" && viaHub) {
+      showMessage(HUB_LOGIN_MESSAGE)
       return
     }
     if (status.state !== "logged-in") {
@@ -186,8 +193,8 @@ export function createFilesWorkspace(options: FilesWorkspaceOptions): FilesWorks
         }
         showMessage(`Downloading "${row.name}" (${formatFileSize(row.size)}).`)
         const answer = await bridge.download(row.driveId, row.name)
-        if (answer.ok) showMessage(`Saved "${row.name}" as ${answer.path}.`)
-        else showMessage(`"${row.name}" did not download. ${answer.message}`, LOGIN_KINDS.has(answer.kind))
+        if (answer.ok) showMessage(viaHub ? `Downloaded "${row.name}". Open it from the downloads of the browser.` : `Saved "${row.name}" as ${answer.path}.`)
+        else showMessage(`"${row.name}" did not download. ${answer.message}`, LOGIN_KINDS.has(answer.kind) && !viaHub)
         return
       }
       case "remove":

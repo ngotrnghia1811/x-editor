@@ -71,6 +71,7 @@ export interface DriveFilesServiceOptions {
 }
 
 export type ImageAnswer = { ok: true; bytes: Uint8Array; mimeType: string } | { ok: false; kind: DriveErrorKind; message: string }
+export type FileReadAnswer = { ok: true; body: Readable; mimeType: string; size: number } | { ok: false; kind: DriveErrorKind; message: string }
 
 function failure(error: unknown): { ok: false; kind: DriveErrorKind; message: string } {
   if (error instanceof DriveFilesError) return { ok: false, kind: error.kind, message: error.message }
@@ -562,6 +563,26 @@ export class DriveFilesService implements AccessTokenSource {
     } catch (error) {
       const answer = failure(error)
       console.error(`[desktop] the download of a file failed: ${answer.message}`)
+      return answer
+    }
+  }
+
+  // Unit 26C-1: the bytes of one file as a stream, for the download of the
+  // iPad web app through the hub (`../web-app/hub-file-routes.ts`). The
+  // image cache answers first, like `download` above.
+  async openFile(driveId: string): Promise<FileReadAnswer> {
+    try {
+      const rest = this.requireReady()
+      if (!isDriveId(driveId)) throw new DriveFilesError("other", "The file id is not valid.")
+      const cached = await this.options.cache.get(driveId)
+      if (cached) return { ok: true, mimeType: cached.mimeType, size: cached.bytes.byteLength, body: Readable.from([Buffer.from(cached.bytes)]) }
+      const meta = await withRetry(() => rest.getFile(driveId), { sleep: this.options.sleep })
+      const response = await withRetry(() => rest.download(driveId), { sleep: this.options.sleep })
+      if (!response.body) throw new DriveFilesError("server", DRIVE_ERROR_MESSAGES.server)
+      return { ok: true, mimeType: meta.mimeType, size: meta.size, body: Readable.fromWeb(response.body as unknown as WebReadableStream<Uint8Array>) }
+    } catch (error) {
+      const answer = failure(error)
+      console.error(`[desktop] a file for the iPad web app did not load: ${answer.message}`)
       return answer
     }
   }
