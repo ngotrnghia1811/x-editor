@@ -96,6 +96,11 @@ export declare const REAL_HUB_PORT: number
 export declare const LAUNCH_FOLDER_NAME: string
 export declare const LAUNCH_PID_FILE_NAME: string
 export declare const LOGIN_STATUS_FILE_NAME: string
+export declare const SLOW_QUIT_LOG_MS: number
+export declare const APP_LOG_COPY_MAX_BYTES: number
+export declare const APP_LOG_COPY_PREFIX: string
+export declare const APP_LOG_COPY_LINES: string[]
+export declare function readAppLogCopy(stdout: string): string | null
 export declare const LAUNCH_CHECKS: { start: string; console: string; hub: string; client: string; sandbox: string; quit: string }
 export declare function buildLaunchCheckScript(options: { plan: InstallPlan; tmp: string; guiExports?: string; clientDirExpr?: string | null }): string
 export declare function evaluateClientRow(options: { stdout: string; values: Record<string, string>; clientExpected?: boolean }): { check: string; status: FleetStatus; evidence: string }

@@ -7,7 +7,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 // part of any workspace package, the same reason as `fleet-core.test.ts`.
 import {
   APP_ID,
+  APP_LOG_COPY_LINES,
   appRunSandboxFallback,
+  readAppLogCopy,
+  SLOW_QUIT_LOG_MS,
   buildDesktopEntryScript,
   buildInstallBuildScript,
   buildInstallCleanupScript,
@@ -512,6 +515,50 @@ describe("launch check (Unit 25A)", () => {
     expect(quitRow({})?.status).toBe("PASS")
     expect(quitRow({ EXITED_IN_TIME: "no", FORCED_STOP: "yes", LEFTOVER_PIDS: "7001" })).toMatchObject({ status: "FAIL" })
     expect(quitRow({ PROFILE_REMOVED: "no" })?.status).toBe("FAIL")
+  })
+
+  // The copy of the app log after a slow quit or no quit. The temporary
+  // profile with the app log is removed at the end of the check.
+  it("prints the app log for a quit over 5 s or no quit, with a real shell, before the profile is removed", () => {
+    if (!macPlan || !linuxPlan) throw new Error("no plan")
+    expect(SLOW_QUIT_LOG_MS).toBe(5000)
+    for (const plan of [macPlan, linuxPlan]) {
+      const script = buildLaunchCheckScript({ plan, tmp: "/tmp/x-editor-install.abc" })
+      const copyAt = script.indexOf(APP_LOG_COPY_LINES.join("\n"))
+      expect(copyAt).toBeGreaterThan(script.indexOf('echo "FORCED_STOP=yes"'))
+      expect(copyAt).toBeLessThan(script.indexOf('rm -rf "$LAUNCH"', script.indexOf("kill -TERM")))
+      expect(script).toContain('echo "EXIT_WAIT_MS=$EXIT_WAIT"')
+      expect(spawnSync("bash", ["-n"], { input: script }).status).toBe(0)
+    }
+    const dir = mkdtempSync(path.join(os.tmpdir(), "x-editor-launch-log-"))
+    try {
+      // The last line has no newline, like a log of a killed app.
+      writeFileSync(path.join(dir, "app.log"), "\nDevTools listening on ws://127.0.0.1:40001/devtools/browser/x\n[desktop] File storage uses the Google OAuth client from the user-data-file.")
+      const run = (exited: string, wait: string): string =>
+        execFileSync("bash", ["-c", `LAUNCH="$1"; EXITED="$2"; EXIT_WAIT="$3"\n${APP_LOG_COPY_LINES.join("\n")}\necho "PROFILE_REMOVED=yes"`, "bash", dir, exited, wait], { encoding: "utf-8" })
+      const expected = "\nDevTools listening on ws://127.0.0.1:40001/devtools/browser/x\n[desktop] File storage uses the Google OAuth client from the user-data-file.\n"
+      expect(run("yes", "900")).toBe("PROFILE_REMOVED=yes\n")
+      expect(run("yes", "5000")).toBe("PROFILE_REMOVED=yes\n")
+      const slow = run("yes", "18849")
+      expect(slow.split("\n")[0]).toBe("APP_LOG_KEPT=yes")
+      expect(slow.endsWith("\nPROFILE_REMOVED=yes\n")).toBe(true)
+      expect(readAppLogCopy(slow)).toBe(expected)
+      expect(readAppLogCopy(run("no", "31607"))).toBe(expected)
+      expect(readAppLogCopy(run("yes", "900"))).toBeNull()
+      rmSync(path.join(dir, "app.log"))
+      expect(readAppLogCopy(run("no", "31607"))).toBe("")
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("names the kept app log in the quit row", () => {
+    const quitRow = (extra: Record<string, string>) => evaluateLaunchCheck({ stdout: "", values: { PORT_17017_SOCKETS: "0", ...quitLines, ...extra }, probe: goodProbe, platform: "mac" }).at(-1)
+    expect(quitRow({})?.evidence).not.toContain("app log kept")
+    const slow = quitRow({ EXIT_WAIT_MS: "18849", APP_LOG_KEPT: "yes" })
+    expect(slow?.status).toBe("PASS")
+    expect(slow?.evidence).toContain("after 18849 ms (limit 20 s)")
+    expect(slow?.evidence).toContain("app log kept in app.log in the log folder of the machine (quit over 5 s or no quit)")
   })
 })
 

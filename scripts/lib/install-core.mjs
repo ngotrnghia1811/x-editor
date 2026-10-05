@@ -612,6 +612,40 @@ export const LAUNCH_PID_FILE_NAME = "launch-app.pid"
 // folder of the app (`packages/desktop/src/main/drive-files/login-status.ts`).
 export const LOGIN_STATUS_FILE_NAME = "drive-login-status.json"
 
+// The launch check keeps a copy of the app log when the quit takes longer
+// than this, or when the app does not quit. WHY: the app log is in the
+// temporary profile, which the check removes, so a slow quit had no log.
+export const SLOW_QUIT_LOG_MS = 5000
+// The most bytes of the app log that the check prints for the copy.
+export const APP_LOG_COPY_MAX_BYTES = 200_000
+// The prefix of each line of the copy in the output of the check.
+export const APP_LOG_COPY_PREFIX = "APP_LOG_COPY="
+
+/**
+ * The shell lines of the launch check that print the app log, one
+ * `APP_LOG_COPY=` line for each line of the log, after `APP_LOG_KEPT=yes`.
+ * They run after the wait for the quit, before the profile is removed, and
+ * only when `EXITED` is not `yes` or `EXIT_WAIT` is more than
+ * `SLOW_QUIT_LOG_MS`. The app prints no token to its log.
+ */
+export const APP_LOG_COPY_LINES = [
+  `if [ "$EXITED" != yes ] || [ "\${EXIT_WAIT:-0}" -gt ${SLOW_QUIT_LOG_MS} ]; then`,
+  '  echo "APP_LOG_KEPT=yes"',
+  `  head -c ${APP_LOG_COPY_MAX_BYTES} "$LAUNCH/app.log" 2>/dev/null | awk '{ print "${APP_LOG_COPY_PREFIX}" $0 }'`,
+  "fi",
+]
+
+/**
+ * The copy of the app log in the output of the launch check, as text with
+ * one line for each line of the log, or null when the check kept no copy.
+ */
+export function readAppLogCopy(stdout) {
+  const lines = String(stdout).split(/\r?\n/)
+  if (!lines.includes("APP_LOG_KEPT=yes")) return null
+  const copy = lines.filter((line) => line.startsWith(APP_LOG_COPY_PREFIX)).map((line) => line.slice(APP_LOG_COPY_PREFIX.length))
+  return copy.length > 0 ? `${copy.join("\n")}\n` : ""
+}
+
 /**
  * The launch check on one machine, right after the install. It starts the
  * installed app with a temporary profile, lets `appimage-cdp-probe.mjs
@@ -754,10 +788,12 @@ export function buildLaunchCheckScript({ plan, tmp, guiExports, clientDirExpr = 
     '  if [ -z "$(app_pids)" ]; then EXITED=yes; break; fi',
     "  sleep 0.1",
     "done",
-    'echo "EXIT_WAIT_MS=$(( $(node -e "console.log(Date.now())") - QUIT_START ))"',
+    'EXIT_WAIT="$(( $(node -e "console.log(Date.now())") - QUIT_START ))"',
+    'echo "EXIT_WAIT_MS=$EXIT_WAIT"',
     'echo "EXITED_IN_TIME=$EXITED"',
     'if [ "$EXITED" != yes ]; then echo "LEFTOVER_PIDS=$(app_pids)"; kill -KILL -- "-$APP_PID" 2>/dev/null; for PID in $(app_pids); do kill -KILL "$PID" 2>/dev/null; done; echo "FORCED_STOP=yes"; fi',
     `grep -i -m 5 -E "fatal|error" "$LAUNCH/app.log" 2>/dev/null | cut -c 1-300 | sed 's/^/APP_LOG=/'`,
+    ...APP_LOG_COPY_LINES,
     // A FUSE mount of the AppImage that stayed in the temporary folder.
     ...(plan.platform === "linux" ? [String.raw`for MOUNT in $(awk -v t="$LAUNCH/" 'index($2, t) == 1 { print $2 }' /proc/mounts); do fusermount -u "$MOUNT" 2>/dev/null || fusermount -uz "$MOUNT" 2>/dev/null; echo "UNMOUNTED=$MOUNT"; done`] : []),
     'rm -f "$PIDFILE"',
@@ -926,7 +962,7 @@ export function evaluateLaunchCheck({ stdout, values, probe, platform, clientExp
     launchRow(
       LAUNCH_CHECKS.quit,
       quitOk,
-      `SIGTERM sent to ${values["SENT_TERM"] ?? "no process"}, all app processes gone=${values["EXITED_IN_TIME"] ?? "?"} after ${Number.isFinite(waited) ? waited : "?"} ms (limit ${QUIT_LIMIT_SECONDS} s)${values["FORCED_STOP"] === "yes" ? `, stopped by force, processes left: ${values["LEFTOVER_PIDS"] ?? "?"}` : ""}${values["UNMOUNTED"] ? `, unmounted ${values["UNMOUNTED"]}` : ""}, temporary profile removed=${values["PROFILE_REMOVED"] ?? "?"}`,
+      `SIGTERM sent to ${values["SENT_TERM"] ?? "no process"}, all app processes gone=${values["EXITED_IN_TIME"] ?? "?"} after ${Number.isFinite(waited) ? waited : "?"} ms (limit ${QUIT_LIMIT_SECONDS} s)${values["FORCED_STOP"] === "yes" ? `, stopped by force, processes left: ${values["LEFTOVER_PIDS"] ?? "?"}` : ""}${values["UNMOUNTED"] ? `, unmounted ${values["UNMOUNTED"]}` : ""}, temporary profile removed=${values["PROFILE_REMOVED"] ?? "?"}${values["APP_LOG_KEPT"] === "yes" ? `, app log kept in app.log in the log folder of the machine (quit over ${SLOW_QUIT_LOG_MS / 1000} s or no quit)` : ""}`,
     ),
   )
   return rows

@@ -44,6 +44,10 @@
 // - Run 1 also proves the PASS row, and run 11 proves a SKIP row.
 // 13. The installed app finds no client file: the row fails, and the run
 //     exits 1.
+// The copy of the app log after a slow quit:
+// - Run 1 also proves that a quit in less than 5 s keeps no copy.
+// 14. The app quits after more than 5 s: the app log is in app.log in the
+//     log folder of the machine, and the quit row names it.
 import assert from "node:assert/strict"
 import { spawn, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
@@ -171,6 +175,9 @@ if (kind === "preflight") {
   // no --no-sandbox, but the renderer still has no sandbox.
   const sandboxOff = mode === "sandbox-off"
   const sandboxBroken = mode === "sandbox-broken"
+  // "slow-quit": the app quit after more than 5 s, so the check printed a
+  // copy of the app log.
+  const slowQuit = mode === "slow-quit"
   // Unit 26B-fix, F3: "no-client-file": the client file is not in the user
   // data folder, so the app says File storage is off. With no client in
   // the .env file, the step also finds no file.
@@ -207,8 +214,9 @@ if (kind === "preflight") {
     ...(sandboxOff ? ["SANDBOX_LOG=[7000:FATAL:setuid_sandbox_host.cc] No usable sandbox"] : []),
     ...(noEditor ? ["APP_LOG=[7001:ERROR:fake] the window did not open"] : []),
     "SENT_TERM=7001",
-    "EXIT_WAIT_MS=900",
+    "EXIT_WAIT_MS=" + (slowQuit ? "6200" : "900"),
     "EXITED_IN_TIME=yes",
+    ...(slowQuit ? ["APP_LOG_KEPT=yes", "APP_LOG_COPY=", "APP_LOG_COPY=DevTools listening on ws://127.0.0.1:40001/devtools/browser/fake", "APP_LOG_COPY=[desktop] File storage uses the Google OAuth client from the user-data-file."] : []),
     "PROFILE_REMOVED=yes",
   ])
 } else if (kind === "oauth-client") {
@@ -396,6 +404,23 @@ describeRun("a normal install", {}, ({ state, rows, kinds }) => {
     assert.match(launch[4].evidence, /renderers 1, with seccomp mode 2 and a namespace of their own 1/)
     assert.match(launch[2].evidence, /^0 TCP sockets of the app on port 17017/)
     assert.match(launch[3].evidence, /^client file copied at \/tmp\/fake-dest\/x-editor-user-data\/google-oauth-client\.json, app log: "\[desktop\] File storage uses the Google OAuth client from the user-data-file\.", login status file: client source=user-data-file, user data folder name=@x-editor\/desktop/)
+  })
+  test("keeps no copy of the app log after a quit in less than 5 s", () => {
+    assert.equal(existsSync(path.join(state().logDir, HOST, "app.log")), false)
+    const quit = rows().find((row) => row.check === "App quits after SIGTERM, leaves no process, and its temporary profile is removed")
+    assert.match(quit?.evidence ?? "", /after 900 ms/)
+    assert.doesNotMatch(quit?.evidence ?? "", /app log kept/)
+  })
+})
+
+describeRun("the launched app quits after more than 5 s", { launch: "slow-quit" }, ({ state, rows }) => {
+  test("writes the copy of the app log to app.log in the log folder of the machine, and the quit row names it", () => {
+    assert.deepEqual(state().exit, { code: 0, signal: null }, state().output)
+    const file = path.join(state().logDir, HOST, "app.log")
+    assert.equal(readFileSync(file, "utf-8"), "\nDevTools listening on ws://127.0.0.1:40001/devtools/browser/fake\n[desktop] File storage uses the Google OAuth client from the user-data-file.\n")
+    const quit = rows().find((row) => row.check === "App quits after SIGTERM, leaves no process, and its temporary profile is removed")
+    assert.equal(quit?.status, "PASS", JSON.stringify(quit))
+    assert.match(quit?.evidence ?? "", /after 6200 ms \(limit 20 s\).*app log kept in app\.log in the log folder of the machine \(quit over 5 s or no quit\)$/)
   })
 })
 

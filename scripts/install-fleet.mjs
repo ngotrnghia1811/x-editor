@@ -104,6 +104,7 @@ import {
   parseRunningAppImages,
   parseRunningLines,
   QUIT_LIMIT_SECONDS,
+  readAppLogCopy,
   RUNNING_PROBE_SCRIPT,
   sandboxNote,
 } from "./lib/install-core.mjs"
@@ -555,6 +556,13 @@ async function launchCheck(run, host, plan, guiExports, clientStatus) {
   if (values["LAUNCH_CHECK"] !== "1" || values["APP_PID"] === undefined) {
     for (const check of checks) addRow(run, host, "launch", check, "FAIL", `the app did not start: ${values["LAUNCH_ERROR"] ?? processEvidence(result)}`, [result])
     return
+  }
+  // The copy of the app log after a slow quit or no quit, in the log folder
+  // of the machine. The temporary profile with the app log is gone by now.
+  const appLog = readAppLogCopy(result.stdout)
+  if (appLog !== null) {
+    await mkdir(path.join(run.logDir, host), { recursive: true })
+    await writeFile(path.join(run.logDir, host, "app.log"), redactSecrets(appLog), "utf-8")
   }
   for (const row of evaluateLaunchCheck({ stdout: result.stdout, values, probe: parseProbeLine(result.stdout), platform: plan.platform, clientExpected: clientStatus !== "SKIP" })) {
     addRow(run, host, "launch", row.check, row.status, row.evidence, [result])
