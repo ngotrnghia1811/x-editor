@@ -34,6 +34,8 @@
 - The fake Drive server now gives each Cloud project access to its own files only, the way `drive.file` works.
 - `pnpm verify-desktop` runs the token through `safeStorage` with the test key store of Chromium, and checks the token after a restart (76 rows).
 - `pnpm install-fleet` has a new launch row: the installed app reads its OAuth client file from a user data folder with the name that `install-fleet` writes to.
+- The quit row of the `pnpm install-fleet` launch check now waits 30 s on the clock. Before, it counted 200 steps of 0.1 s, which took about 32 s on a busy Mac and said 20 s.
+- On macOS, a quit of more than 5 s now also keeps a 3 s stack sample of the main process (`/usr/bin/sample`) in `quit-sample.txt` in the log folder of the machine.
 
 ### Settings
 

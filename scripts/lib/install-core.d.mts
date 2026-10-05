@@ -101,6 +101,14 @@ export declare const APP_LOG_COPY_MAX_BYTES: number
 export declare const APP_LOG_COPY_PREFIX: string
 export declare const APP_LOG_COPY_LINES: string[]
 export declare function readAppLogCopy(stdout: string): string | null
+export declare const LAUNCH_QUIT_LIMIT_MS: number
+export declare const QUIT_SAMPLE_SECONDS: number
+export declare const QUIT_SAMPLE_COMMAND: string
+export declare const QUIT_SAMPLE_MAX_BYTES: number
+export declare const QUIT_SAMPLE_COPY_PREFIX: string
+export declare const QUIT_SAMPLE_FILE_NAME: string
+export declare function launchQuitWaitLines(platform: string): string[]
+export declare function readQuitSampleCopy(stdout: string): string | null
 export declare const LAUNCH_CHECKS: { start: string; console: string; hub: string; client: string; sandbox: string; quit: string }
 export declare function buildLaunchCheckScript(options: { plan: InstallPlan; tmp: string; guiExports?: string; clientDirExpr?: string | null }): string
 export declare function evaluateClientRow(options: { stdout: string; values: Record<string, string>; clientExpected?: boolean }): { check: string; status: FleetStatus; evidence: string }

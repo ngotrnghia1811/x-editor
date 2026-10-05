@@ -640,10 +640,88 @@ export const APP_LOG_COPY_LINES = [
  * one line for each line of the log, or null when the check kept no copy.
  */
 export function readAppLogCopy(stdout) {
+  return readPrefixedCopy(stdout, "APP_LOG_KEPT=yes", APP_LOG_COPY_PREFIX)
+}
+
+function readPrefixedCopy(stdout, marker, prefix) {
   const lines = String(stdout).split(/\r?\n/)
-  if (!lines.includes("APP_LOG_KEPT=yes")) return null
-  const copy = lines.filter((line) => line.startsWith(APP_LOG_COPY_PREFIX)).map((line) => line.slice(APP_LOG_COPY_PREFIX.length))
+  if (!lines.includes(marker)) return null
+  const copy = lines.filter((line) => line.startsWith(prefix)).map((line) => line.slice(prefix.length))
   return copy.length > 0 ? `${copy.join("\n")}\n` : ""
+}
+
+// Fix A (2026-10-05): the limit of the quit of the launch check, measured
+// on the clock. WHY the clock: the old loop counted 200 steps of
+// `sleep 0.1`, and each step also ran `pgrep`, so under a high CPU load
+// the loop took about 32 s and the row said 20 s.
+export const LAUNCH_QUIT_LIMIT_MS = 30_000
+// Fix A: on macOS, a quit that takes longer than `SLOW_QUIT_LOG_MS` gets one
+// stack sample of the main process of this many seconds. WHY: an Electron
+// 44.4.3 main process stalls in the Chromium shutdown after SIGTERM while
+// the CPU is saturated (aki-execute, 2026-10-05), and a sample shows where.
+export const QUIT_SAMPLE_SECONDS = 3
+// WHY the full path: `sample` on the PATH of this Mac is a Python script of
+// miniforge, not the macOS tool.
+export const QUIT_SAMPLE_COMMAND = "/usr/bin/sample"
+// The most bytes of the sample that the check prints.
+export const QUIT_SAMPLE_MAX_BYTES = 1_000_000
+export const QUIT_SAMPLE_COPY_PREFIX = "QUIT_SAMPLE_COPY="
+// The name of the copy of the sample in the log folder of the machine.
+export const QUIT_SAMPLE_FILE_NAME = "quit-sample.txt"
+
+/**
+ * The shell lines of the quit wait of the launch check. They need the
+ * variables `MAIN_PID`, `QUIT_LIMIT_MS`, `QUIT_SAMPLE_AFTER_MS`, and
+ * `QUIT_SAMPLE_BIN`, and the function `app_pids`. They set `EXITED` and
+ * `EXIT_WAIT`. On macOS they take one stack sample of the main process when
+ * it still runs after `QUIT_SAMPLE_AFTER_MS`, and print it after the wait.
+ * WHY perl for the clock: macOS `date` has no milliseconds, and perl with
+ * `Time::HiRes` is on both macOS and Ubuntu, and starts faster than node.
+ */
+export function launchQuitWaitLines(platform) {
+  const mac = platform === "mac"
+  return [
+    "now_ms() { perl -MTime::HiRes=time -e 'printf \"%d\\n\", time * 1000'; }",
+    'QUIT_START="$(now_ms)"',
+    'kill -TERM "$MAIN_PID" 2>/dev/null && echo "SENT_TERM=$MAIN_PID"',
+    "EXITED=no",
+    "SAMPLED=no",
+    "while :; do",
+    '  if [ -z "$(app_pids)" ]; then EXITED=yes; break; fi',
+    '  ELAPSED="$(( $(now_ms) - QUIT_START ))"',
+    '  [ "$ELAPSED" -ge "$QUIT_LIMIT_MS" ] && break',
+    ...(mac
+      ? [
+          '  if [ "$SAMPLED" = no ] && [ "$ELAPSED" -gt "$QUIT_SAMPLE_AFTER_MS" ] && kill -0 "$MAIN_PID" 2>/dev/null; then',
+          "    SAMPLED=yes",
+          `    "$QUIT_SAMPLE_BIN" "$MAIN_PID" ${QUIT_SAMPLE_SECONDS} -mayDie -file "$LAUNCH/${QUIT_SAMPLE_FILE_NAME}" >"$LAUNCH/quit-sample.out" 2>&1`,
+          '    echo "QUIT_SAMPLE_EXIT=$?"',
+          '    echo "QUIT_SAMPLE_AT_MS=$ELAPSED"',
+          "  fi",
+        ]
+      : []),
+    "  sleep 0.1",
+    "done",
+    'EXIT_WAIT="$(( $(now_ms) - QUIT_START ))"',
+    ...(mac
+      ? [
+          `if [ -s "$LAUNCH/${QUIT_SAMPLE_FILE_NAME}" ]; then`,
+          '  echo "QUIT_SAMPLE_KEPT=yes"',
+          `  head -c ${QUIT_SAMPLE_MAX_BYTES} "$LAUNCH/${QUIT_SAMPLE_FILE_NAME}" | awk '{ print "${QUIT_SAMPLE_COPY_PREFIX}" $0 }'`,
+          'elif [ "$SAMPLED" = yes ]; then',
+          `  echo "QUIT_SAMPLE_ERROR=$(head -c 300 "$LAUNCH/quit-sample.out" 2>/dev/null | tr '\\n\\r' '  ')"`,
+          "fi",
+        ]
+      : []),
+  ]
+}
+
+/**
+ * The stack sample of a slow quit in the output of the launch check, as
+ * text, or null when the check kept no sample.
+ */
+export function readQuitSampleCopy(stdout) {
+  return readPrefixedCopy(stdout, "QUIT_SAMPLE_KEPT=yes", QUIT_SAMPLE_COPY_PREFIX)
 }
 
 /**
@@ -663,7 +741,8 @@ export function readAppLogCopy(stdout) {
  * - A different profile folder means a different Chromium single-instance
  *   lock, so a running real app does not block the check.
  * - The app starts in a session of its own. The check quits only the main
- *   process of that session with SIGTERM, waits up to `QUIT_LIMIT_SECONDS`,
+ *   process of that session with SIGTERM, waits up to `LAUNCH_QUIT_LIMIT_MS`
+ *   on the clock,
  *   and stops the session by force only when it is still there, which the
  *   check reports as a failure.
  * On Ubuntu, the app starts from the `Exec` line of the installed desktop
@@ -781,14 +860,10 @@ export function buildLaunchCheckScript({ plan, tmp, guiExports, clientDirExpr = 
           `grep -i -m 5 "sandbox" "$LAUNCH/app.log" 2>/dev/null | cut -c 1-300 | sed 's/^/SANDBOX_LOG=/'`,
         ]
   const quit = [
-    'QUIT_START="$(node -e "console.log(Date.now())")"',
-    'kill -TERM "$MAIN_PID" 2>/dev/null && echo "SENT_TERM=$MAIN_PID"',
-    "EXITED=no",
-    `for STEP in $(seq 1 ${QUIT_LIMIT_SECONDS * 10}); do`,
-    '  if [ -z "$(app_pids)" ]; then EXITED=yes; break; fi',
-    "  sleep 0.1",
-    "done",
-    'EXIT_WAIT="$(( $(node -e "console.log(Date.now())") - QUIT_START ))"',
+    `QUIT_LIMIT_MS=${LAUNCH_QUIT_LIMIT_MS}`,
+    `QUIT_SAMPLE_AFTER_MS=${SLOW_QUIT_LOG_MS}`,
+    `QUIT_SAMPLE_BIN=${QUIT_SAMPLE_COMMAND}`,
+    ...launchQuitWaitLines(plan.platform),
     'echo "EXIT_WAIT_MS=$EXIT_WAIT"',
     'echo "EXITED_IN_TIME=$EXITED"',
     'if [ "$EXITED" != yes ]; then echo "LEFTOVER_PIDS=$(app_pids)"; kill -KILL -- "-$APP_PID" 2>/dev/null; for PID in $(app_pids); do kill -KILL "$PID" 2>/dev/null; done; echo "FORCED_STOP=yes"; fi',
@@ -816,6 +891,18 @@ export const LAUNCH_CHECKS = {
 
 export function launchCheckNames(platform) {
   return platform === "linux" ? Object.values(LAUNCH_CHECKS) : Object.values(LAUNCH_CHECKS).filter((check) => check !== LAUNCH_CHECKS.sandbox)
+}
+
+// Fix A: the part of the quit row about the stack sample of macOS.
+function quitSampleNote(values) {
+  const at = values["QUIT_SAMPLE_AT_MS"] ? ` at ${values["QUIT_SAMPLE_AT_MS"]} ms` : ""
+  if (values["QUIT_SAMPLE_KEPT"] === "yes") {
+    return `, ${QUIT_SAMPLE_SECONDS} s stack sample of the main process${at} kept in ${QUIT_SAMPLE_FILE_NAME} in the log folder of the machine`
+  }
+  if (values["QUIT_SAMPLE_EXIT"] !== undefined) {
+    return `, the stack sample of the main process${at} failed (exit ${values["QUIT_SAMPLE_EXIT"]}): ${values["QUIT_SAMPLE_ERROR"] || "no output"}`
+  }
+  return ""
 }
 
 function launchRow(check, passed, evidence) {
@@ -962,7 +1049,7 @@ export function evaluateLaunchCheck({ stdout, values, probe, platform, clientExp
     launchRow(
       LAUNCH_CHECKS.quit,
       quitOk,
-      `SIGTERM sent to ${values["SENT_TERM"] ?? "no process"}, all app processes gone=${values["EXITED_IN_TIME"] ?? "?"} after ${Number.isFinite(waited) ? waited : "?"} ms (limit ${QUIT_LIMIT_SECONDS} s)${values["FORCED_STOP"] === "yes" ? `, stopped by force, processes left: ${values["LEFTOVER_PIDS"] ?? "?"}` : ""}${values["UNMOUNTED"] ? `, unmounted ${values["UNMOUNTED"]}` : ""}, temporary profile removed=${values["PROFILE_REMOVED"] ?? "?"}${values["APP_LOG_KEPT"] === "yes" ? `, app log kept in app.log in the log folder of the machine (quit over ${SLOW_QUIT_LOG_MS / 1000} s or no quit)` : ""}`,
+      `SIGTERM sent to ${values["SENT_TERM"] ?? "no process"}, all app processes gone=${values["EXITED_IN_TIME"] ?? "?"} after ${Number.isFinite(waited) ? waited : "?"} ms (limit ${LAUNCH_QUIT_LIMIT_MS / 1000} s on the clock)${values["FORCED_STOP"] === "yes" ? `, stopped by force, processes left: ${values["LEFTOVER_PIDS"] ?? "?"}` : ""}${values["UNMOUNTED"] ? `, unmounted ${values["UNMOUNTED"]}` : ""}, temporary profile removed=${values["PROFILE_REMOVED"] ?? "?"}${values["APP_LOG_KEPT"] === "yes" ? `, app log kept in app.log in the log folder of the machine (quit over ${SLOW_QUIT_LOG_MS / 1000} s or no quit)` : ""}${quitSampleNote(values)}`,
     ),
   )
   return rows

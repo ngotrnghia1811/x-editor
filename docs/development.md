@@ -734,7 +734,10 @@ pnpm install-fleet
        - The row is a WARN, not a FAIL, when the `AppRun` script of the AppImage added `--no-sandbox` because unprivileged user namespaces do not work. The row names the reason, for example `kernel.apparmor_restrict_unprivileged_userns=1`.
        - Every other sandbox failure is a FAIL.
      - Unit 26B-fix: the check copies the OAuth client file that the install wrote into the temporary profile, with mode 600. A row makes sure that the app log says `File storage uses the Google OAuth client from the user-data-file`, and that the login status file of the app names the same source and the user data folder name `@x-editor/desktop`. The row is SKIP when this Mac has no client. The profile has no Google token, so the app makes no Google request.
-     - SIGTERM quits the app. All its processes must end within 20 s, and the temporary profile goes.
+     - SIGTERM quits the app. All its processes must end within 30 s on the clock, and the temporary profile goes.
+       - If the quit takes more than 5 s, or the app does not quit, the check keeps a copy of the app log in `app.log` in the log folder of the machine.
+       - On macOS, the check then also runs `/usr/bin/sample <main pid> 3` one time and keeps the output in `quit-sample.txt` next to `app.log`. The full path matters, because `sample` on the `PATH` of this Mac is a Python script of miniforge.
+       - Ubuntu takes no sample.
   8. Cleanup: the temporary folder goes, with the clone, `node_modules`, and the build output.
 - The `RESULT:` line counts WARN rows apart, for example `RESULT: 42 passed, 0 failed, 0 skipped, 1 warning`. A WARN row does not change the exit code. A run with no WARN row prints the line with no warning count.
 - Your documents stay. In the `userData` folder of the app (`@x-editor/desktop`), the install writes `google-oauth-client.json` only, and touches no other file. It never changes the app id (`com.x-editor.desktop`) or the product name (`x-editor`), so the new app reads the same folder.

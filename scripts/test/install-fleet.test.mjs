@@ -47,7 +47,9 @@
 // The copy of the app log after a slow quit:
 // - Run 1 also proves that a quit in less than 5 s keeps no copy.
 // 14. The app quits after more than 5 s: the app log is in app.log in the
-//     log folder of the machine, and the quit row names it.
+//     log folder of the machine, and the quit row names it. Fix A: the
+//     stack sample of macOS is in quit-sample.txt next to it, and the row
+//     names the 30 s limit on the clock.
 import assert from "node:assert/strict"
 import { spawn, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
@@ -216,6 +218,7 @@ if (kind === "preflight") {
     "SENT_TERM=7001",
     "EXIT_WAIT_MS=" + (slowQuit ? "6200" : "900"),
     "EXITED_IN_TIME=yes",
+    ...(slowQuit ? ["QUIT_SAMPLE_EXIT=0", "QUIT_SAMPLE_AT_MS=5010", "QUIT_SAMPLE_KEPT=yes", "QUIT_SAMPLE_COPY=Call graph:", "QUIT_SAMPLE_COPY=    2000 Thread_1   DispatchQueue_1: com.apple.main-thread"] : []),
     ...(slowQuit ? ["APP_LOG_KEPT=yes", "APP_LOG_COPY=", "APP_LOG_COPY=DevTools listening on ws://127.0.0.1:40001/devtools/browser/fake", "APP_LOG_COPY=[desktop] File storage uses the Google OAuth client from the user-data-file."] : []),
     "PROFILE_REMOVED=yes",
   ])
@@ -405,8 +408,9 @@ describeRun("a normal install", {}, ({ state, rows, kinds }) => {
     assert.match(launch[2].evidence, /^0 TCP sockets of the app on port 17017/)
     assert.match(launch[3].evidence, /^client file copied at \/tmp\/fake-dest\/x-editor-user-data\/google-oauth-client\.json, app log: "\[desktop\] File storage uses the Google OAuth client from the user-data-file\.", login status file: client source=user-data-file, user data folder name=@x-editor\/desktop/)
   })
-  test("keeps no copy of the app log after a quit in less than 5 s", () => {
+  test("keeps no copy of the app log and no stack sample after a quit in less than 5 s", () => {
     assert.equal(existsSync(path.join(state().logDir, HOST, "app.log")), false)
+    assert.equal(existsSync(path.join(state().logDir, HOST, "quit-sample.txt")), false)
     const quit = rows().find((row) => row.check === "App quits after SIGTERM, leaves no process, and its temporary profile is removed")
     assert.match(quit?.evidence ?? "", /after 900 ms/)
     assert.doesNotMatch(quit?.evidence ?? "", /app log kept/)
@@ -420,7 +424,11 @@ describeRun("the launched app quits after more than 5 s", { launch: "slow-quit" 
     assert.equal(readFileSync(file, "utf-8"), "\nDevTools listening on ws://127.0.0.1:40001/devtools/browser/fake\n[desktop] File storage uses the Google OAuth client from the user-data-file.\n")
     const quit = rows().find((row) => row.check === "App quits after SIGTERM, leaves no process, and its temporary profile is removed")
     assert.equal(quit?.status, "PASS", JSON.stringify(quit))
-    assert.match(quit?.evidence ?? "", /after 6200 ms \(limit 20 s\).*app log kept in app\.log in the log folder of the machine \(quit over 5 s or no quit\)$/)
+    assert.match(quit?.evidence ?? "", /after 6200 ms \(limit 30 s on the clock\).*app log kept in app\.log in the log folder of the machine \(quit over 5 s or no quit\), 3 s stack sample of the main process at 5010 ms kept in quit-sample\.txt in the log folder of the machine$/)
+  })
+  test("writes the stack sample of the slow quit to quit-sample.txt next to app.log (Fix A)", () => {
+    const file = path.join(state().logDir, HOST, "quit-sample.txt")
+    assert.equal(readFileSync(file, "utf-8"), "Call graph:\n    2000 Thread_1   DispatchQueue_1: com.apple.main-thread\n")
   })
 })
 

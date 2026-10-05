@@ -104,7 +104,9 @@ import {
   parseRunningAppImages,
   parseRunningLines,
   QUIT_LIMIT_SECONDS,
+  QUIT_SAMPLE_FILE_NAME,
   readAppLogCopy,
+  readQuitSampleCopy,
   RUNNING_PROBE_SCRIPT,
   sandboxNote,
 } from "./lib/install-core.mjs"
@@ -120,7 +122,8 @@ const QUICK_MS = 60_000
 const TRANSFER_MS = 5 * 60_000
 const BUILD_MS = 40 * 60_000
 const INSTALL_MS = 5 * 60_000
-// Unit 25A: the start, the probe (at most 60 s), and the quit (at most 20 s).
+// Unit 25A: the start, the probe (at most 60 s), and the quit (at most 30 s
+// on the clock, Fix A, with a 3 s stack sample on macOS).
 const LAUNCH_MS = 3 * 60_000
 const PROGRESS_EVERY_MS = 30_000
 // v1.0: the wait before the one retry of a build after a network error.
@@ -563,6 +566,13 @@ async function launchCheck(run, host, plan, guiExports, clientStatus) {
   if (appLog !== null) {
     await mkdir(path.join(run.logDir, host), { recursive: true })
     await writeFile(path.join(run.logDir, host, "app.log"), redactSecrets(appLog), "utf-8")
+  }
+  // Fix A: the stack sample of the main process after a slow quit on macOS,
+  // next to the copy of the app log.
+  const sample = readQuitSampleCopy(result.stdout)
+  if (sample !== null) {
+    await mkdir(path.join(run.logDir, host), { recursive: true })
+    await writeFile(path.join(run.logDir, host, QUIT_SAMPLE_FILE_NAME), redactSecrets(sample), "utf-8")
   }
   for (const row of evaluateLaunchCheck({ stdout: result.stdout, values, probe: parseProbeLine(result.stdout), platform: plan.platform, clientExpected: clientStatus !== "SKIP" })) {
     addRow(run, host, "launch", row.check, row.status, row.evidence, [result])

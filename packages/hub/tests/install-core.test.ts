@@ -11,6 +11,11 @@ import {
   appRunSandboxFallback,
   readAppLogCopy,
   SLOW_QUIT_LOG_MS,
+  LAUNCH_QUIT_LIMIT_MS,
+  launchQuitWaitLines,
+  QUIT_SAMPLE_COMMAND,
+  QUIT_SAMPLE_FILE_NAME,
+  readQuitSampleCopy,
   buildDesktopEntryScript,
   buildInstallBuildScript,
   buildInstallCleanupScript,
@@ -557,8 +562,107 @@ describe("launch check (Unit 25A)", () => {
     expect(quitRow({})?.evidence).not.toContain("app log kept")
     const slow = quitRow({ EXIT_WAIT_MS: "18849", APP_LOG_KEPT: "yes" })
     expect(slow?.status).toBe("PASS")
-    expect(slow?.evidence).toContain("after 18849 ms (limit 20 s)")
+    expect(slow?.evidence).toContain("after 18849 ms (limit 30 s on the clock)")
     expect(slow?.evidence).toContain("app log kept in app.log in the log folder of the machine (quit over 5 s or no quit)")
+  })
+
+  // Fix A (2026-10-05): the quit wait runs on the clock, and macOS takes one
+  // stack sample of the main process after 5 s.
+  it("waits 30 s on the clock, and runs /usr/bin/sample on macOS only", () => {
+    if (!macPlan || !linuxPlan) throw new Error("no plan")
+    expect(LAUNCH_QUIT_LIMIT_MS).toBe(30_000)
+    expect(QUIT_SAMPLE_COMMAND).toBe("/usr/bin/sample")
+    const mac = buildLaunchCheckScript({ plan: macPlan, tmp: "/tmp/x-editor-install.abc" })
+    const linux = buildLaunchCheckScript({ plan: linuxPlan, tmp: "/tmp/x-editor-install.abc" })
+    for (const script of [mac, linux]) {
+      expect(script).toContain("QUIT_LIMIT_MS=30000")
+      expect(script).toContain("QUIT_SAMPLE_AFTER_MS=5000")
+      expect(script).not.toContain("seq 1 200")
+      expect(spawnSync("bash", ["-n"], { input: script }).status).toBe(0)
+    }
+    expect(mac).toContain('"$QUIT_SAMPLE_BIN" "$MAIN_PID" 3 -mayDie -file')
+    expect(linux).not.toContain("QUIT_SAMPLE_BIN\" \"$MAIN_PID")
+    // The sample lines come before the removal of the profile.
+    expect(mac.indexOf('echo "QUIT_SAMPLE_KEPT=yes"')).toBeLessThan(mac.indexOf('rm -rf "$LAUNCH"', mac.indexOf("kill -TERM")))
+  })
+
+  describe("the quit wait with a real shell", () => {
+    let dir = ""
+    beforeEach(() => {
+      dir = mkdtempSync(path.join(os.tmpdir(), "x-editor-quit-wait-"))
+      // A fake sample tool: it writes the file that `-file` names.
+      writeFileSync(path.join(dir, "sample"), '#!/bin/bash\nwhile [ $# -gt 0 ]; do [ "$1" = -file ] && OUT="$2"; shift; done\nprintf "Call graph:\\n    fake Chromium shutdown frame\\n" > "$OUT"\n')
+      chmodSync(path.join(dir, "sample"), 0o755)
+    })
+    afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+    // `exitAfterMs`: the fake app quits this long after the start, or never
+    // with null. `pidsCostMs`: the time of each `app_pids` call, like a
+    // `pgrep` on a busy machine.
+    function runWait(platform: string, options: { limitMs: number; sampleAfterMs: number; exitAfterMs: number | null; pidsCostMs: number }) {
+      const script = [
+        `LAUNCH=${JSON.stringify(dir)}`,
+        "MAIN_PID=$$",
+        `QUIT_LIMIT_MS=${options.limitMs}`,
+        `QUIT_SAMPLE_AFTER_MS=${options.sampleAfterMs}`,
+        `QUIT_SAMPLE_BIN=${JSON.stringify(path.join(dir, "sample"))}`,
+        "kill() { [ \"$1\" = -TERM ] && return 0; builtin kill \"$@\"; }",
+        "START_FAKE=\"$(perl -MTime::HiRes=time -e 'printf \"%d\\n\", time * 1000')\"",
+        `app_pids() { sleep ${options.pidsCostMs / 1000}; NOW="$(perl -MTime::HiRes=time -e 'printf "%d\\n", time * 1000')"; ${options.exitAfterMs === null ? "echo 7001" : `[ $(( NOW - START_FAKE )) -lt ${options.exitAfterMs} ] && echo 7001`}; }`,
+        ...launchQuitWaitLines(platform),
+        'echo "EXITED=$EXITED"',
+        'echo "EXIT_WAIT=$EXIT_WAIT"',
+      ].join("\n")
+      const stdout = execFileSync("bash", ["-c", script], { encoding: "utf-8" })
+      const values = Object.fromEntries(stdout.split("\n").filter((line) => /^[A-Z_]+=/.test(line)).map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]))
+      return { stdout, values, waited: Number(values["EXIT_WAIT"]) }
+    }
+
+    it("stops at the limit on the clock, even when each process check is slow", () => {
+      // The old loop counted steps: 10 steps of 0.1 s plus a 0.4 s check
+      // took 5 s for a limit of 1 s.
+      const { values, waited } = runWait("linux", { limitMs: 1000, sampleAfterMs: 500, exitAfterMs: null, pidsCostMs: 400 })
+      expect(values["EXITED"]).toBe("no")
+      expect(waited).toBeGreaterThanOrEqual(1000)
+      expect(waited).toBeLessThan(2500)
+      // Ubuntu takes no sample.
+      expect(values["QUIT_SAMPLE_EXIT"]).toBeUndefined()
+    })
+
+    it("takes no sample for a quick quit", () => {
+      const { stdout, values } = runWait("mac", { limitMs: 5000, sampleAfterMs: 1500, exitAfterMs: 200, pidsCostMs: 0 })
+      expect(values["EXITED"]).toBe("yes")
+      expect(values["QUIT_SAMPLE_EXIT"]).toBeUndefined()
+      expect(readQuitSampleCopy(stdout)).toBeNull()
+      expect(existsSync(path.join(dir, QUIT_SAMPLE_FILE_NAME))).toBe(false)
+    })
+
+    it("takes one sample of the main process on macOS when the quit is slow, and prints it", () => {
+      const { stdout, values } = runWait("mac", { limitMs: 5000, sampleAfterMs: 300, exitAfterMs: 1200, pidsCostMs: 0 })
+      expect(values["EXITED"]).toBe("yes")
+      expect(values["QUIT_SAMPLE_EXIT"]).toBe("0")
+      expect(stdout.match(/QUIT_SAMPLE_EXIT=/g)).toHaveLength(1)
+      expect(readQuitSampleCopy(stdout)).toBe("Call graph:\n    fake Chromium shutdown frame\n")
+    })
+
+    it("reports a sample that failed", () => {
+      writeFileSync(path.join(dir, "sample"), "#!/bin/bash\necho 'sample cannot examine process 1 because you do not have appropriate privileges' >&2\nexit 1\n")
+      const { stdout, values } = runWait("mac", { limitMs: 3000, sampleAfterMs: 300, exitAfterMs: 1000, pidsCostMs: 0 })
+      expect(values["QUIT_SAMPLE_EXIT"]).toBe("1")
+      expect(values["QUIT_SAMPLE_ERROR"]).toContain("do not have appropriate privileges")
+      expect(readQuitSampleCopy(stdout)).toBeNull()
+    })
+  })
+
+  it("names the kept stack sample, or its failure, in the quit row", () => {
+    const quitRow = (extra: Record<string, string>) => evaluateLaunchCheck({ stdout: "", values: { PORT_17017_SOCKETS: "0", ...quitLines, ...extra }, probe: goodProbe, platform: "mac" }).at(-1)
+    expect(quitRow({})?.evidence).not.toContain("stack sample")
+    expect(quitRow({ QUIT_SAMPLE_EXIT: "0", QUIT_SAMPLE_AT_MS: "5012", QUIT_SAMPLE_KEPT: "yes" })?.evidence).toContain(
+      "3 s stack sample of the main process at 5012 ms kept in quit-sample.txt in the log folder of the machine",
+    )
+    expect(quitRow({ QUIT_SAMPLE_EXIT: "1", QUIT_SAMPLE_AT_MS: "5012", QUIT_SAMPLE_ERROR: "no permission" })?.evidence).toContain(
+      "the stack sample of the main process at 5012 ms failed (exit 1): no permission",
+    )
   })
 })
 
