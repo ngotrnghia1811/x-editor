@@ -169,6 +169,7 @@ that uploaded it.
 
 - Each desktop app uploads by itself, with its own Google login. The hub does not take part.
 - The app keeps the login, so you log in again only after **Log out**, or when Google ends the login. Settings then shows **Log in again**.
+- **Log out** deletes the Google login of this machine only. The other machines stay logged in. To remove the access of x-editor on all machines, open your Google Account, then **Security**, then **Your connections to third-party apps and services** (https://myaccount.google.com/connections).
 - The app asks for the `drive.file` scope only. It sees only the files and the folder that x-editor made.
 - Only your own Google account can open a link. Another account sees a page that asks for access.
 - The Markdown of a document holds the Drive address of each file, for example `https://drive.google.com/file/d/<id>/view`. An exported `.md` file keeps working links.

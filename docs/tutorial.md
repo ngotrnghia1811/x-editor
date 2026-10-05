@@ -273,6 +273,14 @@ The app keeps the login. You log in again only after **Log out**, or when
 Google ends the login. The section then shows **Log in again**. While the
 Google Cloud project is in Testing mode, Google ends each login after 7 days.
 
+**Log out** deletes the Google login of this machine only. The other
+machines stay logged in. To remove the access of x-editor on all machines:
+
+1. Open your Google Account at https://myaccount.google.com.
+2. Click **Security**.
+3. Open **Your connections to third-party apps and services** (https://myaccount.google.com/connections).
+4. Click x-editor, then remove its access.
+
 At each start, the app reads the saved login and makes one small Drive call
 to make sure that the login still works. On macOS, the Keychain can ask
 **x-editor wants to use your confidential information** after an app update.

@@ -323,7 +323,8 @@ the Google Drive of the user. The hub takes no part. The code:
 - `packages/editor/src/settings/file-storage-section.ts`: the **File storage** section of Settings.
 - `packages/editor/src/editor/drive-file-display.ts`: the chip click, and the display address of a Drive image.
 - `packages/desktop/src/main/drive-files/`: the desktop Drive client in the main process, with `fetch` and no Google library.
-  - `google-oauth.ts`: the loopback login with PKCE, the `drive.file` scope check, the refresh, and the revoke.
+  - `google-oauth.ts`: the loopback login with PKCE, the `drive.file` scope check, and the refresh.
+  - Log out (unit 26B-logout) deletes the token file of this machine only and sends no request to Google. Inference: a revoke at Google can end the login of the other machines too. The user removes the access for all machines in the Google Account, at **Security**, **Your connections to third-party apps and services** (https://myaccount.google.com/connections).
   - `resumable-upload.ts`: the resumable upload, in chunks of 4 MiB (a multiple of 256 KiB), with a retry after a network error, a 5xx answer, or a rate limit.
   - `drive-files-service.ts`: the folder, the upload with the 100 MB limit, the download, the Drive trash, and the image bytes.
   - `token-store.ts`: the token file `google-drive-token.json` in the user data folder, mode 600, encrypted with Electron `safeStorage` when the system has a key store.
@@ -405,7 +406,8 @@ node scripts/check-drive-login.mjs --local --dir <folder>
 `scripts/lib/fake-drive-server.mjs` answers the part of Google that the
 desktop Drive client uses: the consent page, the token address, the revoke
 address, Drive v3 files, and the resumable upload. Every test runs against
-it on a free loopback port:
+it on a free loopback port. The client sends no revoke. The revoke route
+stays, so a test sees a revoke that comes back (`revokedCount`):
 
 - `packages/desktop/tests/drive-files-service.test.ts` runs the whole client under plain Node.
 - `pnpm verify-desktop` starts the app with `X_EDITOR_TEST_DRIVE_BASE_URL=http://127.0.0.1:<port>` and fake client values.
@@ -519,7 +521,7 @@ pnpm test
 pnpm build
 ```
 
-The unit tests after unit 26B-fix: 913 tests (sync 24, editor 491, hub 271, desktop 127).
+The unit tests after unit 26B-logout: 914 tests (sync 24, editor 492, hub 271, desktop 127).
 
 ### Checks in a real browser
 

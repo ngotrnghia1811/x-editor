@@ -261,6 +261,7 @@
     - Scope `drive.file` only, in one consent with `access_type=offline` and `prompt=consent`, through the loopback flow with PKCE in the system browser. The app refuses a login that does not grant `drive.file`.
     - The token stays in the user data folder with mode 600, encrypted with Electron `safeStorage` when the system has a key store.
     - Unit 26B-fix: the app writes `drive-login-status.json` into the same folder at each change of the login state, and after one token check at each start. The token check reads the token and makes one authorized Drive call. The file holds no secret. `node scripts/check-drive-login.mjs` reads it on each machine, with the mode of the token file and never its content.
+    - Unit 26B-logout: Log out deletes the token file of this machine only, and sends no request to Google. The other machines stay logged in. The user removes the access of x-editor for all machines in the Google Account, at Security, "Your connections to third-party apps and services" (https://myaccount.google.com/connections). The app has no button for that.
     - The folder `x-editor files` is visible in Drive. Sharing stays restricted to the account of the user.
     - A resumable upload with `fetch`, in chunks of 4 MiB, with truncated exponential backoff. The limit is 100 MB for each file, checked before the upload starts.
     - Remove moves the file to the Drive trash. It never deletes a file for good.
@@ -282,6 +283,7 @@
   - The images as `data:` addresses in the Markdown: a document grows by the size of each image, and every machine syncs the bytes.
   - A link that anyone can open: the user chose a restricted link.
   - The client secret in the build output: an installed desktop app cannot keep it secret, and the project rule keeps it out of git and every build.
+  - A revoke at Google at Log out (until Unit 26B-logout). Inference, Not verified: a revoke can end the whole grant of the OAuth client for the account, and so the login of the other two machines. The user chose "Log out on this machine only" on 2026-10-04.
 - **Consequences:**
   - The browser build shows the table and the chips and opens the links, but cannot upload, download, remove, or show a Drive image. It says that these need the desktop app.
   - The uploading machine writes the time of its last progress into the row, at most once a minute. Another machine shows an uploading row with no progress for more than 15 minutes as "Stalled" in the warning colour, with Remove. The row stays "uploading" in the synced list. The uploading machine marks its own row failed at its next start, with the reason that the upload stopped. WHY 15 minutes: one chunk of 4 MiB ends in less than 15 minutes on any link faster than 5 KB/s, and the margin covers a clock difference of a few minutes between machines.

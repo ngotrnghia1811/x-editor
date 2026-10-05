@@ -11,6 +11,7 @@
 - **Insert** adds a link chip for a file and an image for an image file. The Markdown keeps the Drive address, so an export keeps working links.
 - The rows sync to every machine through the hub, in the reserved `__files` room.
 - A new Settings section, **File storage**: **Log in**, **Log out**, **Log in again** after Google ends a login, the folder link, the limit, and the image cache with **Clear cache**.
+- **Log out** deletes the Google login of this machine only, and sends no request to Google. The other machines stay logged in. Settings says so next to the button. To remove the access of x-editor on all machines, open your Google Account, then **Security**, then **Your connections to third-party apps and services** (https://myaccount.google.com/connections).
 - Each desktop app logs in to Google one time with the `drive.file` scope, and keeps the token, encrypted when the system has a key store.
 - In a browser, the table and the chips show and the links open. Upload, Download, Remove, and the images say that they need the desktop app.
 - A pasted image file is still refused. The message now points to the Files table.
