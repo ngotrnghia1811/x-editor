@@ -25,6 +25,7 @@
 // Usage: node scripts/verify-ipad-browser.mjs [--skip-build] [--headed]
 // Prints one line per check and a RESULT line. Exit code 1 on a failure.
 import { execFileSync, spawnSync } from "node:child_process"
+import { randomUUID } from "node:crypto"
 import { mkdtemp, readFile, rm, truncate, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import net from "node:net"
@@ -34,7 +35,7 @@ import tls from "node:tls"
 import { fileURLToPath } from "node:url"
 import { devices, webkit } from "playwright"
 import { startFakeDriveServer } from "./lib/fake-drive-server.mjs"
-import { editRoom, readRemoteFileRows } from "./lib/remote-documents.mjs"
+import { createRemoteDocuments, editRoom, readRemoteFileRows } from "./lib/remote-documents.mjs"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, "..")
@@ -337,6 +338,22 @@ async function main() {
       `image ${JSON.stringify(image)}, Drive id ${stored?.id ?? "none"}`,
     )
 
+    // The offline copy: a document of another machine, never opened here.
+    const remoteId = randomUUID()
+    const remoteWord = `remotecopy${Date.now().toString(36)}`
+    await createRemoteDocuments(plainHubUrl, [{ id: remoteId, title: "Written on the Mac", paragraphs: [`From the Mac ${remoteWord}`] }])
+    const offlineBefore = await page
+      .waitForFunction(
+        () => {
+          const data = document.querySelector(".x-sidebar-offline")?.dataset
+          return data && Number(data.total) >= 2 && data.available === data.total && data.pending === "0" ? { available: data.available, total: data.total } : null
+        },
+        undefined,
+        { timeout: TIMEOUT_MS, polling: 100 },
+      )
+      .then((handle) => handle.jsonValue())
+      .catch(() => null)
+
     const errorsBeforeStop = [...consoleErrors]
     const failedBeforeStop = [...failedResponses]
 
@@ -356,6 +373,18 @@ async function main() {
       "After the hub stops, a reload opens the app shell from the service worker and shows the document from IndexedDB",
       fromWorker && shown.includes(word) && label !== "Synced",
       `navigation from the service worker=${fromWorker}, status ${reload?.status()}, editor text ${JSON.stringify(shown.slice(0, 120))}, connection label ${JSON.stringify(label)}`,
+    )
+
+    await page.locator(".x-sidebar-item-title", { hasText: "Written on the Mac" }).click()
+    let remoteShown = ""
+    for (let step = 0; step < 50 && !remoteShown.includes(remoteWord); step += 1) {
+      await sleep(200)
+      remoteShown = (await page.locator(".milkdown .ProseMirror").textContent()) ?? ""
+    }
+    add(
+      "The offline copy runs in the web app: a document of another machine becomes available offline with no open, and opens after the hub stops",
+      offlineBefore !== null && remoteShown.includes(remoteWord),
+      `offline line before the stop ${JSON.stringify(offlineBefore)}, text after the stop ${JSON.stringify(remoteShown.slice(0, 120))}`,
     )
 
     add(

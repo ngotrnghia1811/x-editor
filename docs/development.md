@@ -558,7 +558,7 @@ pnpm test
 pnpm build
 ```
 
-The unit tests after unit 26B-logout: 914 tests (sync 24, editor 492, hub 271, desktop 127).
+The unit tests after unit 26C-1: 971 tests on this Mac (sync 24, editor 502, hub 305, desktop 140). The hub test of the real mkcert runs only on a machine with `/opt/homebrew/bin/mkcert`, so the other machines run 970 and skip 1.
 
 ### Checks in a real browser
 
@@ -573,7 +573,7 @@ Each script does these steps:
 - `node scripts/verify-trash-browser.mjs` checks the Trash dialog. It also proves that **Undo** leaves no copy in the trash. It also proves that a delete while the page is disconnected keeps a document that another client changed later.
 - `node scripts/verify-files-browser.mjs` checks the Files table in the browser build. It writes rows to the hub as another machine, and checks the table, Insert, the chips, the Markdown export, Copy link, Open in browser, and the messages that name the desktop app. Unit 26B-fix: it also writes two uploading rows of other machines, and makes sure that the row with no progress for 20 minutes shows as stalled and the fresh row does not. A Playwright route answers every request to `drive.google.com`, so no request leaves the machine.
 - `node scripts/verify-offline-browser.mjs` checks the offline copy and the full-text search of quick open. It also measures a first copy of 200 documents of mixed size and the time of one search.
-- `node scripts/verify-ipad-browser.mjs` checks the iPad web app in Playwright WebKit with the `iPad Pro 11` profile. It does not use `vite preview`. It makes a certificate with the real mkcert and a temporary CAROOT, starts the hub of `packages/hub/dist` with the TLS listener on free ports, and the Files routes of `packages/desktop/dist` with the fake Drive server. It checks the trust chain in Node, the page over `https`, the manifest and the service worker, sync over `wss`, an upload through the hub, Download, Insert with the image, the 100 MB check, and a reload with the hub stopped (11 rows). Run `pnpm exec playwright install webkit` one time first.
+- `node scripts/verify-ipad-browser.mjs` checks the iPad web app in Playwright WebKit with the `iPad Pro 11` profile. It does not use `vite preview`. It makes a certificate with the real mkcert and a temporary CAROOT, starts the hub of `packages/hub/dist` with the TLS listener on free ports, and the Files routes of `packages/desktop/dist` with the fake Drive server. It checks the trust chain in Node, the page over `https`, the manifest and the service worker, sync over `wss`, an upload through the hub, Download, Insert with the image, the 100 MB check, a reload with the hub stopped, and the offline copy of a document of another machine (12 rows). Run `pnpm exec playwright install webkit` one time first.
   - WebKit runs with `ignoreHTTPSErrors`, because Playwright WebKit trusts only the macOS trust store, and the test CA stays out of it. A row proves that WebKit refuses the page without the flag, and a row proves the chain in Node with the test CA.
 - `node scripts/capture-docs-screenshots.mjs` makes the screenshots in `docs/images` again, with sample text only. Each image must be at most 1280 x 800 pixels and less than 200 KB, and all images together less than 3 MB. Pass `--out <dir>` to write them to another folder.
 

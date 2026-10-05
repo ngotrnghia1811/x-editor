@@ -13,7 +13,7 @@
 - The web app uses its own origin as the hub address. A service worker keeps the app shell, so the app starts from the Home Screen icon with no hub. The offline copy of every document runs on the iPad too.
 - The Files table on the iPad uploads through the hub, with progress, and the desktop app of the hub uploads each file with its own Google login. Insert, Download, and the images work on the iPad. The 100 MB limit applies on the iPad and on the hub.
 - No pairing: any device on the Wi-Fi that trusts the certificate can read the documents and upload into Drive.
-- New checks: `node scripts/verify-ipad-browser.mjs` (Playwright WebKit with an iPad profile, 11 rows), and 5 rows in `pnpm verify-desktop` (81 rows).
+- New checks: `node scripts/verify-ipad-browser.mjs` (Playwright WebKit with an iPad profile, 12 rows), and 5 rows in `pnpm verify-desktop` (81 rows).
 
 ### Files
 
