@@ -369,4 +369,17 @@ describe("File storage section text", () => {
     expect(fileStorageText({ ...base, state: "logged-in", protection: "file-permissions" }, true).protection).toMatch(/mode 600/)
     expect(fileStorageText({ ...base, available: false, unavailableReason: "No client.", state: "logged-out" }, true)).toMatchObject({ state: "unavailable", summary: "No client." })
   })
+
+  // Unit 26B-logout: Log out ends the login of this machine only, and the
+  // note names the Google Account page that removes the access everywhere.
+  it("says that Log out affects only this machine, next to each Log out button", () => {
+    for (const state of ["logged-in", "login-expired"] as const) {
+      const note = fileStorageText({ ...base, state }, true).logoutNote
+      expect(note).toMatch(/this machine only/)
+      expect(note).toMatch(/Your connections to third-party apps and services/)
+      expect(note).toContain("https://myaccount.google.com/connections")
+    }
+    expect(fileStorageText({ ...base, state: "logged-out" }, true).logoutNote).toBe("")
+    expect(fileStorageText(null, false).logoutNote).toBe("")
+  })
 })

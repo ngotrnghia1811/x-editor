@@ -132,12 +132,17 @@ describe("login and logout", () => {
     expect((await service.login()).message).toMatch(/did not allow access in the browser/)
   })
 
-  it("revokes the token at Google and deletes the file at logout", async () => {
+  // Unit 26B-logout: Log out ends the login of this machine only. A revoke
+  // at Google can end the login of the other machines too.
+  it("deletes the token file at logout and sends no revoke to Google", async () => {
     const service = await loggedInService()
+    const tokenFile = driveTokenFilePath(path.join(dir, "user-data"))
+    expect(existsSync(tokenFile)).toBe(true)
     const status = await service.logout()
     expect(status.state).toBe("logged-out")
-    expect(server.state.revokedCount).toBe(1)
-    expect(existsSync(driveTokenFilePath(path.join(dir, "user-data")))).toBe(false)
+    expect(status.message).toBeNull()
+    expect(server.state.revokedCount).toBe(0)
+    expect(existsSync(tokenFile)).toBe(false)
   })
 
   // Unit 26B-fix, F5: a refresh that runs during Log out must not write
@@ -147,8 +152,8 @@ describe("login and logout", () => {
     const refreshGate = new Promise<void>((resolve) => {
       releaseRefresh = resolve
     })
-    // Google answers the refresh before the revoke, but the answer reaches
-    // the app after Log out started.
+    // Google answers the refresh, but the answer reaches the app after Log
+    // out started.
     const gatedFetch: typeof fetch = async (input, init) => {
       const body = typeof init?.body === "string" ? init.body : ""
       const response = await fetch(input, init)

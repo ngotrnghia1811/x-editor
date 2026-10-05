@@ -16,7 +16,6 @@ export const DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file"
 export interface GoogleEndpoints {
   authUrl: string
   tokenUrl: string
-  revokeUrl: string
   // The Drive API root, with no slash at the end, for example
   // `https://www.googleapis.com/drive/v3`.
   driveApiUrl: string
@@ -30,7 +29,6 @@ export interface GoogleEndpoints {
 export const GOOGLE_ENDPOINTS: GoogleEndpoints = {
   authUrl: "https://accounts.google.com/o/oauth2/v2/auth",
   tokenUrl: "https://oauth2.googleapis.com/token",
-  revokeUrl: "https://oauth2.googleapis.com/revoke",
   driveApiUrl: "https://www.googleapis.com/drive/v3",
   driveUploadUrl: "https://www.googleapis.com/upload/drive/v3",
   test: false,
@@ -43,7 +41,6 @@ export function fakeEndpoints(baseUrl: string): GoogleEndpoints {
   return {
     authUrl: `${root}/o/oauth2/v2/auth`,
     tokenUrl: `${root}/token`,
-    revokeUrl: `${root}/revoke`,
     driveApiUrl: `${root}/drive/v3`,
     driveUploadUrl: `${root}/upload/drive/v3`,
     test: true,

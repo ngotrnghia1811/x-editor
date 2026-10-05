@@ -4,7 +4,9 @@
 // - the OAuth consent page (`/o/oauth2/v2/auth`), which answers at once
 //   with a redirect to the loopback server of the app, with a code,
 // - the token address (`/token`) for a code (with a PKCE check) and for a
-//   refresh token, and the revoke address (`/revoke`),
+//   refresh token, and the revoke address (`/revoke`). Unit 26B-logout:
+//   the client sends no revoke any more. The route stays, so the tests
+//   see a revoke that comes back (`revokedCount`),
 // - Drive v3: `about`, `files` list, create, get, `alt=media`, update
 //   (`trashed`), and delete,
 // - the resumable upload: open a session, PUT chunks, 308 with `Range`, and

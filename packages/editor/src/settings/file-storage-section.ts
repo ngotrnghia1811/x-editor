@@ -21,12 +21,18 @@ export interface FileStorageText {
   loginLabel: string
   showCancel: boolean
   showLogout: boolean
+  // Unit 26B-logout: what Log out does, shown with the Log out button.
+  logoutNote: string
   showCache: boolean
 }
 
+export const LOGOUT_NOTE =
+  "Log out deletes the Google login of this machine only. The other machines stay logged in. " +
+  'To remove the access of x-editor on all machines, open your Google Account, then Security, then "Your connections to third-party apps and services" (https://myaccount.google.com/connections).'
+
 // Pure, for `tests/settings-sections.test.ts`.
 export function fileStorageText(status: DriveFilesStatus | null, hasDesktop: boolean): FileStorageText {
-  const none = { protection: "", showLogin: false, loginLabel: "Log in", showCancel: false, showLogout: false, showCache: false }
+  const none = { protection: "", showLogin: false, loginLabel: "Log in", showCancel: false, showLogout: false, logoutNote: "", showCache: false }
   if (!hasDesktop) {
     return {
       ...none,
@@ -50,6 +56,7 @@ export function fileStorageText(status: DriveFilesStatus | null, hasDesktop: boo
         summary: status.email ? `Logged in to Google as ${status.email}.` : "Logged in to Google.",
         protection,
         showLogout: true,
+        logoutNote: LOGOUT_NOTE,
         showCache: true,
       }
     case "logging-in":
@@ -62,6 +69,7 @@ export function fileStorageText(status: DriveFilesStatus | null, hasDesktop: boo
         showLogin: true,
         loginLabel: "Log in again",
         showLogout: true,
+        logoutNote: LOGOUT_NOTE,
         showCache: true,
       }
     default:
@@ -107,6 +115,9 @@ export function createFileStorageSection(options: FileStorageSectionOptions): Se
   const logoutButton = makeButton("Log out", "x-settings-file-storage-logout")
   buttons.append(loginButton, cancelButton, logoutButton)
 
+  const logoutNote = document.createElement("p")
+  logoutNote.className = "x-settings-note x-settings-file-storage-logout-note"
+
   const folder = document.createElement("p")
   folder.className = "x-settings-file-storage-folder"
   const folderText = document.createElement("span")
@@ -135,7 +146,7 @@ export function createFileStorageSection(options: FileStorageSectionOptions): Se
   const clearButton = makeButton("Clear cache", "x-settings-file-storage-clear")
   cache.append(cacheText, clearButton)
 
-  root.append(summary, message, buttons, folder, limit, protection, cache)
+  root.append(summary, message, buttons, logoutNote, folder, limit, protection, cache)
 
   let status: DriveFilesStatus | null = null
   let busy = false
@@ -152,6 +163,8 @@ export function createFileStorageSection(options: FileStorageSectionOptions): Se
     logoutButton.hidden = !text.showLogout
     for (const button of [loginButton, cancelButton, logoutButton, clearButton]) button.disabled = busy
     buttons.hidden = !text.showLogin && !text.showCancel && !text.showLogout
+    logoutNote.textContent = text.logoutNote
+    logoutNote.hidden = text.logoutNote.length === 0
     const folderId = options.folderId()
     folderLink.hidden = folderId === null
     if (folderId !== null) folderLink.href = driveFolderUrl(folderId)

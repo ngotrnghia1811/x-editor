@@ -2581,8 +2581,12 @@ async function runFilesChecks(rows, page, electronApp, context) {
     `message=${JSON.stringify(expiredMessage)}, settings button=${settingsButton}, state=${expiredState}, button=${JSON.stringify(againLabel)}, logged in again=${loggedInAgain}, cache after Clear cache=${JSON.stringify(cacheText)}`,
   )
 
-  // 10. Log out.
+  // 10. Log out. Unit 26B-logout: Log out deletes the token of this machine
+  // only and sends no revoke to Google, because a revoke can end the login
+  // of the other machines too.
   const revokedBefore = fakeDrive.state.revokedCount
+  const logoutNote = ((await page.locator(".x-settings-file-storage-logout-note").textContent()) ?? "").trim()
+  const logoutNoteOk = logoutNote.includes("this machine only") && logoutNote.includes("https://myaccount.google.com/connections")
   await page.locator(".x-settings-file-storage-logout").click()
   const loggedOut = await page.waitForFunction(() => document.querySelector(".x-settings-file-storage")?.getAttribute("data-state") === "logged-out", null, { timeout: 10000 }).then(() => true, () => false)
   const tokenGone = !existsSync(tokenFile)
@@ -2595,9 +2599,9 @@ async function runFilesChecks(rows, page, electronApp, context) {
   }, null, { timeout: 5000 }).then((handle) => handle.jsonValue(), () => "")
   addResult(
     rows,
-    "Settings, File storage: Log out revokes the token at the fake Google and deletes the token file, and an upload then asks for a login",
-    loggedOut && tokenGone && fakeDrive.state.revokedCount === revokedBefore + 1 && loginMessage.length > 0,
-    `logged out=${loggedOut}, token file gone=${tokenGone}, revoked=${fakeDrive.state.revokedCount - revokedBefore}, message=${JSON.stringify(loginMessage)}`,
+    "Settings, File storage: Log out deletes the token file of this machine only, sends no revoke to the fake Google, says so next to the button, and an upload then asks for a login",
+    loggedOut && tokenGone && fakeDrive.state.revokedCount === revokedBefore && logoutNoteOk && loginMessage.length > 0,
+    `logged out=${loggedOut}, token file gone=${tokenGone}, revoke calls=${fakeDrive.state.revokedCount - revokedBefore}, note=${JSON.stringify(logoutNote)}, message=${JSON.stringify(loginMessage)}`,
   )
   await page.keyboard.press("Escape")
 

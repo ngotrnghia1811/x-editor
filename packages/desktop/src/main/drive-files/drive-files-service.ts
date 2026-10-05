@@ -16,7 +16,7 @@ import {
 } from "./drive-files-types"
 import type { FileCache } from "./file-cache"
 import type { GoogleEndpoints } from "./google-endpoints"
-import { refreshAccessToken, revokeToken, runLoopbackLogin, type DriveToken, type OAuthClient } from "./google-oauth"
+import { refreshAccessToken, runLoopbackLogin, type DriveToken, type OAuthClient } from "./google-oauth"
 import { readLoginStatus, tokenFileMode, writeLoginStatus, type LoginStatusContext, type LoginStatusFile, type StartupCheckResult } from "./login-status"
 import { fileUploadSource, resumableUpload } from "./resumable-upload"
 import { deleteDriveToken, loadDriveToken, saveDriveToken, type TokenCipher, type TokenProtection } from "./token-store"
@@ -318,24 +318,19 @@ export class DriveFilesService implements AccessTokenSource {
     this.loginAbort?.abort()
   }
 
-  // Revokes the token at Google, then deletes the token file. Unit 26B-fix,
-  // F5: the token object leaves the service first, and Log out waits for a
-  // running refresh before the delete. The refresh saves only while its
-  // token object is still the token of the service, so it never writes
-  // the file again after the delete.
+  // Deletes the token file of this machine only. Unit 26B-logout: Log out
+  // sends no request to Google. WHY: a revoke at Google can end the grant
+  // of the OAuth client for the account, and so the login of the other
+  // machines too. The user removes the access for all machines in the
+  // Google Account (https://myaccount.google.com/connections).
+  // Unit 26B-fix, F5: the token object leaves the service first, and Log
+  // out waits for a running refresh before the delete. The refresh saves
+  // only while its token object is still the token of the service, so it
+  // never writes the file again after the delete.
   async logout(): Promise<DriveFilesStatus> {
     this.cancelLogin()
-    const token = this.token
     this.token = null
     this.message = null
-    if (token && this.options.endpoints) {
-      try {
-        await revokeToken(this.options.endpoints, token.refreshToken, this.fetchImpl)
-      } catch (error) {
-        console.error(`[desktop] Google did not revoke the token at logout: ${userMessage(error)}`)
-        this.message = "The app deleted the Google login on this machine, but Google did not answer. Remove the access of x-editor at https://myaccount.google.com/permissions."
-      }
-    }
     for (const upload of this.uploads.values()) upload.abort()
     await this.refreshing?.catch(() => undefined)
     await deleteDriveToken(this.options.userDataDir)

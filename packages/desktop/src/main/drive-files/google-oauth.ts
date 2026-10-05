@@ -280,11 +280,3 @@ export async function refreshAccessToken(
     expiresAt: now() + (typeof token.expires_in === "number" ? token.expires_in : 3600) * 1000,
   }
 }
-
-// Revokes the refresh token at Google. An answer of 400 means that the
-// token does not work already, which is the goal, so it counts as done.
-export async function revokeToken(endpoints: GoogleEndpoints, token: string, fetchImpl: typeof fetch = fetch): Promise<void> {
-  const answer = await postForm(fetchImpl, endpoints.revokeUrl, { token })
-  if (answer.status === 200 || answer.status === 400) return
-  throw new DriveFilesError(answer.status >= 500 ? "server" : "other", `Google did not revoke the token (HTTP ${answer.status}).`, answer.status)
-}
