@@ -83,6 +83,17 @@ function sendAnswer(response: ServerResponse, status: number, answer: UploadAnsw
   sendJson(response, status, { answer })
 }
 
+// Unit 27A: the picture with the reason, in place of an image that did not
+// load. The service worker of the iPad never caches an answer with this
+// header (`packages/hub/src/web-app/service-worker.ts`), so the real image
+// shows once this machine can read it.
+export const PLACEHOLDER_HEADER = "x-editor-placeholder"
+
+function sendPlaceholder(response: ServerResponse, text: string): void {
+  response.writeHead(200, { ...schemeResponseHeaders("image/svg+xml"), [PLACEHOLDER_HEADER]: "1" })
+  response.end(placeholderSvg(text))
+}
+
 function statusForKind(kind: string): number {
   switch (kind) {
     case "login-needed":
@@ -214,8 +225,7 @@ export function createHubFileRoutes(options: HubFileRoutesOptions): (request: In
         answer.kind === "login-needed"
           ? "The hub machine is not logged in to Google. Log in there in Settings, File storage."
           : answer.message
-      response.writeHead(200, schemeResponseHeaders("image/svg+xml"))
-      response.end(placeholderSvg(text))
+      sendPlaceholder(response, text)
       return
     }
     response.writeHead(200, { ...schemeResponseHeaders(answer.mimeType), "content-length": String(answer.bytes.byteLength) })
@@ -269,8 +279,7 @@ export function createHubFileRoutes(options: HubFileRoutesOptions): (request: In
     if (image && request.method === "GET") {
       const id = decodeURIComponent(image[1] ?? "")
       if (!isDriveId(id)) {
-        response.writeHead(200, schemeResponseHeaders("image/svg+xml"))
-        response.end(placeholderSvg("This image address is not valid."))
+        sendPlaceholder(response, "This image address is not valid.")
         return true
       }
       handleImage(response, id).catch(fail)

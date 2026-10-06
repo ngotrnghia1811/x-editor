@@ -14,7 +14,7 @@ import * as Y from "yjs"
 // Relative path, not a package name, the same reason as `install-core.test.ts`.
 import { createTestTls, type TestTls } from "../../../scripts/lib/test-tls.mjs"
 import { DELETED_ROOM_CLOSE_CODE, startHub, type Hub } from "../src/server"
-import { serviceWorkerSource } from "../src/web-app/service-worker"
+import { IMAGE_CACHE_LIMIT_BYTES, IMAGE_CACHE_NAME, serviceWorkerSource } from "../src/web-app/service-worker"
 import { caCertificateDer, caCommonName, setupPageHtml } from "../src/web-app/setup-page"
 import { injectWebAppHead, listShellFiles, resolveStaticPath, shellBuildId, WEB_APP_META_NAME, webAppManifest } from "../src/web-app/static-files"
 import { webAppContentSecurityPolicy } from "../src/web-app/web-app-files"
@@ -174,6 +174,105 @@ describe("web app files and rules", () => {
     expect(await answer("https://hub.local:17018/ipad-setup", "navigate")).toBe("not handled")
     expect(await answer("https://hub.local:17018/assets/a.js", "no-cors", "POST")).toBe("not handled")
     expect(await answer("https://other.example/assets/a.js")).toBe("not handled")
+  })
+})
+
+// Unit 27A: the images of the Files table, cache first, with a byte limit.
+// A fake CacheStorage keeps each cache as an ordered list, the same order
+// rule as the real Cache API (a put goes to the end).
+describe("service worker image cache (unit 27A)", () => {
+  type Entry = { url: string; response: Response }
+  function fakeWorker(limit: number, network: (url: string) => Response) {
+    const stores = new Map<string, Entry[]>()
+    const listeners: Record<string, (event: unknown) => void> = {}
+    const fetched: string[] = []
+    const caches = {
+      open: async (name: string) => {
+        const entries = stores.get(name) ?? []
+        stores.set(name, entries)
+        return {
+          addAll: async () => undefined,
+          match: async (key: string | { url: string }) => entries.find((entry) => entry.url === (typeof key === "string" ? key : key.url))?.response.clone() ?? undefined,
+          put: async (key: string, response: Response) => {
+            const at = entries.findIndex((entry) => entry.url === key)
+            if (at >= 0) entries.splice(at, 1)
+            entries.push({ url: key, response })
+          },
+          keys: async () => entries.map((entry) => ({ url: entry.url })),
+          delete: async (key: { url: string }) => {
+            const at = entries.findIndex((entry) => entry.url === key.url)
+            if (at >= 0) entries.splice(at, 1)
+            return at >= 0
+          },
+        }
+      },
+      keys: async () => [...stores.keys()],
+      delete: async (name: string) => stores.delete(name),
+    }
+    const scope = {
+      location: new URL("https://hub.local:17018/sw.js"),
+      registration: { scope: "https://hub.local:17018/" },
+      addEventListener: (type: string, listener: (event: unknown) => void) => (listeners[type] = listener),
+      clients: { claim: async () => undefined },
+    }
+    const fetch = async (request: { url: string }) => {
+      fetched.push(request.url)
+      return network(request.url)
+    }
+    vm.runInNewContext(serviceWorkerSource("b1", ["index.html"], limit), { self: scope, caches, fetch, Request: class {}, Response, Headers, URL, Set, Promise, Number, String })
+    const answer = async (url: string, method = "GET"): Promise<Response | "not handled"> => {
+      let responded: Promise<Response> | null = null
+      listeners["fetch"]?.({ request: { url, mode: "no-cors", method }, respondWith: (value: Promise<Response>) => (responded = value) })
+      return responded === null ? "not handled" : await responded
+    }
+    const cached = () => (stores.get(IMAGE_CACHE_NAME) ?? []).map((entry) => new URL(entry.url).pathname)
+    return { answer, fetched, cached }
+  }
+  const image = (bytes: number, headers: Record<string, string> = {}) => new Response(new Uint8Array(bytes), { status: 200, headers: { "content-type": "image/png", ...headers } })
+
+  it("serves an image from the cache after one load, with no request to the hub", async () => {
+    expect(IMAGE_CACHE_LIMIT_BYTES).toBe(200 * 1024 * 1024)
+    const worker = fakeWorker(1000, () => image(100))
+    const first = await worker.answer("https://hub.local:17018/files/image/abc123")
+    expect(first !== "not handled" && first.status).toBe(200)
+    expect(worker.cached()).toEqual(["/files/image/abc123"])
+    const second = await worker.answer("https://hub.local:17018/files/image/abc123")
+    expect(second !== "not handled" && (await second.arrayBuffer()).byteLength).toBe(100)
+    expect(worker.fetched).toEqual(["https://hub.local:17018/files/image/abc123"])
+  })
+
+  it("keeps out the reason picture of the hub, an error, a non-image answer, and an image over the limit", async () => {
+    const answers: Record<string, Response> = {
+      "/files/image/placeholder": image(10, { "content-type": "image/svg+xml", "x-editor-placeholder": "1" }),
+      "/files/image/error": new Response("no", { status: 502, headers: { "content-type": "image/png" } }),
+      "/files/image/json": new Response("{}", { status: 200, headers: { "content-type": "application/json" } }),
+      "/files/image/huge": image(2000),
+    }
+    const worker = fakeWorker(1000, (url) => answers[new URL(url).pathname] ?? image(1))
+    for (const name of Object.keys(answers)) await worker.answer(`https://hub.local:17018${name}`)
+    expect(worker.cached()).toEqual([])
+  })
+
+  it("drops the oldest images first when the cache holds more than the limit", async () => {
+    const worker = fakeWorker(250, () => image(100))
+    for (const id of ["one", "two", "three"]) await worker.answer(`https://hub.local:17018/files/image/${id}`)
+    expect(worker.cached()).toEqual(["/files/image/two", "/files/image/three"])
+  })
+
+  it("never handles a download, the status, an upload, a remove, a restore, a POST, or another origin", async () => {
+    const worker = fakeWorker(1000, () => image(1))
+    for (const url of [
+      "https://hub.local:17018/files/download/abc?name=a.png",
+      "https://hub.local:17018/files/status",
+      "https://hub.local:17018/files/upload?uploadId=x",
+      "https://hub.local:17018/files/remove/abc",
+      "https://hub.local:17018/files/restore/abc",
+      "https://other.example/files/image/abc",
+    ]) {
+      expect(await worker.answer(url), url).toBe("not handled")
+    }
+    expect(await worker.answer("https://hub.local:17018/files/image/abc", "POST")).toBe("not handled")
+    expect(worker.cached()).toEqual([])
   })
 })
 

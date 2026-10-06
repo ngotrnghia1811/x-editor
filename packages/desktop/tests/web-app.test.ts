@@ -264,6 +264,8 @@ describe("Files routes of the web app through the hub", () => {
     const image = await httpsCall(`${base}/files/image/fakefile-none`, tls.caPem)
     expect(image.headers["content-type"]).toBe("image/svg+xml")
     expect(image.body.toString()).toContain("not logged in to Google")
+    // Unit 27A: the service worker of the iPad never caches this picture.
+    expect(image.headers["x-editor-placeholder"]).toBe("1")
   })
 })
 
