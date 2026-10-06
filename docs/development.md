@@ -13,9 +13,9 @@ the version 1.0.0. The root `package.json` has no version.
 
 | Package | What it holds |
 |---|---|
-| `packages/editor` | The web editor: Milkdown Crepe 7.22.1, the themes, the one list of `Mod+P` (commands, documents, and full-text search), the line numbers and the left margin, the document list, the Trash dialog, the Settings dialog, and the offline count line. |
+| `packages/editor` | The web editor: Milkdown Crepe 7.22.1, the themes, the one list of `Mod+P` (commands, documents, and full-text search), the line numbers and the left margin, the document list, the Trash dialog, the History dialog, the Settings dialog, and the offline count line. |
 | `packages/sync` | The Yjs 13 client: y-websocket 3.1.0, y-indexeddb, the unload journal, and the pull-only `replicate-room`. |
-| `packages/hub` | The hub: `ws` plus y-protocols, port 17017 by default, the trash, the room unload, the deleted room guard, the queued deletes, and the Drive tier. |
+| `packages/hub` | The hub: `ws` plus y-protocols, port 17017 by default, the trash, the version history, the room unload, the deleted room guard, the queued deletes, and the Drive tier. |
 | `packages/desktop` | The Electron 44.4.3 shell: the native clipboard, UDP discovery, **Act as hub**, the app menu with **Settings…**, and the window bounds memory. |
 
 `scripts/` holds the check scripts, the fleet scripts, and their pure parts
@@ -82,7 +82,7 @@ that every native binary exists on disk.
 | `pnpm drive-login` | Asks Google for the Drive token of the hub. |
 | `pnpm drive-verify` | Writes, compacts, restores, and deletes real Drive chunks. |
 | `pnpm diagnostics` | Runs the webview diagnostics of ADR Decision 7. |
-| `pnpm verify-desktop` | Checks the Electron app on this machine (86 rows). |
+| `pnpm verify-desktop` | Checks the Electron app on this machine (91 rows). |
 | `pnpm verify-fleet` | Checks all three machines (46 rows). |
 | `pnpm verify-fleet-sigint` | Tests Ctrl+C of `verify-fleet` with fake machines. |
 | `pnpm verify-appimage` | Builds and checks the AppImage on the Ubuntu machine (29 rows). |
@@ -104,6 +104,7 @@ that every native binary exists on disk.
 | `X_EDITOR_TEST_DRIVE_BASE_URL` | desktop, `verify-drive-files` | A fake Drive server for a test run, for example `http://127.0.0.1:4555`. Only a loopback `http` address with a port works. |
 | `X_EDITOR_TEST_SAFE_STORAGE` | desktop, `verify-desktop` | `1` in a test run with a fake Drive server: the token goes through Electron `safeStorage`. Use it only with the test key store of Chromium (`--use-mock-keychain` on macOS, `--password-store=basic` on Linux). |
 | `X_EDITOR_ALLOWED_ORIGINS` | hub | More allowed origins, separated by commas. |
+| `X_EDITOR_VERSION_GAP_MS` | hub, desktop | The time from the first change after a version to the next version, in milliseconds. The default is 600000 (10 minutes). Only `verify-desktop` sets it, to 1500. |
 | `X_EDITOR_DEV` | desktop | `1` loads the Vite dev server instead of the built editor. |
 | `X_EDITOR_DIAGNOSTICS` | desktop | `1` opens the window with the diagnostics panel. |
 | `X_EDITOR_VERIFY_ELECTRON_ARGS` | `verify-desktop`, `diagnose-text-reload` | Extra Electron arguments for a test run only. |
@@ -223,6 +224,23 @@ right after it. The unload frees them within the 10 seconds of grace.
 - A document that the hub never received does not go to the trash.
 - In the desktop app, the main process asks the hub for the list and the restore, because the window blocks a direct HTTP call. In a browser tab, the page asks the hub itself. The hub answers only an allowed origin.
 - With Drive on, a delete still removes the Drive copy at once. The hub reads the Drive copy into the trash first. A restore writes the new document to Drive again.
+
+### The version history
+
+Unit 27B. ADR 0001, Decision 12, holds the reasons.
+
+- The versions live in the `versions` folder of the hub data folder, one folder for each room, as `<id>.ybin.gz` and `<id>.json` for each version. The room folder name is the room name through `encodeURIComponent`. The id is the time in milliseconds and 8 random hex digits, for example `1791278875330-8960058d`.
+- `<id>.ybin.gz` holds the whole Yjs state of the room, gzip compressed. `<id>.json` holds the room, the time, the reason (`edit`, `close`, or `restore`), the compressed size, the length of the text, and the SHA-256 of the state.
+- Size of one version, measured with `writeVersion`: a document of 1,000 lines (96,890 characters, a Yjs state of 191,188 bytes) gives 39,997 bytes. A document of 10,000 lines (960,890 characters, 1,425,767 bytes) gives 160,257 bytes.
+- The hub saves a version 10 minutes after the first change since the last version (`X_EDITOR_VERSION_GAP_MS`), when a changed room leaves memory, when the hub closes, and before a restore. A room that a client only read gets no version. The reserved rooms (`__index`, `__files`) get no version.
+- The thinning runs when the hub starts, and then one time an hour. It keeps the newest version of each 10-minute slot for 1 day, of each hour for 7 days, and of each day for 90 days. It keeps a `restore` version for 1 day in every case. Then it removes the oldest versions while all versions take more than 500 MB, but it keeps the newest version of each room.
+- The hub answers `GET /versions/<room>` (the list), `GET /versions/<room>/<id>` (one version with its state in base64), and `POST /versions/<room>` (save the state now, reason `restore`). These routes follow the origin rule of the trash: a not-allowed origin gets 403 for every method. A bad room name or id gets 400. A deleted room gets 404.
+- Every save, move, and thinning pass runs one at a time. A save of a room runs under the lock of the room, so it never runs in the middle of an unload or a delete. A save never keeps a room in memory.
+- The versions of a deleted room stay under the old name, where no route serves them, until the thinning removes them. A restore from the trash, and the undo of a delete, move the versions to the new room.
+- The versions stay on the local disk of the hub. The Drive tier does not hold them.
+- In the desktop app, the main process asks the hub (`packages/desktop/src/main/hub-versions.ts`, IPC `hub:list-versions`, `hub:read-version`, and `hub:save-version`). A browser tab and the iPad web app use `fetch`.
+- The editor: `history/history-panel.ts` (the dialog), `history/version-diff.ts` (a Myers diff of the blocks, then of the words inside a changed block), `history/version-body.ts` (the restore), and `workspace/hub-versions.ts` (the requests).
+- A restore saves the version first, then replaces the `prosemirror` XML fragment of the open document with copies of the blocks of the version, in one Yjs transaction with the origin `x-editor-version-restore`.
 
 ### The queue of hub deletes
 
@@ -499,7 +517,8 @@ The gear at the top of the document list, `Mod+,`, the palette command
 ### The command palette
 
 Unit 27A. `Mod+P` opens one list (`packages/editor/src/palette/`): the
-commands, then the documents with a title match, then the text matches. A
+commands, then the documents with a title match, then the text matches.
+Unit 27B: when the typed text matches a title, the documents come first. A
 leading `>` keeps the commands only, and `Mod+Shift+P` opens the list with
 `>` typed. The **Search and commands** row at the top of the document list
 opens the same list.
@@ -585,7 +604,7 @@ pnpm test
 pnpm build
 ```
 
-The unit tests after unit 27A: 999 tests on this Mac (sync 24, editor 521, hub 313, desktop 141). The hub test of the real mkcert runs only on a machine with `/opt/homebrew/bin/mkcert`, so the other machines run 998 and skip 1.
+The unit tests after unit 27B: 1060 tests on this Mac (sync 24, editor 547, hub 344, desktop 145). The hub test of the real mkcert runs only on a machine with `/opt/homebrew/bin/mkcert`, so the other machines skip 1.
 
 ### Checks in a real browser
 
@@ -602,7 +621,8 @@ Each script does these steps:
 - `node scripts/verify-offline-browser.mjs` checks the offline copy and the full-text search of quick open. It also measures a first copy of 200 documents of mixed size and the time of one search.
 - `node scripts/verify-ipad-browser.mjs` checks the iPad web app in Playwright WebKit with the `iPad Pro 11` profile. It does not use `vite preview`. It makes a certificate with the real mkcert and a temporary CAROOT, starts the hub of `packages/hub/dist` with the TLS listener on free ports, and the Files routes of `packages/desktop/dist` with the fake Drive server. It checks the trust chain in Node, the page over `https`, the manifest and the service worker, sync over `wss`, an upload through the hub, Download, Insert with the image, the 100 MB check, a reload with the hub stopped, and the offline copy of a document of another machine. Unit 27A adds the palette from the sidebar row with a tap, Remove and Undo through the hub, and the image after a reload with the hub stopped (15 rows). Run `pnpm exec playwright install webkit` one time first.
   - WebKit runs with `ignoreHTTPSErrors`, because Playwright WebKit trusts only the macOS trust store, and the test CA stays out of it. A row proves that WebKit refuses the page without the flag, and a row proves the chain in Node with the test CA.
-- `node scripts/verify-line-numbers-browser.mjs` checks the line numbers, the left margin, and the one list of the palette, with no hub, in Chromium at 1280 x 860 and in WebKit with the `iPad Pro 11 landscape` profile, in the themes `default` and `nord`. It measures the gap from each number to its text (8 px, within 3 px), the text and title edges, the colour of the cursor number, and the place of the block handle in Normal and Minimal. It also checks the code block and source pane numbers, `Mod+P` with its three groups, `>`, `Mod+Shift+P`, and the **Search and commands** row (31 rows). It saves one screenshot of each layout. Pass `--out <dir>` to choose the folder.
+- `node scripts/verify-line-numbers-browser.mjs` checks the line numbers, the left margin, and the one list of the palette, with no hub, in Chromium at 1280 x 860 and in WebKit with the `iPad Pro 11 landscape` profile, in the themes `default` and `nord`. It measures the gap from each number to its text (8 px, within 3 px), the text and title edges, the colour of the cursor number, and the place of the block handle in Normal and Minimal. It also checks the code block and source pane numbers, `Mod+P` with its three groups, `>`, `Mod+Shift+P`, and the **Search and commands** row (31 rows). Unit 27B: Enter on a text match must select the word in a document with a list. It saves one screenshot of each layout. Pass `--out <dir>` to choose the folder.
+- `node scripts/verify-versions-browser.mjs` checks the version history (12 rows). It starts the hub of `packages/hub/dist` in the process of the script, with a save gap of 1.5 s and the TLS listener with a test certificate from openssl, and `vite preview` for Chromium. In Chromium it checks a version after an edit, the History dialog from `Mod+P`, the green and red marks with a contrast of at least 4.5 in all 14 themes, Restore with a second browser, the undo of a restore, Escape, and the messages with no hub and with a hub that does not answer. In WebKit with the `iPad Pro 11` profile over `https`, it checks the list, the preview, and Restore. Pass `--out <dir>` for the screenshots.
 - `node scripts/capture-docs-screenshots.mjs` makes the screenshots in `docs/images` again, with sample text only. Each image must be at most 1280 x 800 pixels and less than 200 KB, and all images together less than 3 MB. Pass `--out <dir>` to write them to another folder.
 
 Check that typed text survives a reload or a quit right after the last key,

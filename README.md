@@ -23,7 +23,8 @@ Version 1.0.0. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
 - Documents
   - A document list with pin, rename, and delete.
   - Undo for a delete, and a Trash that keeps a deleted document for 30 days.
-  - One list for everything on `Mod+P`: every command, then the documents by title, then the text matches of every document. Type `>` first for commands only, or press `Mod+Shift+P`. Each command shows its key.
+  - A version history of each document on the hub, thinned like Time Machine, with a preview that marks the changes and a Restore that you can undo.
+  - One list for everything on `Mod+P`: every command, the documents by title, and the text matches of every document. When a title matches, the documents come first. Type `>` first for commands only, or press `Mod+Shift+P`. Each command shows its key.
   - The **Search and commands** row at the top of the document list opens the same list, for a touch screen.
   - One Settings dialog for the hub connection, the theme, the offline copy, File storage, the keyboard shortcuts, and About. Open it with the gear (⚙) at the top of the document list, or with `Mod+,`.
   - Import and export of `.md` files.
@@ -241,6 +242,20 @@ to the machine. A line under the document list shows the count, for example
 - **Trash** at the top of the list shows the deleted documents. **Restore** makes a new document with the old title and text.
 - No command empties the Trash. The hub removes each item after 30 days.
 
+## Version history
+
+The hub keeps old versions of each document, so a bad edit or a bad sync
+never loses text for good. Open the document, press `Mod+P`, and run
+**Show version history**.
+
+![The History dialog with a version, an added word in green, and a removed word in red](docs/images/version-history.png)
+
+- The hub saves a version every 10 minutes while a document changes, when the document closes, and before a restore. A document with no change gets no new version.
+- The hub keeps one version for each 10 minutes for 1 day, one for each hour for 7 days, and one for each day for 90 days. All versions together take at most 500 MB. The oldest go first.
+- A click on a version shows its text. Green marks text added since that version. Red marks text removed since that version.
+- **Restore this version** first saves the document as a version, then puts the old text back. Every machine gets the old text. To undo the restore, restore the version **Before a restore** at the top of the list.
+- The versions stay on the disk of the hub machine only. Google Drive storage does not hold them.
+
 ## Keyboard shortcuts
 
 `Mod` is Cmd on macOS and Ctrl on Ubuntu.
@@ -269,7 +284,7 @@ heading, `- ` for a list, `> ` for a quote, or `**text**` for bold.
 ## Known limits
 
 - A pasted image file is refused, because a pasted image does not sync. Drag the image file onto the Files table, and insert it from there.
-- The Files table needs the desktop app to upload. The iPad has no upload yet.
+- Log in and Log out of File storage need the desktop app. The iPad web app uploads, downloads, removes, and shows images through the hub, with the Google login of the hub machine.
 - On Ubuntu with no keyring, the Google token of File storage has no encryption. Only its file mode (600) protects it.
 - While the Google Cloud project of the OAuth client is in Testing mode, Google ends each login of File storage after 7 days.
 - The macOS app has no signing identity, so the Keychain can ask for access again after an app update. `node scripts/check-drive-login.mjs` shows a token check that waits.
@@ -280,6 +295,7 @@ heading, `- ` for a list, `> ` for a quote, or `**text**` for bold.
 - The macOS app is not signed or notarized. The Ubuntu AppImage is not signed.
 - No auto-update. Use `pnpm install-fleet`, or build again.
 - A new machine adds one empty `Untitled` document to the shared list at its first start.
+- The version history needs a connection to the hub. A restore changes the text of the document only. The title stays, unless the title comes from the first heading. The theme stays.
 
 ## More documentation
 

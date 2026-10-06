@@ -103,11 +103,12 @@ You can also edit the large title field above the text.
 
 ![Quick open with a match in the text of another document](images/quick-open.png)
 
-The list has three groups: **Commands**, then **Documents** (the title
-matches), then **Text matches**. A text match shows a short piece of the
-text, with the match marked. Enter on a text match opens the document and
-selects the match. The search reads the local copies, so it also works with
-no hub.
+The list has three groups: **Commands**, **Documents** (the title matches),
+and **Text matches**. When the typed text matches a title, **Documents**
+comes first. Otherwise **Commands** comes first. A text match shows a short
+piece of the text, with the match marked. Enter on a text match opens the
+document and selects the match. The search reads the local copies, so it
+also works with no hub.
 
 ## 8. Run a command
 
@@ -118,7 +119,8 @@ no hub.
 ![The command palette](images/command-palette.png)
 
 The list holds a command for every feature: every toolbar command, one
-command for each theme, each Settings section, the Trash, the Files table
+command for each theme, each Settings section, the Trash, the version
+history (step 20), the Files table
 with Insert, Download, and Remove for each file, rename, delete, pin, focus
 mode, the left margin, and **Go to heading** for each heading of the open
 document. A command with a key shows the key on its row.
@@ -384,6 +386,29 @@ Use it:
 - An image that the iPad showed once shows again away from home. The app keeps up to 200 MB of images, and drops the oldest first.
 - Tap **Search and commands** at the top of the document list to open the list of commands and documents. With a keyboard, `Cmd+P` also opens it. Not verified: iPadOS can keep `Cmd+P` for itself.
 - Any device on the Wi-Fi that trusts the certificate can open the web app and read your documents. The setup page and Settings name this risk.
+
+## 20. See and restore an old version
+
+The hub keeps old versions of each document. The version history needs a
+hub (see step 14). It works in the desktop app, in a browser, and on the
+iPad.
+
+1. Open the document.
+2. Press `Mod+P`, or click **Search and commands** at the top of the document list.
+3. Type `version`, and choose **Show version history**.
+4. Click a version in the list on the left. The newest version is at the top.
+5. Read the preview on the right. Green marks text added since that version. Red marks text removed since that version.
+6. To put the old text back, click **Restore this version**.
+7. To close the dialog, click **Close**, or press Escape.
+
+![The History dialog with an added word in green and a removed word in red](images/version-history.png)
+
+- The hub saves a version every 10 minutes while the document changes, when the document closes, and before a restore. A document with no change gets no new version.
+- The hub keeps one version for each 10 minutes for 1 day, one for each hour for 7 days, and one for each day for 90 days. All versions together take at most 500 MB, and the oldest go first.
+- Restore first saves the document as a version, with the name **Before a restore**. Then the old text replaces the text on every machine. To undo the restore, restore that version.
+- Restore changes the text only. The theme stays. The title stays, unless the title comes from the first heading of the text.
+- With no hub, the dialog says so and shows no version.
+- The versions stay on the disk of the hub machine only. Google Drive storage (step 18) does not hold them.
 
 ## Reference
 

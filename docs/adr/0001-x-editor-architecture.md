@@ -339,6 +339,40 @@
   - The leaf ends after 823 days. Settings shows the end date. A new run of `scripts/ipad-cert.mjs` makes a new leaf with the same CA, so the iPad needs no new profile.
   - The real iPad path is Not verified by any check. `scripts/verify-ipad-browser.mjs` runs Playwright WebKit with an iPad profile, with `ignoreHTTPSErrors`, because Playwright WebKit trusts the macOS trust store only. Node proves the trust chain against the test CA in the same run.
 
+## Decision 12: A version history on the hub, thinned like Time Machine, with a restore as a normal edit
+
+- **Status:** Accepted, 2026-10-06 (Unit 27B).
+- **Decision:**
+  - Storage: the hub keeps each version as two files in `<dataDir>/versions/<room>/` (`packages/hub/src/versions.ts`): `<id>.ybin.gz`, the whole Yjs state of the room with gzip, and `<id>.json`, the facts (room, time, reason, size, text length, SHA-256 of the state). The id is the time in milliseconds and 8 random hex digits. The reserved rooms (`__index`, `__files`) get no version.
+  - Save trigger: a version 10 minutes after the first change since the last version, a version when a changed room leaves memory (the unload of Decision 9) or the hub closes, and a version before a restore. A room that a client only read gets no version. A save that finds the same state as the newest version writes nothing.
+  - Thinning: at start and each hour, with the clock of the hub. One version for each 10-minute slot for 1 day, each hour for 7 days, and each day for 90 days, the newest of each slot. A version from before a restore stays for 1 day in every case. Then a cap of 500 MB for all versions, the oldest first, with the newest version of each room kept.
+  - Locks: a save runs under the lock of its room (Decision 9), so it never runs during an unload or a delete of that room. Every write to the versions folder runs one at a time. A save of a room not in memory reads it through a throwaway `Y.Doc`, so it never keeps a room in memory.
+  - Routes: `GET /versions/<room>`, `GET /versions/<room>/<id>`, and `POST /versions/<room>`, on both listeners, with the origin rule of the trash. The desktop app asks through its main process (IPC `hub:list-versions`, `hub:read-version`, `hub:save-version`), the browser and the iPad with `fetch`.
+  - Restore model (user choice, 2026-10-05): the editor asks the hub to save the document as a version first. Then it replaces the body of the open document with copies of the blocks of the old version, in one Yjs transaction. Every machine gets it as a normal synced edit. The user undoes a restore with the version "Before a restore". The meta map (the theme) and the title in the index stay. A title that comes from the first heading follows the new text.
+  - Preview: the plain text of the version, with a diff against the text now. A Myers diff of the blocks, then of the words inside each changed block. Added text has a green tint and an underline, removed text a red tint and a line through.
+  - Deleted rooms: the versions stay under the old name until the thinning removes them, and no route serves them. A restore from the trash and the undo of a delete move them to the new room.
+- **Reasons:**
+  - The user asked for a history like Time Machine, so a bad edit or a bad sync never loses text for good, and chose the tiers, the cap, the restore model, and the preview with marks.
+  - The whole Yjs state, and not only the text: a restore has every detail of the old document, and the file has the format of a room file. gzip makes it 4 to 10 times smaller with `node:zlib` and no dependency. Measured: 1,000 lines give 39,997 bytes (state 191,188 bytes), 10,000 lines give 160,257 bytes (state 1,425,767 bytes).
+  - A timer from the first change, and not from the last: a long session of typing still gets a version every 10 minutes.
+  - A restore as a normal edit, and not a reset of the room: the other machines hold the old items of the room, and a reset room would get them back at the next sync. A new edit always wins over the old items.
+  - Copies of the blocks: an item of Yjs belongs to its own document and client, so the old items cannot come back. `clone()` of Yjs 13.6 makes new items with the same content and marks.
+  - A diff of blocks then words: a long document stays fast, because each block that did not change is one piece, and a word diff shows what changed inside a block. Changes that only white space keeps apart join, so a new sentence reads old then new.
+  - Fixed green and red tints: the success and danger colours of a theme turn grey over a dark blue surface. The tint at 32% keeps a contrast of at least 5.6 in all 14 themes (`scripts/verify-versions-browser.mjs`).
+- **Rejected alternatives:**
+  - Yjs snapshots with garbage collection off: every room then keeps every deleted item forever, and the room files grow.
+  - Versions on Drive: Drive has its own quota, and the user chose the hub disk. Drive does not hold the versions.
+  - A restore as a new document, like the trash: the user chose to put the old text back into the same document.
+  - A diff library (for example jsdiff): about 60 lines of Myers diff do the same job with no new dependency.
+  - Versions of the document list (`__index`): it changes with each edit of any document, and a restore of it is not a feature.
+- **Consequences:**
+  - The version history needs the hub. Each machine keeps its own copy of each document (Decision 8), but only the hub keeps versions.
+  - A machine that edits offline for a long time gives the hub one change when it comes back, so the versions of that time are on that machine only in its Yjs state, not as versions.
+  - A version can hold a state from before the last edits of a machine that did not reach the hub yet. The editor asks for a restore only while the document is in sync.
+  - The newest version of each room stays even above the cap, so 500 MB is a goal, not a hard limit, when many rooms hold a large newest version.
+  - The versions of a deleted room take disk space for up to 90 days.
+  - The test hooks: `X_EDITOR_VERSION_GAP_MS` sets the save gap, and the hub options `now`, `versionThinIntervalMs`, and `versionCapBytes` move the clock, the timer, and the cap in tests.
+
 ## Markdown fidelity contract
 
 - `remark-stringify` promises compatibility with the Markdown format. It does not promise byte-for-byte stability. Read every "Yes" in this table as "yes, subject to the idempotency test required in Decision 5."

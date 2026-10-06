@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Version history (unit 27B)
+
+- New: the hub keeps old versions of each document. Run **Show version history** from `Mod+P` to see them.
+- The hub saves a version 10 minutes after the first change since the last version, when a changed document leaves the memory of the hub, when the hub closes, and before a restore. A document with no change gets no new version.
+- The hub keeps one version for each 10 minutes for 1 day, one for each hour for 7 days, and one for each day for 90 days. All versions together take at most 500 MB, and the oldest go first.
+- The History dialog lists the versions, newest first, with the time, the reason, and the length of the text. A click shows the text of the version. Green marks text added since that version, and red marks text removed since that version, in every theme.
+- **Restore this version** first saves the document as a version, **Before a restore**, then puts the old text back as one edit that syncs to every machine. To undo the restore, restore that version.
+- The versions stay on the disk of the hub machine. Google Drive storage does not hold them. A restore from the Trash keeps the history of the document.
+- New hub routes: `GET /versions/<room>`, `GET /versions/<room>/<id>`, and `POST /versions/<room>`, with the origin rule of the Trash. New variable: `X_EDITOR_VERSION_GAP_MS`.
+- `Mod+P`: when the typed text matches a document title, the documents now come before the commands. Before, `doc` showed 19 theme commands first.
+- Fix: Enter on a text match of `Mod+P` now selects the word also in a document with a list. Before, the list item view of Crepe put the cursor back to the start of the document one frame later.
+- README: the iPad upload line in "Known limits" now says what the iPad can do.
+- New checks: `node scripts/verify-versions-browser.mjs` (12 rows, Chromium and the WebKit iPad profile), 5 rows in `pnpm verify-desktop` (91 rows), and the selection of the word in `node scripts/verify-line-numbers-browser.mjs`.
+
 ### Line numbers, the left margin, and one list on Cmd+P (unit 27A)
 
 - Each line number now sits about 8 px left of the first letter of its block, in place of about 98 px. The text does not move when the numbers turn on. The block handle shows left of the numbers.
