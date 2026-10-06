@@ -111,16 +111,22 @@ export interface DocumentRows<T> {
 // label holds the text, then the documents with a title match, then the
 // text matches. Each row gets the name of its group. With a leading ">",
 // only the commands.
+// Unit 27B: when the typed text matches the title of a document, the
+// documents come first. WHY: a word like "doc" matched 19 theme commands
+// ("Document theme: ..."), and the document that the user looked for came
+// after all of them. With no title match, or with no typed text, the
+// commands stay first, so the list of commands shows as before.
 export function unifiedPaletteRows<T extends { label: string; group?: string }>(
   raw: string,
   commands: readonly T[],
   documents: (text: string) => DocumentRows<T>
 ): T[] {
   const query = parsePaletteQuery(raw)
-  const rows: T[] = filterByLabel(commands, query.text).map((row) => ({ ...row, group: PALETTE_GROUPS.commands }))
-  if (query.commandsOnly) return rows
+  const commandRows: T[] = filterByLabel(commands, query.text).map((row) => ({ ...row, group: PALETTE_GROUPS.commands }))
+  if (query.commandsOnly) return commandRows
   const found = documents(query.text)
-  for (const row of found.titleMatches) rows.push({ ...row, group: PALETTE_GROUPS.documents })
-  for (const row of found.textMatches) rows.push({ ...row, group: PALETTE_GROUPS.textMatches })
-  return rows
+  const titleRows = found.titleMatches.map((row) => ({ ...row, group: PALETTE_GROUPS.documents }))
+  const textRows = found.textMatches.map((row) => ({ ...row, group: PALETTE_GROUPS.textMatches }))
+  const titlesFirst = query.text.length > 0 && titleRows.length > 0
+  return titlesFirst ? [...titleRows, ...commandRows, ...textRows] : [...commandRows, ...titleRows, ...textRows]
 }

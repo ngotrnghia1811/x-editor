@@ -97,14 +97,32 @@ describe("the one list of Mod-p (unit 27A)", () => {
     expect(parsePaletteQuery("a > b")).toEqual({ commandsOnly: false, text: "a > b" })
   })
 
-  it("lists the matching commands, then the title matches, then the text matches, each with its group", () => {
+  // Unit 27B: a title match goes first. Before, "doc" showed 19 theme
+  // commands above the document of that title.
+  it("lists the title matches, then the matching commands, then the text matches, when a title matches", () => {
     const rows = unifiedPaletteRows("doc", commands, documents)
     expect(rows.map((row) => [row.group, row.label])).toEqual([
-      [PALETTE_GROUPS.commands, "New document"],
       [PALETTE_GROUPS.documents, "Doc titled doc"],
+      [PALETTE_GROUPS.commands, "New document"],
       [PALETTE_GROUPS.textMatches, "Doc with doc in its text"],
     ])
     expect(Object.values(PALETTE_GROUPS)).toEqual(["Commands", "Documents", "Text matches"])
+  })
+
+  it("keeps the commands first when no title matches, and for an empty query", () => {
+    type Row = { label: string; group?: string }
+    const textOnly = (text: string): { titleMatches: Row[]; textMatches: Row[] } => ({ titleMatches: [], textMatches: [{ label: `Doc with ${text} in its text` }] })
+    expect(unifiedPaletteRows("doc", commands, textOnly).map((row) => [row.group, row.label])).toEqual([
+      [PALETTE_GROUPS.commands, "New document"],
+      [PALETTE_GROUPS.textMatches, "Doc with doc in its text"],
+    ])
+    const all = (): { titleMatches: Row[]; textMatches: Row[] } => ({ titleMatches: [{ label: "Any document" }], textMatches: [] })
+    expect(unifiedPaletteRows("  ", commands, all).map((row) => row.group)).toEqual([
+      PALETTE_GROUPS.commands,
+      PALETTE_GROUPS.commands,
+      PALETTE_GROUPS.commands,
+      PALETTE_GROUPS.documents,
+    ])
   })
 
   it("lists only the commands after a leading >, and never asks for documents", () => {
