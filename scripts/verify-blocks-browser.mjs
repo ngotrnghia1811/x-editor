@@ -474,7 +474,7 @@ async function main() {
     await sleep(400)
     const afterJump = await visibleBlocks(page)
     add(
-      "A find match inside a fold opens the fold; Fold all headings folds each heading; Go to heading of a hidden heading opens the folds that hide it, and the heading keeps its own fold",
+      "A find match inside a fold opens the fold. Fold all headings folds each heading. Go to heading of a hidden heading opens the folds that hide it, and the heading keeps its own fold",
       afterFind.includes("beta one with needle") && JSON.stringify(allFolded) === JSON.stringify(["Alpha", "Gamma"]) && JSON.stringify(afterJump) === JSON.stringify(["Alpha", "Gamma", "gamma one", "Delta"]),
       `after find ${JSON.stringify(afterFind)}, after Fold all headings ${JSON.stringify(allFolded)}, after Go to heading Delta ${JSON.stringify(afterJump)}`,
     )
@@ -490,7 +490,7 @@ async function main() {
     await runPalette(page, "Fold or unfold the block at the cursor")
     const byPalette = await visibleBlocks(page)
     add(
-      "Unfold all shows every block; the key Mod-Alt-Enter in a section folds its heading and puts the caret on it; the palette command unfolds it again",
+      "Unfold all shows every block. The key Mod-Alt-Enter in a section folds its heading and puts the caret on it. The palette command unfolds it again",
       unfolded.length === startBlocks.length && JSON.stringify(byKey) === JSON.stringify(["Alpha", "alpha one", "alpha two", "Beta", "beta one with needle", "item a sub a1 sub a2 item b", "Gamma"]) && caretAfterKey === "Gamma" && byPalette.length === startBlocks.length,
       `unfold all ${unfolded.length}/${startBlocks.length}, by key ${JSON.stringify(byKey)}, caret ${JSON.stringify(caretAfterKey)}, by palette ${byPalette.length}`,
     )
@@ -543,7 +543,7 @@ async function main() {
     })
     await page.screenshot({ path: path.join(outDir, "blocks-toggle-chromium.png") })
     add(
-      "The slash menu has Toggle; Enter in the title goes into the body; the toggle syncs to a second client; a click on its arrow closes it here and not there",
+      "The slash menu has Toggle. Enter in the title goes into the body. The toggle syncs to a second client. A click on its arrow closes it here and not there",
       slashItems.includes("Toggle") && toggleShape?.title === "Toggle title" && JSON.stringify(toggleShape?.body) === '["Hidden body text"]' && synced?.title === "Toggle title" && closedHere === true && openThere === true,
       `slash ${JSON.stringify(slashItems)}, shape ${JSON.stringify(toggleShape)}, second page ${JSON.stringify(synced)}, closed here ${closedHere}, open there ${openThere}`,
     )
@@ -573,7 +573,7 @@ async function main() {
     })
     const rawHtml = await page.evaluate(() => document.querySelector("#editor-root .ProseMirror")?.textContent?.includes("<details>") ?? false)
     add(
-      "A toggle exports as <details>, <summary>, the body, </details>; the import of that file gives a toggle; an edit of its body in the Source view keeps the toggle, with no note and no raw HTML",
+      "A toggle exports as <details>, <summary>, the body, </details>. The import of that file gives a toggle. An edit of its body in the Source view keeps the toggle, with no note and no raw HTML",
       toggleExport === "Before the toggle\n\n<details>\n<summary>Toggle title</summary>\n\nHidden body text\n\n</details>\n" &&
         importedRoom !== toggleRoom &&
         importedShape === "Toggle title|Hidden body text" &&
@@ -599,7 +599,7 @@ async function main() {
     await sleep(300)
     const afterBackspace = await page.evaluate(() => ({ toggles: document.querySelectorAll("#editor-root .x-toggle").length, blocks: [...document.querySelectorAll("#editor-root .ProseMirror > p")].map((p) => p.textContent) }))
     add(
-      "The typed rule \">> \" makes a toggle; Backspace at the start of its empty title takes the toggle away and keeps the body as a paragraph",
+      "The typed rule \">> \" makes a toggle. Backspace at the start of its empty title takes the toggle away and keeps the body as a paragraph",
       beforeBackspace === 1 && afterBackspace.toggles === 0 && afterBackspace.blocks.includes("kept body"),
       `toggles before ${beforeBackspace}, after ${JSON.stringify(afterBackspace)}`,
     )
@@ -628,7 +628,7 @@ async function main() {
     await closeSettings(page)
     const textWithGuides = await editor(page).textContent()
     add(
-      "The indent guides show in a nested list, each one within 1 px of the centre of the marker of its parent item, and in a code block; they take no pointer and add no text; Guides in nested lists Off removes the list guides only; Show indent guides Off removes all; a step of 2 spaces draws the guides of the source",
+      "The indent guides show in a nested list, each one within 1 px of the centre of the marker of its parent item, and in a code block. They take no pointer and add no text. Guides in nested lists Off removes the list guides only. Show indent guides Off removes all. A step of 2 spaces draws the guides of the source",
       guidesOn.guides.length === 2 &&
         aligned &&
         guidesOn.guides.every((guide) => guide.pointer === "none") &&
@@ -701,7 +701,7 @@ async function main() {
     const lookReset = await pageLook(page)
     const sameAsStart = ["fontSize", "lineHeight", "paddingTop", "letterSpacing", "maxWidth", "paddingLeft", "titleMaxWidth"].every((key) => lookReset[key] === lookStart[key])
     add(
-      "Page setup changes the font size, the line spacing, the paragraph spacing, the letter spacing, the page width, and the side margins; a reload keeps them; the toolbar keeps one row at 1200 px; Reset all gives back the computed look of the start",
+      "Page setup changes the font size, the line spacing, the paragraph spacing, the letter spacing, the page width, and the side margins. A reload keeps them. The toolbar keeps one row at 1200 px. Reset all gives back the computed look of the start",
       lookChanged.fontSize !== lookStart.fontSize &&
         lookChanged.lineHeight !== lookStart.lineHeight &&
         lookChanged.paddingTop !== lookStart.paddingTop &&

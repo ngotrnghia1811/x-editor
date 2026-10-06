@@ -225,7 +225,7 @@ function handleArrowPress(view: EditorView, event: MouseEvent): boolean {
   return true
 }
 
-// Folds or unfolds one block. A fold that would hide the caret puts the
+// Folds or unfolds one block. A fold that hides the caret puts the
 // caret at the end of the first line of the block.
 function toggleFold(view: EditorView, target: FoldTarget): void {
   const value = foldPluginKey.getState(view.state)
