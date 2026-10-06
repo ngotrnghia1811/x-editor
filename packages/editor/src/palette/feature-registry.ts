@@ -94,7 +94,7 @@ export const FEATURES: readonly FeatureEntry[] = [
   { feature: "History dialog: the versions of the open document, the preview, and Restore", reach: { command: "app:version-history" } },
   // Links between documents (Unit 27C).
   { feature: "Editor: type [[ for the document picker, which inserts a link to a document", reach: { command: "links:insert" } },
-  { feature: "Editor: a click on a link to a document opens that document", reach: { command: "links:open-at-cursor" } },
+  { feature: "Editor: Cmd+click (Ctrl+click) on a link to a document, or its Open button, opens that document", reach: { command: "links:open-at-cursor" } },
   { feature: "Linked from panel below the document: a row opens the linking document at the link", reach: { command: "app:show-linked" } },
   // Daily note, templates, and custom groups (Unit 27D).
   { feature: "Open today's note, with its key", reach: { command: "app:open-today" } },
@@ -111,6 +111,10 @@ export const FEATURES: readonly FeatureEntry[] = [
   { feature: "Group header: move the group down", reach: { command: "groups:down" } },
   { feature: "Group header: collapse a group", reach: { command: "app:collapse-groups" } },
   { feature: "Group header: expand a group", reach: { command: "app:expand-groups" } },
+  // Tags (Unit 28A, O3).
+  { feature: "Palette: type # for the list of the tags, with the number of documents of each", reach: { command: "app:show-tags" } },
+  { feature: "Editor: type # and a letter for the list of the known tags", reach: { command: "app:show-tags" } },
+  { feature: "Editor: Cmd+click (Ctrl+click) on a tag chip, or its Show button, lists the documents with the tag", reach: { command: "app:show-tag-documents" } },
   // Files.
   { feature: "Files table: Upload files", reach: { command: "app:upload-files" } },
   { feature: "Files table: Back to the document", reach: { documents: true } },

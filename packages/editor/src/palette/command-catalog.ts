@@ -58,6 +58,11 @@ export const APP_COMMANDS = {
   "app:move-out-of-group": { label: "Move out of group" },
   "app:collapse-groups": { label: "Collapse all groups" },
   "app:expand-groups": { label: "Expand all groups" },
+  // Unit 28A, O3: the tags. "Show tags" opens the palette with "#" typed,
+  // which lists the tags. "Show documents with a tag" lists the documents
+  // with the tag at the cursor, or the tags when the cursor is on no tag.
+  "app:show-tags": { label: "Show tags" },
+  "app:show-tag-documents": { label: "Show documents with a tag" },
 } as const satisfies Record<string, CommandSpec>
 
 export type AppCommandId = keyof typeof APP_COMMANDS
@@ -88,7 +93,7 @@ export const SESSION_COMMANDS = {
   // Unit 27C, W3: types "[[" at the cursor, which opens the document picker.
   "links:insert": { label: "Insert link to a document" },
   // Unit 27C: opens the document of the link at the cursor, the same as a
-  // click on the link.
+  // Cmd+click (Ctrl+click) on the link (Unit 28A).
   "links:open-at-cursor": { label: "Open the linked document at the cursor" },
 } as const satisfies Record<string, CommandSpec>
 

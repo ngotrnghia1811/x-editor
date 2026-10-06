@@ -24,9 +24,19 @@ export interface TextLink {
   length: number
 }
 
+// Unit 28A: a part of the plain text, by its place and length.
+export interface TextSpan {
+  index: number
+  length: number
+}
+
 export interface PlainTextWithLinks {
   text: string
   links: TextLink[]
+  // Unit 28A, O3: the text of code blocks and of inline code, where no tag
+  // counts (`tags/tag-rule.ts`). Optional, so a caller that builds this
+  // object by hand still type checks.
+  code?: TextSpan[]
 }
 
 // Unit 27C, W3: the same text as `extractPlainText`, plus every link in it.
@@ -35,17 +45,38 @@ export interface PlainTextWithLinks {
 // (`sync-plugin.js`, `marksToAttributes`). Two pieces of text next to each
 // other with the same address, for example a link with a bold word, count
 // as one link.
+// Unit 28A, O3: the same read gives the code parts too, for the tag index.
 export function extractPlainTextWithLinks(doc: Y.Doc): PlainTextWithLinks {
   const parts: string[] = []
   const links: TextLink[] = []
-  collect(doc.getXmlFragment(PROSEMIRROR_FRAGMENT_NAME), parts, { links, offset: 0 })
-  return { text: parts.join(""), links }
+  const code: TextSpan[] = []
+  collect(doc.getXmlFragment(PROSEMIRROR_FRAGMENT_NAME), parts, { links, code, offset: 0, inCode: false })
+  return { text: parts.join(""), links, code }
 }
+
+// The node name of a code block, and the mark name of inline code, in
+// `@milkdown/preset-commonmark` (`node/code-block.ts`, `mark/inline-code.ts`).
+const CODE_BLOCK_NAME = "code_block"
+const INLINE_CODE_MARK = "inlineCode"
 
 interface LinkCollector {
   links: TextLink[]
+  code: TextSpan[]
   // The length of the text in `parts` so far.
   offset: number
+  // True inside a code block.
+  inCode: boolean
+}
+
+function addSpan(spans: TextSpan[], index: number, length: number): void {
+  const last = spans[spans.length - 1]
+  if (last && last.index + last.length === index) last.length += length
+  else spans.push({ index, length })
+}
+
+function hasInlineCode(attributes: unknown): boolean {
+  if (typeof attributes !== "object" || attributes === null) return false
+  return Object.keys(attributes).some((name) => name === INLINE_CODE_MARK || name.startsWith(`${INLINE_CODE_MARK}--`))
 }
 
 function hrefOf(attributes: unknown): string | null {
@@ -65,6 +96,7 @@ function collect(node: Y.XmlFragment | Y.XmlElement | Y.XmlText | Y.XmlHook, par
       if (typeof op.insert !== "string") continue
       parts.push(op.insert)
       if (!collector) continue
+      if (collector.inCode || hasInlineCode(op.attributes)) addSpan(collector.code, collector.offset, op.insert.length)
       const href = hrefOf(op.attributes)
       if (href !== null) {
         if (previous && previous.href === href && previous.index + previous.length === collector.offset) previous.length += op.insert.length
@@ -80,7 +112,10 @@ function collect(node: Y.XmlFragment | Y.XmlElement | Y.XmlText | Y.XmlHook, par
     return
   }
   if (node instanceof Y.XmlHook) return
+  const enterCode = collector !== null && !collector.inCode && node instanceof Y.XmlElement && node.nodeName === CODE_BLOCK_NAME
+  if (enterCode) collector.inCode = true
   for (const child of node.toArray()) collect(child, parts, collector)
+  if (enterCode) collector.inCode = false
   if (node instanceof Y.XmlElement) {
     parts.push("\n")
     if (collector) collector.offset += 1

@@ -1,4 +1,5 @@
 import { Crepe } from "@milkdown/crepe"
+import { remarkStringifyOptionsCtx } from "@milkdown/kit/core"
 import { uploadConfig } from "@milkdown/kit/plugin/upload"
 import { collab } from "@milkdown/plugin-collab"
 import { codeMirrorFeatureConfig } from "../code-block/code-mirror-config"
@@ -14,6 +15,8 @@ import { imageRefusalPlugin, refuseImageUpload } from "./image-refusal"
 import { documentLinkPlugins, type DocumentLinkHost } from "../links/document-links-plugin"
 import { documentLinkSchema } from "../links/link-schema"
 import { linkOpenPlugin } from "../links/link-open-plugin"
+import { keepTagStarts, type TextHandler } from "../tags/tag-markdown"
+import { tagAtCursor, tagPlugins, tagSuggestKey, type TagHost } from "../tags/tag-plugin"
 
 export interface CreateEditorOptions {
   root: HTMLElement
@@ -28,6 +31,10 @@ export interface CreateEditorOptions {
   // (`links/document-links-plugin.ts`). With no host, a document link still
   // draws with its address, and nothing else happens on a click.
   documentLinks?: DocumentLinkHost
+  // Unit 28A, O3: the tag index of the page, for the autocomplete, and the
+  // list of the documents with a tag (`tags/tag-plugin.ts`). With no host,
+  // the tags still show as chips.
+  tags?: TagHost
 }
 
 // Section 3.3 forbids any inline mark the fidelity contract does not name.
@@ -77,6 +84,15 @@ export function createEditor(options: CreateEditorOptions): Crepe {
     }))
   })
 
+  // Unit 28A, O3: a tag at the start of a line stays `#tag` in the
+  // Markdown, with no backslash (`tags/tag-markdown.ts`).
+  crepe.editor.config((ctx) => {
+    ctx.update(remarkStringifyOptionsCtx, (previous) => {
+      const text = previous.handlers?.["text"] as TextHandler | undefined
+      return text ? { ...previous, handlers: { ...previous.handlers, text: keepTagStarts(text) as never } } : previous
+    })
+  })
+
   // `collab` only registers the plugin. `../collab/setup-collab.ts` binds
   // the Yjs document and connects it, once the sync client exists.
   crepe.editor
@@ -93,7 +109,16 @@ export function createEditor(options: CreateEditorOptions): Crepe {
     .use(imageRefusalPlugin(options.onImageRefused))
     // Unit 28A: Cmd+click (Ctrl+click) opens a link of any kind, and an
     // "Open" button shows at a link at the caret, for a touch screen.
-    .use(linkOpenPlugin(options.documentLinks ? { openDocument: (id) => options.documentLinks?.openLink(id) } : null))
+    .use(
+      linkOpenPlugin(
+        options.documentLinks ? { openDocument: (id) => options.documentLinks?.openLink(id) } : null,
+        // WHY no "Show" button while the autocomplete list is open: the
+        // user types the tag then, and the list is the next step.
+        options.tags ? { tagAt: (state) => (tagSuggestKey.getState(state) ? null : tagAtCursor(state)), showTag: (key) => options.tags?.showTag(key) } : null,
+      ),
+    )
+    // Unit 28A, O3: tag chips, Cmd+click on a chip, and the autocomplete.
+    .use(tagPlugins(options.tags ?? null))
     .use(options.documentLinks ? documentLinkPlugins(options.documentLinks) : [])
     .use(collab)
 

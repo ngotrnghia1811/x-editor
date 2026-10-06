@@ -1,4 +1,4 @@
-import type { TextLink } from "../search/plain-text"
+import type { TextLink, TextSpan } from "../search/plain-text"
 
 // Unit 24C, S1: the background queue that keeps an offline copy of every
 // document in the synced index on this machine. `main.ts` gives it the
@@ -53,6 +53,9 @@ export interface ReplicationJobResult {
   // (`links/backlink-index.ts`). The same job reads them from the same
   // `Y.Doc`, so the queue opens no document a second time.
   links?: readonly TextLink[]
+  // Unit 28A, O3: the code parts of `text`, where no tag counts, for the
+  // tag index (`tags/tag-index.ts`).
+  code?: readonly TextSpan[]
 }
 
 export interface ReplicationStatus {

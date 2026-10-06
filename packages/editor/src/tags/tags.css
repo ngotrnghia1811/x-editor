@@ -1,0 +1,69 @@
+/* Unit 28A, O3: a tag in the text shows as a chip. The chip is a
+   decoration (`tag-plugin.ts`), so the text stays `#tag`. A tint of the
+   accent colour of the theme, so it reads in every theme. */
+#editor-root .milkdown .x-tag {
+  padding: 0 0.12em;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--x-accent-color, #1e6fd9) 16%, transparent);
+  color: inherit;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+/* While Cmd (Ctrl) is down, a click on a chip lists the documents with the
+   tag (`links/link-open-plugin.ts` sets the class). */
+#editor-root .milkdown .x-link-modifier-held .x-tag {
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+/* The list of the known tags while the user types a tag. It floats below
+   the caret in the chrome colours, like the "[[" picker. */
+.x-tag-suggest {
+  position: fixed;
+  z-index: 90;
+  width: min(16rem, calc(100vw - 1rem));
+  max-height: 14rem;
+  overflow: hidden auto;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 6px;
+  background: var(--x-surface-color, #ffffff);
+  color: var(--x-chrome-text-color, #1a1a1a);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  font-size: 0.85rem;
+}
+
+.x-tag-suggest[hidden] {
+  display: none;
+}
+
+.x-tag-suggest-list {
+  margin: 0;
+  padding: 0.25rem 0;
+  list-style: none;
+}
+
+.x-tag-suggest-option {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.3rem 0.6rem;
+  cursor: pointer;
+}
+
+.x-tag-suggest-option.is-active {
+  background: var(--x-chrome-selected-color, rgba(30, 111, 217, 0.12));
+  box-shadow: inset 3px 0 0 var(--x-accent-color, #1e6fd9);
+}
+
+.x-tag-suggest-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.x-tag-suggest-count {
+  flex: none;
+  color: var(--x-chrome-muted-color, #666666);
+}

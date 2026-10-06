@@ -32,6 +32,7 @@ import "./history/history.css"
 import "./settings/settings.css"
 import "./files/files.css"
 import "./links/links.css"
+import "./tags/tags.css"
 import "./workspace/confirm-dialog.css"
 
 import { clearLocalRoomData, replicateRoom, waitForConnectionState } from "@x-editor/sync"
@@ -61,6 +62,7 @@ import { createLeftMarginSetting } from "./line-numbers/left-margin"
 import { createLineNumbersToggle } from "./line-numbers/line-numbers"
 import { createBacklinkIndex, documentBacklinksOf, linkedFromRows } from "./links/backlink-index"
 import { createBacklinksPanel } from "./links/backlinks-panel"
+import { createTagIndex, documentTagsOf, matchingTags, taggedDocumentRows } from "./tags/tag-index"
 import { MISSING_DOCUMENT_MESSAGE } from "./links/document-link"
 import type { DocumentLinkHost } from "./links/document-links-plugin"
 import { createOfflineStatus } from "./offline/offline-status"
@@ -112,6 +114,9 @@ import { openDocumentSession, type DocumentSession } from "./workspace/document-
 import { createSwitchQueue } from "./workspace/switch-queue"
 
 type InitialContent = { markdown: string; theme: ThemeName; frontmatterExtras?: FrontmatterExtras }
+
+// Unit 28A, O3: the sign that lists the tags in the palette.
+const TAG_PREFIX = "#"
 
 // Unit 25A: `localStorage`, or null where the page cannot use it.
 function pageStorage(): Storage | null {
@@ -178,6 +183,12 @@ async function main(): Promise<void> {
   // links after each change (`links/backlink-index.ts`).
   const backlinks = createBacklinkIndex()
 
+  // Unit 28A, O3: the tags of the documents on this machine, for the
+  // palette, the autocomplete, and the list of the documents with a tag.
+  // The same replication jobs fill it, and the open document gives its own
+  // tags after each change (`tags/tag-index.ts`).
+  const tagIndex = createTagIndex()
+
   // Unit 24C, S1: the offline copy of every document in the index
   // (`offline/replication-queue.ts`). WHY the state of the index connection
   // decides the pull: the index client reaches "synced" only while the hub
@@ -198,11 +209,13 @@ async function main(): Promise<void> {
       // Unit 27C: one read of the `Y.Doc` gives the text and its links.
       const result = await replicateRoom({ room: id, hubUrl, read: extractPlainTextWithLinks, signal })
       if (result.pullError) console.warn(`[x-editor] the offline copy of "${id}" did not reach the hub: ${result.pullError}`)
-      return { availableOffline: result.availableOffline, text: result.value.text, links: result.value.links }
+      return { availableOffline: result.availableOffline, text: result.value.text, links: result.value.links, code: result.value.code }
     },
     onResult: (id, result) => {
       searchTexts.set(id, toSearchText(result.text))
-      backlinks.setSource(id, documentBacklinksOf({ text: result.text, links: [...(result.links ?? [])] }))
+      const content = { text: result.text, links: [...(result.links ?? [])], code: [...(result.code ?? [])] }
+      backlinks.setSource(id, documentBacklinksOf(content))
+      tagIndex.setSource(id, documentTagsOf(content))
     },
     onChange: refreshOfflineStatus,
     onError: (id, error) => console.error(`[x-editor] the offline copy of "${id}" failed: ${describeError(error)}`),
@@ -250,6 +263,14 @@ async function main(): Promise<void> {
     subscribe: (listener) => documentIndex.subscribe(listener),
   }
 
+  // Unit 28A, O3: what the editor of each session needs for the tags.
+  // `showTagDocuments` is a function declaration below, so the call works
+  // before its line.
+  const tagHost = {
+    tags: () => tagIndex.tags(),
+    showTag: (key: string) => showTagDocuments(key),
+  }
+
   // Unit 27C: the open document gives its links to the backlink index after
   // each change, at most once every `OPEN_LINKS_DEBOUNCE_MS`. WHY a wait: a
   // read walks the whole document, and a key press must not pay for it.
@@ -259,7 +280,12 @@ async function main(): Promise<void> {
     if (openLinksTimer !== null) clearTimeout(openLinksTimer)
     openLinksTimer = null
     const session = currentSession
-    if (session) backlinks.setSource(session.room, documentBacklinksOf(session.linkContent()))
+    if (!session) return
+    // Unit 28A, O3: one read of the open document gives its links and its
+    // tags.
+    const content = session.linkContent()
+    backlinks.setSource(session.room, documentBacklinksOf(content))
+    tagIndex.setSource(session.room, documentTagsOf(content))
   }
   function scheduleOpenDocumentLinks(): void {
     if (openLinksTimer !== null) clearTimeout(openLinksTimer)
@@ -357,6 +383,7 @@ async function main(): Promise<void> {
         mirroredClients: [filesIndex.syncClient],
         documentLinks: documentLinkHost,
         onContentChange: scheduleOpenDocumentLinks,
+        tags: tagHost,
       })
       currentSession = session
       hubSection.attach(session.connectionSettings)
@@ -564,6 +591,8 @@ async function main(): Promise<void> {
       searchTexts.delete(id)
       // Unit 27C: a removed document links to nothing any more.
       backlinks.removeSource(id)
+      // Unit 28A, O3: and holds no tag any more.
+      tagIndex.removeSource(id)
       void removeLocalCopy(id)
     }
   })
@@ -886,6 +915,13 @@ async function main(): Promise<void> {
           : null,
       "app:collapse-groups": hasGroups || hasTemplates ? () => sidebar.collapseAllGroups() : null,
       "app:expand-groups": hasGroups || hasTemplates ? () => sidebar.expandAllGroups() : null,
+      // Unit 28A, O3: the tags.
+      "app:show-tags": () => openPalette(false, TAG_PREFIX),
+      "app:show-tag-documents": () => {
+        const key = currentSession?.tagAtCursor() ?? null
+        if (key !== null) showTagDocuments(key)
+        else openPalette(false, TAG_PREFIX)
+      },
     })
     // Unit 27D: one row for each group and each template.
     const groupCommands = groups.flatMap((group, index) => [
@@ -935,7 +971,41 @@ async function main(): Promise<void> {
   // document (`search/document-search.ts`). The text of a closed document
   // comes from the replication queue. The text of the open document is read
   // once, when the list opens, so it holds the last edits.
-  function openPalette(commandsOnly: boolean): void {
+  // Unit 28A, O3: a leading "#" lists the tags, with the number of the
+  // documents that hold each one. A pick lists those documents.
+  function tagPaletteRows(raw: string): PaletteItem[] {
+    const query = raw.trimStart().slice(TAG_PREFIX.length).trim()
+    return matchingTags(tagIndex.tags(), query).map((tag) => ({
+      id: `tag:${tag.key}`,
+      label: `#${tag.label}`,
+      detail: `${tag.count} ${tag.count === 1 ? "document" : "documents"}`,
+      group: "Tags",
+      run: () => showTagDocuments(tag.key),
+    }))
+  }
+
+  // Unit 28A, O3: the documents with one tag, in the order of the sidebar.
+  // A pick opens the document and selects the first place of the tag.
+  function showTagDocuments(key: string): void {
+    const tag = tagIndex.tag(key)
+    const label = tag?.label ?? key
+    const openId = currentSession?.room ?? null
+    const items: PaletteItem[] = taggedDocumentRows(tagIndex.documentsWith(key), documentIndex.list()).map((row) => ({
+      id: `tag-document:${row.id}`,
+      label: row.title,
+      detail: row.id === openId ? "Open now" : formatRelativeTime(documentIndex.snapshotDocument(row.id)?.updatedAt ?? Date.now()),
+      run: () => void openAndReveal(row.id, `#${label}`),
+    }))
+    palette.open({
+      title: `Documents with #${label}`,
+      inputLabel: `Search the documents with the tag #${label}`,
+      placeholder: "Type a title",
+      emptyText: items.length === 0 ? `No document holds the tag #${label} now.` : "No document with this tag matches this text.",
+      items,
+    })
+  }
+
+  function openPalette(commandsOnly: boolean, initialQuery?: string): void {
     const commands = commandPaletteItems()
     const summaries = documentIndex.list()
     const openId = currentSession?.room ?? null
@@ -966,8 +1036,8 @@ async function main(): Promise<void> {
           ? `Nothing matches this text. The text of ${waiting} ${waiting === 1 ? "document is" : "documents are"} not ready for search yet.`
           : "Nothing matches this text.",
       items: [],
-      search: (query) => unifiedPaletteRows(query, commands, documents),
-      initialQuery: commandsOnly ? COMMANDS_ONLY_PREFIX : "",
+      search: (query) => (query.trimStart().startsWith(TAG_PREFIX) ? tagPaletteRows(query) : unifiedPaletteRows(query, commands, documents)),
+      initialQuery: initialQuery ?? (commandsOnly ? COMMANDS_ONLY_PREFIX : ""),
     })
   }
 

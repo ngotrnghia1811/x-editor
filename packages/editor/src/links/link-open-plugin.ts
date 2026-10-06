@@ -1,5 +1,5 @@
 import { linkSchema } from "@milkdown/kit/preset/commonmark"
-import { Plugin, PluginKey } from "@milkdown/kit/prose/state"
+import { Plugin, PluginKey, type EditorState } from "@milkdown/kit/prose/state"
 import type { EditorView } from "@milkdown/kit/prose/view"
 import { $prose } from "@milkdown/kit/utils"
 import { isMacPlatform } from "../palette/palette-logic"
@@ -16,6 +16,16 @@ export interface LinkOpenHost {
   openDocument(id: string): void
 }
 
+// Unit 28A, O3: a tag at the caret gets the same button, with the text
+// "Show". It shows the documents with the tag (`tags/tag-plugin.ts`).
+export interface TagButtonHost {
+  tagAt(state: EditorState): { from: number; to: number; key: string; label: string } | null
+  showTag(key: string): void
+}
+
+// What the button does now.
+type ButtonAction = { kind: "link"; target: LinkTarget } | { kind: "tag"; key: string }
+
 export const linkOpenPluginKey = new PluginKey("xLinkOpen")
 
 // WHY `window.open`: the desktop app hands it to the system browser
@@ -24,7 +34,7 @@ function openInBrowser(url: string): void {
   window.open(url, "_blank", "noopener,noreferrer")
 }
 
-export function linkOpenPlugin(host: LinkOpenHost | null, openUrl: (url: string) => void = openInBrowser) {
+export function linkOpenPlugin(host: LinkOpenHost | null, tags: TagButtonHost | null = null, openUrl: (url: string) => void = openInBrowser) {
   return $prose((ctx) => {
     const isMac = isMacPlatform(navigator.platform)
 
@@ -52,37 +62,49 @@ export function linkOpenPlugin(host: LinkOpenHost | null, openUrl: (url: string)
     button.type = "button"
     button.className = "x-link-open"
     button.hidden = true
-    let shownTarget: LinkTarget | null = null
+    let shownAction: ButtonAction | null = null
     // A press on the button must not take the focus out of the editor.
     button.addEventListener("mousedown", (event) => event.preventDefault())
     button.addEventListener("click", () => {
-      if (shownTarget) open(shownTarget)
+      if (shownAction?.kind === "link") open(shownAction.target)
+      else if (shownAction?.kind === "tag") tags?.showTag(shownAction.key)
     })
 
     let currentView: EditorView | null = null
 
     function hideButton(): void {
       button.hidden = true
-      shownTarget = null
+      shownAction = null
     }
 
     function placeButton(view: EditorView): void {
       const { selection } = view.state
-      const link = selection.empty && view.hasFocus() && view.editable ? openableLinkAt(view.state.doc, linkSchema.type(ctx), selection.head) : null
-      if (!link) {
+      const active = selection.empty && view.hasFocus() && view.editable
+      const link = active ? openableLinkAt(view.state.doc, linkSchema.type(ctx), selection.head) : null
+      const tag = active && !link ? (tags?.tagAt(view.state) ?? null) : null
+      const range = link ?? tag
+      if (!range) {
         hideButton()
         return
       }
-      const labels = openButtonLabels(link.target, view.state.doc.textBetween(link.from, link.to))
-      button.textContent = labels.text
-      button.setAttribute("aria-label", labels.name)
-      button.title = `${labels.name} (${isMac ? "Cmd" : "Ctrl"}+click on the link)`
-      shownTarget = link.target
+      if (link) {
+        const labels = openButtonLabels(link.target, view.state.doc.textBetween(link.from, link.to))
+        button.textContent = labels.text
+        button.setAttribute("aria-label", labels.name)
+        button.title = `${labels.name} (${isMac ? "Cmd" : "Ctrl"}+click on the link)`
+        shownAction = { kind: "link", target: link.target }
+      } else if (tag) {
+        const name = `Show the documents with the tag #${tag.label}`
+        button.textContent = "Show"
+        button.setAttribute("aria-label", name)
+        button.title = `${name} (${isMac ? "Cmd" : "Ctrl"}+click on the tag)`
+        shownAction = { kind: "tag", key: tag.key }
+      }
       button.hidden = false
       // Below the end of the link. WHY the other places: the link tooltip
       // of Crepe shows above or below the link, and the button must not
       // cover it.
-      const end = view.coordsAtPos(link.to, -1)
+      const end = view.coordsAtPos(range.to, -1)
       const width = button.offsetWidth
       const height = button.offsetHeight
       const left = Math.max(8, Math.min(end.right - width / 2, window.innerWidth - width - 8))

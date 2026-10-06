@@ -40,6 +40,7 @@ import type { SourcePane } from "../source-pane/source-pane"
 import type { ThemePicker } from "../theme-picker/theme-picker"
 import type { ThemeDisplay } from "../theme-picker/theme-picker-logic"
 import { ThemeState, type ThemeName } from "../themes"
+import { tagAtCursor, type TagHost } from "../tags/tag-plugin"
 import { bodyEntryTransaction } from "../title/body-entry"
 import { createToolbar } from "../toolbar/toolbar"
 import { buildToolbarItems, type ToolbarContext } from "../toolbar/toolbar-items"
@@ -90,6 +91,8 @@ export interface DocumentSessionOptions {
   // after each change of this document, for the "Linked from" panel.
   documentLinks?: DocumentLinkHost
   onContentChange?: () => void
+  // Unit 28A, O3: the tag index of the page (`tags/tag-plugin.ts`).
+  tags?: TagHost
 }
 
 export interface DocumentSession {
@@ -145,6 +148,8 @@ export interface DocumentSession {
   // focuses the editor. The "Linked from" panel calls this after it opened
   // the linking document.
   revealDocumentLink(ids: readonly string[]): void
+  // Unit 28A, O3: the key of the tag at the caret, or null.
+  tagAtCursor(): string | null
   destroy(): Promise<void>
 }
 
@@ -257,6 +262,7 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
     defaultValue: "",
     onImageRefused: () => options.onNotice(IMAGE_REFUSED_MESSAGE),
     ...(options.documentLinks ? { documentLinks: options.documentLinks } : {}),
+    ...(options.tags ? { tags: options.tags } : {}),
     blockHandleOffset: () =>
       blockHandleOffset({ numbersOn: options.lineNumbers.isOn(), margin: options.leftMargin.get(), labelWidth: gutterForHandle?.labelWidth() ?? 0 }),
   })
@@ -558,6 +564,11 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
         nextFrame: (callback) => requestAnimationFrame(callback),
         isGone: () => destroyed,
       })
+    },
+
+    tagAtCursor(): string | null {
+      if (destroyed) return null
+      return tagAtCursor(crepe.editor.ctx.get(editorViewCtx).state)?.key ?? null
     },
 
     paletteCommands(): PaletteItem[] {
