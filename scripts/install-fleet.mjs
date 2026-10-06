@@ -438,7 +438,7 @@ async function installApp(run, host, iconSha256) {
     "x-editor still does not run, or quits for --restart",
     "One backup of the replaced app",
     "Installed app matches the build, with the same app id and product name",
-    ...(plan?.platform === "linux" ? ["Desktop entry and icon written, the entry starts the installed AppImage"] : []),
+    ...(plan?.platform === "linux" ? ["Desktop entry and icon written, the entry starts the installed AppImage and offers it for Markdown files"] : []),
     OAUTH_CLIENT_CHECK,
   ]
   if (skipIfBlocked(run, host, "install", checks)) {

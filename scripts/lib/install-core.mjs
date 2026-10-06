@@ -179,12 +179,17 @@ export function buildDesktopEntryScript({ appImageExpr, iconExpr, fileExpr }) {
     "  echo 'GenericName=Markdown Editor'",
     "  echo 'Comment=Markdown editor that syncs your documents between your own machines'",
     // The Exec value quotes the path, as the desktop entry specification
-    // asks for a path with a space in it.
-    `  printf 'Exec="%s" %%U\\n' "$APPIMAGE_PATH"`,
+    // asks for a path with a space in it. Unit 28D, D3: `%F` stands for the
+    // local files to open, so "Open With" in the file manager gives the app
+    // the paths of the Markdown files.
+    `  printf 'Exec="%s" %%F\\n' "$APPIMAGE_PATH"`,
     `  printf 'Icon=%s\\n' "$ICON_PATH"`,
     "  echo 'Terminal=false'",
     "  echo 'Categories=Office;'",
     "  echo 'Keywords=markdown;editor;notes;'",
+    // Unit 28D, D3: the file manager offers x-editor for a Markdown file.
+    // The entry does not make x-editor the default app.
+    "  echo 'MimeType=text/markdown;'",
     "  echo 'StartupWMClass=x-editor'",
     '} > "$ENTRY_FILE.installing" || exit 64',
   ].join("\n")
@@ -453,6 +458,10 @@ export function buildInstallScript({ plan, builtPath, iconSource }) {
       'mv "$ENTRY_FILE.installing" "$ENTRY_FILE" || exit 67',
       'echo "DESKTOP_FILE=$ENTRY_FILE"',
       'sed "s/^/DESKTOP_LINE=/" "$ENTRY_FILE"',
+      // Unit 28D, D3: the cache of the MIME types of the folder of the entry,
+      // so "Open With" lists x-editor at once. No sudo: only the folder of
+      // the user (or of --dest). The MIME defaults of the user do not change.
+      `if command -v update-desktop-database >/dev/null 2>&1 && [ -d ${entry.folderExpr} ]; then if update-desktop-database ${entry.folderExpr} >/dev/null 2>&1; then echo "DESKTOP_DATABASE=updated"; else echo "DESKTOP_DATABASE=failed"; fi; else echo "DESKTOP_DATABASE=not run, update-desktop-database is not installed"; fi`,
       'if command -v desktop-file-validate >/dev/null 2>&1; then if OUT="$(desktop-file-validate "$ENTRY_FILE" 2>&1)"; then echo "DESKTOP_VALID=yes"; else echo "DESKTOP_VALID=no"; printf "%s\\n" "$OUT" | sed "s/^/DESKTOP_PROBLEM=/"; fi; else echo "DESKTOP_VALID=not checked, desktop-file-validate is not installed"; fi',
       'echo "ICON_FILE=$ICON_PATH"',
       'echo "ICON_SHA256=$(sha256sum "$ICON_PATH" | cut -d " " -f 1)"',
@@ -523,12 +532,17 @@ export function evaluateDesktopEntryInstall(stdout, values, { expectedIconSha256
   if (!values["INSTALLED_PATH"] || !exec.startsWith(`"${values["INSTALLED_PATH"]}"`)) problems.push(`Exec=${JSON.stringify(exec)} does not start the installed AppImage`)
   if (entry["Icon"] !== values["ICON_FILE"]) problems.push(`Icon=${JSON.stringify(entry["Icon"] ?? null)}, want ${values["ICON_FILE"]}`)
   if (entry["Name"] !== "x-editor" || entry["StartupWMClass"] !== "x-editor") problems.push("Name or StartupWMClass is not x-editor")
+  // Unit 28D, D3: the entry offers x-editor for a Markdown file, and gives
+  // the app the paths of the files.
+  if (!String(entry["MimeType"] ?? "").split(";").includes("text/markdown")) problems.push(`MimeType=${JSON.stringify(entry["MimeType"] ?? null)} does not name text/markdown`)
+  if (exec !== "" && !/ %F$/.test(exec)) problems.push(`Exec=${JSON.stringify(exec)} does not end with the field code %F`)
+  if (values["DESKTOP_DATABASE"] === "failed") problems.push("update-desktop-database failed")
   if (expectedIconSha256 && values["ICON_SHA256"] !== expectedIconSha256) problems.push("the icon differs from packages/desktop/build-resources/icon.png")
   if (values["DESKTOP_VALID"] === "no") problems.push(`desktop-file-validate: ${String(stdout).split(/\r?\n/).filter((line) => line.startsWith("DESKTOP_PROBLEM=")).map((line) => line.slice(16)).join("; ")}`)
   return {
-    check: "Desktop entry and icon written, the entry starts the installed AppImage",
+    check: "Desktop entry and icon written, the entry starts the installed AppImage and offers it for Markdown files",
     status: problems.length === 0 ? "PASS" : "FAIL",
-    evidence: `${problems.length > 0 ? `${problems.join(", ")}. ` : ""}${values["DESKTOP_FILE"] ?? "(none)"}: Exec=${exec}, Icon=${entry["Icon"] ?? "(none)"}, validation=${values["DESKTOP_VALID"] ?? "?"}${values["DESKTOP_BACKUP_MADE"] ? `, earlier entry kept as ${values["DESKTOP_BACKUP_MADE"]}` : ""}`,
+    evidence: `${problems.length > 0 ? `${problems.join(", ")}. ` : ""}${values["DESKTOP_FILE"] ?? "(none)"}: Exec=${exec}, MimeType=${entry["MimeType"] ?? "(none)"}, Icon=${entry["Icon"] ?? "(none)"}, validation=${values["DESKTOP_VALID"] ?? "?"}, MIME cache ${values["DESKTOP_DATABASE"] ?? "?"}${values["DESKTOP_BACKUP_MADE"] ? `, earlier entry kept as ${values["DESKTOP_BACKUP_MADE"]}` : ""}`,
   }
 }
 
@@ -800,7 +814,7 @@ export function buildLaunchCheckScript({ plan, tmp, guiExports, clientDirExpr = 
           `echo "DESKTOP_EXEC_ARGS=$(printf '%s' "$EXEC_LINE" | sed -n 's/^Exec="[^"]*" *//p')"`,
           '[ -n "$APP_EXE" ] || { echo "LAUNCH_ERROR=the desktop entry has no quoted Exec path"; exit 82; }',
           'echo "LAUNCH_COMMAND=$APP_EXE --user-data-dir=<temporary profile> --remote-debugging-port=$CDP_PORT"',
-          // The field code `%U` of the entry stands for files to open. The
+          // The field code `%F` of the entry stands for files to open. The
           // check opens none, so it passes no argument for it.
           'setsid "$APP_EXE" --user-data-dir="$LAUNCH/p" --remote-debugging-port="$CDP_PORT" >"$LAUNCH/app.log" 2>&1 </dev/null &',
         ]
@@ -1034,7 +1048,7 @@ export function evaluateLaunchCheck({ stdout, values, probe, platform, clientExp
     const execArgs = String(values["DESKTOP_EXEC_ARGS"] ?? "").trim()
     const { renderers, sandboxedCount } = readRendererSandbox(stdout, values)
     const noSandbox = values["NO_SANDBOX_ARG"] === "yes"
-    const entryOk = started && exec !== "" && !exec.includes("--no-sandbox") && execArgs === "%U"
+    const entryOk = started && exec !== "" && !exec.includes("--no-sandbox") && execArgs === "%F"
     const passed = entryOk && !noSandbox && renderers.length > 0 && sandboxedCount === renderers.length
     const fallback = passed ? null : appRunSandboxFallback({ entryOk, values })
     rows.push({

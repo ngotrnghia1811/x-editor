@@ -161,7 +161,8 @@ if (kind === "preflight") {
     "DESKTOP_FILE=/tmp/fake-dest/share/applications/x-editor.desktop",
     "DESKTOP_LINE=[Desktop Entry]",
     "DESKTOP_LINE=Name=x-editor",
-    'DESKTOP_LINE=Exec="' + target + '" %U',
+    'DESKTOP_LINE=Exec="' + target + '" %F',
+    "DESKTOP_LINE=MimeType=text/markdown;",
     "DESKTOP_LINE=Icon=" + icon,
     "DESKTOP_LINE=StartupWMClass=x-editor",
     "DESKTOP_VALID=yes",
@@ -191,8 +192,8 @@ if (kind === "preflight") {
   out([
     "LAUNCH_CHECK=1",
     "CDP_PORT=40001",
-    'DESKTOP_EXEC=Exec="/tmp/fake-dest/x-editor.AppImage" %U',
-    "DESKTOP_EXEC_ARGS=%U",
+    'DESKTOP_EXEC=Exec="/tmp/fake-dest/x-editor.AppImage" %F',
+    "DESKTOP_EXEC_ARGS=%F",
     "LAUNCH_COMMAND=/tmp/fake-dest/x-editor.AppImage --user-data-dir=<temporary profile> --remote-debugging-port=40001",
     "APP_PID=7000",
     "APPIMAGE_PROBE_RESULT " + JSON.stringify(probe),
@@ -384,7 +385,7 @@ describeRun("a normal install", {}, ({ state, rows, kinds }) => {
   test("builds, then installs, with the backup, the install, and the desktop entry rows, then runs the launch check", () => {
     assert.deepEqual(kinds(), ["preflight", "running-probe", "scp", "sync", "build", "running-probe", "install", "oauth-client", "gui-probe", "launch", "cleanup"])
     const checks = rows().map((row) => row.check)
-    for (const check of ["One backup of the replaced app", "Installed app matches the build, with the same app id and product name", "Desktop entry and icon written, the entry starts the installed AppImage"]) {
+    for (const check of ["One backup of the replaced app", "Installed app matches the build, with the same app id and product name", "Desktop entry and icon written, the entry starts the installed AppImage and offers it for Markdown files"]) {
       assert.ok(checks.includes(check), `missing row: ${check}`)
     }
     assert.match(state().output, /RESULT: \d+ passed, 0 failed, 0 skipped/)

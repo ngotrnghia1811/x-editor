@@ -256,11 +256,12 @@ describe("install script, run for real in a temporary folder", () => {
       "Name=x-editor",
       "GenericName=Markdown Editor",
       "Comment=Markdown editor that syncs your documents between your own machines",
-      'Exec="/home/u/Applications/x-editor.AppImage" %U',
+      'Exec="/home/u/Applications/x-editor.AppImage" %F',
       "Icon=/home/u/icon.png",
       "Terminal=false",
       "Categories=Office;",
       "Keywords=markdown;editor;notes;",
+      "MimeType=text/markdown;",
       "StartupWMClass=x-editor",
       "",
     ])
@@ -339,7 +340,8 @@ describe("result rows", () => {
     const stdout = [
       "DESKTOP_LINE=[Desktop Entry]",
       "DESKTOP_LINE=Name=x-editor",
-      'DESKTOP_LINE=Exec="/tmp/t/x-editor.AppImage" %U',
+      'DESKTOP_LINE=Exec="/tmp/t/x-editor.AppImage" %F',
+      "DESKTOP_LINE=MimeType=text/markdown;",
       "DESKTOP_LINE=Icon=/tmp/t/share/icons/hicolor/512x512/apps/x-editor.png",
       "DESKTOP_LINE=StartupWMClass=x-editor",
     ].join("\n")
@@ -353,6 +355,12 @@ describe("result rows", () => {
     expect(evaluateDesktopEntryInstall(stdout, values, { expectedIconSha256: sha }).status).toBe("PASS")
     expect(evaluateDesktopEntryInstall(stdout, { ...values, INSTALLED_PATH: "/other" }, { expectedIconSha256: sha }).status).toBe("FAIL")
     expect(evaluateDesktopEntryInstall(stdout, values, { expectedIconSha256: "c".repeat(64) }).evidence).toContain("icon differs")
+    // Unit 28D, D3: the entry must offer x-editor for Markdown files and pass the file paths.
+    const noMime = stdout.replace("DESKTOP_LINE=MimeType=text/markdown;\n", "")
+    expect(evaluateDesktopEntryInstall(noMime, values, { expectedIconSha256: sha }).evidence).toContain("does not name text/markdown")
+    const oldExec = stdout.replace('" %F', '" %U')
+    expect(evaluateDesktopEntryInstall(oldExec, values, { expectedIconSha256: sha }).evidence).toContain("does not end with the field code %F")
+    expect(evaluateDesktopEntryInstall(stdout, { ...values, DESKTOP_DATABASE: "failed" }, { expectedIconSha256: sha }).status).toBe("FAIL")
   })
 
   it("adds a sandbox note only when neither user namespaces nor an AppArmor profile work", () => {
@@ -408,9 +416,9 @@ describe("launch check (Unit 25A)", () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "x-editor-launch-exec-"))
     try {
       const entry = path.join(dir, "x-editor.desktop")
-      writeFileSync(entry, '[Desktop Entry]\nName=x-editor\nExec="/home/u/Applications/x-editor.AppImage" %U\n')
+      writeFileSync(entry, '[Desktop Entry]\nName=x-editor\nExec="/home/u/Applications/x-editor.AppImage" %F\n')
       const out = execFileSync("bash", ["-c", `EXEC_LINE="$(grep -m 1 '^Exec=' "$1")"; printf '%s' "$EXEC_LINE" | sed -n 's/^Exec="\\([^"]*\\)".*/\\1/p'; echo; printf '%s' "$EXEC_LINE" | sed -n 's/^Exec="[^"]*" *//p'`, "bash", entry], { encoding: "utf-8" })
-      expect(out.split("\n").slice(0, 2)).toEqual(["/home/u/Applications/x-editor.AppImage", "%U"])
+      expect(out.split("\n").slice(0, 2)).toEqual(["/home/u/Applications/x-editor.AppImage", "%F"])
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -455,8 +463,8 @@ describe("launch check (Unit 25A)", () => {
   it("passes the Ubuntu sandbox row only for renderers with seccomp mode 2 in a namespace of their own, and no --no-sandbox", () => {
     const linuxProbe = { ...goodProbe, href: "file:///tmp/l/run/.mount_x-ediAB/resources/editor/index.html" }
     const values = {
-      DESKTOP_EXEC: 'Exec="/home/u/Applications/x-editor.AppImage" %U',
-      DESKTOP_EXEC_ARGS: "%U",
+      DESKTOP_EXEC: 'Exec="/home/u/Applications/x-editor.AppImage" %F',
+      DESKTOP_EXEC_ARGS: "%F",
       NO_SANDBOX_ARG: "no",
       MAIN_PIDNS: "pid:[1]",
       MAIN_USERNS: "user:[1]",
@@ -474,7 +482,7 @@ describe("launch check (Unit 25A)", () => {
     expect(sandboxRow("RENDERER=10 seccomp=0 pidns=pid:[2] userns=user:[2]", {})?.status).toBe("FAIL")
     expect(sandboxRow("RENDERER=10 seccomp=2 pidns=pid:[1] userns=user:[1]", {})?.status).toBe("FAIL")
     expect(sandboxRow("", {})?.status).toBe("FAIL")
-    expect(sandboxRow(on, { DESKTOP_EXEC: 'Exec="/a" --no-sandbox %U', DESKTOP_EXEC_ARGS: "--no-sandbox %U" })?.status).toBe("FAIL")
+    expect(sandboxRow(on, { DESKTOP_EXEC: 'Exec="/a" --no-sandbox %F', DESKTOP_EXEC_ARGS: "--no-sandbox %F" })?.status).toBe("FAIL")
 
     // v1.0: the AppRun fallback of the AppImage is a WARN that names the
     // reason. Every other sandbox failure stays a FAIL.
@@ -487,7 +495,7 @@ describe("launch check (Unit 25A)", () => {
     expect(sandboxRow(off, { ...fallback, USERNS_WORKS: "yes" })?.status).toBe("FAIL")
     expect(sandboxRow(off, { ...fallback, APPRUN_ADDS_NO_SANDBOX: "no" })?.status).toBe("FAIL")
     expect(sandboxRow(off, { ...fallback, NO_SANDBOX_ARG: "no" })?.status).toBe("FAIL")
-    expect(sandboxRow(off, { ...fallback, DESKTOP_EXEC: 'Exec="/a" --no-sandbox %U', DESKTOP_EXEC_ARGS: "--no-sandbox %U" })?.status).toBe("FAIL")
+    expect(sandboxRow(off, { ...fallback, DESKTOP_EXEC: 'Exec="/a" --no-sandbox %F', DESKTOP_EXEC_ARGS: "--no-sandbox %F" })?.status).toBe("FAIL")
     const noEditor = evaluateLaunchCheck({ stdout: off, values: { ...values, ...fallback }, probe: null, platform: "linux" }).find((row) => row.check === LAUNCH_CHECKS.sandbox)
     expect(noEditor?.status).toBe("FAIL")
     expect(appRunSandboxFallback({ entryOk: false, values: fallback })).toBeNull()
