@@ -6,6 +6,9 @@
 export interface HostMenuBridge {
   // Returns the unsubscribe function.
   onOpenSettings: (callback: () => void) => () => void
+  // Unit 28D, D2: an item of the right-click menu that the page runs. An
+  // older desktop build has no such function.
+  onContextCommand?: (callback: (command: unknown) => void) => () => void
 }
 
 declare global {

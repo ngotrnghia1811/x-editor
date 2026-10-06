@@ -18,7 +18,7 @@ import { linkOpenPlugin } from "../links/link-open-plugin"
 import { keepTagStarts, type TextHandler } from "../tags/tag-markdown"
 import { tagAtCursor, tagPlugins, tagSuggestKey, type TagHost } from "../tags/tag-plugin"
 import { commandsCtx } from "@milkdown/kit/core"
-import { clearTextInCurrentBlockCommand } from "@milkdown/kit/preset/commonmark"
+import { clearTextInCurrentBlockCommand, inlineCodeAttr } from "@milkdown/kit/preset/commonmark"
 import { foldPlugins, type FoldHost } from "../folding/fold-plugin"
 import { insertToggleBlock, TOGGLE_MENU_ICON, togglePlugins } from "../toggle/toggle-plugin"
 import { addToggleStringifyHandler } from "../toggle/toggle-schema"
@@ -118,6 +118,13 @@ export function createEditor(options: CreateEditorOptions): Crepe {
 
   // Unit 28C: the toggle block writes `<details><summary>` in the Markdown.
   crepe.editor.config(addToggleStringifyHandler)
+
+  // Unit 28D, D2: the spellchecker of the desktop app skips inline code, so
+  // a name in code shows no red line. A code block is a CodeMirror editor,
+  // which sets `spellcheck="false"` on its own text.
+  crepe.editor.config((ctx) => {
+    ctx.set(inlineCodeAttr.key, () => ({ spellcheck: "false" }))
+  })
 
   // `collab` only registers the plugin. `../collab/setup-collab.ts` binds
   // the Yjs document and connects it, once the sync client exists.

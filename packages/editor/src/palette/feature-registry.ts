@@ -130,6 +130,15 @@ export const FEATURES: readonly FeatureEntry[] = [
   { feature: "Fold every heading of the document", reach: { command: "fold:fold-all" } },
   { feature: "Unfold every block of the document", reach: { command: "fold:unfold-all" } },
   { feature: "Slash menu and block handle: Toggle, and the typed >> rule", reach: { command: "toggle:insert" } },
+  // Open a Markdown file, Export as PDF, and Spelling (Unit 28D).
+  {
+    feature: "Desktop app: a Markdown file opened from Finder or the file manager becomes a document",
+    reach: { command: "panel:import" },
+  },
+  { feature: "Export as PDF: a PDF file in the desktop app, the print sheet in a browser and on the iPad", reach: { command: "app:export-pdf" } },
+  { feature: "Desktop app menu: File, Export as PDF…", reach: { command: "app:export-pdf" } },
+  { feature: "Desktop app: the red lines of the spellchecker, and Spelling On or Off in Settings", reach: { command: "app:toggle-spellcheck" } },
+  { feature: "Settings: Spelling section, with the language of the dictionary on Linux", reach: { command: "app:settings-spelling" } },
   // Files.
   { feature: "Files table: Upload files", reach: { command: "app:upload-files" } },
   { feature: "Files table: Back to the document", reach: { documents: true } },

@@ -76,6 +76,12 @@ export const APP_COMMANDS = {
   "app:reset-page-setup": { label: "Reset page setup" },
   // The label of now is "Show indent guides" or "Hide indent guides".
   "app:toggle-indent-guides": { label: "Show or hide indent guides" },
+  // Unit 28D, D4: the desktop app saves a PDF file. A browser and the iPad
+  // web app open the print sheet. No key: Cmd+P (Ctrl+P) opens the palette.
+  "app:export-pdf": { label: "Export as PDF" },
+  // Unit 28D, D2: the desktop app only. The label of now is "Turn spellcheck
+  // off" or "Turn spellcheck on".
+  "app:toggle-spellcheck": { label: "Turn spellcheck on or off" },
 } as const satisfies Record<string, CommandSpec>
 
 export type AppCommandId = keyof typeof APP_COMMANDS
@@ -92,6 +98,9 @@ export const SETTINGS_COMMANDS = {
   "app:settings-page-setup": { label: "Open page setup", section: "page-setup" },
   "app:settings-offline": { label: "Settings: Offline copy", section: "offline" },
   "app:settings-file-storage": { label: "Settings: File storage", section: "file-storage" },
+  // Unit 28D, D2: the desktop app only. A page with no such section leaves
+  // the command out (`settings/settings-commands.ts`).
+  "app:settings-spelling": { label: "Settings: Spelling", section: "spelling" },
   "app:settings-shortcuts": { label: "Settings: Keyboard shortcuts", section: "shortcuts" },
   "app:about": { label: "About x-editor", section: "about" },
 } as const satisfies Record<string, CommandSpec & { section?: string }>

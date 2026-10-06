@@ -60,7 +60,7 @@ export function resolveAppPage(): AppPageLocation {
 // Opens a link in the operating system's own handler, but only for a URL
 // that `isSafeExternalUrl` allows. Every other URL is refused with a log
 // line. A failed open is logged too, never dropped.
-function openExternalIfSafe(url: string): void {
+export function openExternalIfSafe(url: string): void {
   if (!isSafeExternalUrl(url)) {
     console.warn(`[desktop] refused to open ${JSON.stringify(url)}. Only http, https, and mailto links open outside the app.`)
     return

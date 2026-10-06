@@ -17,6 +17,9 @@ import { InProcessHubController, type HubToggleState, type StartInProcessHubOpti
 import { createHubFileRoutes } from "./web-app/hub-file-routes"
 import { DEFAULT_WEB_APP_PORT, WEB_APP_TLS_FOLDER_NAME } from "./web-app/web-app-tls"
 import { boundsToSave, canSetWindowPosition, loadWindowBounds, resolveInitialWindowBounds, saveWindowBounds } from "./window-bounds"
+import { startOpenFileHandling } from "./open-file-electron"
+import { startPdfExport } from "./print-electron"
+import { startSpelling } from "./spelling-electron"
 import {
   IPC_CLIPBOARD_READ_TEXT,
   IPC_CLIPBOARD_WRITE_TEXT,
@@ -31,10 +34,48 @@ import {
   IPC_HUB_SAVE_VERSION,
   IPC_HUB_SET_ENABLED,
   IPC_HUB_STATE_CHANGED,
+  IPC_MENU_EXPORT_PDF,
   IPC_MENU_OPEN_SETTINGS,
 } from "../shared/ipc-channels"
 
 let mainWindow: BrowserWindow | null = null
+
+// Unit 28D, D3: one app per user data folder. A second start, for example
+// a double-click on a Markdown file in the file manager of Ubuntu while the
+// app runs, gives its command line to the first app (`second-instance`
+// below) and quits. Chromium keys the lock on the user data folder, so a
+// start with another `--user-data-dir` (`pnpm verify-desktop`, and the
+// launch check of `pnpm install-fleet`) gets a lock of its own and runs
+// next to the real app.
+const hasSingleInstanceLock = app.requestSingleInstanceLock()
+if (!hasSingleInstanceLock) app.quit()
+
+// Unit 28D, D3: the Markdown files that the system asks the app to open.
+// Before `ready`, because macOS sends the `open-file` event of the file
+// that started the app before `ready`.
+const openFiles = startOpenFileHandling({
+  getWindow: () => mainWindow,
+  showWindow: () => showMainWindow(),
+})
+
+// Shows the window and gives it the focus, or makes a window when none
+// exists (macOS keeps the app running with no window).
+function showMainWindow(): void {
+  if (!hasSingleInstanceLock || !app.isReady()) return
+  const window = mainWindow
+  if (window === null || window.isDestroyed()) {
+    createWindow()
+    return
+  }
+  if (window.isMinimized()) window.restore()
+  window.show()
+  window.focus()
+}
+
+app.on("second-instance", (_event, argv, workingDirectory) => {
+  showMainWindow()
+  openFiles.openFromArgv(argv, workingDirectory)
+})
 
 // Unit 26B: the scheme of the inline Drive images. Electron accepts the
 // registration only before `app` is ready.
@@ -194,6 +235,10 @@ function createWindow(): void {
   const workAreas = [primary, ...screen.getAllDisplays().filter((display) => display.id !== primary.id)].map((display) => display.workArea)
   mainWindow = createMainWindow(resolveInitialWindowBounds({ saved: loadWindowBounds(userDataDir), workAreas, positionSettable }))
   const window = mainWindow
+  // Unit 28D: the page of this window asks for the opened files, and gets
+  // the right-click menu.
+  openFiles.watchWindow(window)
+  spelling?.watchWindow(window)
 
   // WHY `close` and not `closed`: after `closed` the window is gone and has
   // no bounds to read. `app.quit()` closes the window first, so a quit
@@ -220,16 +265,30 @@ function createWindow(): void {
   })
 }
 
+// Unit 28D, D2: set once `app` is ready.
+let spelling: ReturnType<typeof startSpelling> | null = null
+
 void app.whenReady().then(() => {
+  // Unit 28D, D3: a second start quits at once and opens nothing.
+  if (!hasSingleInstanceLock) return
   // Unit 26A: before the first window, so the window never shows the
   // default menu of Electron. `./app-menu.ts` holds the reasons.
   Menu.setApplicationMenu(
     Menu.buildFromTemplate(
-      buildAppMenuTemplate(process.platform, app.name, () => {
-        mainWindow?.webContents.send(IPC_MENU_OPEN_SETTINGS)
+      buildAppMenuTemplate(process.platform, app.name, {
+        openSettings: () => {
+          mainWindow?.webContents.send(IPC_MENU_OPEN_SETTINGS)
+        },
+        // Unit 28D, D4: the page runs the same command as the palette.
+        exportPdf: () => {
+          mainWindow?.webContents.send(IPC_MENU_EXPORT_PDF)
+        },
       })
     )
   )
+  // Unit 28D: the PDF export and the spellchecker, before the first window.
+  startPdfExport(() => mainWindow)
+  spelling = startSpelling(() => mainWindow)
   // Unit 26B: the desktop Drive client of the Files table. Its IPC handlers
   // register at once, before the window loads the page.
   driveFilesReady = startDriveFiles(() => mainWindow)
@@ -237,6 +296,8 @@ void app.whenReady().then(() => {
     console.error(`[desktop] File storage did not start: ${describeError(error)}`)
   })
   createWindow()
+  // Unit 28D, D3: the Markdown files in the command line of this start.
+  openFiles.openFromArgv(process.argv, process.cwd())
 
   // WHY: standard macOS behavior. Clicking the dock icon after every
   // window closed must reopen a window instead of doing nothing, the

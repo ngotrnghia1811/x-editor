@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest"
 import { formatShortcut, matchesShortcut } from "../src/palette/palette-logic"
 import { OPEN_SETTINGS_SHORTCUT } from "../src/editor/shortcuts"
 import { offlineSectionText } from "../src/settings/offline-section"
+import { spellingNote } from "../src/settings/spelling-section"
 import { settingsPaletteCommands } from "../src/settings/settings-commands"
 
 describe("settingsPaletteCommands (unit 26A, unit 27A)", () => {
@@ -15,11 +16,18 @@ describe("settingsPaletteCommands (unit 26A, unit 27A)", () => {
       ["app:settings-page-setup", "Open page setup", undefined],
       ["app:settings-offline", "Settings: Offline copy", undefined],
       ["app:settings-file-storage", "Settings: File storage", undefined],
+      ["app:settings-spelling", "Settings: Spelling", undefined],
       ["app:settings-shortcuts", "Settings: Keyboard shortcuts", undefined],
       ["app:about", "About x-editor", undefined],
     ])
     for (const command of commands) command.run()
-    expect(open.mock.calls).toEqual([[], ["hub"], ["theme"], ["page-setup"], ["offline"], ["file-storage"], ["shortcuts"], ["about"]])
+    expect(open.mock.calls).toEqual([[], ["hub"], ["theme"], ["page-setup"], ["offline"], ["file-storage"], ["spelling"], ["shortcuts"], ["about"]])
+  })
+
+  it("leaves out the command of a section that the page does not have, for example Spelling in a browser (unit 28D)", () => {
+    const ids = settingsPaletteCommands(() => {}, (section) => section !== "spelling").map((command) => command.id)
+    expect(ids).not.toContain("app:settings-spelling")
+    expect(ids).toContain("app:settings-file-storage")
   })
 })
 
@@ -53,5 +61,16 @@ describe("offlineSectionText (unit 26A)", () => {
     expect(offlineSectionText({ status, hubConfigured: false }).summary).toBe("No hub address is set. Every document stays on this machine only.")
     expect(offlineSectionText({ status: { total: 0, available: 0, pending: 0, paused: false }, hubConfigured: true }).summary).toBe("No documents yet.")
     expect(offlineSectionText(null).summary).toBe("The offline copy has not started yet.")
+  })
+})
+
+describe("spellingNote (unit 28D)", () => {
+  const base = { enabled: true, language: null, languages: [], active: [] }
+
+  it("names the system languages on macOS and the dictionary download on Linux", () => {
+    expect(spellingNote(null)).toBe("Reading the spelling state of this machine.")
+    expect(spellingNote({ ...base, platform: "darwin" })).toContain("System Settings, Keyboard, Text Input")
+    expect(spellingNote({ ...base, platform: "linux" })).toContain("downloads the dictionary of a language from Google")
+    expect(spellingNote({ ...base, platform: "linux" })).toContain("Code, inline code, and the Markdown source show no red lines.")
   })
 })

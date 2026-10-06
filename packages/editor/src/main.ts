@@ -37,6 +37,7 @@ import "./workspace/confirm-dialog.css"
 import "./folding/folding.css"
 import "./page-setup/page-setup.css"
 import "./indent-guides/indent-guides.css"
+import "./print/print.css"
 
 import { clearLocalRoomData, replicateRoom, waitForConnectionState } from "@x-editor/sync"
 import { APP_VERSION } from "./about/about"
@@ -56,6 +57,13 @@ import {
   CYCLE_VIEW_MODE_SHORTCUT,
 } from "./editor/shortcuts"
 import type { ImportedDocumentSeed } from "./file-transfer/file-transfer-controls"
+import { getHostOpenFileBridge, readHostOpenFileMessage, type HostOpenFileMessage } from "./file-transfer/host-open-file-bridge"
+import { deriveImportTitle, parseImportedMarkdown } from "./file-transfer/import-content"
+import { decideOpenedFile, openedFileNotice, OPENED_FILES_STORAGE_KEY, parseOpenedFiles, rememberOpenedFile } from "./file-transfer/opened-files"
+import { getHostPrintBridge } from "./print/host-print-bridge"
+import { createPrintDocument } from "./print/print-document"
+import { getHostSpellingBridge, readContextMenuCommand } from "./spelling/host-spelling-bridge"
+import { createSpellingSection, createSpellingSetting, type SpellingSetting } from "./settings/spelling-section"
 import { createFilesIndexClient } from "./files/files-index"
 import { createFilesWorkspace } from "./files/files-workspace"
 import { getHostFilesBridge } from "./files/host-files-bridge"
@@ -157,6 +165,7 @@ async function main(): Promise<void> {
   const sourceRoot = requireElement("source-root")
   const diagnosticsRoot = requireElement("diagnostics-root")
   const filesRoot = requireElement("files-root")
+  const editorColumn = requireElement("editor-column")
 
   // Audit Major 4 (round 18): the one visible place for a failed open,
   // switch, or delete. It sits before `#toolbar-root`, outside every
@@ -252,7 +261,20 @@ async function main(): Promise<void> {
     const room = currentSession?.room
     const summary = room ? documentIndex.snapshotDocument(room) : null
     document.title = windowTitleFor(summary?.title ?? null)
+    printDocument.setTitle(summary?.title ?? UNTITLED)
   }
+
+  // Unit 28D, D4: "Export as PDF". The desktop app saves a PDF file, and a
+  // browser and the iPad web app open the print sheet (`print/print-document.ts`).
+  const printDocument = createPrintDocument({
+    column: editorColumn,
+    beforePrint: () => currentSession?.flushSource(),
+    title: () => {
+      const room = currentSession?.room
+      return (room ? documentIndex.snapshotDocument(room)?.title : null) ?? UNTITLED
+    },
+    onNotice: (message) => appAlert.show(message),
+  })
   documentIndex.subscribe(refreshWindowTitle)
 
   // Unit 27C, W3: what the editor of each session needs from the page for
@@ -448,6 +470,38 @@ async function main(): Promise<void> {
       theme: seed.theme,
       frontmatterExtras: seed.frontmatterExtras,
     })
+  }
+
+  // Unit 28D, D3: one Markdown file that the desktop app opened. The same
+  // unchanged file opens its document of before (`file-transfer/opened-files.ts`).
+  // Never rejects: a failure shows in the alert.
+  async function openHostFile(message: HostOpenFileMessage): Promise<void> {
+    if (!message.ok) {
+      appAlert.show(message.message)
+      return
+    }
+    const { file } = message
+    try {
+      const storage = pageStorage()
+      const known = parseOpenedFiles(storage?.getItem(OPENED_FILES_STORAGE_KEY) ?? null)
+      const decision = decideOpenedFile(known, file, (id) => documentIndex.documents.has(id))
+      let id: string
+      if (decision.kind === "reuse") {
+        id = decision.id
+        await openAndFocus(id)
+      } else {
+        const { theme, body, frontmatterExtras } = parseImportedMarkdown(file.text)
+        filesWorkspace.close()
+        id = documentIndex.createDocument(deriveImportTitle(file.name))
+        await openDocument(id, true, { markdown: body, theme, frontmatterExtras })
+        currentSession?.focusEditor()
+      }
+      storage?.setItem(OPENED_FILES_STORAGE_KEY, JSON.stringify(rememberOpenedFile(known, file, id, Date.now())))
+      if (currentSession?.room === id) appAlert.show(openedFileNotice(file.name, decision))
+    } catch (error) {
+      appAlert.show(`x-editor did not open "${file.name}". ${describeError(error)}`)
+      console.error(`[x-editor] failed to open a file that the system gave: ${describeError(error)}`)
+    }
   }
 
   // Switches away from `removedId` to the newest other document, or to a
@@ -826,6 +880,10 @@ async function main(): Promise<void> {
       subscribeFolder: (callback) => filesIndex.subscribe(callback),
     })
   )
+  // Unit 28D, D2: the Spelling section, in the desktop app only.
+  const spellingBridge = getHostSpellingBridge()
+  const spelling: SpellingSetting | null = spellingBridge ? createSpellingSetting(spellingBridge) : null
+  if (spelling) settingsRegistry.register(createSpellingSection(spelling))
   settingsRegistry.register(createShortcutsSection(shortcutRows(buildToolbarItems()), isMac))
   settingsRegistry.register(
     createAboutSection({
@@ -842,6 +900,14 @@ async function main(): Promise<void> {
   document.body.appendChild(settingsDialog.element)
   // Unit 26A: the desktop app menu item "Settings…".
   getHostMenuBridge()?.onOpenSettings(() => settingsDialog.open())
+  // Unit 28D: the File menu item "Export as PDF…", and the items of the
+  // right-click menu that the page runs.
+  getHostPrintBridge()?.onMenuExportPdf(() => void printDocument.run())
+  getHostMenuBridge()?.onContextCommand?.((value) => {
+    const command = readContextMenuCommand(value)
+    if (command?.kind === "paste-plain-text") currentSession?.pastePlainTextAtFocus()
+    else if (command?.kind === "open-document-link") documentLinkHost.openLink(command.id)
+  })
 
   // Round 22 (Unit 22C): one "Line numbers" toggle for the whole page. Its
   // state stays in `localStorage` (`x-editor.line-numbers`), off by
@@ -958,6 +1024,15 @@ async function main(): Promise<void> {
         label: indentGuides.get().on ? "Hide indent guides" : "Show indent guides",
         run: () => indentGuides.set({ ...indentGuides.get(), on: !indentGuides.get().on }),
       },
+      // Unit 28D, D4 and D2.
+      "app:export-pdf": () => void printDocument.run(),
+      "app:toggle-spellcheck":
+        spelling && spelling.current() !== null
+          ? {
+              label: spelling.current()?.enabled ? "Turn spellcheck off" : "Turn spellcheck on",
+              run: () => void spelling.setEnabled(!(spelling.current()?.enabled ?? true)),
+            }
+          : null,
     })
     // Unit 27D: one row for each group and each template.
     const groupCommands = groups.flatMap((group, index) => [
@@ -982,7 +1057,10 @@ async function main(): Promise<void> {
     })
     // Unit 26A: "Open settings", one command for each section, and "About
     // x-editor", which opens Settings at the About section.
-    const settingsCommands = settingsPaletteCommands((sectionId) => settingsDialog.open(sectionId))
+    const settingsCommands = settingsPaletteCommands(
+      (sectionId) => settingsDialog.open(sectionId),
+      (sectionId) => settingsRegistry.has(sectionId),
+    )
     return [...(currentSession?.paletteCommands() ?? []), ...appCommands, ...settingsCommands, ...groupCommands, ...templateCommands, ...fileCommands]
   }
 
@@ -1278,6 +1356,16 @@ async function main(): Promise<void> {
   // Unit 25A: a delete that an earlier page queued goes out now, when the
   // hub answers already.
   void hubDeletes.flush()
+
+  // Unit 28D, D3: the Markdown files that the desktop app opens from Finder
+  // or from the file manager. After the first document opened, so the file
+  // of the first start opens on top of it. One file at a time, in order.
+  let openedFileChain: Promise<void> = Promise.resolve()
+  getHostOpenFileBridge()?.onOpenFile((value) => {
+    const message = readHostOpenFileMessage(value)
+    if (message === null) return
+    openedFileChain = openedFileChain.then(() => openHostFile(message))
+  })
   // `replaceState`, not `pushState`: the page has not navigated yet, so
   // recording a new Back-button entry here would let Back do nothing on
   // its first press. This only keeps a reload or a copied link pointed at

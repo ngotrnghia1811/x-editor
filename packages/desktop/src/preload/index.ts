@@ -42,6 +42,14 @@ const IPC_FILES_CANCEL_UPLOAD = "files:cancel-upload"
 const IPC_FILES_DOWNLOAD = "files:download"
 const IPC_FILES_SET_TRASHED = "files:set-trashed"
 const IPC_FILES_CLEAR_CACHE = "files:clear-cache"
+const IPC_OPEN_FILE_READY = "open-file:ready"
+const IPC_OPEN_FILE_OPENED = "open-file:opened"
+const IPC_PRINT_EXPORT_PDF = "print:export-pdf"
+const IPC_MENU_EXPORT_PDF = "menu:export-pdf"
+const IPC_SPELLING_GET_STATE = "spelling:get-state"
+const IPC_SPELLING_SET_ENABLED = "spelling:set-enabled"
+const IPC_SPELLING_SET_LANGUAGE = "spelling:set-language"
+const IPC_MENU_CONTEXT_COMMAND = "menu:context-command"
 
 // WHY narrow, named functions only, never `ipcRenderer` itself: exposing
 // `ipcRenderer` directly would let renderer code send or listen on ANY
@@ -117,6 +125,52 @@ contextBridge.exposeInMainWorld("xEditorHostMenu", {
       ipcRenderer.removeListener(IPC_MENU_OPEN_SETTINGS, listener)
     }
   },
+  // Unit 28D, D2: an item of the right-click menu that the page runs (Paste
+  // as plain text, or Open link on a link to a document).
+  onContextCommand: (callback: (command: unknown) => void): (() => void) => {
+    const listener = (_event: IpcRendererEvent, command: unknown): void => callback(command)
+    ipcRenderer.on(IPC_MENU_CONTEXT_COMMAND, listener)
+    return (): void => {
+      ipcRenderer.removeListener(IPC_MENU_CONTEXT_COMMAND, listener)
+    }
+  },
+})
+
+// Unit 28D, D3: a Markdown file that the system asked the app to open
+// (`../main/open-file-electron.ts`). The page gets the name, the text, and
+// hashes, never the path. The listener first, then the request: the main
+// process sends the files that wait as soon as the page asks. The shape must
+// match `packages/editor/src/file-transfer/host-open-file-bridge.ts`.
+contextBridge.exposeInMainWorld("xEditorHostOpenFile", {
+  onOpenFile: (callback: (message: unknown) => void): (() => void) => {
+    const listener = (_event: IpcRendererEvent, message: unknown): void => callback(message)
+    ipcRenderer.on(IPC_OPEN_FILE_OPENED, listener)
+    void ipcRenderer.invoke(IPC_OPEN_FILE_READY)
+    return (): void => {
+      ipcRenderer.removeListener(IPC_OPEN_FILE_OPENED, listener)
+    }
+  },
+})
+
+// Unit 28D, D4: "Export as PDF" (`../main/print-electron.ts`). The shape must
+// match `packages/editor/src/print/host-print-bridge.ts`.
+contextBridge.exposeInMainWorld("xEditorHostPrint", {
+  exportPdf: (title: string): Promise<unknown> => ipcRenderer.invoke(IPC_PRINT_EXPORT_PDF, title),
+  onMenuExportPdf: (callback: () => void): (() => void) => {
+    const listener = (): void => callback()
+    ipcRenderer.on(IPC_MENU_EXPORT_PDF, listener)
+    return (): void => {
+      ipcRenderer.removeListener(IPC_MENU_EXPORT_PDF, listener)
+    }
+  },
+})
+
+// Unit 28D, D2: the Spelling section of Settings (`../main/spelling-electron.ts`).
+// The shape must match `packages/editor/src/spelling/host-spelling-bridge.ts`.
+contextBridge.exposeInMainWorld("xEditorHostSpelling", {
+  getState: (): Promise<unknown> => ipcRenderer.invoke(IPC_SPELLING_GET_STATE),
+  setEnabled: (enabled: boolean): Promise<unknown> => ipcRenderer.invoke(IPC_SPELLING_SET_ENABLED, enabled),
+  setLanguage: (language: string | null): Promise<unknown> => ipcRenderer.invoke(IPC_SPELLING_SET_LANGUAGE, language),
 })
 
 // Unit 26B: the desktop Drive client of the Files table and of the "File

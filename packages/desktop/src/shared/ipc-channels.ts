@@ -40,3 +40,16 @@ export const IPC_FILES_CANCEL_UPLOAD = "files:cancel-upload"
 export const IPC_FILES_DOWNLOAD = "files:download"
 export const IPC_FILES_SET_TRASHED = "files:set-trashed"
 export const IPC_FILES_CLEAR_CACHE = "files:clear-cache"
+// Unit 28D, D3: a Markdown file that the system asked the app to open. See
+// `../main/open-file-electron.ts`.
+export const IPC_OPEN_FILE_READY = "open-file:ready"
+export const IPC_OPEN_FILE_OPENED = "open-file:opened"
+// Unit 28D, D4: "Export as PDF". See `../main/print-electron.ts`.
+export const IPC_PRINT_EXPORT_PDF = "print:export-pdf"
+export const IPC_MENU_EXPORT_PDF = "menu:export-pdf"
+// Unit 28D, D2: the spellchecker and the right-click menu. See
+// `../main/spelling-electron.ts`.
+export const IPC_SPELLING_GET_STATE = "spelling:get-state"
+export const IPC_SPELLING_SET_ENABLED = "spelling:set-enabled"
+export const IPC_SPELLING_SET_LANGUAGE = "spelling:set-language"
+export const IPC_MENU_CONTEXT_COMMAND = "menu:context-command"

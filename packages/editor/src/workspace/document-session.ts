@@ -5,6 +5,7 @@ import { insert, replaceAll } from "@milkdown/kit/utils"
 import * as Y from "yjs"
 import { createSyncClient, type SyncClient } from "@x-editor/sync"
 import { pastePlainText } from "../clipboard/paste-plain-text"
+import { readClipboardText } from "../clipboard/read-text"
 import { enhanceCodeBlockCopyButtons } from "../code-block/copy-button-enhancer"
 import { createConnectionPanel } from "../collab/connection-panel"
 import { isForeignDocChange } from "../collab/foreign-change"
@@ -156,6 +157,13 @@ export interface DocumentSession {
   revealDocumentLink(ids: readonly string[]): void
   // Unit 28A, O3: the key of the tag at the caret, or null.
   tagAtCursor(): string | null
+  // Unit 28D, D4: applies the text that waits in the Markdown source, so a
+  // print shows the last edits of Source mode.
+  flushSource(): void
+  // Unit 28D, D2: "Paste as plain text" of the right-click menu. In the
+  // document text, the same command as the palette. In a code block or in
+  // the Markdown source, the clipboard text goes in at the caret.
+  pastePlainTextAtFocus(): void
   destroy(): Promise<void>
 }
 
@@ -652,6 +660,29 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
     tagAtCursor(): string | null {
       if (destroyed) return null
       return tagAtCursor(crepe.editor.ctx.get(editorViewCtx).state)?.key ?? null
+    },
+
+    flushSource(): void {
+      if (!destroyed) source?.sync.flush()
+    },
+
+    pastePlainTextAtFocus(): void {
+      if (destroyed) return
+      const view = crepe.editor.ctx.get(editorViewCtx)
+      if (document.activeElement === view.dom) {
+        void runPastePlainText()
+        return
+      }
+      // A code block or the Markdown source: CodeMirror takes the text as
+      // typed text, which is plain already.
+      const target = document.activeElement
+      void readClipboardText().then((text) => {
+        if (text === null) {
+          options.onNotice("Paste as plain text could not read the clipboard. Paste with Ctrl+V or Cmd+V.")
+          return
+        }
+        if (!destroyed && document.activeElement === target && text.length > 0) document.execCommand("insertText", false, text)
+      })
     },
 
     paletteCommands(): PaletteItem[] {

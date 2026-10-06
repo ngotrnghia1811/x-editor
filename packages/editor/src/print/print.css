@@ -1,0 +1,183 @@
+/* Unit 28D, D4: the print stylesheet of "Export as PDF" (the PDF of the
+   desktop app, and the print sheet of a browser and of the iPad). Only the
+   document prints: the title on top, then the rich document. No sidebar, no
+   toolbar, no status row, no palette or dialog, no Markdown source, no line
+   numbers, and no floating control of the editor.
+
+   - The folds and the closed toggle blocks print open: the rule that hides
+     a folded block applies on the screen only (`folding/folding.css`).
+   - Page setup: the font size, the line spacing, the paragraph spacing,
+     and the letter spacing apply, because they live on `<html>`
+     (`page-setup/page-setup.css`). The page width and the side margins do
+     not apply: the paper has its own width and a margin of 2 cm.
+   - The colours: dark text on white paper, whatever the theme, so a dark
+     theme prints readable text. The fonts of the theme stay.
+   - In Source mode and in Side by side, the rich document prints, not the
+     Markdown source. */
+
+.x-print-title {
+  display: none;
+}
+
+@media print {
+  @page {
+    margin: 2cm;
+  }
+
+  html,
+  html[data-x-theme] {
+    --x-text-color: #111111 !important;
+    --x-bg-color: #ffffff !important;
+    --x-surface-color: #ffffff !important;
+    --x-accent-color: #0b4fa8 !important;
+    --x-border-color: #b0b0b0 !important;
+    --x-chrome-text-color: #111111 !important;
+    --x-chrome-muted-color: #444444 !important;
+    color-scheme: light !important;
+    background: #ffffff !important;
+  }
+
+  html,
+  body,
+  #app-root,
+  #main-root,
+  #document-row,
+  #editor-column {
+    display: block !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+    position: static !important;
+    background: #ffffff !important;
+  }
+
+  body {
+    margin: 0 !important;
+  }
+
+  /* Everything outside the document: the dialogs, the palette, and the
+     toasts are children of `<body>`. */
+  body > :not(#app-root),
+  #sidebar-root,
+  .x-sidebar-resizer,
+  #main-root > :not(#document-row),
+  #source-root,
+  #title-root,
+  .x-backlinks,
+  .x-block-gutter,
+  .x-link-open,
+  .x-link-picker,
+  .x-tag-suggest,
+  #editor-root .milkdown > :not(.ProseMirror),
+  #editor-root .milkdown-block-handle,
+  #editor-root .milkdown-slash-menu,
+  #editor-root .milkdown-link-preview,
+  #editor-root .milkdown-link-edit,
+  #editor-root .ProseMirror .tools,
+  #editor-root .ProseMirror .cm-gutters,
+  #editor-root .ProseMirror button {
+    display: none !important;
+  }
+
+  #document-row[data-view-mode] #editor-column,
+  #document-row[data-view-mode] #editor-root {
+    display: block !important;
+  }
+
+  .x-print-title {
+    display: block;
+    margin: 0 0 0.75em;
+    color: #111111;
+    font-family: var(--x-font-family);
+    font-size: 1.8em;
+    font-weight: 700;
+    line-height: 1.25;
+  }
+
+  #editor-root,
+  html.x-page-width #editor-root,
+  html.x-page-side-margin #editor-root {
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  #editor-root .milkdown,
+  #editor-root .milkdown .ProseMirror {
+    padding: 0 !important;
+    margin: 0 !important;
+    background: #ffffff !important;
+    color: #111111 !important;
+  }
+
+  /* A link reads as a link on paper: the accent colour and a line below. */
+  #editor-root .ProseMirror a {
+    color: #0b4fa8 !important;
+    text-decoration: underline !important;
+  }
+
+  /* A code block keeps its border and a light background, and wraps its
+     long lines, so no code goes past the edge of the paper. */
+  #editor-root .ProseMirror .milkdown-code-block,
+  #editor-root .ProseMirror pre {
+    break-inside: avoid;
+    border: 1px solid #b0b0b0 !important;
+    background: #f6f6f6 !important;
+  }
+
+  #editor-root .ProseMirror .cm-editor,
+  #editor-root .ProseMirror .cm-scroller,
+  #editor-root .ProseMirror .cm-content {
+    background: transparent !important;
+    color: #111111 !important;
+    overflow: visible !important;
+    white-space: pre-wrap !important;
+    word-break: break-word;
+  }
+
+  /* The code prints in dark text, with no colour of the theme and no line
+     tint of the caret, because a light token colour of a dark theme is hard
+     to read on paper. */
+  #editor-root .ProseMirror .cm-content *,
+  #editor-root .ProseMirror code {
+    color: #111111 !important;
+  }
+
+  #editor-root .ProseMirror .cm-activeLine,
+  #editor-root .ProseMirror .cm-selectionBackground {
+    background: transparent !important;
+  }
+
+  #editor-root .ProseMirror h1,
+  #editor-root .ProseMirror h2,
+  #editor-root .ProseMirror h3,
+  #editor-root .ProseMirror h4,
+  #editor-root .ProseMirror h5,
+  #editor-root .ProseMirror h6 {
+    break-after: avoid;
+  }
+
+  #editor-root .ProseMirror img,
+  #editor-root .ProseMirror table {
+    break-inside: avoid;
+    max-width: 100%;
+  }
+
+  /* The hint of an empty line ("Please enter...") and of an empty toggle
+     title stay off the paper. */
+  #editor-root .milkdown .crepe-placeholder::before,
+  #editor-root .ProseMirror .x-toggle > .x-toggle-title::after {
+    content: none !important;
+    display: none !important;
+  }
+
+  /* The caret and the selection colour stay off the paper. */
+  #editor-root .ProseMirror {
+    caret-color: transparent;
+  }
+
+  #editor-root .ProseMirror ::selection {
+    background: transparent;
+  }
+}

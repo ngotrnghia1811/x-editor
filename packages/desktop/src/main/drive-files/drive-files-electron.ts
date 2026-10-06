@@ -112,7 +112,7 @@ function svgResponse(text: string): Response {
 }
 
 // Unit 26B-fix, F10: the facts of the frame that sent an IPC call.
-function senderFacts(event: IpcMainInvokeEvent, window: BrowserWindow | null): IpcSenderFacts {
+export function senderFacts(event: IpcMainInvokeEvent, window: BrowserWindow | null): IpcSenderFacts {
   const frame = event.senderFrame
   const live = window !== null && !window.isDestroyed() ? window : null
   const top = live?.webContents.mainFrame ?? null

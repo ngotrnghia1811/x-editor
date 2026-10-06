@@ -39,6 +39,16 @@
         "to": "editor"
       }
     ],
+    "fileAssociations": [
+      {
+        "ext": ["md", "markdown"],
+        "name": "Markdown document",
+        "description": "Markdown document",
+        "role": "Editor",
+        "rank": "Alternate",
+        "mimeType": "text/markdown"
+      }
+    ],
     "mac": {
       "target": [{ "target": "dmg", "arch": ["arm64"] }],
       "identity": null,
