@@ -14,8 +14,10 @@
 // group, the template mark and the Templates section, "New from template"
 // with its placeholders and its formats, the daily note by its key and by
 // the palette on the second page (one note, the same id), the "Daily"
-// template text, a group delete that keeps every document, and no console
-// error.
+// template text, Unit 28A: a drag of a group header with its drop line, the
+// confirmation dialog of a group delete (Escape keeps the group, "Delete
+// group" keeps every document), the same dialog from the palette, and no
+// console error.
 // WebKit rows, iPad Pro 11 profile over https: the groups of the hub, the
 // group actions with no hover, a move by a tap on the row action, the same
 // daily note, a template fill, and no console error.
@@ -556,11 +558,104 @@ async function main() {
       `labels ${JSON.stringify(groupLabels)}, moved ${movedByPalette}, out ${outByPalette}, collapsed ${allCollapsed}, expanded ${allExpanded}, create row "${createLabel}", created ${createdByPalette}`,
     )
 
-    // 11. A group delete keeps every document.
+    // 11. Unit 28A: a drag of a group header above another group header,
+    // with the drop line, and the order on the second page and after a
+    // reload.
+    const dragHeader = async (fromName, toName, place) => {
+      const from = await sectionLocator(page, fromName).locator(".x-sidebar-section-name").boundingBox()
+      const to = await sectionLocator(page, toName).boundingBox()
+      // The drop lines that show during the drag, with the shadow that
+      // draws each one. WHY an observer: Playwright sends the drag events
+      // of Chromium together with the moves of the mouse.
+      await page.evaluate(() => {
+        window.__groupDropLines = []
+        const list = document.querySelector(".x-sidebar")
+        const observer = new MutationObserver(() => {
+          for (const element of document.querySelectorAll(".x-sidebar-section.is-group-drop-before, .x-sidebar-section.is-group-drop-after")) {
+            const fact = {
+              name: element.querySelector(".x-sidebar-section-name")?.textContent ?? "",
+              before: element.classList.contains("is-group-drop-before"),
+              shadow: getComputedStyle(element).boxShadow,
+            }
+            if (!window.__groupDropLines.some((seen) => seen.name === fact.name && seen.before === fact.before)) window.__groupDropLines.push(fact)
+          }
+        })
+        observer.observe(list, { subtree: true, attributes: true, attributeFilter: ["class"] })
+        window.__groupDropObserver = observer
+      })
+      await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
+      await page.mouse.down()
+      const y = place === "before" ? to.y + 3 : to.y + to.height - 3
+      await page.mouse.move(to.x + to.width / 2, y, { steps: 10 })
+      await sleep(150)
+      await page.mouse.up()
+      await sleep(150)
+      return page.evaluate(() => {
+        window.__groupDropObserver?.disconnect()
+        return window.__groupDropLines ?? []
+      })
+    }
+    const orderBeforeDrag = groupNames(await sidebarFacts(page))
+    const dropLine = await dragHeader("Later", "Personal", "before")
+    const afterDrag = groupNames(await sidebarFacts(page))
+    const linesAfterDrop = await page.locator(".is-group-drop-before, .is-group-drop-after").count()
+    const dragOnB = await waitUntil(async () => {
+      const names = groupNames(await sidebarFacts(pageB))
+      return JSON.stringify(names) === JSON.stringify(["Later", "Personal", "Work"]) ? names : null
+    })
+    await page.reload()
+    await page.locator("#editor-root .milkdown").first().waitFor({ timeout: TIMEOUT_MS })
+    const afterDragReload = await waitUntil(async () => {
+      const names = groupNames(await sidebarFacts(page))
+      return names.length === 3 ? names : null
+    }, 5000)
+    await dragHeader("Later", "Work", "after")
+    const afterSecondDrag = groupNames(await sidebarFacts(page))
+    const sectionKinds = (await sidebarFacts(page)).sections.map((section) => section.name)
+    add(
+      "Unit 28A: a drag of a group header above another group header shows a drop line in the accent colour there, moves the group, and the order shows on the second page and survives a reload; a drag below the last group moves it to the end, and Pinned, Templates, and Ungrouped keep their places",
+      JSON.stringify(orderBeforeDrag) === JSON.stringify(["Personal", "Work", "Later"]) &&
+        dropLine.length === 1 &&
+        dropLine[0].name === "Personal" &&
+        dropLine[0].before &&
+        dropLine[0].shadow !== "none" &&
+        JSON.stringify(afterDrag) === JSON.stringify(["Later", "Personal", "Work"]) &&
+        linesAfterDrop === 0 &&
+        dragOnB !== null &&
+        JSON.stringify(afterDragReload) === JSON.stringify(["Later", "Personal", "Work"]) &&
+        JSON.stringify(afterSecondDrag) === JSON.stringify(["Personal", "Work", "Later"]) &&
+        sectionKinds.at(-1) === "Ungrouped",
+      `before ${JSON.stringify(orderBeforeDrag)}, drop line ${JSON.stringify(dropLine)}, after the drop ${JSON.stringify(afterDrag)} (lines left ${linesAfterDrop}), page B ${JSON.stringify(dragOnB)}, after the reload ${JSON.stringify(afterDragReload)}, after the drag to the end ${JSON.stringify(afterSecondDrag)}, sections ${JSON.stringify(sectionKinds)}`,
+    )
+
+    // 12. Unit 28A: a group delete asks first. Escape keeps the group, and
+    // Delete group keeps every document.
+    const dialogFacts = () =>
+      page.evaluate(() => {
+        const backdrop = document.querySelector(".x-confirm-backdrop")
+        return {
+          shown: backdrop !== null && !backdrop.hidden,
+          role: document.querySelector(".x-confirm")?.getAttribute("role") ?? null,
+          title: document.querySelector(".x-confirm-title")?.textContent ?? "",
+          message: document.querySelector(".x-confirm-message")?.textContent ?? "",
+          focus: document.activeElement?.textContent ?? "",
+        }
+      })
     const countBefore = await page.locator(".x-sidebar-item").count()
     const workSection = sectionLocator(page, "Work")
     await workSection.locator(".x-sidebar-section-header").hover()
     await workSection.locator(".x-sidebar-group-delete").click()
+    const asked = await dialogFacts()
+    await page.screenshot({ path: path.join(outDir, "groups-delete-dialog-chromium.png") })
+    await page.keyboard.press("Escape")
+    const afterEscape = await dialogFacts()
+    const focusAfterEscape = await focusDescription(page)
+    const keptWork = groupNames(await sidebarFacts(page)).includes("Work")
+    await workSection.locator(".x-sidebar-section-header").hover()
+    await workSection.locator(".x-sidebar-group-delete").click()
+    await page.keyboard.press("Tab")
+    const focusOnDelete = await focusDescription(page)
+    await page.keyboard.press("Enter")
     const afterDelete = await sidebarFacts(page)
     const countAfter = await page.locator(".x-sidebar-item").count()
     const ungroupedNow = sectionByName(afterDelete, "Ungrouped")?.rows ?? []
@@ -570,9 +665,34 @@ async function main() {
     })
     await page.screenshot({ path: path.join(outDir, "groups-chromium.png") })
     add(
-      "Delete on a group header removes the group and moves its documents to Ungrouped, deletes no document, and the second page shows the same",
-      !groupNames(afterDelete).includes("Work") && ungroupedNow.includes(alpha) && ungroupedNow.includes(beta) && countAfter === countBefore && deletedOnB === true,
-      `groups ${JSON.stringify(groupNames(afterDelete))}, ungrouped ${JSON.stringify(ungroupedNow)}, rows ${countBefore} -> ${countAfter}, page B ${deletedOnB}`,
+      'Unit 28A: Delete on a group header opens a dialog that names the group and the number of documents that move to Ungrouped, with the focus on Cancel; Escape closes it, keeps the group, and puts the focus back on Delete; "Delete group" removes the group, moves its documents to Ungrouped, deletes no document, and the second page shows the same',
+      asked.shown &&
+        asked.role === "alertdialog" &&
+        asked.title === 'Delete the group "Work"?' &&
+        asked.message === '2 documents move from "Work" to Ungrouped. No document is deleted.' &&
+        asked.focus === "Cancel" &&
+        !afterEscape.shown &&
+        keptWork &&
+        focusAfterEscape.includes("x-sidebar-group-delete") &&
+        focusOnDelete.includes("Delete group") &&
+        !groupNames(afterDelete).includes("Work") &&
+        ungroupedNow.includes(alpha) &&
+        ungroupedNow.includes(beta) &&
+        countAfter === countBefore &&
+        deletedOnB === true,
+      `dialog ${JSON.stringify(asked)}, after Escape ${JSON.stringify(afterEscape)} with Work kept=${keptWork} and focus "${focusAfterEscape}", Tab to "${focusOnDelete}", groups ${JSON.stringify(groupNames(afterDelete))}, ungrouped ${JSON.stringify(ungroupedNow)}, rows ${countBefore} -> ${countAfter}, page B ${deletedOnB}`,
+    )
+
+    // 13. Unit 28A: the palette command "Delete group" opens the same dialog.
+    await openPaletteAndRun(page, "Delete group: Later")
+    const fromPalette = await dialogFacts()
+    await page.locator(".x-confirm-cancel").click()
+    const laterKept = groupNames(await sidebarFacts(page)).includes("Later")
+    const focusAfterCancel = await focusDescription(page)
+    add(
+      'Unit 28A: the palette command "Delete group: <name>" opens the same dialog, and Cancel keeps the group and puts the focus back in the document',
+      fromPalette.shown && fromPalette.title === 'Delete the group "Later"?' && fromPalette.focus === "Cancel" && laterKept && focusAfterCancel.includes("ProseMirror"),
+      `dialog ${JSON.stringify(fromPalette)}, Later kept=${laterKept}, focus "${focusAfterCancel}"`,
     )
     add("No console error in the two Chromium pages", consoleErrors.length === 0, consoleErrors.length === 0 ? "none" : JSON.stringify(consoleErrors))
     await contextA.close()

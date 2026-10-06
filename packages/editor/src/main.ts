@@ -32,6 +32,7 @@ import "./history/history.css"
 import "./settings/settings.css"
 import "./files/files.css"
 import "./links/links.css"
+import "./workspace/confirm-dialog.css"
 
 import { clearLocalRoomData, replicateRoom, waitForConnectionState } from "@x-editor/sync"
 import { APP_VERSION } from "./about/about"
@@ -84,7 +85,7 @@ import { shortcutRows } from "./settings/shortcut-list"
 import { createShortcutsSection } from "./settings/shortcuts-section"
 import { createThemeSection } from "./settings/theme-section"
 import { createSidebar } from "./sidebar/sidebar"
-import { currentTarget, sameTarget, TEMPLATES_SECTION_NAME, UNGROUPED_SECTION_NAME, type MoveTarget } from "./sidebar/sidebar-sections"
+import { currentTarget, groupDeleteMessage, sameTarget, TEMPLATES_SECTION_NAME, UNGROUPED_SECTION_NAME, type MoveTarget } from "./sidebar/sidebar-sections"
 import { createSidebarResizer } from "./sidebar/sidebar-resizer"
 import { createSourcePane } from "./source-pane/source-pane"
 import { sourcePaneLayout } from "./source-pane/source-pane-logic"
@@ -97,6 +98,7 @@ import { createTrashPanel } from "./trash/trash-panel"
 import { windowTitleFor } from "./title/title-field-logic"
 import { createUndoToast } from "./undo-toast/undo-toast"
 import { createAppAlert } from "./workspace/app-alert"
+import { createConfirmDialog } from "./workspace/confirm-dialog"
 import { describeError } from "./workspace/describe-error"
 import { setUpWebAppMode } from "./web-app/web-app-mode"
 import { createDeleteUndo } from "./workspace/delete-undo"
@@ -646,6 +648,34 @@ async function main(): Promise<void> {
 
   const isMac = isMacPlatform(navigator.platform)
 
+  // Unit 28A: the user chose "Confirm before a group delete". One dialog for
+  // the whole page, for the delete button of a group header and for the
+  // palette command "Delete group". The dialog names the group and the
+  // number of documents that move to Ungrouped. Cancel has the focus first.
+  const confirmDialog = createConfirmDialog()
+  document.body.appendChild(confirmDialog.element)
+
+  // `from` is the header button that started the delete, with the place of
+  // the group, or null for the palette.
+  function confirmGroupDelete(groupId: string, from: { index: number; opener: HTMLElement } | null): void {
+    const group = documentIndex.listGroups().find((candidate) => candidate.id === groupId)
+    if (!group) return
+    const count = documentIndex.list().filter((summary) => summary.groupId === groupId).length
+    confirmDialog.open({
+      title: `Delete the group "${group.name}"?`,
+      message: groupDeleteMessage(group.name, count),
+      confirmLabel: "Delete group",
+      onConfirm: () => {
+        documentIndex.deleteGroup(groupId)
+      },
+      onClose: (confirmed) => {
+        if (from && confirmed) sidebar.focusAfterGroupDelete(from.index)
+        else if (from && from.opener.isConnected) from.opener.focus()
+        else focusAfterDialog()
+      },
+    })
+  }
+
   const sidebar = createSidebar({
     root: sidebarRoot,
     documentIndex,
@@ -668,6 +698,8 @@ async function main(): Promise<void> {
     // Unit 27D, W2: the picker of the places, with the focus back on the
     // "Move" button of the row when it closes.
     onMoveDocument: (id) => openMovePicker(id, () => sidebar.focusRowAction(id, "move")),
+    // Unit 28A: the delete of a group asks first.
+    onDeleteGroup: (group, opener) => confirmGroupDelete(group.id, { index: group.index, opener }),
   })
   // Unit 24C, S1: below the document list, above the outline.
   sidebarRoot.appendChild(offlineStatus.element)
@@ -861,7 +893,7 @@ async function main(): Promise<void> {
       familyCommand("groups:rename", group.id, group.name, () =>
         openGroupNameStep({ title: `Rename the group ${group.name}`, placeholder: "Type the new name of the group", initial: group.name, verb: "Rename the group to", submit: (name) => documentIndex.renameGroup(group.id, name) }),
       ),
-      familyCommand("groups:delete", group.id, group.name, () => void documentIndex.deleteGroup(group.id)),
+      familyCommand("groups:delete", group.id, group.name, () => confirmGroupDelete(group.id, null)),
       ...(index > 0 ? [familyCommand("groups:up", group.id, group.name, () => void documentIndex.moveGroup(group.id, index - 1))] : []),
       ...(index < groups.length - 1 ? [familyCommand("groups:down", group.id, group.name, () => void documentIndex.moveGroup(group.id, index + 1))] : []),
     ])

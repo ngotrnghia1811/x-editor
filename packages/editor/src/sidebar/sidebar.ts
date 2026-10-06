@@ -3,12 +3,15 @@ import { formatRelativeTime } from "../documents/relative-time"
 import { createInlineEditSession, inlineEditBlurAction, inlineEditKeyAction, resolveRenameTitle } from "../editor/inline-edit-logic"
 import {
   COLLAPSED_SECTIONS_STORAGE_KEY,
+  dropPlaceAt,
+  groupDropIndex,
   groupKey,
   moveEffects,
   parseCollapsedSections,
   serializeCollapsedSections,
   sidebarLayout,
   TEMPLATES_KEY,
+  type DropPlace,
   type MoveTarget,
   type SidebarSection,
 } from "./sidebar-sections"
@@ -58,6 +61,10 @@ function writeCollapsedSections(value: string): void {
 // a drop of text or of a file from outside the page does nothing.
 const DOCUMENT_DRAG_TYPE = "application/x-x-editor-document"
 
+// Unit 28A: the type of the drag data of a group header, for the reorder of
+// the groups by drag.
+const GROUP_DRAG_TYPE = "application/x-x-editor-group"
+
 // The row buttons that `focusRowAction` can focus.
 export type SidebarRowAction = "pin" | "template" | "rename" | "move" | "delete" | "title"
 
@@ -97,6 +104,10 @@ export interface SidebarOptions {
   // Unit 27D, W2: the "Move" button of a row. `main.ts` opens the picker of
   // the places, and puts the focus back on the button when it closes.
   onMoveDocument: (id: string) => void
+  // Unit 28A: the delete button of a group header. `main.ts` asks first
+  // (`workspace/confirm-dialog.ts`), then deletes the group and calls
+  // `focusAfterGroupDelete`, or puts the focus back on `opener`.
+  onDeleteGroup: (group: { id: string; name: string; index: number }, opener: HTMLElement) => void
 }
 
 export interface Sidebar {
@@ -120,6 +131,9 @@ export interface Sidebar {
   expandAllGroups(): void
   // Unit 27D: moves a document, with the rules of `moveEffects`.
   moveDocument(id: string, target: MoveTarget): boolean
+  // Unit 28A: after a group delete from the header, the focus goes to the
+  // group that took the place `index`, or to "New group".
+  focusAfterGroupDelete(index: number): void
   destroy(): void
 }
 
@@ -539,6 +553,78 @@ export function createSidebar(options: SidebarOptions): Sidebar {
     })
   }
 
+  // Unit 28A: a group header can be dragged above or below another group
+  // header. The drop line shows where the group lands. Pinned, Templates,
+  // and Ungrouped take no group drop, so they stay where they are. The up
+  // and down buttons and the palette stay for the keyboard and the iPad.
+  let draggedGroupId: string | null = null
+
+  function clearGroupDropLines(): void {
+    for (const element of list.querySelectorAll(".is-group-drop-before, .is-group-drop-after")) {
+      element.classList.remove("is-group-drop-before", "is-group-drop-after")
+    }
+  }
+
+  function bindGroupDrag(head: HTMLElement, groupId: string): void {
+    head.draggable = true
+    head.addEventListener("dragstart", (event) => {
+      // A drag that starts on an action button or in the name field of the
+      // header is no move. A drag on the name of the group is one.
+      const fromAction = event.target instanceof Element && event.target.closest(".x-sidebar-group-actions, input") !== null
+      if (renamingId !== null || !event.dataTransfer || fromAction) {
+        event.preventDefault()
+        return
+      }
+      event.dataTransfer.setData(GROUP_DRAG_TYPE, groupId)
+      event.dataTransfer.effectAllowed = "move"
+      draggedGroupId = groupId
+      head.closest(".x-sidebar-section")?.classList.add("is-dragging-group")
+    })
+    head.addEventListener("dragend", () => {
+      draggedGroupId = null
+      head.closest(".x-sidebar-section")?.classList.remove("is-dragging-group")
+      clearGroupDropLines()
+    })
+  }
+
+  function bindGroupDrop(element: HTMLElement, groupId: string): void {
+    const accepts = (event: DragEvent): boolean => event.dataTransfer?.types.includes(GROUP_DRAG_TYPE) === true
+    const placeOf = (event: DragEvent): DropPlace => {
+      const box = element.getBoundingClientRect()
+      return dropPlaceAt(event.clientY, box.top, box.bottom)
+    }
+    element.addEventListener("dragover", (event) => {
+      if (!accepts(event)) return
+      event.preventDefault()
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "move"
+      const place = placeOf(event)
+      const order = documentIndex.listGroups().map((group) => group.id)
+      const changes = draggedGroupId === null || groupDropIndex(order, draggedGroupId, groupId, place) !== null
+      clearGroupDropLines()
+      if (changes) element.classList.add(place === "before" ? "is-group-drop-before" : "is-group-drop-after")
+    })
+    // WHY the box and not `relatedTarget`: Chromium gives no
+    // `relatedTarget` to a `dragleave`, and the move from one child of the
+    // section to the next one hid the line for a moment.
+    element.addEventListener("dragleave", (event) => {
+      if (event.relatedTarget instanceof Node && element.contains(event.relatedTarget)) return
+      const box = element.getBoundingClientRect()
+      if (event.clientX > box.left && event.clientX < box.right && event.clientY > box.top && event.clientY < box.bottom) return
+      element.classList.remove("is-group-drop-before", "is-group-drop-after")
+    })
+    element.addEventListener("drop", (event) => {
+      clearGroupDropLines()
+      if (!accepts(event)) return
+      event.preventDefault()
+      const dragged = event.dataTransfer?.getData(GROUP_DRAG_TYPE) ?? ""
+      const order = documentIndex.listGroups().map((group) => group.id)
+      const toIndex = groupDropIndex(order, dragged, groupId, placeOf(event))
+      if (toIndex === null) return
+      documentIndex.moveGroup(dragged, toIndex)
+      focusSectionButton(groupKey(dragged), ".x-sidebar-section-toggle")
+    })
+  }
+
   function setSectionCollapsed(key: string, value: boolean): void {
     if (value) collapsedSections.add(key)
     else collapsedSections.delete(key)
@@ -643,15 +729,13 @@ export function createSidebar(options: SidebarOptions): Sidebar {
       )
       up.disabled = index === 0
       down.disabled = index >= groupCount - 1
-      // A group delete keeps every document: they go to Ungrouped.
+      // A group delete keeps every document: they go to Ungrouped. Unit
+      // 28A: `main.ts` asks first, with the dialog of `onDeleteGroup`.
       const remove = headerButton("x-sidebar-group-delete", "\u2715", `Delete the group ${section.name}. Its documents move to Ungrouped.`, () => {
-        documentIndex.deleteGroup(groupId)
-        setSectionCollapsed(section.key, false)
-        // The focus goes to the next group, or to "New group".
-        const next = documentIndex.listGroups()[Math.min(index, documentIndex.listGroups().length - 1)]
-        if (next) focusSectionButton(groupKey(next.id), ".x-sidebar-section-toggle")
-        else newGroupButton.focus()
+        options.onDeleteGroup({ id: groupId, name: section.name, index }, remove)
       })
+      remove.setAttribute("aria-haspopup", "dialog")
+      bindGroupDrag(head, groupId)
       const actions = document.createElement("span")
       actions.className = "x-sidebar-group-actions"
       actions.append(rename, up, down, remove)
@@ -697,6 +781,7 @@ export function createSidebar(options: SidebarOptions): Sidebar {
       element.append(renderSectionHeader(section, listId, isCollapsed, groups.length), ul)
       const target = targetOfSection(section)
       if (target) bindDrop(element, target)
+      if (section.kind === "group" && section.groupId !== undefined) bindGroupDrop(element, section.groupId)
       return element
     })
     list.replaceChildren(...elements)
@@ -764,6 +849,14 @@ export function createSidebar(options: SidebarOptions): Sidebar {
     collapseAllGroups: () => setAllGroupsCollapsed(true),
     expandAllGroups: () => setAllGroupsCollapsed(false),
     moveDocument,
+
+    focusAfterGroupDelete(index: number): void {
+      render()
+      const groups = documentIndex.listGroups()
+      const next = groups[Math.min(index, groups.length - 1)]
+      if (next) focusSectionButton(groupKey(next.id), ".x-sidebar-section-toggle")
+      else newGroupButton.focus()
+    },
 
     destroy(): void {
       unsubscribe()

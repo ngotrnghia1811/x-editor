@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import * as Y from "yjs"
-import { createGroupEntry, deleteGroupEntry, GROUPS_MAP_NAME, listGroups, moveGroupEntry, renameGroupEntry, type GroupsMap } from "../src/documents/document-groups"
+import { createGroupEntry, deleteGroupEntry, GROUPS_MAP_NAME, listGroups, moveGroupEntry, orderBetween, renameGroupEntry, type GroupsMap } from "../src/documents/document-groups"
 import {
   createDocumentEntry,
   deleteDocumentEntry,
@@ -109,6 +109,69 @@ describe("custom groups in the synced index (Unit 27D)", () => {
     sync(a, b)
     expect(listGroups(a.groups).map((group) => group.name)).toEqual(["Third", "Second", "First"])
     expect(listGroups(b.groups).map((group) => group.name)).toEqual(["Third", "Second", "First"])
+  })
+
+  it("Unit 28A: two machines that reorder the groups at the same time end with one order, and both moves stay", () => {
+    const a = machine()
+    const b = machine()
+    const one = createGroupEntry(a.groups, "One") ?? ""
+    const two = createGroupEntry(a.groups, "Two") ?? ""
+    const three = createGroupEntry(a.groups, "Three") ?? ""
+    const four = createGroupEntry(a.groups, "Four") ?? ""
+    sync(a, b)
+    // At the same time: A drags "One" to the end, B drags "Four" to the top.
+    expect(moveGroupEntry(a.groups, one, 3)).toBe(true)
+    expect(moveGroupEntry(b.groups, four, 0)).toBe(true)
+    sync(a, b)
+    const names = (m: Machine): string[] => listGroups(m.groups).map((group) => group.name)
+    expect(names(a)).toEqual(names(b))
+    expect(names(a)).toEqual(["Four", "Two", "Three", "One"])
+    expect([one, two, three, four].every((id) => a.groups.has(id))).toBe(true)
+  })
+
+  it("Unit 28A: two machines that move the same group to two places at the same time end with the same order on both", () => {
+    const a = machine()
+    const b = machine()
+    const one = createGroupEntry(a.groups, "One") ?? ""
+    createGroupEntry(a.groups, "Two")
+    createGroupEntry(a.groups, "Three")
+    sync(a, b)
+    moveGroupEntry(a.groups, one, 2)
+    moveGroupEntry(b.groups, one, 1)
+    sync(a, b)
+    const names = (m: Machine): string[] => listGroups(m.groups).map((group) => group.name)
+    expect(names(a)).toEqual(names(b))
+    expect([...names(a)].sort()).toEqual(["One", "Three", "Two"])
+  })
+
+  it("Unit 28A: a move writes the order of the moved group only, and numbers all groups again when no order fits", () => {
+    const a = machine()
+    const one = createGroupEntry(a.groups, "One") ?? ""
+    const two = createGroupEntry(a.groups, "Two") ?? ""
+    const three = createGroupEntry(a.groups, "Three") ?? ""
+    const changed: string[] = []
+    a.groups.observeDeep((events) => {
+      for (const event of events) if (event instanceof Y.YMapEvent) for (const key of event.keysChanged) changed.push(`${String(event.path[0] ?? "")}:${key}`)
+    })
+    moveGroupEntry(a.groups, three, 1)
+    expect(changed).toEqual([`${three}:order`])
+    expect(listGroups(a.groups).map((group) => group.name)).toEqual(["One", "Three", "Two"])
+    // Two groups with the same order (two machines made them at once): no
+    // order fits between them, so every group gets 0, 1, 2.
+    a.groups.get(two)?.set("order", 5)
+    a.groups.get(three)?.set("order", 5)
+    a.groups.get(one)?.set("order", 9)
+    moveGroupEntry(a.groups, one, 1)
+    expect(listGroups(a.groups).map((group) => group.order)).toEqual([0, 1, 2])
+  })
+
+  it("Unit 28A: finds an order between two neighbours, or none", () => {
+    expect(orderBetween(null, null)).toBe(0)
+    expect(orderBetween(null, 0)).toBe(-1)
+    expect(orderBetween(3, null)).toBe(4)
+    expect(orderBetween(1, 2)).toBe(1.5)
+    expect(orderBetween(2, 2)).toBeNull()
+    expect(orderBetween(1, 1 + Number.EPSILON)).toBeNull()
   })
 
   it("orders two groups that two machines made at the same time the same way on both", () => {

@@ -94,9 +94,28 @@ export function deleteGroupEntry(groups: GroupsMap, documents: DocumentsMap, id:
   return true
 }
 
-// Moves one group to `toIndex` in the sidebar order, and writes a new order
-// number for each group whose number changes. Returns false when nothing
-// moved.
+// The order number for a group between `before` and `after` (the orders of
+// its new neighbours, or null at an end). Null when no number fits between
+// them, for example two neighbours with the same order.
+export function orderBetween(before: number | null, after: number | null): number | null {
+  if (before === null && after === null) return 0
+  if (before === null) return (after as number) - 1
+  if (after === null) return before + 1
+  const middle = before + (after - before) / 2
+  return middle > before && middle < after ? middle : null
+}
+
+// Moves one group to `toIndex` in the sidebar order. Returns false when
+// nothing moved.
+//
+// Unit 28A: the move writes the order of the moved group only, a number
+// between its new neighbours. WHY: two machines that move two different
+// groups at the same time then write two different keys, so both moves
+// stay after the sync. Two moves of the same group keep one of them, the
+// same one on every machine. Only when no number fits between the two
+// neighbours does the move write a new order for every group, 0, 1, 2, and
+// so on. `listGroups` sorts by order and then by id, so every machine shows
+// the same order after any sync.
 export function moveGroupEntry(groups: GroupsMap, id: string, toIndex: number): boolean {
   const list = listGroups(groups)
   const from = list.findIndex((group) => group.id === id)
@@ -106,6 +125,11 @@ export function moveGroupEntry(groups: GroupsMap, id: string, toIndex: number): 
   const [moved] = list.splice(from, 1)
   if (!moved) return false
   list.splice(target, 0, moved)
+  const order = orderBetween(list[target - 1]?.order ?? null, list[target + 1]?.order ?? null)
+  if (order !== null) {
+    groups.get(id)?.set("order", order)
+    return true
+  }
   list.forEach((group, index) => {
     const entry = groups.get(group.id)
     if (entry && entry.get("order") !== index) entry.set("order", index)

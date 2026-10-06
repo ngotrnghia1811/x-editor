@@ -3,6 +3,9 @@ import type { GroupSummary } from "../src/documents/document-groups"
 import type { DocumentSummary } from "../src/documents/document-index"
 import {
   currentTarget,
+  dropPlaceAt,
+  groupDeleteMessage,
+  groupDropIndex,
   moveEffects,
   parseCollapsedSections,
   sameTarget,
@@ -101,5 +104,38 @@ describe("collapsed sections of this machine (Unit 27D)", () => {
     expect(parseCollapsedSections('{"a":1}').size).toBe(0)
     expect(parseCollapsedSections(null).size).toBe(0)
     expect(serializeCollapsedSections(new Set(["group:g1", "group:gone", "templates"]), new Set(["group:g1", "templates"]))).toBe('["group:g1","templates"]')
+  })
+})
+
+describe("the drag of a group header (Unit 28A)", () => {
+  const order = ["a", "b", "c", "d"]
+
+  it("drops a group before or after another group", () => {
+    expect(groupDropIndex(order, "d", "a", "before")).toBe(0)
+    expect(groupDropIndex(order, "a", "d", "after")).toBe(3)
+    expect(groupDropIndex(order, "a", "c", "before")).toBe(1)
+    expect(groupDropIndex(order, "d", "b", "after")).toBe(2)
+  })
+
+  it("gives null for a drop that changes nothing", () => {
+    expect(groupDropIndex(order, "b", "b", "before")).toBeNull()
+    expect(groupDropIndex(order, "b", "c", "before")).toBeNull()
+    expect(groupDropIndex(order, "c", "b", "after")).toBeNull()
+    expect(groupDropIndex(order, "x", "b", "after")).toBeNull()
+    expect(groupDropIndex(order, "a", "x", "after")).toBeNull()
+  })
+
+  it("puts a drop on the top half of a header before it, and on the bottom half after it", () => {
+    expect(dropPlaceAt(104, 100, 120)).toBe("before")
+    expect(dropPlaceAt(110, 100, 120)).toBe("after")
+    expect(dropPlaceAt(119, 100, 120)).toBe("after")
+  })
+})
+
+describe("the confirmation of a group delete (Unit 28A)", () => {
+  it("names the group and the number of documents that move to Ungrouped", () => {
+    expect(groupDeleteMessage("Work", 3)).toBe('3 documents move from "Work" to Ungrouped. No document is deleted.')
+    expect(groupDeleteMessage("Work", 1)).toBe('1 document moves from "Work" to Ungrouped. No document is deleted.')
+    expect(groupDeleteMessage("Empty", 0)).toBe('The group "Empty" has no documents. No document changes.')
   })
 })

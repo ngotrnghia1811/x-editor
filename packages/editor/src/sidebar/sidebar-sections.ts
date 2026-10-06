@@ -128,3 +128,36 @@ export function parseCollapsedSections(raw: string | null): Set<string> {
 export function serializeCollapsedSections(collapsed: ReadonlySet<string>, existingKeys: ReadonlySet<string>): string {
   return JSON.stringify([...collapsed].filter((key) => existingKeys.has(key)).sort())
 }
+
+// Unit 28A: the drag of a group header onto another group header. `place`
+// says where the pointer is: on the top half of the target ("before") or on
+// the bottom half ("after"). Returns the new index of the dragged group for
+// `moveGroup`, or null when the drop changes nothing (a drop on itself, or
+// on the place where the group is now).
+export type DropPlace = "before" | "after"
+
+export function groupDropIndex(order: readonly string[], draggedId: string, targetId: string, place: DropPlace): number | null {
+  const from = order.indexOf(draggedId)
+  const at = order.indexOf(targetId)
+  if (from < 0 || at < 0 || draggedId === targetId) return null
+  // The index among the other groups, then the place of the drop there.
+  const others = order.filter((id) => id !== draggedId)
+  const targetIndex = others.indexOf(targetId)
+  const to = place === "before" ? targetIndex : targetIndex + 1
+  return to === from ? null : to
+}
+
+// Where a drop lands for a pointer at `y` over a header from `top` to
+// `bottom`.
+export function dropPlaceAt(y: number, top: number, bottom: number): DropPlace {
+  return y < top + (bottom - top) / 2 ? "before" : "after"
+}
+
+// Unit 28A: the text of the confirmation before a group delete. The user
+// chose "Confirm before a group delete". The delete still keeps every
+// document: they move to Ungrouped.
+export function groupDeleteMessage(name: string, count: number): string {
+  if (count === 0) return `The group "${name}" has no documents. No document changes.`
+  const documents = count === 1 ? "1 document moves" : `${count} documents move`
+  return `${documents} from "${name}" to Ungrouped. No document is deleted.`
+}

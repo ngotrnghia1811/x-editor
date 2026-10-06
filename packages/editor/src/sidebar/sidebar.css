@@ -227,6 +227,24 @@
   }
 }
 
+/* Unit 28A: the drag of a group header. A line in the accent colour shows
+   where the group lands, above or below the group under the pointer. */
+.x-sidebar-section.is-group-drop-before {
+  box-shadow: inset 0 3px 0 var(--x-accent-color, #1e6fd9);
+}
+
+.x-sidebar-section.is-group-drop-after {
+  box-shadow: inset 0 -3px 0 var(--x-accent-color, #1e6fd9);
+}
+
+.x-sidebar-section.is-group .x-sidebar-section-header[draggable="true"] {
+  cursor: grab;
+}
+
+.x-sidebar-section.is-dragging-group {
+  opacity: 0.5;
+}
+
 /* A drag of a row over a section that takes it. */
 .x-sidebar-section.is-drop-target {
   background: var(--x-chrome-selected-color, rgba(30, 111, 217, 0.12));

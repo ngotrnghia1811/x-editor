@@ -1,0 +1,78 @@
+/* Unit 28A: the confirmation dialog (`confirm-dialog.ts`). The same chrome
+   colours and backdrop as the Trash dialog, so it matches every theme. */
+.x-confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 18vh;
+  background: rgba(0, 0, 0, 0.3);
+}
+
+.x-confirm-backdrop[hidden] {
+  display: none;
+}
+
+.x-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  width: min(26rem, calc(100vw - 2rem));
+  padding: 0.85rem 0.9rem 0.75rem;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 8px;
+  background: var(--x-surface-color, #ffffff);
+  color: var(--x-chrome-text-color, #1a1a1a);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.25);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  font-size: 0.85rem;
+}
+
+.x-confirm-title {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.x-confirm-message {
+  margin: 0;
+  color: var(--x-chrome-text-color, #1a1a1a);
+}
+
+.x-confirm-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
+}
+
+.x-confirm-cancel,
+.x-confirm-action {
+  min-height: 2rem;
+  padding: 0 0.85rem;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+}
+
+/* WHY no red text: no theme sets a danger colour, and red text on a dark
+   theme reads badly. The border marks the action. */
+.x-confirm-action {
+  border-color: var(--x-danger-color, #b3261e);
+}
+
+.x-confirm-cancel:hover,
+.x-confirm-action:hover {
+  background: var(--x-chrome-hover-color, rgba(0, 0, 0, 0.06));
+}
+
+.x-confirm-cancel:focus-visible,
+.x-confirm-action:focus-visible {
+  outline: 2px solid var(--x-accent-color, #1e6fd9);
+  outline-offset: 2px;
+}
