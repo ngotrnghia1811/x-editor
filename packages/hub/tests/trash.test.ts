@@ -35,6 +35,9 @@ interface RestoreBody {
   deletedAt: number
   formerRoom?: string
   formerIds?: string[]
+  groupId?: string | null
+  template?: boolean
+  dailyDate?: string | null
   state: string
 }
 
@@ -198,6 +201,17 @@ describe("hub trash", () => {
     expect(body.formerIds).toEqual(["first-id"])
   })
 
+  // Unit 27D, W2: the group, the template mark, and the daily date go into
+  // the trash with the delete, and come back with the restore.
+  it("keeps the group, the template mark, and the daily date of a delete, and a restore answers with them", async () => {
+    await start()
+    const room = await roomWithText("grouped template")
+    await deleteRoom(room, { title: "Daily", groupId: "group-1", template: true, dailyDate: "2026-10-05" })
+    const [item] = (await listTrash()).items
+    const body = (await (await restore(item?.id ?? "")).json()) as RestoreBody
+    expect(body).toMatchObject({ groupId: "group-1", template: true, dailyDate: "2026-10-05" })
+  })
+
   it("answers 404 for a restore of an item that is not in the trash, and 400 for a bad id", async () => {
     await start()
     const missing = await restore(randomUUID())
@@ -303,6 +317,9 @@ describe("purgeTrash", () => {
       updatedAt: 2,
       pinned: true,
       formerIds: [],
+      groupId: null,
+      template: false,
+      dailyDate: null,
     })
     expect(parseTrashMetadata({ title: 5, titleIsExplicit: "yes", createdAt: Number.NaN, pinned: 1 })).toEqual(EMPTY_TRASH_METADATA)
     expect(parseTrashMetadata("text")).toEqual(EMPTY_TRASH_METADATA)
@@ -315,5 +332,13 @@ describe("purgeTrash", () => {
     expect(parseTrashMetadata({ formerIds: "a-1" }).formerIds).toEqual([])
     const many = Array.from({ length: 30 }, (_, index) => `id-${index}`)
     expect(parseTrashMetadata({ formerIds: many }).formerIds).toEqual(many.slice(-20))
+  })
+
+  // Unit 27D, W2: the group, the template mark, and the daily date come from
+  // the network too.
+  it("keeps the group id, the template mark, and the daily date only in their own shapes", () => {
+    expect(parseTrashMetadata({ groupId: "g-1", template: true, dailyDate: "2026-10-05" })).toMatchObject({ groupId: "g-1", template: true, dailyDate: "2026-10-05" })
+    expect(parseTrashMetadata({ groupId: "../x", template: "yes", dailyDate: "Monday" })).toMatchObject({ groupId: null, template: false, dailyDate: null })
+    expect(parseTrashMetadata({ groupId: "g".repeat(129), dailyDate: "2026-10-5" })).toMatchObject({ groupId: null, dailyDate: null })
   })
 })

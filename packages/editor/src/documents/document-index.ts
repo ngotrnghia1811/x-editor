@@ -2,6 +2,10 @@ import * as Y from "yjs"
 import { createSyncClient, type SyncClient } from "@x-editor/sync"
 import { INDEX_ROOM_NAME } from "../collab/room"
 import { UNTITLED } from "./derive-title"
+import { createGroupEntry, deleteGroupEntry, GROUPS_MAP_NAME, listGroups, moveGroupEntry, renameGroupEntry, type GroupsMap, type GroupSummary } from "./document-groups"
+import { isDailyDate, isGroupId } from "./index-fields"
+
+export { isDailyDate, isGroupId }
 
 // Section 2.2 of the brief: the document index is its own Yjs document, in
 // the reserved `__index` room, holding one `documents` map keyed by
@@ -33,6 +37,18 @@ export interface DocumentSummary {
   // lives in the synced index entry, so every machine follows it. Absent
   // for a document that never changed its id.
   formerIds?: readonly string[]
+  // Unit 27D, W2: the id of the custom group of this document
+  // (`document-groups.ts`). Absent for a document with no group. An id that
+  // names no group, for example after a delete of the group on another
+  // machine, counts as no group.
+  groupId?: string
+  // Unit 27D: true for a template. The built-in "Templates" group of the
+  // sidebar holds every template. Absent for a document that is not one.
+  template?: boolean
+  // Unit 27D: the local date "YYYY-MM-DD" of a daily note. The daily note of
+  // a day is the entry with this field, not the entry with the title, so a
+  // rename never makes a second note for the same day.
+  dailyDate?: string
 }
 
 // Unit 27C: the most former ids that one entry keeps. WHY a limit: each
@@ -44,12 +60,16 @@ export const MAX_FORMER_IDS = 20
 export interface CreateDocumentOptions {
   id?: string
   title?: string
+  // Unit 27D: the date of a daily note.
+  dailyDate?: string
 }
 
 function readSummary(id: string, entry: DocumentEntry): DocumentSummary {
   const title = entry.get("title")
   const createdAt = entry.get("createdAt")
   const updatedAt = entry.get("updatedAt")
+  const groupId = entry.get("groupId")
+  const dailyDate = entry.get("dailyDate")
   return {
     id,
     title: typeof title === "string" && title.length > 0 ? title : UNTITLED,
@@ -60,6 +80,9 @@ function readSummary(id: string, entry: DocumentEntry): DocumentSummary {
     // it reads as not pinned.
     pinned: entry.get("pinned") === true,
     ...readFormerIds(entry.get("formerIds")),
+    ...(isGroupId(groupId) ? { groupId } : {}),
+    ...(entry.get("template") === true ? { template: true } : {}),
+    ...(isDailyDate(dailyDate) ? { dailyDate } : {}),
   }
 }
 
@@ -108,6 +131,7 @@ export function createDocumentEntry(documents: DocumentsMap, options: CreateDocu
   entry.set("titleIsExplicit", trimmedTitle.length > 0)
   entry.set("createdAt", now)
   entry.set("updatedAt", now)
+  if (isDailyDate(options.dailyDate)) entry.set("dailyDate", options.dailyDate)
 
   documents.set(id, entry)
   return id
@@ -158,6 +182,53 @@ export function setDocumentPinnedEntry(documents: DocumentsMap, id: string, pinn
   return true
 }
 
+// Unit 27D, W2: marks one document as a template, or clears the mark. The
+// same rules as the pin: no `updatedAt` change, a delete for "no", and
+// `false` when nothing changed.
+export function setDocumentTemplateEntry(documents: DocumentsMap, id: string, template: boolean): boolean {
+  const entry = documents.get(id)
+  if (!entry) return false
+  if ((entry.get("template") === true) === template) return false
+  if (template) entry.set("template", true)
+  else entry.delete("template")
+  return true
+}
+
+// Unit 27D: puts one document into a custom group, or into no group with
+// `groupId` null. The group keeps no list of its documents. Each entry
+// names its group, so a document is in one group at most, and two machines
+// that move the same document at the same time end with one group (the
+// last write of Yjs wins). No `updatedAt` change: a move is not an edit.
+export function setDocumentGroupEntry(documents: DocumentsMap, id: string, groupId: string | null): boolean {
+  const entry = documents.get(id)
+  if (!entry) return false
+  const now = entry.get("groupId")
+  if (groupId === null) {
+    if (now === undefined) return false
+    entry.delete("groupId")
+    return true
+  }
+  if (!isGroupId(groupId) || now === groupId) return false
+  entry.set("groupId", groupId)
+  return true
+}
+
+// Unit 27D: the daily note of `date` ("YYYY-MM-DD"). When two machines made
+// a note for the same day while they were apart, the index holds two
+// entries with the same date after the sync. The rule: the oldest entry
+// (the smallest `createdAt`, then the smallest id) is the daily note of
+// that day, on every machine. The other entry stays a normal document.
+export function findDailyNoteId(documents: DocumentsMap, date: string): string | null {
+  let found: { id: string; createdAt: number } | null = null
+  documents.forEach((entry, id) => {
+    if (entry.get("dailyDate") !== date) return
+    const raw = entry.get("createdAt")
+    const createdAt = typeof raw === "number" ? raw : 0
+    if (found === null || createdAt < found.createdAt || (createdAt === found.createdAt && id < found.id)) found = { id, createdAt }
+  })
+  return (found as { id: string } | null)?.id ?? null
+}
+
 export function deleteDocumentEntry(documents: DocumentsMap, id: string): void {
   documents.delete(id)
 }
@@ -175,7 +246,16 @@ export function snapshotDocumentEntry(documents: DocumentsMap, id: string): Docu
 // WHY a new id: the delete already removed the old room from the hub and
 // from the local copy of every machine, and those removals run on their
 // own. A new room cannot meet a late removal of the old one.
-export function restoreDocumentEntry(documents: DocumentsMap, snapshot: DocumentSummary, id: string = crypto.randomUUID()): string {
+// Unit 27D: `hasGroup` tells whether the group of the snapshot still
+// exists. The rule for a delete undo, a trash restore, and a kept hub
+// delete: the document goes back into its group when the group still
+// exists, else it has no group. The template mark and the daily date stay.
+export function restoreDocumentEntry(
+  documents: DocumentsMap,
+  snapshot: DocumentSummary,
+  id: string = crypto.randomUUID(),
+  hasGroup: (groupId: string) => boolean = () => false,
+): string {
   const entry: DocumentEntry = new Y.Map()
   entry.set("id", id)
   entry.set("title", snapshot.title)
@@ -187,6 +267,9 @@ export function restoreDocumentEntry(documents: DocumentsMap, snapshot: Document
   // Unit 27C: a link to an old id of the document still finds it.
   const formerIds = (snapshot.formerIds ?? []).filter((formerId) => formerId !== id)
   if (formerIds.length > 0) entry.set("formerIds", formerIds.slice(-MAX_FORMER_IDS))
+  if (isGroupId(snapshot.groupId) && hasGroup(snapshot.groupId)) entry.set("groupId", snapshot.groupId)
+  if (snapshot.template === true) entry.set("template", true)
+  if (isDailyDate(snapshot.dailyDate)) entry.set("dailyDate", snapshot.dailyDate)
   documents.set(id, entry)
   return id
 }
@@ -291,16 +374,28 @@ export function createBodyChangeScheduler(documents: DocumentsMap): BodyChangeSc
 export interface DocumentIndexClient {
   readonly syncClient: SyncClient
   readonly documents: DocumentsMap
+  // Unit 27D, W2: the custom groups (`document-groups.ts`).
+  readonly groups: GroupsMap
   whenReady(): Promise<void>
   list(): DocumentSummary[]
+  listGroups(): GroupSummary[]
+  // Calls `listener` after each change of the documents or of the groups.
   subscribe(listener: () => void): () => void
   // Calls `listener` with the ids of documents that left the index, after
   // a local delete or a delete synced from another machine.
   onDocumentsRemoved(listener: (ids: string[]) => void): () => void
-  createDocument(title?: string): string
+  createDocument(title?: string, options?: CreateDocumentOptions): string
   renameDocument(id: string, title: string): boolean
   clearExplicitTitle(id: string, derivedTitle: string): boolean
   setDocumentPinned(id: string, pinned: boolean): boolean
+  // Unit 27D: the template mark, the group of a document, and the groups.
+  setDocumentTemplate(id: string, template: boolean): boolean
+  setDocumentGroup(id: string, groupId: string | null): boolean
+  createGroup(name: string): string | null
+  renameGroup(id: string, name: string): boolean
+  deleteGroup(id: string): boolean
+  moveGroup(id: string, toIndex: number): boolean
+  findDailyNote(date: string): string | null
   deleteDocument(id: string): void
   snapshotDocument(id: string): DocumentSummary | null
   restoreDocument(snapshot: DocumentSummary, id?: string): string
@@ -318,11 +413,13 @@ export function createDocumentIndexClient(): DocumentIndexClient {
   // reloads or closes (`@x-editor/sync`, `unload-journal.ts`).
   const syncClient = createSyncClient({ room: INDEX_ROOM_NAME, unloadJournal: true })
   const documents: DocumentsMap = syncClient.doc.getMap(DOCUMENTS_MAP_NAME)
+  const groups: GroupsMap = syncClient.doc.getMap(GROUPS_MAP_NAME)
   const scheduler = createBodyChangeScheduler(documents)
 
   return {
     syncClient,
     documents,
+    groups,
 
     whenReady(): Promise<void> {
       return syncClient.whenIndexedDbSynced
@@ -332,14 +429,25 @@ export function createDocumentIndexClient(): DocumentIndexClient {
       return listDocuments(documents)
     },
 
+    listGroups(): GroupSummary[] {
+      return listGroups(groups)
+    },
+
     // `observeDeep` catches both a change to the `documents` map itself
     // (an entry added or removed) and a change inside one nested entry
     // (a rename, a derived-title update, a timestamp bump), which is
     // exactly the set of changes the sidebar needs to repaint for.
+    // Unit 27D: the groups map too, for the group sections of the sidebar.
+    // A change inside one transaction that touches both maps, for example
+    // a group delete, calls `listener` twice.
     subscribe(listener: () => void): () => void {
       const handler = (): void => listener()
       documents.observeDeep(handler)
-      return () => documents.unobserveDeep(handler)
+      groups.observeDeep(handler)
+      return () => {
+        documents.unobserveDeep(handler)
+        groups.unobserveDeep(handler)
+      }
     },
 
     // `observe`, not `observeDeep`: an entry leaves the index only through
@@ -353,8 +461,8 @@ export function createDocumentIndexClient(): DocumentIndexClient {
       return () => documents.unobserve(handler)
     },
 
-    createDocument(title): string {
-      return createDocumentEntry(documents, title ? { title } : {})
+    createDocument(title, options = {}): string {
+      return createDocumentEntry(documents, { ...options, ...(title ? { title } : {}) })
     },
 
     renameDocument(id, title) {
@@ -369,6 +477,45 @@ export function createDocumentIndexClient(): DocumentIndexClient {
       return setDocumentPinnedEntry(documents, id, pinned)
     },
 
+    setDocumentTemplate(id, template) {
+      return setDocumentTemplateEntry(documents, id, template)
+    },
+
+    setDocumentGroup(id, groupId) {
+      // WHY the check: a move into a group that another machine just
+      // deleted does nothing.
+      if (groupId !== null && !groups.has(groupId)) return false
+      return setDocumentGroupEntry(documents, id, groupId)
+    },
+
+    createGroup(name) {
+      return createGroupEntry(groups, name)
+    },
+
+    renameGroup(id, name) {
+      return renameGroupEntry(groups, id, name)
+    },
+
+    deleteGroup(id) {
+      let deleted = false
+      syncClient.doc.transact(() => {
+        deleted = deleteGroupEntry(groups, documents, id)
+      })
+      return deleted
+    },
+
+    moveGroup(id, toIndex) {
+      let moved = false
+      syncClient.doc.transact(() => {
+        moved = moveGroupEntry(groups, id, toIndex)
+      })
+      return moved
+    },
+
+    findDailyNote(date) {
+      return findDailyNoteId(documents, date)
+    },
+
     deleteDocument(id): void {
       scheduler.cancel(id)
       deleteDocumentEntry(documents, id)
@@ -379,7 +526,7 @@ export function createDocumentIndexClient(): DocumentIndexClient {
     },
 
     restoreDocument(snapshot, id) {
-      return restoreDocumentEntry(documents, snapshot, id)
+      return restoreDocumentEntry(documents, snapshot, id, (groupId) => groups.has(groupId))
     },
 
     resolveDocumentId(id) {

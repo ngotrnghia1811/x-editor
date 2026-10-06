@@ -1,5 +1,5 @@
 import * as Y from "yjs"
-import type { DocumentSummary } from "../documents/document-index"
+import { isDailyDate, isGroupId, type DocumentSummary } from "../documents/document-index"
 import type { HubDeleteAnswer, RoomDeleteBody, RoomDeleteMetadata } from "./hub-http"
 
 // Unit 25A: the queue of the hub deletes of this machine. Each delete of a
@@ -98,8 +98,19 @@ export function seenStateVectorOf(state: Uint8Array | null): string | null {
 
 // The index fields of a kept delete, for the entry that `onKept` adds back.
 export function summaryOfQueuedDelete(entry: QueuedHubDelete): DocumentSummary {
-  const { title, titleIsExplicit, createdAt, updatedAt, pinned, formerIds } = entry.body
-  return { id: entry.room, title, titleIsExplicit, createdAt, updatedAt, pinned, ...(formerIds && formerIds.length > 0 ? { formerIds } : {}) }
+  const { title, titleIsExplicit, createdAt, updatedAt, pinned, formerIds, groupId, template, dailyDate } = entry.body
+  return {
+    id: entry.room,
+    title,
+    titleIsExplicit,
+    createdAt,
+    updatedAt,
+    pinned,
+    ...(formerIds && formerIds.length > 0 ? { formerIds } : {}),
+    ...(groupId ? { groupId } : {}),
+    ...(template === true ? { template: true } : {}),
+    ...(dailyDate ? { dailyDate } : {}),
+  }
 }
 
 export interface HubDeleteQueueOptions {
@@ -145,6 +156,10 @@ function parseEntry(text: string | null): QueuedHubDelete | null {
         updatedAt: typeof body["updatedAt"] === "number" ? body["updatedAt"] : 0,
         pinned: body["pinned"] === true,
         ...(formerIds.length > 0 ? { formerIds } : {}),
+        // Unit 27D, W2.
+        ...(isGroupId(body["groupId"]) ? { groupId: body["groupId"] } : {}),
+        ...(body["template"] === true ? { template: true } : {}),
+        ...(isDailyDate(body["dailyDate"]) ? { dailyDate: body["dailyDate"] } : {}),
         ...(typeof vector === "string" ? { seenStateVector: vector } : {}),
         ...(typeof copiedTo === "string" ? { copiedTo } : {}),
       },

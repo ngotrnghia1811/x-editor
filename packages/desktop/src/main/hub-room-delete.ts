@@ -70,13 +70,18 @@ const MAX_STATE_VECTOR_TEXT_LENGTH = 900 * 1024
 const BASE64_PATTERN = /^[A-Za-z0-9+/]*={0,2}$/
 // Unit 27C: the same limit as the editor and the hub.
 const MAX_FORMER_IDS = 20
+// Unit 27D: the same shapes as the editor (`packages/editor/src/documents/
+// index-fields.ts`) and the hub.
+const GROUP_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/
+const DAILY_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
 
 // Unit 24B: the index fields that the hub keeps with a trash item. They
 // arrive from the renderer, so only these fields, with these types, go on
 // to the hub. Returns null for a value that is not an object.
 // Unit 25A: plus `seenStateVector`, the base64 state vector of the document
 // that a queued delete names, and `copiedTo`, the new room of an undo
-// (`packages/hub/src/server.ts`). Unit 27C: plus `formerIds`.
+// (`packages/hub/src/server.ts`). Unit 27C: plus `formerIds`. Unit 27D: plus
+// `groupId`, `template`, and `dailyDate`.
 export function roomDeleteBody(metadata: unknown): string | null {
   if (typeof metadata !== "object" || metadata === null) return null
   const record = metadata as Record<string, unknown>
@@ -91,6 +96,8 @@ export function roomDeleteBody(metadata: unknown): string | null {
   const formerIds = Array.isArray(rawFormerIds)
     ? rawFormerIds.filter((id): id is string => typeof id === "string" && validateRoomName(id).valid && !id.startsWith("__")).slice(-MAX_FORMER_IDS)
     : []
+  const groupId = record["groupId"]
+  const dailyDate = record["dailyDate"]
   return JSON.stringify({
     title: typeof record["title"] === "string" ? record["title"].slice(0, 1000) : null,
     titleIsExplicit: record["titleIsExplicit"] === true,
@@ -98,6 +105,11 @@ export function roomDeleteBody(metadata: unknown): string | null {
     updatedAt: number(record["updatedAt"]),
     pinned: record["pinned"] === true,
     ...(formerIds.length === 0 ? {} : { formerIds }),
+    // Unit 27D, W2: the group, the template mark, and the daily date. The hub
+    // checks them again (`packages/hub/src/trash.ts`).
+    ...(typeof groupId === "string" && GROUP_ID_PATTERN.test(groupId) ? { groupId } : {}),
+    ...(record["template"] === true ? { template: true } : {}),
+    ...(typeof dailyDate === "string" && DAILY_DATE_PATTERN.test(dailyDate) ? { dailyDate } : {}),
     ...(seenStateVector === null ? {} : { seenStateVector }),
     ...(copiedTo === null ? {} : { copiedTo }),
   })

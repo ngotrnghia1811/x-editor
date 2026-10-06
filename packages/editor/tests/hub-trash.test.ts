@@ -71,6 +71,16 @@ describe("parseRestoreAnswer", () => {
     expect(older.ok && older.value.snapshot.formerIds).toBeUndefined()
   })
 
+  // Unit 27D, W2: the group, the template mark, and the daily date come
+  // back with a restore. A hub older than Unit 27D sends none of them.
+  it("reads the group, the template mark, and the daily date of a restore, in their own shapes only", () => {
+    const result = parseRestoreAnswer({ status: 200, body: { room: "r", deletedAt: 30, groupId: "g-1", template: true, dailyDate: "2026-10-05", state } })
+    expect(result.ok && result.value.snapshot).toMatchObject({ groupId: "g-1", template: true, dailyDate: "2026-10-05" })
+    const bad = parseRestoreAnswer({ status: 200, body: { room: "r", deletedAt: 30, groupId: "../g", template: 1, dailyDate: "today", state } })
+    const snapshot = bad.ok ? bad.value.snapshot : null
+    expect([snapshot?.groupId, snapshot?.template, snapshot?.dailyDate]).toEqual([undefined, undefined, undefined])
+  })
+
   it("uses the delete time for an item from an older editor with no times", () => {
     const result = parseRestoreAnswer({ status: 200, body: { room: "r", title: null, deletedAt: 30, state } })
     expect(result.ok && result.value.snapshot).toEqual({ id: "r", title: "Untitled", titleIsExplicit: false, createdAt: 30, updatedAt: 30, pinned: false })

@@ -1,7 +1,7 @@
 import { getHostHubBridge } from "../collab/host-hub-bridge"
 import { isReservedRoomName } from "../collab/room"
 import { UNTITLED } from "../documents/derive-title"
-import { withFormerId, type DocumentSummary } from "../documents/document-index"
+import { isDailyDate, isGroupId, withFormerId, type DocumentSummary } from "../documents/document-index"
 import { describeError } from "./describe-error"
 import { httpOriginFromHubUrl } from "./hub-http"
 
@@ -137,6 +137,12 @@ export function parseRestoreAnswer(answer: HubAnswer | null): TrashResult<Restor
     createdAt: finiteNumber(record["createdAt"]) ?? updatedAt,
     updatedAt,
     pinned: record["pinned"] === true,
+    // Unit 27D, W2: the group, the template mark, and the daily date. A hub
+    // older than Unit 27D sends none, and the document comes back with no
+    // group. The index keeps the group only when it still exists.
+    ...(isGroupId(record["groupId"]) ? { groupId: record["groupId"] } : {}),
+    ...(record["template"] === true ? { template: true } : {}),
+    ...(isDailyDate(record["dailyDate"]) ? { dailyDate: record["dailyDate"] } : {}),
   }
   // Unit 27C, W3: the old room and the earlier ids become former ids of the
   // new entry, so a link to any of them opens the restored document. A hub

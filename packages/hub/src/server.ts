@@ -920,6 +920,10 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         // opens the restored document.
         formerRoom: entry.room,
         formerIds: entry.formerIds,
+        // Unit 27D, W2: the group, the template mark, and the daily date.
+        groupId: entry.groupId,
+        template: entry.template,
+        dailyDate: entry.dailyDate,
         state: Buffer.from(item.state).toString("base64"),
       })
     } catch (error) {

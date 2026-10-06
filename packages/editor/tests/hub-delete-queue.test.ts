@@ -161,6 +161,19 @@ describe("createHubDeleteQueue", () => {
     expect(summaryOfQueuedDelete(second.kept[0] as QueuedHubDelete).formerIds).toEqual(["older-id"])
   })
 
+  // Unit 27D, W2: the group, the template mark, and the daily date go with
+  // the delete too, and come back with a kept delete.
+  it("keeps the group, the template mark, and the daily date of a delete across a restart, and in a kept delete", async () => {
+    const storage = createStorage()
+    const first = setup([], {}, storage)
+    first.setOnline(false)
+    first.queue.add("room-a", { ...META, groupId: "g-1", template: true, dailyDate: "2026-10-05" }, null)
+    const second = setup([{ status: 409 }], {}, storage)
+    expect(second.queue.entries()[0]?.body).toMatchObject({ groupId: "g-1", template: true, dailyDate: "2026-10-05" })
+    await second.queue.flush()
+    expect(summaryOfQueuedDelete(second.kept[0] as QueuedHubDelete)).toMatchObject({ groupId: "g-1", template: true, dailyDate: "2026-10-05" })
+  })
+
   it("keeps the delete of each tab: two queues on one storage lose no entry", async () => {
     const storage = createStorage()
     const tabA = setup([], {}, storage)

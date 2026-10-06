@@ -105,6 +105,15 @@ describe("roomDeleteBody (Unit 24B, Unit 25A)", () => {
     expect(none["formerIds"]).toBeUndefined()
   })
 
+  // Unit 27D, W2: the group, the template mark, and the daily date of the
+  // document, only in their own shapes.
+  it("passes on the group id, the template mark, and the daily date in their own shapes only", () => {
+    const body = JSON.parse(roomDeleteBody({ title: "T", groupId: "g-1", template: true, dailyDate: "2026-10-05" }) ?? "null") as Record<string, unknown>
+    expect(body).toMatchObject({ groupId: "g-1", template: true, dailyDate: "2026-10-05" })
+    const bad = JSON.parse(roomDeleteBody({ title: "T", groupId: "a/b", template: "yes", dailyDate: "Monday" }) ?? "null") as Record<string, unknown>
+    expect([bad["groupId"], bad["template"], bad["dailyDate"]]).toEqual([undefined, undefined, undefined])
+  })
+
   it("drops a state vector that is not base64 text", () => {
     for (const seenStateVector of [42, "not base64!", "A".repeat(900 * 1024 + 4)]) {
       const body = JSON.parse(roomDeleteBody({ title: "T", seenStateVector }) ?? "null") as Record<string, unknown>

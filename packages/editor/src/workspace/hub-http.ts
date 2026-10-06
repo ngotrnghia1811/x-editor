@@ -25,11 +25,23 @@ export function httpOriginFromHubUrl(hubUrl: string): string | null {
 // the trash can show the title of the document.
 // Unit 27C, W3: plus the former ids, so a restore from the trash keeps the
 // links to the old ids working.
-export type RoomDeleteMetadata = Pick<DocumentSummary, "title" | "titleIsExplicit" | "createdAt" | "updatedAt" | "pinned" | "formerIds">
+// Unit 27D, W2: plus the group, the template mark, and the daily date, so a
+// restore puts the document back where it was.
+export type RoomDeleteMetadata = Pick<DocumentSummary, "title" | "titleIsExplicit" | "createdAt" | "updatedAt" | "pinned" | "formerIds" | "groupId" | "template" | "dailyDate">
 
 export function roomDeleteMetadata(snapshot: DocumentSummary): RoomDeleteMetadata {
-  const { title, titleIsExplicit, createdAt, updatedAt, pinned, formerIds } = snapshot
-  return { title, titleIsExplicit, createdAt, updatedAt, pinned, ...(formerIds && formerIds.length > 0 ? { formerIds } : {}) }
+  const { title, titleIsExplicit, createdAt, updatedAt, pinned, formerIds, groupId, template, dailyDate } = snapshot
+  return {
+    title,
+    titleIsExplicit,
+    createdAt,
+    updatedAt,
+    pinned,
+    ...(formerIds && formerIds.length > 0 ? { formerIds } : {}),
+    ...(groupId ? { groupId } : {}),
+    ...(template === true ? { template: true } : {}),
+    ...(dailyDate ? { dailyDate } : {}),
+  }
 }
 
 // Unit 25A: the body of a delete. `seenStateVector` is the base64 state

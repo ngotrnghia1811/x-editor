@@ -46,7 +46,18 @@ export interface TrashMetadata {
   // earlier restores. A restore answers with them and with the old room
   // name, so a link to any old id still finds the document.
   formerIds: string[]
+  // Unit 27D, W2: the custom group, the template mark, and the daily date of
+  // the document. A restore answers with them, and the editor puts the
+  // document back into its group when the group still exists.
+  groupId: string | null
+  template: boolean
+  dailyDate: string | null
 }
+
+// Unit 27D: the same shapes as the editor (`packages/editor/src/documents/
+// index-fields.ts`).
+const GROUP_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/
+const DAILY_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
 
 // Unit 27C: the most former ids that the hub keeps, the same limit as the
 // editor (`MAX_FORMER_IDS` in `packages/editor/src/documents/document-index.ts`).
@@ -67,6 +78,9 @@ export const EMPTY_TRASH_METADATA: TrashMetadata = {
   updatedAt: null,
   pinned: false,
   formerIds: [],
+  groupId: null,
+  template: false,
+  dailyDate: null,
 }
 
 export function trashDir(dataDir: string): string {
@@ -105,6 +119,9 @@ export function parseTrashMetadata(value: unknown): TrashMetadata {
     updatedAt: finiteOrNull(record["updatedAt"]),
     pinned: record["pinned"] === true,
     formerIds: parseFormerIds(record["formerIds"]),
+    groupId: typeof record["groupId"] === "string" && GROUP_ID_PATTERN.test(record["groupId"]) ? record["groupId"] : null,
+    template: record["template"] === true,
+    dailyDate: typeof record["dailyDate"] === "string" && DAILY_DATE_PATTERN.test(record["dailyDate"]) ? record["dailyDate"] : null,
   }
 }
 
