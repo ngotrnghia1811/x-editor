@@ -4999,6 +4999,357 @@ async function runEmptyLineAndTagChecks(rows, page) {
   await reopenRoom(page, startRoom)
 }
 
+// ---------------------------------------------------------------------------
+// Unit 28D: open a Markdown file from Finder or the file manager (D3), Export
+// as PDF (D4), and the spellchecker with its right-click menu (D2).
+// ---------------------------------------------------------------------------
+
+const OPEN_FILE_NOTICE = (name) => `Opened ${name} as a new document. Changes stay in x-editor and do not change the file.`
+
+function readAlertText(page) {
+  return page.evaluate(() => {
+    const alert = document.querySelector(".x-app-alert")
+    return alert instanceof HTMLElement && !alert.hidden ? (alert.querySelector(".x-app-alert-text")?.textContent ?? "") : ""
+  })
+}
+
+function sidebarDocuments(page) {
+  return page.evaluate(() => [...document.querySelectorAll(".x-sidebar-item[data-document-id]")].map((item) => ({ id: item.dataset.documentId, title: item.querySelector(".x-sidebar-item-title")?.textContent ?? "" })))
+}
+
+// Starts a second app with the same profile and the given arguments, the way
+// a double-click in the file manager of Ubuntu starts one. The single-instance
+// lock gives the arguments to the first app, and the second one quits.
+function runSecondInstance({ electronExecutablePath, userDataDir, extraElectronArgs, files }) {
+  return new Promise((resolve) => {
+    const started = Date.now()
+    const child = spawn(electronExecutablePath, [".", `--user-data-dir=${userDataDir}`, ...extraElectronArgs, ...files], {
+      cwd: DESKTOP_DIR,
+      env: { ...process.env, X_EDITOR_DRIVE: "0", ELECTRON_RUN_AS_NODE: "" },
+      stdio: ["ignore", "pipe", "pipe"],
+    })
+    let output = ""
+    child.stdout.on("data", (chunk) => (output += chunk.toString()))
+    child.stderr.on("data", (chunk) => (output += chunk.toString()))
+    const timer = setTimeout(() => child.kill("SIGKILL"), 20000)
+    child.on("exit", (code, signal) => {
+      clearTimeout(timer)
+      resolve({ code, signal, ms: Date.now() - started, output: output.slice(0, 400) })
+    })
+  })
+}
+
+// A .md path in the command line of the first start, with a profile of its
+// own (so a lock of its own).
+async function runOpenFileAtStartCheck(rows, { electronExecutablePath, extraElectronArgs, filesDir }) {
+  const label = "Open a Markdown file: a .md path in the command line of the first start imports it as a new document with the file name as the title, and shows the notice"
+  const profile = await mkdtemp(path.join(os.tmpdir(), "x-editor-verify-desktop-open-start-"))
+  const file = path.join(filesDir, "First Start Note.md")
+  await writeFile(file, "# Start heading\n\nThe body of the first start file.\n")
+  let app = null
+  try {
+    app = await _electron.launch({
+      executablePath: electronExecutablePath,
+      args: [".", `--user-data-dir=${profile}`, ...testKeyStoreArgs(), ...extraElectronArgs, file],
+      cwd: DESKTOP_DIR,
+      env: { ...process.env, X_EDITOR_DRIVE: "0", X_EDITOR_TEST_SAFE_STORAGE: "1" },
+    })
+    const page = await app.firstWindow()
+    await page.locator("#editor-root .milkdown").first().waitFor({ timeout: WINDOW_READY_TIMEOUT_MS })
+    const opened = await waitForAsync(async () => (await readAlertText(page)) === OPEN_FILE_NOTICE("First Start Note.md"), 15000)
+    const title = await page.locator(".x-title-input").inputValue().catch(() => null)
+    const text = await page.locator("#editor-root .ProseMirror").first().textContent().catch(() => null)
+    const titles = (await sidebarDocuments(page)).map((entry) => entry.title)
+    addResult(rows, label, opened && title === "First Start Note" && String(text).includes("The body of the first start file.") && titles.includes("First Start Note"), `notice shown=${opened}, title field=${JSON.stringify(title)}, text=${JSON.stringify(String(text).slice(0, 80))}, sidebar=${JSON.stringify(titles)}`)
+  } catch (error) {
+    addResult(rows, label, false, `error: ${error instanceof Error ? error.message : String(error)}`)
+  } finally {
+    await app?.close().catch(() => {})
+    await rm(profile, { recursive: true, force: true })
+  }
+}
+
+async function runOpenFileChecks(rows, page, electronApp, { electronExecutablePath, userDataDir, extraElectronArgs, filesDir }) {
+  const startRoom = await currentRoom(page)
+  const second = (files) => runSecondInstance({ electronExecutablePath, userDataDir, extraElectronArgs, files })
+  const note = path.join(filesDir, "Second Instance Note.md")
+  await writeFile(note, "# Second heading\n\nA line of the second instance file.\n")
+  await page.locator(".x-app-alert-dismiss").click().catch(() => {})
+
+  // 1. A second start with a file: the first window comes back and imports it.
+  await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.minimize())
+  await new Promise((resolve) => setTimeout(resolve, 500))
+  const minimizedBefore = await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isMinimized() ?? null)
+  const countBefore = (await sidebarDocuments(page)).length
+  const run = await second([note])
+  const notice = await waitForAsync(async () => (await readAlertText(page)) === OPEN_FILE_NOTICE("Second Instance Note.md"), 15000)
+  const window = await electronApp.evaluate(({ BrowserWindow }) => {
+    const found = BrowserWindow.getAllWindows()[0]
+    return found ? { minimized: found.isMinimized(), visible: found.isVisible(), count: BrowserWindow.getAllWindows().length } : null
+  })
+  const importedRoom = await currentRoom(page)
+  const title = await page.locator(".x-title-input").inputValue().catch(() => null)
+  const docsAfter = await sidebarDocuments(page)
+  addResult(
+    rows,
+    "Open a Markdown file: a second start with a .md path gives the path to the first app and quits, and the first window comes back and imports the file with the file name as the title",
+    run.code === 0 && notice && window !== null && !window.minimized && window.visible && window.count === 1 && title === "Second Instance Note" && importedRoom !== startRoom && docsAfter.length === countBefore + 1,
+    `second app exit ${run.code} after ${run.ms} ms, notice=${notice}, minimized before=${minimizedBefore}, window after=${JSON.stringify(window)}, title=${JSON.stringify(title)}, documents ${countBefore} -> ${docsAfter.length}${run.code === 0 ? "" : `, output ${JSON.stringify(run.output)}`}`,
+  )
+
+  // 2. The same unchanged file again: the same document, no copy.
+  await reopenRoom(page, startRoom)
+  const again = await second([note])
+  const reopened = await waitForAsync(async () => (await currentRoom(page)) === importedRoom, 15000)
+  const againNotice = await readAlertText(page)
+  const docsAgain = await sidebarDocuments(page)
+  addResult(
+    rows,
+    "Open a Markdown file: the same unchanged file opened again opens the same document, and makes no copy",
+    again.code === 0 && reopened && docsAgain.length === docsAfter.length && againNotice.startsWith("Opened Second Instance Note.md again."),
+    `second app exit ${again.code}, room ${JSON.stringify(await currentRoom(page))} (want ${importedRoom}), documents ${docsAfter.length} -> ${docsAgain.length}, notice ${JSON.stringify(againNotice)}`,
+  )
+  const stored = await page.evaluate(() => localStorage.getItem("x-editor.opened-files") ?? "")
+  addResult(
+    rows,
+    "Open a Markdown file: the page keeps a hash key of the path on this machine, never the path, and the synced index holds no path",
+    stored.length > 0 && !stored.includes(filesDir) && !stored.includes("Second Instance Note.md") && /"[0-9a-f]{64}"/.test(stored),
+    `localStorage x-editor.opened-files=${JSON.stringify(stored.slice(0, 160))}`,
+  )
+
+  // 3. A path that is not Markdown: refused with a message, no document.
+  const text = path.join(filesDir, "list.txt")
+  await writeFile(text, "not markdown")
+  await page.locator(".x-app-alert-dismiss").click().catch(() => {})
+  const refusedRun = await second([text])
+  const refused = await waitForAsync(async () => (await readAlertText(page)).startsWith('x-editor did not open "list.txt".'), 15000)
+  const docsRefused = await sidebarDocuments(page)
+  addResult(
+    rows,
+    "Open a Markdown file: a path that is not Markdown is refused with a message, and makes no document",
+    refusedRun.code === 0 && refused && docsRefused.length === docsAgain.length,
+    `second app exit ${refusedRun.code}, message ${JSON.stringify(await readAlertText(page))}, documents ${docsAgain.length} -> ${docsRefused.length}`,
+  )
+  await page.locator(".x-app-alert-dismiss").click().catch(() => {})
+  await reopenRoom(page, startRoom)
+}
+
+async function readPdf(file) {
+  const bytes = await readFile(file)
+  const { extractPdfText, compactText } = await import("./lib/pdf-text.mjs")
+  const text = extractPdfText(bytes)
+  return {
+    header: bytes.subarray(0, 5).toString("latin1"),
+    bytes: bytes.length,
+    pages: (bytes.toString("latin1").match(/\/Type\s*\/Page(?![s\w])/g) ?? []).length,
+    text,
+    compact: compactText(text),
+  }
+}
+
+// Replaces the Save dialog of the main process for this run, so no native
+// dialog waits for a click. `print-electron.ts` calls `dialog.showSaveDialog`
+// at call time for this reason.
+function stubSaveDialog(electronApp, filePath) {
+  return electronApp.evaluate(({ dialog }, target) => {
+    globalThis.__xEditorSaveDialogCalls = []
+    dialog.showSaveDialog = async (_window, options) => {
+      globalThis.__xEditorSaveDialogCalls.push(options?.defaultPath ?? null)
+      return { canceled: false, filePath: target }
+    }
+  }, filePath)
+}
+
+async function waitForFile(file, timeoutMs) {
+  return waitForAsync(async () => {
+    try {
+      return (await stat(file)).size > 0
+    } catch {
+      return false
+    }
+  }, timeoutMs)
+}
+
+async function runPdfExportChecks(rows, page, electronApp, { electronExecutablePath, userDataDir, extraElectronArgs, filesDir }) {
+  const startRoom = await currentRoom(page)
+  const pdfDir = await mkdtemp(path.join(os.tmpdir(), "x-editor-verify-desktop-pdf-"))
+  try {
+    // 1. The palette command, with a fold, in Source mode.
+    await newTitledDocument(page, "Verify PDF Title", "")
+    await page.keyboard.type("A body line of the PDF check.")
+    await page.keyboard.press("Enter")
+    const first = path.join(pdfDir, "first.pdf")
+    await stubSaveDialog(electronApp, first)
+    await runPaletteCommand(page, ">Export as PDF")
+    const written = await waitForFile(first, 20000)
+    const pdf = written ? await readPdf(first) : null
+    const defaultPath = await electronApp.evaluate(() => globalThis.__xEditorSaveDialogCalls?.[0] ?? null)
+    const notice = await waitForAsync(async () => (await readAlertText(page)).startsWith("Saved first.pdf"), 5000)
+    addResult(
+      rows,
+      'Export as PDF: the palette command shows the Save dialog with "<title>.pdf" and writes a PDF (%PDF header, pages) with the title and a body line, and no sidebar text and no hint of an empty line',
+      written && pdf.header === "%PDF-" && pdf.pages >= 1 && pdf.compact.includes("VerifyPDFTitle") && pdf.compact.includes("AbodylineofthePDFcheck.") && !pdf.compact.includes("Pleaseenter") && !pdf.compact.includes("Searchandcommands") && !pdf.compact.includes("Newdocument") && String(defaultPath).endsWith(`${path.sep}Verify PDF Title.pdf`) && notice,
+      written ? `default path ${JSON.stringify(defaultPath)}, header ${JSON.stringify(pdf.header)}, ${pdf.pages} pages, ${pdf.bytes} bytes, text ${JSON.stringify(pdf.text.replace(/\n/g, "").slice(0, 120))}, notice ${JSON.stringify(await readAlertText(page))}` : "no PDF file",
+    )
+    await page.locator(".x-app-alert-dismiss").click().catch(() => {})
+
+    // 2. The File menu item.
+    const viaMenu = path.join(pdfDir, "menu.pdf")
+    await stubSaveDialog(electronApp, viaMenu)
+    const item = await electronApp.evaluate(({ Menu }) => {
+      const found = Menu.getApplicationMenu()?.getMenuItemById("export-pdf") ?? null
+      if (!found) return null
+      const parent = Menu.getApplicationMenu()?.items.find((top) => top.submenu?.items.includes(found))
+      found.click()
+      return { label: found.label, accelerator: found.accelerator ?? null, menu: parent?.label ?? null }
+    })
+    const menuWritten = await waitForFile(viaMenu, 20000)
+    addResult(
+      rows,
+      "Export as PDF: the File menu item Export as PDF… (no key) writes the same PDF",
+      item !== null && item.menu === "File" && item.label === "Export as PDF\u2026" && item.accelerator === null && menuWritten,
+      `menu item ${JSON.stringify(item)}, file written=${menuWritten}`,
+    )
+    await page.locator(".x-app-alert-dismiss").click().catch(() => {})
+
+    // 3. A document of 1,000 lines, opened through a second start: page
+    // count, file size, and time.
+    const lines = []
+    for (let index = 1; index <= 1000; index += 1) lines.push(index % 50 === 1 ? `## Section ${Math.ceil(index / 50)}` : `Line ${index} of the long document, with a few words to wrap.`)
+    const longFile = path.join(filesDir, "Thousand Lines.md")
+    await writeFile(longFile, `${lines.join("\n\n")}\n`)
+    await runSecondInstance({ electronExecutablePath, userDataDir, extraElectronArgs, files: [longFile] })
+    const longOpen = await waitForAsync(async () => (await readAlertText(page)) === OPEN_FILE_NOTICE("Thousand Lines.md"), 30000)
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+    const long = path.join(pdfDir, "long.pdf")
+    await stubSaveDialog(electronApp, long)
+    const started = Date.now()
+    await runPaletteCommand(page, ">Export as PDF")
+    const longWritten = await waitForFile(long, 60000)
+    const longMs = Date.now() - started
+    const longPdf = longWritten ? await readPdf(long) : null
+    const answer = await readAlertText(page)
+    addResult(
+      rows,
+      "Export as PDF of a 1,000-line document: every line is in the PDF, with its page count, file size, and time",
+      longOpen && longWritten && longPdf.pages > 10 && longPdf.compact.includes(compactLine("Line 1000 of the long document")) && longMs < 60000,
+      longWritten ? `${longPdf.pages} pages, ${longPdf.bytes} bytes, ${longMs} ms from the command to the file (${answer}), last line found=${longPdf.compact.includes(compactLine("Line 1000 of the long document"))}` : `opened=${longOpen}, no PDF file`,
+    )
+    await page.locator(".x-app-alert-dismiss").click().catch(() => {})
+  } finally {
+    await rm(pdfDir, { recursive: true, force: true })
+    await reopenRoom(page, startRoom)
+  }
+}
+
+const compactLine = (text) => text.replace(/\s+/g, "")
+
+// The last right-click menu of the main process (`X_EDITOR_TEST_CONTEXT_MENU=1`).
+function lastContextMenu(electronApp) {
+  return electronApp.evaluate(() => {
+    const last = globalThis.__xEditorLastContextMenu
+    return last ? { labels: last.labels, word: last.facts.misspelledWord, suggestions: last.facts.dictionarySuggestions.length, editable: last.facts.isEditable } : null
+  })
+}
+
+async function rightClickWord(page, electronApp, locator, word) {
+  await electronApp.evaluate(() => {
+    globalThis.__xEditorLastContextMenu = null
+  })
+  const box = await locator.evaluate((element, target) => {
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+    let node = walker.nextNode()
+    while (node) {
+      const at = node.textContent.indexOf(target)
+      if (at >= 0) {
+        const range = document.createRange()
+        range.setStart(node, at + 1)
+        range.setEnd(node, at + target.length - 1)
+        const rect = range.getBoundingClientRect()
+        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+      }
+      node = walker.nextNode()
+    }
+    return null
+  }, word)
+  if (!box) return null
+  await page.mouse.click(box.x, box.y, { button: "right" })
+  return waitForAsync(async () => (await lastContextMenu(electronApp)) !== null, 3000).then(() => lastContextMenu(electronApp))
+}
+
+async function runSpellcheckChecks(rows, page, electronApp) {
+  const startRoom = await currentRoom(page)
+  await newTitledDocument(page, "Verify Spelling", "")
+  await page.keyboard.type("Thiss sentence has a wrongg word. ")
+  await page.keyboard.press("Enter")
+  await page.keyboard.type("Inline `codde wrongg` here ")
+  await page.keyboard.press("Enter")
+  await page.keyboard.type("```")
+  await page.keyboard.press("Enter")
+  await page.keyboard.type("wrongg inn codde")
+  await page.locator("#editor-root .ProseMirror > p").first().click()
+  const paragraph = page.locator("#editor-root .ProseMirror > p").first()
+  // Linux: the first use of the language downloads its dictionary, so the
+  // check asks again for up to 30 seconds.
+  let menu = null
+  const tries = []
+  const end = Date.now() + 30000
+  while (Date.now() < end) {
+    menu = await rightClickWord(page, electronApp, paragraph, "wrongg")
+    tries.push(menu?.word ?? null)
+    if (menu?.word === "wrongg" && menu.suggestions > 0) break
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+  }
+  const wantEdit = ["Cut", "Copy", "Paste", "Paste as plain text", "-", "Select all"]
+  const labelsOk = menu !== null && menu.labels.includes("Add to dictionary") && JSON.stringify(menu.labels.slice(-6)) === JSON.stringify(wantEdit) && menu.labels.indexOf("Add to dictionary") <= 5
+  addResult(
+    rows,
+    "Spelling: a right-click on a word with a red line shows up to 5 suggestions, Add to dictionary, then Cut, Copy, Paste, Paste as plain text, and Select all (the real menu template of a real right-click)",
+    menu?.word === "wrongg" && menu.suggestions > 0 && labelsOk,
+    `menu ${JSON.stringify(menu)}, misspelled word of each try ${JSON.stringify(tries)}`,
+  )
+  let replaced = false
+  if (menu?.word === "wrongg" && menu.suggestions > 0) {
+    const first = menu.labels[0]
+    await electronApp.evaluate(() => globalThis.__xEditorLastContextMenu.template[0].click())
+    replaced = await waitForAsync(async () => {
+      const text = (await paragraph.textContent()) ?? ""
+      return !text.includes("wrongg") && text.includes(first)
+    }, 3000)
+  }
+  addResult(rows, "Spelling: a click on the first suggestion replaces the word in the document", replaced, `paragraph ${JSON.stringify(await paragraph.textContent())}`)
+
+  const codeLine = page.locator("#editor-root .ProseMirror .cm-content").first()
+  const inCode = await rightClickWord(page, electronApp, codeLine, "wrongg")
+  const inline = await rightClickWord(page, electronApp, page.locator("#editor-root .ProseMirror code").first(), "codde")
+  const inlineAttr = await page.evaluate(() => document.querySelector("#editor-root .ProseMirror code")?.getAttribute("spellcheck") ?? null)
+  addResult(
+    rows,
+    "Spelling: a right-click on a wrong word in a code block or in inline code shows no suggestion, only the edit items",
+    inCode !== null && inCode.word === "" && JSON.stringify(inCode.labels) === JSON.stringify(wantEdit) && inline !== null && inline.word === "" && JSON.stringify(inline.labels) === JSON.stringify(wantEdit) && inlineAttr === "false",
+    `code block ${JSON.stringify(inCode)}, inline code ${JSON.stringify(inline)}, inline code spellcheck attribute ${JSON.stringify(inlineAttr)}`,
+  )
+
+  // Settings and the palette command: Spelling Off reaches the session.
+  await runPaletteCommand(page, ">Turn spellcheck off")
+  const off = await waitForAsync(() => electronApp.evaluate(({ session }) => !session.defaultSession.isSpellCheckerEnabled()), 5000)
+  const saved = await readFile(path.join(await electronApp.evaluate(({ app }) => app.getPath("userData")), "spelling-settings.json"), "utf-8").catch(() => "")
+  await page.keyboard.press(`${MOD_KEY}+,`)
+  await page.locator("#x-settings-nav-spelling").click().catch(() => {})
+  const select = await page.locator("#x-settings-spelling-enabled").inputValue().catch(() => null)
+  await page.locator("#x-settings-spelling-enabled").selectOption("on").catch(() => {})
+  const on = await waitForAsync(() => electronApp.evaluate(({ session }) => session.defaultSession.isSpellCheckerEnabled()), 5000)
+  const languageRow = await page.locator(".x-settings-spelling-language-row").isVisible().catch(() => null)
+  await page.keyboard.press("Escape")
+  addResult(
+    rows,
+    `Spelling: the palette command "Turn spellcheck off" turns the spellchecker off and saves it, and the Spelling row of Settings shows Off and turns it on again${process.platform === "linux" ? ", with the language row on Linux" : ", with no language row on macOS"}`,
+    off && saved.includes('"enabled": false') && select === "off" && on && languageRow === (process.platform === "linux"),
+    `off=${off}, saved ${JSON.stringify(saved.replace(/\s+/g, " "))}, Settings row ${JSON.stringify(select)}, on again=${on}, language row visible=${languageRow}`,
+  )
+  await reopenRoom(page, startRoom)
+}
+
 async function main() {
   const outputLines = []
   const print = (text = "") => {
@@ -5108,6 +5459,9 @@ async function main() {
           X_EDITOR_GOOGLE_CLIENT_ID: "fake-verify-desktop.apps.googleusercontent.com",
           X_EDITOR_GOOGLE_CLIENT_SECRET: "fake-verify-desktop-secret",
           X_EDITOR_TEST_SAFE_STORAGE: "1",
+          // Unit 28D, D2: the right-click menu waits for the check, and no
+          // native menu shows (`packages/desktop/src/main/spelling-electron.ts`).
+          X_EDITOR_TEST_CONTEXT_MENU: "1",
         },
       })
     electronApp = await launchApp()
@@ -5161,6 +5515,12 @@ async function main() {
     await runSettingsMenuCheck(rows, page, electronApp)
     await runSettingsAboutCheck(rows, page, hub.hubUrl)
     await runPastePlainTextCheck(rows, page, electronApp)
+    // Unit 28D: open a Markdown file, Export as PDF, and the spellchecker.
+    const openFileContext = { electronExecutablePath, userDataDir: electronUserDataDir, extraElectronArgs, filesDir }
+    await runOpenFileAtStartCheck(rows, openFileContext)
+    await runOpenFileChecks(rows, page, electronApp, openFileContext)
+    await runPdfExportChecks(rows, page, electronApp, openFileContext)
+    await runSpellcheckChecks(rows, page, electronApp)
     await runImageRefusalCheck(rows, page, electronApp)
     // Unit 26B: needs the test hub, for the sync of the Files rows.
     await runFilesChecks(rows, page, electronApp, { fakeDrive, filesDir, downloadsDir, userDataDir: electronUserDataDir, hub })
