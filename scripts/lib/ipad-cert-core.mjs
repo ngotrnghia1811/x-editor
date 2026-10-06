@@ -123,7 +123,7 @@ export function chooseCaroot({ optionCaroot, env, platform, home, repoRoot }) {
 export function carootInRepoMessage(caroot, repoRoot, platform, home) {
   const safe = safeCaroot(platform, home)
   return [
-    `The mkcert CA folder (CAROOT) ${caroot} is inside the repository ${path.resolve(repoRoot)}, so the CA key could reach a commit. The tool did not run mkcert.`,
+    `The mkcert CA folder (CAROOT) ${caroot} is inside the repository ${path.resolve(repoRoot)}, and a CA key there can reach a commit. The tool did not run mkcert.`,
     `Keep the CA in ${safe}. Run the tool again with that folder, for example:`,
     `  CAROOT="${safe}" node scripts/ipad-cert.mjs --user-data-dir "$HOME/Library/Application Support/@x-editor/desktop"`,
   ].join("\n")
