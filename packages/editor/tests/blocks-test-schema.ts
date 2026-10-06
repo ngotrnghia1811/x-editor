@@ -1,0 +1,172 @@
+import { Schema, type Node as PMNode } from "@milkdown/kit/prose/model"
+import type { ParserState, SerializerState } from "@milkdown/kit/transformer"
+import { TOGGLE_MDAST_TYPE, type MdNode } from "../src/toggle/toggle-markdown"
+import { TOGGLE_BLOCK_SPEC, TOGGLE_TITLE_SPEC } from "../src/toggle/toggle-spec"
+
+// Unit 28C: a schema with the real node names of `@milkdown/preset-commonmark`
+// and the real specs of the toggle block (`toggle/toggle-spec.ts`), for the
+// tests of the folds and of the toggle block. Each node carries the
+// `parseMarkdown` and `toMarkdown` parts that `@milkdown/transformer` reads,
+// so the Markdown tests run the real parser and serializer of Milkdown with
+// remark, with no editor and no DOM. The runners do what the runners of
+// `@milkdown/preset-commonmark` do for these nodes. This file's name does
+// not match `*.test.ts`.
+
+type P = ParserState
+type S = SerializerState
+type MdRaw = { type: string; children?: MdRaw[]; value?: string; depth?: number; ordered?: boolean; title?: string }
+
+const md = (name: string) => (node: MdRaw) => node.type === name
+const pm = (name: string) => (node: PMNode) => node.type.name === name
+
+export const blocksSchema = new Schema({
+  nodes: {
+    doc: {
+      content: "block+",
+      parseMarkdown: { match: md("root"), runner: (state: P, node: MdRaw, type: never) => state.injectRoot(node as never, type) },
+      toMarkdown: { match: pm("doc"), runner: (state: S, node: PMNode) => state.openNode("root").next(node.content) },
+    },
+    paragraph: {
+      group: "block",
+      content: "inline*",
+      parseMarkdown: {
+        match: md("paragraph"),
+        runner: (state: P, node: MdRaw, type: never) => state.openNode(type).next(node.children as never).closeNode(),
+      },
+      toMarkdown: {
+        match: pm("paragraph"),
+        runner: (state: S, node: PMNode) => {
+          // The rule of `markdown/plain-empty-lines.ts`: an empty paragraph
+          // gives no Markdown.
+          if (node.content.size === 0) {
+            const parent = state.top() as { children?: unknown[] } | undefined
+            if (parent && !parent.children) parent.children = []
+            return
+          }
+          state.openNode("paragraph").next(node.content).closeNode()
+        },
+      },
+    },
+    heading: {
+      group: "block",
+      content: "inline*",
+      attrs: { level: { default: 1 } },
+      parseMarkdown: {
+        match: md("heading"),
+        runner: (state: P, node: MdRaw, type: never) => state.openNode(type, { level: node.depth }).next(node.children as never).closeNode(),
+      },
+      toMarkdown: {
+        match: pm("heading"),
+        runner: (state: S, node: PMNode) => state.openNode("heading", undefined, { depth: node.attrs["level"] }).next(node.content).closeNode(),
+      },
+    },
+    bullet_list: {
+      group: "block",
+      content: "list_item+",
+      parseMarkdown: {
+        match: (node: MdRaw) => node.type === "list" && !node.ordered,
+        runner: (state: P, node: MdRaw, type: never) => state.openNode(type).next(node.children as never).closeNode(),
+      },
+      toMarkdown: {
+        match: pm("bullet_list"),
+        runner: (state: S, node: PMNode) => state.openNode("list", undefined, { ordered: false, spread: false }).next(node.content).closeNode(),
+      },
+    },
+    list_item: {
+      content: "paragraph block*",
+      defining: true,
+      parseMarkdown: {
+        match: md("listItem"),
+        runner: (state: P, node: MdRaw, type: never) => state.openNode(type).next(node.children as never).closeNode(),
+      },
+      toMarkdown: {
+        match: pm("list_item"),
+        runner: (state: S, node: PMNode) => state.openNode("listItem", undefined, { spread: false }).next(node.content).closeNode(),
+      },
+    },
+    blockquote: {
+      group: "block",
+      content: "block+",
+      defining: true,
+      parseMarkdown: {
+        match: md("blockquote"),
+        runner: (state: P, node: MdRaw, type: never) => state.openNode(type).next(node.children as never).closeNode(),
+      },
+      toMarkdown: { match: pm("blockquote"), runner: (state: S, node: PMNode) => state.openNode("blockquote").next(node.content).closeNode() },
+    },
+    toggle_title: {
+      ...TOGGLE_TITLE_SPEC,
+      parseMarkdown: { match: () => false, runner: () => undefined },
+      toMarkdown: { match: () => false, runner: () => undefined },
+    },
+    toggle_block: {
+      ...TOGGLE_BLOCK_SPEC,
+      // The same runners as `toggle/toggle-schema.ts`.
+      parseMarkdown: {
+        match: md(TOGGLE_MDAST_TYPE),
+        runner: (state: P, node: MdRaw, type: never) => {
+          const toggle = node as unknown as MdNode
+          state.openNode(type)
+          state.openNode(blocksSchema.nodes["toggle_title"] as never)
+          if (toggle.title) state.addText(toggle.title)
+          state.closeNode()
+          if ((toggle.children ?? []).length > 0) state.next(toggle.children as never)
+          else state.addNode(blocksSchema.nodes["paragraph"] as never)
+          state.closeNode()
+        },
+      },
+      toMarkdown: {
+        match: pm("toggle_block"),
+        runner: (state: S, node: PMNode) => {
+          state.openNode(TOGGLE_MDAST_TYPE, undefined, { title: node.firstChild?.textContent ?? "" })
+          node.forEach((child, _offset, index) => {
+            if (index > 0) state.next(child)
+          })
+          state.closeNode()
+        },
+      },
+    },
+    text: {
+      group: "inline",
+      parseMarkdown: { match: md("text"), runner: (state: P, node: MdRaw) => state.addText(node.value ?? "") },
+      toMarkdown: { match: pm("text"), runner: (state: S, node: PMNode) => state.addNode("text", undefined, node.text) },
+    },
+  },
+  marks: {},
+})
+
+const nodes = blocksSchema.nodes
+
+export const p = (text = ""): PMNode => nodes["paragraph"]!.create(null, text ? blocksSchema.text(text) : null)
+export const h = (level: number, text: string): PMNode => nodes["heading"]!.create({ level }, text ? blocksSchema.text(text) : null)
+export const li = (...blocks: PMNode[]): PMNode => nodes["list_item"]!.create(null, blocks)
+export const ul = (...items: PMNode[]): PMNode => nodes["bullet_list"]!.create(null, items)
+export const toggle = (title: string, ...body: PMNode[]): PMNode =>
+  nodes["toggle_block"]!.create(null, [nodes["toggle_title"]!.create(null, title ? blocksSchema.text(title) : null), ...(body.length > 0 ? body : [p()])])
+export const docOf = (...blocks: PMNode[]): PMNode => nodes["doc"]!.create(null, blocks)
+
+// The position at the start of the text of the first text block whose text
+// is `text`.
+export function startOf(node: PMNode, text: string): number {
+  let found = -1
+  node.descendants((child, pos) => {
+    if (found >= 0) return false
+    if (child.isTextblock && child.textContent === text) {
+      found = pos + 1
+      return false
+    }
+    return true
+  })
+  if (found < 0) throw new Error(`no text block "${text}"`)
+  return found
+}
+
+// The structure of a document as a short string.
+export function shape(node: PMNode): string {
+  const parts: string[] = []
+  node.forEach((child) => {
+    if (child.isTextblock) parts.push(`${child.type.name === "toggle_title" ? "title" : child.type.name === "heading" ? `h${child.attrs["level"]}` : "p"}:${child.textContent}`)
+    else parts.push(`${child.type.name === "toggle_block" ? "toggle" : child.type.name}[${shape(child)}]`)
+  })
+  return parts.join(" ")
+}

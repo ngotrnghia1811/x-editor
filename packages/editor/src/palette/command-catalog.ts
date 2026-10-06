@@ -1,6 +1,7 @@
 import {
   CYCLE_VIEW_MODE_SHORTCUT,
   EXPORT_MARKDOWN_SHORTCUT,
+  FOLD_TOGGLE_SHORTCUT,
   IMPORT_MARKDOWN_SHORTCUT,
   OPEN_FIND_REPLACE_SHORTCUT,
   OPEN_TODAY_NOTE_SHORTCUT,
@@ -105,6 +106,13 @@ export const SESSION_COMMANDS = {
   // Unit 28B: the same as the Copy button of the Markdown source, in every
   // view mode. A document link becomes its title only.
   "source:copy": { label: "Copy the document as Markdown" },
+  // Unit 28C: the folds of this machine and the toggle block. "Fold or
+  // unfold" acts on the innermost block at the cursor that can fold: a
+  // toggle, a list item with sub-items, or the heading of the section.
+  "fold:toggle-at-cursor": { label: "Fold or unfold the block at the cursor", shortcut: FOLD_TOGGLE_SHORTCUT },
+  "fold:fold-all": { label: "Fold all headings" },
+  "fold:unfold-all": { label: "Unfold all" },
+  "toggle:insert": { label: "Insert toggle block" },
 } as const satisfies Record<string, CommandSpec>
 
 export type SessionCommandId = keyof typeof SESSION_COMMANDS

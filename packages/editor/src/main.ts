@@ -34,6 +34,7 @@ import "./files/files.css"
 import "./links/links.css"
 import "./tags/tags.css"
 import "./workspace/confirm-dialog.css"
+import "./folding/folding.css"
 
 import { clearLocalRoomData, replicateRoom, waitForConnectionState } from "@x-editor/sync"
 import { APP_VERSION } from "./about/about"

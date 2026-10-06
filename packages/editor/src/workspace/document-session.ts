@@ -1,6 +1,6 @@
 import { commandsCtx, editorViewCtx } from "@milkdown/kit/core"
 import { insertImageCommand, linkSchema } from "@milkdown/kit/preset/commonmark"
-import { TextSelection } from "@milkdown/kit/prose/state"
+import { TextSelection, type EditorState, type Transaction } from "@milkdown/kit/prose/state"
 import { insert, replaceAll } from "@milkdown/kit/utils"
 import * as Y from "yjs"
 import { createSyncClient, type SyncClient } from "@x-editor/sync"
@@ -46,6 +46,9 @@ import { createToolbar } from "../toolbar/toolbar"
 import { buildToolbarItems, type ToolbarContext } from "../toolbar/toolbar-items"
 import { createWordCountBar } from "../word-count/word-count-bar"
 import { createSourceSession } from "../view-mode/source-session"
+import { foldAllHeadings, hasFolds, hasFoldTargets, toggleFoldAtCursor, unfoldAll } from "../folding/fold-plugin"
+import { createFoldStore } from "../folding/fold-store"
+import { insertToggleBlock } from "../toggle/toggle-plugin"
 import type { ViewModeController } from "../view-mode/view-mode"
 import { describeError } from "./describe-error"
 
@@ -261,6 +264,9 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
   // its width only when it shows, so this holds the gutter once it exists.
   let gutterForHandle: BlockGutter | null = null
   const crepe = createEditor({
+    // Unit 28C: the folds of this document on this machine. A fold changes
+    // which blocks show, so the line numbers move.
+    folds: createFoldStore(room, undefined, () => gutterForHandle?.scheduleUpdate()),
     root: editorRoot,
     defaultValue: "",
     onImageRefused: () => options.onNotice(IMAGE_REFUSED_MESSAGE),
@@ -650,6 +656,12 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
 
     paletteCommands(): PaletteItem[] {
       if (destroyed) return []
+      const editorState = () => crepe.editor.ctx.get(editorViewCtx).state
+      const runOnEditor = (command: (state: EditorState, dispatch: (tr: Transaction) => void) => boolean): void => {
+        const view = crepe.editor.ctx.get(editorViewCtx)
+        command(view.state, (tr) => view.dispatch(tr))
+        view.focus()
+      }
       // Unit 27A: Connect with no hub address opens Hub connection, where
       // the user types one. With an address, it starts a new attempt now,
       // the same as Retry now. Disconnect shows only while a hub address
@@ -671,6 +683,13 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
         },
         "links:open-at-cursor": linkAtCursor === null || !options.documentLinks ? null : () => options.documentLinks?.openLink(linkAtCursor),
         // Unit 28B: the Copy button of the source, in every mode.
+        // Unit 28C: the folds and the toggle block, in the editor only.
+        "fold:toggle-at-cursor": source?.mode() === "source" || !toggleFoldAtCursor(editorState()) ? null : () => runOnEditor(toggleFoldAtCursor),
+        "fold:fold-all": source?.mode() === "source" || !hasFoldTargets(editorState()) || !foldAllHeadings(editorState()) ? null : () => runOnEditor(foldAllHeadings),
+        "fold:unfold-all": source?.mode() === "source" || !hasFolds(editorState()) ? null : () => runOnEditor(unfoldAll),
+        "toggle:insert": source?.mode() === "source" ? null : () => {
+          if (!insertToggleBlock(crepe.editor.ctx)) options.onNotice("A toggle block goes after a paragraph, a heading, or a list item. Put the cursor there.")
+        },
         "source:copy": () => {
           if (!source) return
           if (source.mode() !== "editor") {

@@ -126,8 +126,12 @@ const PARAGRAPH_PADDING_TOP = 4
 // first text line, for a kind where that distance is a constant. WHY a
 // constant and not a read: `block-gutter.ts` then reads no more of the
 // page for a paragraph, so a keystroke in 2000 paragraphs costs the same.
-export function firstLineShift(kind: BlockKind): number {
-  if (kind === "paragraph" || kind === "list" || kind === "quote") return PARAGRAPH_PADDING_TOP
+// Unit 28C: `paragraphPadding` is the top padding of a top-level
+// paragraph, which the "Paragraph spacing" of Page setup changes
+// (`page-setup/page-setup.css`). A list and a quote keep the 4 px of Crepe.
+export function firstLineShift(kind: BlockKind, paragraphPadding: number = PARAGRAPH_PADDING_TOP): number {
+  if (kind === "paragraph") return paragraphPadding
+  if (kind === "list" || kind === "quote") return PARAGRAPH_PADDING_TOP
   return 0
 }
 
@@ -141,6 +145,9 @@ export interface GutterRow {
   readonly font?: string
   // A divider: the height of the rule's box. The number goes on its middle.
   readonly height?: number
+  // Unit 28C: a block that a fold hides. Its row hides too, and the rows
+  // after it keep their numbers.
+  readonly hidden?: boolean
 }
 
 // The top of the first text line of a block, from the top edge of the
@@ -151,7 +158,7 @@ export function firstLineOffset(blockTop: number, lineTop: number, paddingTop: n
 }
 
 function sameRow(before: GutterRow, after: GutterRow): boolean {
-  return before.top === after.top && before.kind === after.kind && before.font === after.font && before.height === after.height
+  return before.top === after.top && before.kind === after.kind && before.font === after.font && before.height === after.height && before.hidden === after.hidden
 }
 
 export interface GutterPlan {

@@ -120,6 +120,12 @@ export const FEATURES: readonly FeatureEntry[] = [
   { feature: "Toolbar: the view switch, Side by side", reach: { command: "app:view-side-by-side" } },
   { feature: "The key for the next view mode", reach: { command: "app:view-next" } },
   { feature: "Markdown source: the Copy button", reach: { command: "source:copy" } },
+  // Folds and the toggle block (Unit 28C).
+  { feature: "Editor: the fold arrow of a heading or of a list item with sub-items, and its key", reach: { command: "fold:toggle-at-cursor" } },
+  { feature: "Editor: the arrow of a toggle block opens and closes it", reach: { command: "fold:toggle-at-cursor" } },
+  { feature: "Fold every heading of the document", reach: { command: "fold:fold-all" } },
+  { feature: "Unfold every block of the document", reach: { command: "fold:unfold-all" } },
+  { feature: "Slash menu and block handle: Toggle, and the typed >> rule", reach: { command: "toggle:insert" } },
   // Files.
   { feature: "Files table: Upload files", reach: { command: "app:upload-files" } },
   { feature: "Files table: Back to the document", reach: { documents: true } },

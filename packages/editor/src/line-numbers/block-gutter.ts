@@ -36,6 +36,11 @@ export interface BlockGutter {
 // number. The Minimal margin (`line-numbers.css`) makes the strip that wide.
 export const GUTTER_DIGITS_PROPERTY = "--x-gutter-digits"
 
+// Unit 28C: the class of a block that a fold hides (`folding/fold-plugin.ts`),
+// and the CSS value of the paragraph spacing of Page setup.
+export const FOLD_HIDDEN_CLASS = "x-fold-hidden"
+export const PARAGRAPH_SPACING_PROPERTY = "--x-paragraph-spacing"
+
 // Round 22 (Unit 22C), the document gutter: one number for each top-level
 // block of the document, beside the first line of the block.
 //
@@ -91,7 +96,7 @@ export function createBlockGutter(view: EditorView): BlockGutter {
   // keystroke in a document of 2000 paragraphs costs the same as before.
   // Round 22 (Unit 22E): a paragraph, a list, and a quote move down by the
   // constant `firstLineShift`, with no read.
-  function rowFor(kind: BlockKind, blockElement: HTMLElement, top: number): GutterRow {
+  function rowFor(kind: BlockKind, blockElement: HTMLElement, top: number, paragraphPadding: number): GutterRow {
     if (kind === "divider") return { top, kind, height: blockElement.offsetHeight }
     for (const selector of firstLineSelectors(kind)) {
       const line = blockElement.querySelector(selector)
@@ -107,7 +112,7 @@ export function createBlockGutter(view: EditorView): BlockGutter {
       // The weight does not move the baseline.
       return { top: top + offset, kind, font: `${style.fontSize}/${style.lineHeight} ${style.fontFamily}` }
     }
-    return { top: top + firstLineShift(kind), kind }
+    return { top: top + firstLineShift(kind, paragraphPadding), kind }
   }
 
   // The row of each block, relative to `host`: the top edge of the block,
@@ -119,17 +124,27 @@ export function createBlockGutter(view: EditorView): BlockGutter {
     const base = view.dom.offsetTop
     const next: GutterRow[] = []
     let previousTop = Number.NEGATIVE_INFINITY
+    // Unit 28C: one read of the paragraph spacing of Page setup for the
+    // whole update.
+    const spacing = Number.parseFloat(getComputedStyle(view.dom).getPropertyValue(PARAGRAPH_SPACING_PROPERTY))
+    const paragraphPadding = Number.isFinite(spacing) ? spacing : undefined
     for (const block of blocks) {
       const blockElement = lookup(block.node, block.pos, used, fresh)
       if (!blockElement) return null
       used.add(blockElement)
+      // Unit 28C: a block that a fold hides has no box. Its row hides, at
+      // the top of the row before it, and the order check skips it.
+      if (blockElement.classList.contains(FOLD_HIDDEN_CLASS)) {
+        next.push({ top: Number.isFinite(previousTop) ? previousTop : base, kind: block.kind, hidden: true })
+        continue
+      }
       const top = base + blockElement.offsetTop
       // Blocks follow each other down the page. A top above the one before
       // means that the cache gave the element of another block, for
       // example after ProseMirror reused the element of an equal block.
       if (top < previousTop) return null
       previousTop = top
-      next.push(rowFor(block.kind, blockElement, top))
+      next.push(rowFor(block.kind, blockElement, top, paragraphPadding ?? 4))
     }
     return next
   }
@@ -159,6 +174,7 @@ export function createBlockGutter(view: EditorView): BlockGutter {
       row.dataset.kind = target.kind
       row.style.font = target.font ?? ""
       row.style.height = target.height === undefined ? "" : `${target.height}px`
+      row.hidden = target.hidden === true
     }
     painted = [...next]
     const nextDigits = gutterDigits(next.length)

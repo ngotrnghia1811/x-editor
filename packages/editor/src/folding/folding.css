@@ -1,0 +1,138 @@
+/* Unit 28C: the folds and the toggle block (`fold-plugin.ts`,
+   `toggle/toggle-schema.ts`). Every rule here only changes how the page
+   looks on this machine. The Markdown, the export, and the copy hold every
+   block.
+
+   The arrow is the `::before` of its block: a heading, a list item, or the
+   title of a toggle block. It sits left of the box of the block, so it does
+   not move the text. A press on it folds the block (`fold-plugin.ts`
+   reads the place of the press). The colour is the dim mix of the text
+   colour that the line numbers use. */
+#editor-root .milkdown {
+  --x-fold-arrow-color: color-mix(in srgb, var(--x-text-color, #1a1a1a) 65%, var(--x-bg-color, #ffffff));
+}
+
+#editor-root .ProseMirror .x-foldable {
+  position: relative;
+}
+
+/* WHY `:where`: the rules below that show the arrow must win with the same
+   weight as this one. */
+#editor-root .ProseMirror :where(h1, h2, h3, h4, h5, h6, .milkdown-list-item-block).x-foldable::before,
+#editor-root .ProseMirror :where(.x-toggle > .x-toggle-title)::before {
+  content: "";
+  position: absolute;
+  left: -24px;
+  top: 0;
+  width: 22px;
+  height: 1.5em;
+  background-color: var(--x-fold-arrow-color);
+  /* A chevron that points down. A folded block turns it to the right. */
+  -webkit-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'><path d='M2 4l4 4 4-4' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/></svg>") center / 12px 12px no-repeat;
+  mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'><path d='M2 4l4 4 4-4' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/></svg>") center / 12px 12px no-repeat;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s ease, transform 0.12s ease;
+}
+
+/* A heading: the arrow fills the height of its first line. */
+#editor-root .ProseMirror :where(h1, h2, h3, h4, h5, h6).x-foldable::before {
+  height: 1lh;
+}
+
+/* A list item: the arrow sits on the line of its marker, which Crepe draws
+   32 px high (`list-item.css`). */
+#editor-root .ProseMirror :where(.milkdown-list-item-block).x-foldable::before {
+  height: 32px;
+}
+
+#editor-root .ProseMirror :where(h1, h2, h3, h4, h5, h6, .milkdown-list-item-block).x-folded::before,
+#editor-root .ProseMirror :where(.x-toggle.x-folded > .x-toggle-title)::before {
+  transform: rotate(-90deg);
+}
+
+/* The arrow shows while the pointer is on the block, while the caret is in
+   its first line, and always on a folded block, a toggle block, and a touch
+   screen. A list item inside another one shows only its own arrow. */
+#editor-root .ProseMirror :where(h1, h2, h3, h4, h5, h6).x-foldable:hover::before,
+#editor-root .ProseMirror .milkdown-list-item-block.x-foldable:hover:not(:has(.milkdown-list-item-block:hover))::before,
+#editor-root .ProseMirror .x-fold-caret::before,
+#editor-root .ProseMirror .x-folded::before,
+#editor-root .ProseMirror :where(.x-toggle > .x-toggle-title)::before {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  #editor-root .ProseMirror .x-foldable::before {
+    opacity: 1;
+  }
+}
+
+/* A block that a fold hides. On the screen only: a print shows every
+   block. */
+@media screen {
+  #editor-root .ProseMirror .x-fold-hidden {
+    display: none !important;
+  }
+
+  .x-block-number[hidden] {
+    display: none !important;
+  }
+}
+
+/* The marker of a folded heading or list item, after the text of its
+   first line, for example "… 3 blocks". */
+#editor-root .ProseMirror [data-x-fold-marker]::after {
+  content: "\2026\00a0" attr(data-x-fold-marker);
+  display: inline-block;
+  margin-left: 0.5em;
+  padding: 0 0.4em;
+  border-radius: 4px;
+  background: var(--x-chrome-hover-color, rgba(0, 0, 0, 0.06));
+  color: var(--x-fold-arrow-color);
+  font-family: var(--x-font-family);
+  font-size: 0.75rem;
+  font-weight: 400;
+  font-style: normal;
+  line-height: 1.6;
+  vertical-align: middle;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* The toggle block: the arrow, then the title, and the body below the
+   title, at the same left edge as the title. */
+#editor-root .ProseMirror .x-toggle {
+  margin: 4px 0;
+  padding-left: 24px;
+}
+
+#editor-root .ProseMirror .x-toggle > .x-toggle-title {
+  position: relative;
+  min-height: 1.5em;
+  padding: 4px 0;
+  font-weight: 600;
+  line-height: var(--x-line-height);
+}
+
+#editor-root .ProseMirror :where(.x-toggle > .x-toggle-title)::before {
+  top: 4px;
+}
+
+/* An empty title shows a hint, the same colour as the hint of Crepe. */
+#editor-root .ProseMirror .x-toggle > .x-toggle-title:empty::after,
+#editor-root .ProseMirror .x-toggle > .x-toggle-title:has(> br:only-child)::after {
+  content: "Toggle title";
+  color: color-mix(in srgb, var(--x-text-color, #1a1a1a), transparent 60%);
+  font-weight: 400;
+  pointer-events: none;
+}
+
+@media print {
+  #editor-root .ProseMirror .x-foldable::before,
+  #editor-root .ProseMirror .x-toggle > .x-toggle-title::before,
+  #editor-root .ProseMirror [data-x-fold-marker]::after {
+    display: none;
+  }
+}

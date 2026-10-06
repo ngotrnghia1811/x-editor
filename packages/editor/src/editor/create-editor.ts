@@ -17,6 +17,11 @@ import { documentLinkSchema } from "../links/link-schema"
 import { linkOpenPlugin } from "../links/link-open-plugin"
 import { keepTagStarts, type TextHandler } from "../tags/tag-markdown"
 import { tagAtCursor, tagPlugins, tagSuggestKey, type TagHost } from "../tags/tag-plugin"
+import { commandsCtx } from "@milkdown/kit/core"
+import { clearTextInCurrentBlockCommand } from "@milkdown/kit/preset/commonmark"
+import { foldPlugins, type FoldHost } from "../folding/fold-plugin"
+import { insertToggleBlock, TOGGLE_MENU_ICON, togglePlugins } from "../toggle/toggle-plugin"
+import { addToggleStringifyHandler } from "../toggle/toggle-schema"
 
 export interface CreateEditorOptions {
   root: HTMLElement
@@ -35,6 +40,10 @@ export interface CreateEditorOptions {
   // list of the documents with a tag (`tags/tag-plugin.ts`). With no host,
   // the tags still show as chips.
   tags?: TagHost
+  // Unit 28C: the fold store of the open document on this machine
+  // (`folding/fold-plugin.ts`). With no host, the folds last until the
+  // editor closes.
+  folds?: FoldHost
 }
 
 // Section 3.3 forbids any inline mark the fidelity contract does not name.
@@ -66,7 +75,21 @@ export function createEditor(options: CreateEditorOptions): Crepe {
       },
       // Unit 27A: the handle moves left of the line numbers
       // (`line-numbers/line-numbers-logic.ts`, `blockHandleOffset`).
-      ...(options.blockHandleOffset ? { [Crepe.Feature.BlockEdit]: { blockHandle: { getOffset: options.blockHandleOffset } } } : {}),
+      // Unit 28C: the slash menu, which the "+" of the block handle opens
+      // too, gets "Toggle" in its Advanced group.
+      [Crepe.Feature.BlockEdit]: {
+        ...(options.blockHandleOffset ? { blockHandle: { getOffset: options.blockHandleOffset } } : {}),
+        buildMenu: (builder) => {
+          builder.getGroup("advanced").addItem("toggle", {
+            label: "Toggle",
+            icon: TOGGLE_MENU_ICON,
+            onRun: (ctx) => {
+              ctx.get(commandsCtx).call(clearTextInCurrentBlockCommand.key)
+              insertToggleBlock(ctx)
+            },
+          })
+        },
+      },
     },
   })
 
@@ -93,6 +116,9 @@ export function createEditor(options: CreateEditorOptions): Crepe {
     })
   })
 
+  // Unit 28C: the toggle block writes `<details><summary>` in the Markdown.
+  crepe.editor.config(addToggleStringifyHandler)
+
   // `collab` only registers the plugin. `../collab/setup-collab.ts` binds
   // the Yjs document and connects it, once the sync client exists.
   crepe.editor
@@ -101,6 +127,9 @@ export function createEditor(options: CreateEditorOptions): Crepe {
     // Unit 28A: an empty paragraph gives a plain empty line in the
     // Markdown, not "<br />".
     .use(plainEmptyLineParagraphSchema)
+    // Unit 28C: the toggle block, and the folds of this machine.
+    .use(togglePlugins)
+    .use(foldPlugins(options.folds ?? null))
     .use(highlightMarkPlugins)
     .use(normalizeTrailingBreakPlugins)
     .use(taskListPlugins)

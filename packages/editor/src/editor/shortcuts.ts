@@ -92,6 +92,22 @@ export const OPEN_SETTINGS_SHORTCUT = "Mod-,"
 // name nothing about line numbers, and `Mod-Shift-y` is a macOS service
 // shortcut (Stickies).
 
+// Unit 28C, folds (`folding/fold-plugin.ts`, a ProseMirror keymap): folds
+// or unfolds the block at the cursor, the same as the palette command "Fold
+// or unfold the block at the cursor". WHY not `Mod-Enter`, the key of Notion
+// for a toggle: Milkdown binds it in a table (ExitTable of
+// `@milkdown/preset-gfm`), the code block binds it (`exitCode` in
+// `@milkdown/components`), ProseMirror binds it (`exitCode` of
+// `prosemirror-commands`), and CodeMirror binds it (`insertBlankLine`). A
+// grep of `packages/editor/src` and of the installed Milkdown, ProseMirror,
+// y-prosemirror, and CodeMirror packages found no binding of this key in
+// any spelling ("Mod-Alt-Enter", "Alt-Mod-Enter", "Ctrl-Alt-Enter", and the
+// rest). The menu roles of Electron 44 (Edit, View, Window, File) use no
+// Cmd+Option+Enter or Ctrl+Alt+Enter, and neither does the Chrome shortcut
+// list. Option does not change `event.key` for Enter on macOS, so the key
+// works in the keymap there. Not verified: Safari on a real iPad.
+export const FOLD_TOGGLE_SHORTCUT = "Mod-Alt-Enter"
+
 // Unit 27D, W2: "Open today's note" (`main.ts`, a window listener). The
 // letter names the daily note. A grep of `packages/editor/src` and of the
 // installed Milkdown, ProseMirror, CodeMirror, and y-prosemirror packages
