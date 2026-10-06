@@ -1903,6 +1903,233 @@ async function runVersionHistoryChecks(rows, page, hub) {
   await reopenRoom(page, startRoom)
 }
 
+// Unit 27C, W3: the links between documents in the desktop app, against the
+// test hub. A link is a Markdown link with the address
+// `x-editor://doc/<id>`. A click opens the document in this window, and the
+// window never navigates (`navigation-policy.ts` refuses the address). The
+// trash restore runs through the main process, as in `runTrashCheck`.
+async function readDocumentLinks(page) {
+  return page.evaluate(() =>
+    [...document.querySelectorAll("#editor-root a.x-doc-link")].map((anchor) => ({
+      text: anchor.textContent,
+      href: anchor.getAttribute("href"),
+      broken: anchor.querySelector(".x-doc-link-broken") !== null,
+      decoration: getComputedStyle(anchor.querySelector(".x-doc-link-broken") ?? anchor).textDecorationLine,
+    })),
+  )
+}
+
+async function readLinkedFromPanel(page) {
+  return page.evaluate(() => {
+    const panel = document.querySelector(".x-backlinks")
+    return {
+      shown: panel instanceof HTMLElement && !panel.hidden,
+      rows: [...document.querySelectorAll(".x-backlinks-row")].map((row) => ({
+        title: row.querySelector(".x-backlinks-row-title")?.textContent ?? "",
+        snippet: row.querySelector(".x-backlinks-row-snippet")?.textContent ?? "",
+      })),
+    }
+  })
+}
+
+async function newTitledDocument(page, title, body) {
+  const before = await currentRoom(page)
+  await page.getByRole("button", { name: "New document", exact: true }).click()
+  await waitForRoomChange(page, before)
+  await page.locator("#editor-root .milkdown").first().waitFor({ timeout: WINDOW_READY_TIMEOUT_MS })
+  await page.locator(".x-title-input").fill(title)
+  await page.locator(".x-title-input").press("Enter")
+  await page.keyboard.type(body)
+  return currentRoom(page)
+}
+
+async function runPaletteCommand(page, text) {
+  await page.keyboard.press(`${MOD_KEY}+p`)
+  await page.locator(".x-palette-backdrop:not([hidden])").waitFor({ timeout: 5000 })
+  await page.locator(".x-palette-input").fill(text)
+  await page.keyboard.press("Enter")
+}
+
+async function clickFirstDocumentLink(page, wantRoom) {
+  await page.locator("#editor-root a.x-doc-link").first().click()
+  return waitForAsync(async () => (await currentRoom(page)) === wantRoom, 5000)
+}
+
+async function runDocumentLinkChecks(rows, page, hub) {
+  const startRoom = await currentRoom(page)
+  const navigations = []
+  const onNavigate = (frame) => {
+    if (frame === page.mainFrame()) navigations.push(frame.url())
+  }
+  page.on("framenavigated", onNavigate)
+  const target = await newTitledDocument(page, "Verify Link Target", "Target text.")
+  const lonely = await newTitledDocument(page, "Verify Link Lonely", "No link here.")
+  const source = await newTitledDocument(page, "Verify Link Source", "See ")
+
+  // 1. "[[" opens the picker, and Enter inserts the link.
+  await page.keyboard.type("[[Verify Link Tar")
+  const options = await page
+    .waitForFunction(() => {
+      const picker = document.querySelector(".x-link-picker")
+      const found = [...document.querySelectorAll(".x-link-picker-option")].map((option) => option.textContent)
+      return picker instanceof HTMLElement && !picker.hidden && found.length > 0 ? found : null
+    }, null, { timeout: 5000 })
+    .then(
+      (handle) => handle.jsonValue(),
+      () => null,
+    )
+  await page.keyboard.press("Enter")
+  await page.keyboard.type("for the plan.")
+  const inserted = await readDocumentLinks(page)
+  addResult(
+    rows,
+    "Document links: typing [[ opens the document picker, and Enter inserts a link with the title as its text and x-editor://doc/<id> as its address",
+    JSON.stringify(options) === JSON.stringify(["Verify Link Target"]) && inserted.length === 1 && inserted[0].text === "Verify Link Target" && inserted[0].href === `x-editor://doc/${target}`,
+    `picker rows=${JSON.stringify(options)}, links=${JSON.stringify(inserted)}, target room="${target}"`,
+  )
+
+  // 2. A click opens the document in this window.
+  const navigationsBefore = navigations.length
+  const opened = await clickFirstDocumentLink(page, target)
+  const windows = page.context().pages().length
+  const leftPage = navigations.slice(navigationsBefore).some((url) => !url.includes("index.html") && !url.startsWith("http://localhost"))
+  addResult(
+    rows,
+    "Document links: a click on the link opens the linked document in the same window, with no navigation and no new window",
+    opened && !leftPage && windows === 1,
+    `opened the target=${opened}, room="${await currentRoom(page)}", page addresses=${JSON.stringify(navigations.slice(navigationsBefore))}, windows=${windows}`,
+  )
+
+  // 3. The "Linked from" panel of the target.
+  const panel = await page
+    .waitForFunction(() => {
+      const rows = [...document.querySelectorAll(".x-backlinks-row")]
+      const shown = !document.querySelector(".x-backlinks")?.hidden
+      return shown && rows.length > 0 ? rows.map((row) => row.textContent) : null
+    }, null, { timeout: 5000 })
+    .then(
+      () => readLinkedFromPanel(page),
+      () => readLinkedFromPanel(page),
+    )
+  addResult(
+    rows,
+    'Document links: the target shows the "Linked from" panel with the title of the linking document and the text around the link',
+    panel.shown && panel.rows.length === 1 && panel.rows[0].title === "Verify Link Source" && panel.rows[0].snippet.includes("See Verify Link Target for the plan."),
+    JSON.stringify(panel),
+  )
+
+  // 4. A rename of the target and a reload.
+  await page.locator(".x-title-input").fill("Verify Link Renamed")
+  await page.locator(".x-title-input").press("Enter")
+  await reopenRoom(page, source)
+  await page.reload()
+  await page.locator("#editor-root .milkdown").first().waitFor({ timeout: WINDOW_READY_TIMEOUT_MS })
+  await waitForAsync(async () => (await readDocumentLinks(page)).length > 0, SYNC_TIMEOUT_MS)
+  const afterReload = await readDocumentLinks(page)
+  const openedAfterReload = await clickFirstDocumentLink(page, target)
+  const renamedTitle = await page.locator(".x-title-input").inputValue()
+  addResult(
+    rows,
+    "Document links: the link survives a rename of the target and a reload of the window, and still opens the renamed document",
+    afterReload[0]?.href === `x-editor://doc/${target}` && afterReload[0]?.text === "Verify Link Target" && openedAfterReload && renamedTitle === "Verify Link Renamed",
+    `links after the reload=${JSON.stringify(afterReload)}, opened=${openedAfterReload}, title="${renamedTitle}"`,
+  )
+
+  // 5. The panel hides on a document with no link to it.
+  await reopenRoom(page, lonely)
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  const hiddenPanel = await readLinkedFromPanel(page)
+  addResult(rows, 'Document links: the "Linked from" panel hides on a document that no document links to', !hiddenPanel.shown && hiddenPanel.rows.length === 0, JSON.stringify(hiddenPanel))
+
+  // 6. Export Markdown writes the title as plain text. The check reads the
+  // file from the Blob of the download, and stops the click of the download
+  // link, so no save dialog opens.
+  await reopenRoom(page, source)
+  await page.evaluate(() => {
+    const original = URL.createObjectURL.bind(URL)
+    window.__xVerifyExport = null
+    window.__xVerifyOriginals = { createObjectURL: URL.createObjectURL, click: HTMLAnchorElement.prototype.click }
+    URL.createObjectURL = (blob) => {
+      void blob.text().then((text) => (window.__xVerifyExport = text))
+      return original(blob)
+    }
+    const click = HTMLAnchorElement.prototype.click
+    HTMLAnchorElement.prototype.click = function () {
+      if (this.hasAttribute("download")) return
+      click.call(this)
+    }
+  })
+  await page.locator("#editor-root .milkdown [contenteditable='true']").first().click()
+  await page.keyboard.press(`${MOD_KEY}+s`)
+  let exported = ""
+  await waitForAsync(async () => {
+    exported = (await page.evaluate(() => window.__xVerifyExport)) ?? ""
+    return exported.length > 0
+  }, 5000)
+  await page.evaluate(() => {
+    URL.createObjectURL = window.__xVerifyOriginals.createObjectURL
+    HTMLAnchorElement.prototype.click = window.__xVerifyOriginals.click
+  })
+  addResult(
+    rows,
+    "Document links: Export Markdown writes the link as the title in plain text, with no x-editor:// address",
+    exported.includes("See Verify Link Target for the plan.") && !exported.includes("x-editor:"),
+    `export=${JSON.stringify(exported.trim())}`,
+  )
+
+  // 7. A deleted target: the broken style, and the message on a click.
+  await reopenRoom(page, target)
+  await runPaletteCommand(page, "Delete this document")
+  await page.locator(".x-undo-toast-dismiss").click({ timeout: 5000 }).catch(() => {})
+  await reopenRoom(page, source)
+  await waitForAsync(async () => (await readDocumentLinks(page))[0]?.broken === true, 5000)
+  const broken = await readDocumentLinks(page)
+  const roomBefore = await currentRoom(page)
+  await page.locator("#editor-root a.x-doc-link").first().click()
+  let alertText = ""
+  await waitForAsync(async () => {
+    alertText = await page.evaluate(() => {
+      const alert = document.querySelector(".x-app-alert")
+      return alert instanceof HTMLElement && !alert.hidden ? (alert.querySelector(".x-app-alert-text")?.textContent ?? "") : ""
+    })
+    return alertText.length > 0
+  }, 5000)
+  addResult(
+    rows,
+    "Document links: a link to a deleted document shows the broken style, and a click shows that the document was deleted and stays on the page",
+    broken[0]?.broken === true && broken[0].decoration.includes("line-through") && alertText.startsWith("This link goes to a document that was deleted.") && (await currentRoom(page)) === roomBefore,
+    `links=${JSON.stringify(broken)}, alert="${alertText}", room="${await currentRoom(page)}"`,
+  )
+  await page.locator(".x-app-alert-dismiss").click().catch(() => {})
+
+  // 8. A trash restore makes a new id, and the old link opens it.
+  const inHubTrash = await waitForAsync(async () => (await readHubTrash(hub)).some((item) => item.room === target), SYNC_TIMEOUT_MS)
+  await page.locator(".x-sidebar-trash-button").click()
+  const row = page.locator(".x-trash-item", { hasText: "Verify Link Renamed" }).first()
+  let restoredRoom = null
+  if (await row.waitFor({ timeout: SYNC_TIMEOUT_MS }).then(() => true, () => false)) {
+    await row.getByRole("button", { name: "Restore Verify Link Renamed", exact: true }).click()
+    await waitForAsync(async () => {
+      const room = await currentRoom(page)
+      if (room !== source && room !== target) restoredRoom = room
+      return restoredRoom !== null
+    }, SYNC_TIMEOUT_MS)
+  }
+  if (await page.locator(".x-trash-backdrop").isVisible()) await page.keyboard.press("Escape")
+  await reopenRoom(page, source)
+  await waitForAsync(async () => (await readDocumentLinks(page))[0]?.broken === false, 5000)
+  const whole = await readDocumentLinks(page)
+  const openedRestored = restoredRoom !== null && (await clickFirstDocumentLink(page, restoredRoom))
+  addResult(
+    rows,
+    "Document links: after a trash restore, which gives the document a new id, the old link is whole again and opens the restored document",
+    inHubTrash && restoredRoom !== null && whole[0]?.broken === false && openedRestored,
+    `in the hub trash=${inHubTrash}, restored room="${restoredRoom}" (old "${target}"), links=${JSON.stringify(whole)}, opened=${openedRestored}`,
+  )
+  page.off("framenavigated", onNavigate)
+  await reopenRoom(page, startRoom)
+}
+
 // Unit 25A: a delete while the hub is away waits in the queue of the page,
 // stays there across a reload, and reaches the hub trash when the hub is
 // back. The row stops the test hub, deletes, reloads the window, and starts
@@ -3862,6 +4089,8 @@ async function main() {
     await runTrashCheck(rows, page, hub)
     // Unit 27B: the version history needs the test hub too.
     await runVersionHistoryChecks(rows, page, hub)
+    // Unit 27C: the document links need the test hub for the trash restore.
+    await runDocumentLinkChecks(rows, page, hub)
     // Unit 24C, S1 and O1: need the test hub too.
     await runOfflineCopyChecks(rows, page, hub)
     // Unit 25A: stops the test hub and starts it again.
