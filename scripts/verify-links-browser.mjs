@@ -282,8 +282,20 @@ async function main() {
     await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: appOrigin })
     const page = await context.newPage()
     const consoleErrors = []
+    // Unit 28C: the hub delete queue (`workspace/hub-delete-queue.ts`)
+    // retries a delete that the hub answers with 412 (the copy room of an
+    // undo has not reached the hub yet). That retry path is documented, and
+    // Chromium logs the 412 of each try as a console error. One run failed
+    // on it. The check counts only that 412, from `DELETE /rooms/<name>` of
+    // the test hub, as known, and keeps every other console error a failure.
+    const hubHttpOrigin = `http://127.0.0.1:${hubPort}`
+    const knownDeleteRetries = []
+    const isKnownDeleteRetry = (message) =>
+      message.text().includes("status of 412") && new RegExp(`^${hubHttpOrigin.replace(/[.]/g, "\\.")}/rooms/[^/?#]+$`).test(message.location().url ?? "")
     page.on("console", (message) => {
-      if (message.type() === "error") consoleErrors.push(message.text())
+      if (message.type() !== "error") return
+      if (isKnownDeleteRetry(message)) knownDeleteRetries.push(message.location().url)
+      else consoleErrors.push(message.text())
     })
     page.on("pageerror", (error) => consoleErrors.push(String(error)))
     const popups = []
@@ -627,7 +639,11 @@ async function main() {
       undoneRoom !== null && openedUndone === undoneRoom,
       `room after the undo ${JSON.stringify(undoneRoom)}, opened ${JSON.stringify(openedUndone)}`,
     )
-    add("No console error in the Chromium page", consoleErrors.length === 0, consoleErrors.length === 0 ? "none" : JSON.stringify(consoleErrors))
+    add(
+      "No console error in the Chromium page, except the known 412 of a retried hub delete (DELETE /rooms/<name>)",
+      consoleErrors.length === 0,
+      `${consoleErrors.length === 0 ? "none" : JSON.stringify(consoleErrors)}, known 412 retries of the delete queue: ${knownDeleteRetries.length} ${JSON.stringify(knownDeleteRetries)}`,
+    )
     await context.close()
 
     // 13. The iPad web app over https in WebKit.

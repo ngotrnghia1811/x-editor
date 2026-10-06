@@ -3949,7 +3949,51 @@ async function runRetryNowCheck(rows, page, hub) {
   await openConnectionSettings(page)
   await restartTestHub(hub)
   const labelBeforeClick = (await page.locator(".x-connection-label").textContent()) ?? ""
-  await page.getByRole("button", { name: "Retry now", exact: true }).click({ timeout: 5000 })
+  // Unit 28C: one run on this Mac failed the click with "<select
+  // class="x-discovered-hubs"> intercepts pointer events", after the hub
+  // discovery found the real hub. The check now scrolls the button into
+  // view and waits, for at most 5 seconds, until the button keeps its place
+  // for 200 ms and is the top element at its centre. It reads the boxes of
+  // the button and of the list each time. A list box that covers the button
+  // is a real layout bug, so the row fails then and names both boxes.
+  const retryButton = page.getByRole("button", { name: "Retry now", exact: true })
+  await retryButton.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => {})
+  const readRetryLayout = () =>
+    page.evaluate(() => {
+      const button = document.querySelector(".x-settings-panel[data-section='hub'] .x-connection-retry")
+      const select = document.querySelector(".x-settings-panel[data-section='hub'] .x-discovered-hubs")
+      const box = (element) => (element ? element.getBoundingClientRect().toJSON() : null)
+      const buttonBox = box(button)
+      const selectBox = box(select)
+      const center = buttonBox ? document.elementFromPoint(buttonBox.x + buttonBox.width / 2, buttonBox.y + buttonBox.height / 2) : null
+      const overlap =
+        buttonBox !== null && selectBox !== null && selectBox.width > 0 && buttonBox.left < selectBox.right && selectBox.left < buttonBox.right && buttonBox.top < selectBox.bottom && selectBox.top < buttonBox.bottom
+      return {
+        button: buttonBox,
+        select: selectBox,
+        overlap,
+        topAtCenter: center ? `${center.tagName.toLowerCase()}.${[...center.classList].join(".")}` : null,
+        clear: button !== null && center !== null && (center === button || button.contains(center)),
+      }
+    })
+  const layoutSamples = []
+  let layoutReady = false
+  const layoutStart = Date.now()
+  while (Date.now() - layoutStart < 5000) {
+    const first = await readRetryLayout()
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    const second = await readRetryLayout()
+    layoutSamples.push(second)
+    if (first.clear && second.clear && JSON.stringify(first.button) === JSON.stringify(second.button)) {
+      layoutReady = true
+      break
+    }
+  }
+  const lastLayout = layoutSamples.at(-1) ?? null
+  const coveredBySelect = layoutSamples.some((sample) => sample.overlap)
+  let clickError = ""
+  if (layoutReady) await retryButton.click({ timeout: 5000 }).catch((error) => (clickError = String(error).split("\n")[0]))
+  else clickError = "the button was not the top element at its centre for 5 seconds"
   const syncedAfter = await waitForConnectionLabel(page, "Synced", SYNC_TIMEOUT_MS)
   const retryHiddenAfter = await page.locator(".x-connection-retry").isHidden()
   // Unit 26A: the hidden "Retry now" button gives the focus to Connect, in
@@ -3960,8 +4004,19 @@ async function runRetryNowCheck(rows, page, hub) {
   addResult(
     rows,
     label,
-    syncedBefore && retryShown && stateLabel === "Connecting" && detail.length > 0 && attemptsSeen && labelBeforeClick === "Connecting" && syncedAfter && retryHiddenAfter && focusAfterRetry.includes("x-connection-button"),
-    `synced before=${syncedBefore}, "Retry now" shown after the hub stopped=${retryShown}, label="${stateLabel}", explanation="${detail}", failed automatic attempts before the restart=${failedAttempts} (want ${RETRY_ATTEMPTS_BEFORE_RESTART}), label before the click="${labelBeforeClick}", synced after restart and click=${syncedAfter}, "Retry now" hidden again=${retryHiddenAfter}, focus after="${focusAfterRetry}"`,
+    syncedBefore &&
+      retryShown &&
+      stateLabel === "Connecting" &&
+      detail.length > 0 &&
+      attemptsSeen &&
+      labelBeforeClick === "Connecting" &&
+      layoutReady &&
+      !coveredBySelect &&
+      clickError === "" &&
+      syncedAfter &&
+      retryHiddenAfter &&
+      focusAfterRetry.includes("x-connection-button"),
+    `synced before=${syncedBefore}, "Retry now" shown after the hub stopped=${retryShown}, label="${stateLabel}", explanation="${detail}", failed automatic attempts before the restart=${failedAttempts} (want ${RETRY_ATTEMPTS_BEFORE_RESTART}), label before the click="${labelBeforeClick}", button clear for the click=${layoutReady} after ${layoutSamples.length} reads, list box over the button=${coveredBySelect}, last layout=${JSON.stringify(lastLayout)}, click error="${clickError}", synced after restart and click=${syncedAfter}, "Retry now" hidden again=${retryHiddenAfter}, focus after="${focusAfterRetry}"`,
   )
 }
 
@@ -4659,23 +4714,38 @@ async function runEmptyLineAndTagChecks(rows, page) {
   // WHY a pause: a key press pauses the replication queue for 3 seconds,
   // and the queue reads the second document for the tag index.
   await new Promise((resolve) => setTimeout(resolve, TYPING_IDLE_MS + 1500))
-  await page.locator("#editor-root .x-tag").first().click({ modifiers: [MOD_KEY] })
-  let listed = null
-  await waitForAsync(async () => {
-    listed = await page.evaluate(() => {
+  // Unit 28C: the list of the palette is fixed when it opens. On a loaded
+  // machine (my-mini, 28B fleet run), the replication queue read the
+  // second document after the click, so the list showed "Verify Tag One"
+  // only. The check now waits for the tag index of the second document:
+  // it opens the list again until it holds both documents, for at most
+  // 25 seconds, and then fails with each list that it saw.
+  const readList = () =>
+    page.evaluate(() => {
       const backdrop = document.querySelector(".x-palette-backdrop")
       return backdrop instanceof HTMLElement && !backdrop.hidden
         ? { title: document.querySelector(".x-palette-title")?.textContent ?? "", rows: [...document.querySelectorAll(".x-palette-option-label")].map((row) => row.textContent) }
         : null
     })
-    return listed !== null && listed.rows.length === 2
-  }, 10000)
-  await page.keyboard.press("Escape")
+  let listed = null
+  const seen = []
+  const listStart = Date.now()
+  while (Date.now() - listStart < 25000) {
+    await page.locator("#editor-root .x-tag").first().click({ modifiers: [MOD_KEY] })
+    await waitForAsync(async () => {
+      listed = await readList()
+      return listed !== null && listed.rows.length === 2
+    }, 2000)
+    await page.keyboard.press("Escape")
+    seen.push(listed?.rows.length ?? null)
+    if (listed !== null && listed.rows.length === 2) break
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+  }
   addResult(
     rows,
     "Tags: a typed #tag shows as a chip, and Cmd+click (Ctrl+click) on the chip lists the documents with the tag, #VerifyTag on another document too",
     chips && chipText === "#verifytag" && listed?.title === "Documents with #verifytag" && listed.rows.includes("Verify Tag One") && listed.rows.includes("Verify Tag Two"),
-    `chip=${JSON.stringify(chipText)}, list=${JSON.stringify(listed)}`,
+    `chip=${JSON.stringify(chipText)}, list=${JSON.stringify(listed)}, rows in each opened list=${JSON.stringify(seen)}, waited ${Date.now() - listStart} ms`,
   )
   await reopenRoom(page, startRoom)
 }
