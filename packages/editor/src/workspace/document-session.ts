@@ -18,6 +18,7 @@ import type { DocumentIndexClient } from "../documents/document-index"
 import { createEditor } from "../editor/create-editor"
 import { IMAGE_REFUSED_MESSAGE } from "../editor/image-refusal"
 import { extractPlainText } from "../search/plain-text"
+import { revealWhenReady } from "../search/reveal-match"
 import { PASTE_PLAIN_TEXT_SHORTCUT } from "../editor/shortcuts"
 import { createFileTransferControls, readExportMarkdown, type ImportedDocumentSeed } from "../file-transfer/file-transfer-controls"
 import { findMatches } from "../find-replace/find-logic"
@@ -124,11 +125,6 @@ export interface DocumentSession {
   insertFile(insertion: FileInsertion): boolean
   destroy(): Promise<void>
 }
-
-// Unit 24C, O1: how many frames `revealText` waits for the document text.
-// WHY a wait: `y-prosemirror` draws the text of a new session one timer
-// after the bind, so the first frame can still show an empty document.
-const REVEAL_MAX_FRAMES = 30
 
 // The hub address is one app-wide setting, not a per-document one, but
 // `documentIndex.syncClient` (section 2.2's `__index` room) has no
@@ -473,21 +469,18 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
     revealText(query: string): void {
       const needle = query.trim()
       if (needle.length === 0) return
-      let frames = 0
-      const attempt = (): void => {
-        if (destroyed) return
-        const view = crepe.editor.ctx.get(editorViewCtx)
+      const view = () => crepe.editor.ctx.get(editorViewCtx)
+      revealWhenReady({
         // The same rule as the search: no case, and never across two blocks.
-        const match = findMatches(view.state.doc, needle, { caseSensitive: false, wholeWord: false })[0]
-        if (match) {
-          view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, match.from, match.to)).scrollIntoView())
-          view.focus()
-          return
-        }
-        frames += 1
-        if (frames < REVEAL_MAX_FRAMES) requestAnimationFrame(attempt)
-      }
-      attempt()
+        find: () => findMatches(view().state.doc, needle, { caseSensitive: false, wholeWord: false })[0] ?? null,
+        select: (match) => {
+          const current = view()
+          current.dispatch(current.state.tr.setSelection(TextSelection.create(current.state.doc, match.from, match.to)).scrollIntoView())
+          current.focus()
+        },
+        nextFrame: (callback) => requestAnimationFrame(callback),
+        isGone: () => destroyed,
+      })
     },
 
     insertFile(insertion: FileInsertion): boolean {

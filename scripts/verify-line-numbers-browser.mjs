@@ -346,16 +346,18 @@ async function main() {
           const otherRoom = await page.evaluate(() => new URL(location.href).searchParams.get("room"))
           await page.locator(".x-palette-input").fill("onelistzebra")
           await page.keyboard.press("Enter")
-          // The row opens its document. The selection of the word is an
-          // observation only: on commit 09cded5 too, the word stays not
-          // selected in this document with a code block (see the report of
-          // unit 27A).
+          // The row opens its document and selects the word. Unit 27B: before
+          // the fix, the word stayed not selected in this document, because
+          // the list item view of Crepe put the old selection back one frame
+          // after the reveal (`search/reveal-match.ts`).
           const switched = await settled(page.waitForFunction((room) => new URL(location.href).searchParams.get("room") !== room, otherRoom, { timeout: 5000 }))
           const title = await page.locator(".x-title-input").inputValue()
+          await settled(page.waitForFunction(() => window.getSelection()?.toString() === "onelistzebra", undefined, { timeout: 3000 }))
+          await page.waitForTimeout(300)
           const selection = await page.evaluate(() => window.getSelection()?.toString() ?? "")
           const keyText = isMac ? "Cmd+," : "Ctrl+,"
           record(
-            `${label}: ${isMac ? "Cmd+P" : "Ctrl+P"} opens one list with a Commands group (with keys), a Documents group, and a Text matches group, and > keeps commands only`,
+            `${label}: ${isMac ? "Cmd+P" : "Ctrl+P"} opens one list with a Commands group (with keys), a Documents group, and a Text matches group, > keeps commands only, and Enter on a text match selects the word in a document with a list`,
             opened &&
               titleRows.some((row) => row.group && row.label === "Documents") &&
               titleRows.some((row) => !row.group && row.label === "Verify One List Document") &&
@@ -366,7 +368,8 @@ async function main() {
               filtered.length === 0 &&
               emptyShown &&
               switched &&
-              title === "Verify One List Document",
+              title === "Verify One List Document" &&
+              selection === "onelistzebra",
             `title rows ${JSON.stringify(titleRows)}, text rows ${JSON.stringify(textRows)}, command rows ${JSON.stringify(commandRows)}, rows for ">one list" ${JSON.stringify(filtered)} (empty text shown=${emptyShown}), Enter on the text match opened the document=${switched} (title "${title}"), selection after it ${JSON.stringify(selection)}`,
           )
 
