@@ -1950,8 +1950,9 @@ async function runPaletteCommand(page, text) {
   await page.keyboard.press("Enter")
 }
 
+// Unit 28A: a link opens with Cmd+click (Ctrl+click on Linux) only.
 async function clickFirstDocumentLink(page, wantRoom) {
-  await page.locator("#editor-root a.x-doc-link").first().click()
+  await page.locator("#editor-root a.x-doc-link").first().click({ modifiers: [MOD_KEY] })
   return waitForAsync(async () => (await currentRoom(page)) === wantRoom, 5000)
 }
 
@@ -1988,14 +1989,36 @@ async function runDocumentLinkChecks(rows, page, hub) {
     `picker rows=${JSON.stringify(options)}, links=${JSON.stringify(inserted)}, target room="${target}"`,
   )
 
-  // 2. A click opens the document in this window.
+  // 2. Unit 28A: a plain click puts the caret in the link text and opens
+  // nothing. Cmd+click (Ctrl+click) opens the document in this window.
+  await page.locator("#editor-root a.x-doc-link").first().click()
+  await new Promise((resolve) => setTimeout(resolve, 500))
+  const roomAfterPlainClick = await currentRoom(page)
+  const caretInLink = await page.evaluate(() => {
+    const selection = window.getSelection()
+    return selection !== null && selection.isCollapsed && selection.anchorNode?.parentElement?.closest("a.x-doc-link") !== null
+  })
+  const openButton = await page.evaluate(() => {
+    const button = document.querySelector(".x-link-open")
+    return button instanceof HTMLElement && !button.hidden ? button.textContent : null
+  })
+  // An older build opened the link on a plain click. The row then fails,
+  // and the next rows start from the source again.
+  if (roomAfterPlainClick !== source) await reopenRoom(page, source)
+  const hint = await page.locator("#editor-root a.x-doc-link").first().getAttribute("title", { timeout: 5000 }).catch(() => null)
+  addResult(
+    rows,
+    `Document links: a plain click on a link puts the caret in the link text, opens nothing, and shows an Open button; the tooltip says "${MOD_KEY === "Meta" ? "Cmd" : "Ctrl"}+click to open"`,
+    roomAfterPlainClick === source && caretInLink && openButton === "Open" && hint === `${MOD_KEY === "Meta" ? "Cmd" : "Ctrl"}+click to open`,
+    `room after the click="${roomAfterPlainClick}" (source "${source}"), caret in the link=${caretInLink}, button=${JSON.stringify(openButton)}, tooltip=${JSON.stringify(hint)}`,
+  )
   const navigationsBefore = navigations.length
   const opened = await clickFirstDocumentLink(page, target)
   const windows = page.context().pages().length
   const leftPage = navigations.slice(navigationsBefore).some((url) => !url.includes("index.html") && !url.startsWith("http://localhost"))
   addResult(
     rows,
-    "Document links: a click on the link opens the linked document in the same window, with no navigation and no new window",
+    `Document links: ${MOD_KEY === "Meta" ? "Cmd" : "Ctrl"}+click on the link opens the linked document in the same window, with no navigation and no new window`,
     opened && !leftPage && windows === 1,
     `opened the target=${opened}, room="${await currentRoom(page)}", page addresses=${JSON.stringify(navigations.slice(navigationsBefore))}, windows=${windows}`,
   )
@@ -2085,7 +2108,7 @@ async function runDocumentLinkChecks(rows, page, hub) {
   await waitForAsync(async () => (await readDocumentLinks(page))[0]?.broken === true, 5000)
   const broken = await readDocumentLinks(page)
   const roomBefore = await currentRoom(page)
-  await page.locator("#editor-root a.x-doc-link").first().click()
+  await page.locator("#editor-root a.x-doc-link").first().click({ modifiers: [MOD_KEY] })
   let alertText = ""
   await waitForAsync(async () => {
     alertText = await page.evaluate(() => {
@@ -2096,7 +2119,7 @@ async function runDocumentLinkChecks(rows, page, hub) {
   }, 5000)
   addResult(
     rows,
-    "Document links: a link to a deleted document shows the broken style, and a click shows that the document was deleted and stays on the page",
+    "Document links: a link to a deleted document shows the broken style, and a Cmd+click (Ctrl+click) shows that the document was deleted and stays on the page",
     broken[0]?.broken === true && broken[0].decoration.includes("line-through") && alertText.startsWith("This link goes to a document that was deleted.") && (await currentRoom(page)) === roomBefore,
     `links=${JSON.stringify(broken)}, alert="${alertText}", room="${await currentRoom(page)}"`,
   )
@@ -4176,15 +4199,67 @@ async function runGroupsChecks(rows, page) {
     `palette=${secondCall}, after reload=${afterReloadCall}, rows with the title=${await titleRows()}`,
   )
 
-  // 12. Delete a group: its documents go to Ungrouped, none is deleted.
+  // 12. Unit 28A: a drag of a group header above another group header
+  // reorders the groups, and the order survives a reload.
+  const dragOrderBefore = customGroupNames(await readSidebarSections(page))
+  const fromBox = await groupHeader(page, "Verify Personal").locator(".x-sidebar-section-name").boundingBox()
+  const toBox = await groupHeader(page, "Verify Work").boundingBox()
+  if (fromBox && toBox) {
+    await page.mouse.move(fromBox.x + fromBox.width / 2, fromBox.y + fromBox.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(toBox.x + toBox.width / 2, toBox.y + 3, { steps: 10 })
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    await page.mouse.up()
+  }
+  const dragOrderAfter = customGroupNames(await readSidebarSections(page))
+  await page.reload()
+  await page.locator("#editor-root .milkdown").first().waitFor({ timeout: WINDOW_READY_TIMEOUT_MS })
+  await waitForAsync(async () => customGroupNames(await readSidebarSections(page)).length >= 2, 5000)
+  const dragOrderReload = customGroupNames(await readSidebarSections(page))
+  addResult(
+    rows,
+    "Groups: a drag of a group header above another group header reorders the groups, and the order survives a reload",
+    JSON.stringify(dragOrderBefore.slice(-2)) === JSON.stringify(["Verify Work", "Verify Personal"]) &&
+      JSON.stringify(dragOrderAfter.slice(-2)) === JSON.stringify(["Verify Personal", "Verify Work"]) &&
+      JSON.stringify(dragOrderReload.slice(-2)) === JSON.stringify(["Verify Personal", "Verify Work"]),
+    `before=${JSON.stringify(dragOrderBefore)}, after the drag=${JSON.stringify(dragOrderAfter)}, after the reload=${JSON.stringify(dragOrderReload)}`,
+  )
+
+  // 13. Delete a group: Unit 28A, a dialog asks first, and Escape keeps the
+  // group. "Delete group" moves its documents to Ungrouped, none is deleted.
+  const readDialog = () =>
+    page.evaluate(() => {
+      const backdrop = document.querySelector(".x-confirm-backdrop")
+      return {
+        shown: backdrop instanceof HTMLElement && !backdrop.hidden,
+        title: document.querySelector(".x-confirm-title")?.textContent ?? "",
+        message: document.querySelector(".x-confirm-message")?.textContent ?? "",
+        focus: document.activeElement?.textContent ?? "",
+      }
+    })
   const countBefore = await page.locator(".x-sidebar-item").count()
   await groupHeader(page, "Verify Work").locator(".x-sidebar-section-header").hover()
   await groupHeader(page, "Verify Work").locator(".x-sidebar-group-delete").click()
+  const asked = await readDialog()
+  await page.keyboard.press("Escape")
+  const afterEscape = await readDialog()
+  const keptAfterEscape = customGroupNames(await readSidebarSections(page)).includes("Verify Work")
+  addResult(
+    rows,
+    'Groups: Delete on a group header opens a dialog that names the group and the documents that move to Ungrouped, with the focus on Cancel, and Escape closes it and keeps the group',
+    asked.shown && asked.title === 'Delete the group "Verify Work"?' && asked.message.includes("to Ungrouped. No document is deleted.") && asked.focus === "Cancel" && !afterEscape.shown && keptAfterEscape,
+    `dialog=${JSON.stringify(asked)}, after Escape=${JSON.stringify(afterEscape)}, group kept=${keptAfterEscape}`,
+  )
+  // An older build deleted the group at once, with no dialog. The rows then
+  // fail, and the checks after them still run.
+  await groupHeader(page, "Verify Work").locator(".x-sidebar-section-header").hover({ timeout: 5000 }).catch(() => {})
+  await groupHeader(page, "Verify Work").locator(".x-sidebar-group-delete").click({ timeout: 5000 }).catch(() => {})
+  await page.locator(".x-confirm-action").click({ timeout: 5000 }).catch(() => {})
   const afterDelete = await readSidebarSections(page)
   const countAfter = await page.locator(".x-sidebar-item").count()
   addResult(
     rows,
-    "Groups: Delete on a group header removes the group, moves its documents to Ungrouped, and deletes no document",
+    'Groups: "Delete group" in the dialog removes the group, moves its documents to Ungrouped, and deletes no document',
     !customGroupNames(afterDelete).includes("Verify Work") && groupSection(afterDelete, "Ungrouped")?.rows.includes(one) === true && countAfter === countBefore,
     `groups=${JSON.stringify(customGroupNames(afterDelete))}, rows ${countBefore} -> ${countAfter}`,
   )
@@ -4194,6 +4269,187 @@ async function runGroupsChecks(rows, page) {
   for (const id of [template, daily]) await page.locator(`.x-sidebar-item[data-document-id="${id}"] .x-sidebar-item-template`).click().catch(() => {})
   await groupHeader(page, "Verify Personal").locator(".x-sidebar-section-header").hover().catch(() => {})
   await groupHeader(page, "Verify Personal").locator(".x-sidebar-group-delete").click().catch(() => {})
+  await page.locator(".x-confirm-action").click({ timeout: 5000 }).catch(() => {})
+  await reopenRoom(page, startRoom)
+}
+
+// Unit 28A: the Export text of the open document. The check reads the file
+// from the Blob of the download, and stops the click of the download link,
+// so no save dialog opens (the same way as `runDocumentLinkChecks`).
+async function captureExport(page) {
+  await page.evaluate(() => {
+    const original = URL.createObjectURL.bind(URL)
+    window.__xVerifyExport = null
+    window.__xVerifyOriginals = { createObjectURL: URL.createObjectURL, click: HTMLAnchorElement.prototype.click }
+    URL.createObjectURL = (blob) => {
+      void blob.text().then((text) => (window.__xVerifyExport = text))
+      return original(blob)
+    }
+    const click = HTMLAnchorElement.prototype.click
+    HTMLAnchorElement.prototype.click = function () {
+      if (this.hasAttribute("download")) return
+      click.call(this)
+    }
+  })
+  await page.keyboard.press(`${MOD_KEY}+s`)
+  let exported = ""
+  await waitForAsync(async () => {
+    exported = (await page.evaluate(() => window.__xVerifyExport)) ?? ""
+    return exported.length > 0
+  }, 5000)
+  await page.evaluate(() => {
+    URL.createObjectURL = window.__xVerifyOriginals.createObjectURL
+    HTMLAnchorElement.prototype.click = window.__xVerifyOriginals.click
+  })
+  return exported
+}
+
+// The blocks of the open document as short strings: "q[...]" for a quote,
+// "p:text" for a paragraph. The last empty paragraph stays out.
+function readBlockShape(page) {
+  return page.evaluate(() => {
+    const walk = (element) =>
+      [...element.children].flatMap((child) => {
+        const tag = child.tagName.toLowerCase()
+        if (tag === "blockquote") return [`q[${walk(child).join(" ")}]`]
+        if (tag === "ul" || tag === "ol") return [`${tag}[${walk(child).join(" ")}]`]
+        if (tag === "li") return walk(child)
+        if (/^(p|h[1-6])$/.test(tag)) return [`${tag}:${child.textContent}`]
+        if (child.children.length > 0) return walk(child)
+        return []
+      })
+    const blocks = walk(document.querySelector("#editor-root .ProseMirror"))
+    while (blocks.length > 0 && blocks[blocks.length - 1] === "p:") blocks.pop()
+    return blocks.join(" ")
+  })
+}
+
+// Unit 28A: the bug "Cant delete the `>` block". Each path failed before the
+// fix in Chromium and WebKit (`scripts/verify-tags-browser.mjs` has the same
+// paths). Backspace at the start of a quote line must lift the line out of
+// the quote.
+async function runQuoteDeleteChecks(rows, page) {
+  const startRoom = await currentRoom(page)
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+  const docStart = process.platform === "darwin" ? "Meta+ArrowUp" : "Control+Home"
+  const paths = [
+    {
+      name: "a quote at the top of a document",
+      type: async () => {
+        await page.keyboard.type("> top")
+        await page.keyboard.press("Enter")
+        await page.keyboard.press("Enter")
+        await page.keyboard.type("after")
+      },
+      caret: async () => page.keyboard.press(docStart),
+      presses: 1,
+      want: "p:top p:after",
+    },
+    { name: "an empty quote at the top of a document", type: async () => page.keyboard.type("> "), caret: async () => {}, presses: 1, want: "" },
+    {
+      name: "a nested quote, one level per press",
+      type: async () => {
+        await page.keyboard.type("> outer")
+        await page.keyboard.press("Enter")
+        await page.keyboard.type("> inner")
+      },
+      caret: async () => {
+        for (let index = 0; index < "inner".length; index += 1) await page.keyboard.press("ArrowLeft")
+      },
+      presses: 2,
+      want: "q[p:outer] p:inner",
+    },
+    {
+      name: "a quote that holds a list, the list item first",
+      type: async () => {
+        await page.keyboard.type("> ")
+        await page.keyboard.type("- ")
+        await sleep(300)
+        await page.keyboard.type("item")
+      },
+      caret: async () => {
+        for (let index = 0; index < "item".length; index += 1) await page.keyboard.press("ArrowLeft")
+      },
+      presses: 2,
+      want: "p:item",
+    },
+    {
+      name: "a quote as the last block, with no join into the line before",
+      type: async () => {
+        await page.keyboard.type("before")
+        await page.keyboard.press("Enter")
+        await page.keyboard.type("> last")
+      },
+      caret: async () => {
+        for (let index = 0; index < "last".length; index += 1) await page.keyboard.press("ArrowLeft")
+      },
+      presses: 1,
+      want: "p:before p:last",
+    },
+  ]
+  for (const path of paths) {
+    await newTitledDocument(page, `Verify Quote ${path.name}`, "")
+    await path.type()
+    await sleep(200)
+    const before = await readBlockShape(page)
+    await path.caret()
+    await sleep(150)
+    const steps = []
+    for (let index = 0; index < path.presses; index += 1) {
+      await page.keyboard.press("Backspace")
+      await sleep(150)
+      steps.push(await readBlockShape(page))
+    }
+    addResult(rows, `Quote delete: Backspace at the start of the line of ${path.name} lifts the line out of the quote`, steps.at(-1) === path.want, `before=${JSON.stringify(before)}, after each Backspace=${JSON.stringify(steps)}, want=${JSON.stringify(path.want)}`)
+  }
+  await reopenRoom(page, startRoom)
+}
+
+// Unit 28A: Export writes a plain empty line, not "<br />", and a run of
+// empty lines becomes one blank line. And O3: a typed #tag shows as a chip,
+// and the palette lists its documents.
+async function runEmptyLineAndTagChecks(rows, page) {
+  const startRoom = await currentRoom(page)
+  await newTitledDocument(page, "Verify Empty Lines", "one")
+  for (let index = 0; index < 4; index += 1) await page.keyboard.press("Enter")
+  await page.keyboard.type("two")
+  await page.keyboard.press("Enter")
+  await page.keyboard.press("Enter")
+  await page.keyboard.type("three")
+  const exported = await captureExport(page)
+  addResult(
+    rows,
+    'Export: a document with empty lines exports with no "<br />", and a run of empty lines becomes one blank line',
+    exported === "one\n\ntwo\n\nthree\n",
+    `export=${JSON.stringify(exported)}`,
+  )
+
+  const tagged = await newTitledDocument(page, "Verify Tag One", "Plan #verifytag and more.")
+  await newTitledDocument(page, "Verify Tag Two", "Also #VerifyTag here.")
+  await reopenRoom(page, tagged)
+  const chips = await waitForAsync(async () => (await page.locator("#editor-root .x-tag").count()) === 1, 5000)
+  const chipText = await page.locator("#editor-root .x-tag").first().textContent().catch(() => null)
+  // WHY a pause: a key press pauses the replication queue for 3 seconds,
+  // and the queue reads the second document for the tag index.
+  await new Promise((resolve) => setTimeout(resolve, TYPING_IDLE_MS + 1500))
+  await page.locator("#editor-root .x-tag").first().click({ modifiers: [MOD_KEY] })
+  let listed = null
+  await waitForAsync(async () => {
+    listed = await page.evaluate(() => {
+      const backdrop = document.querySelector(".x-palette-backdrop")
+      return backdrop instanceof HTMLElement && !backdrop.hidden
+        ? { title: document.querySelector(".x-palette-title")?.textContent ?? "", rows: [...document.querySelectorAll(".x-palette-option-label")].map((row) => row.textContent) }
+        : null
+    })
+    return listed !== null && listed.rows.length === 2
+  }, 10000)
+  await page.keyboard.press("Escape")
+  addResult(
+    rows,
+    "Tags: a typed #tag shows as a chip, and Cmd+click (Ctrl+click) on the chip lists the documents with the tag, #VerifyTag on another document too",
+    chips && chipText === "#verifytag" && listed?.title === "Documents with #verifytag" && listed.rows.includes("Verify Tag One") && listed.rows.includes("Verify Tag Two"),
+    `chip=${JSON.stringify(chipText)}, list=${JSON.stringify(listed)}`,
+  )
   await reopenRoom(page, startRoom)
 }
 
@@ -4337,6 +4593,9 @@ async function main() {
     await runDocumentLinkChecks(rows, page, hub)
     // Unit 27D: the groups, the templates, and the daily note.
     await runGroupsChecks(rows, page)
+    // Unit 28A: the quote delete bug, the "<br />" export, and the tags.
+    await runQuoteDeleteChecks(rows, page)
+    await runEmptyLineAndTagChecks(rows, page)
     // Unit 24C, S1 and O1: need the test hub too.
     await runOfflineCopyChecks(rows, page, hub)
     // Unit 25A: stops the test hub and starts it again.
