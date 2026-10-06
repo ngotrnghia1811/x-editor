@@ -1,7 +1,8 @@
 /* Round 22, title above the editor (`title-field.ts`). `#title-root` has
    the same 840px column and side padding as `#editor-root`, and the field
-   has the same 5.5rem (88px) left padding as `.ProseMirror`, so the title
-   starts at the same left edge as the body text. Every colour and font
+   has the same left padding as `.ProseMirror` (`--x-text-inset`, 5.5rem
+   or 88px in the Normal margin), so the title starts at the same left edge
+   as the body text. Every colour and font
    comes from the theme variables in `style.css`. */
 #title-root {
   max-width: 840px;
@@ -14,7 +15,7 @@
   box-sizing: border-box;
   width: 100%;
   margin: 0;
-  padding: 0.25rem 1rem 0.25rem 5.5rem;
+  padding: 0.25rem 1rem 0.25rem var(--x-text-inset, 5.5rem);
   border: none;
   border-bottom: 2px solid transparent;
   border-radius: 0;

@@ -1,11 +1,18 @@
 import { Schema } from "@milkdown/kit/prose/model"
 import { describe, expect, it } from "vitest"
 import {
+  blockHandleOffset,
   blockKind,
+  cursorBlockIndex,
+  CREPE_HANDLE_OFFSET_PX,
   firstLineOffset,
   firstLineSelectors,
   firstLineShift,
+  gutterDigits,
+  LEFT_MARGIN_STORAGE_KEY,
   numberTopLevelBlocks,
+  NUMBER_TEXT_GAP_PX,
+  parseStoredLeftMargin,
   parseStoredLineNumbers,
   planGutter,
   splitSourceLines,
@@ -40,6 +47,47 @@ describe("line number toggle storage", () => {
     expect(parseStoredLineNumbers("0")).toBe(false)
     expect(parseStoredLineNumbers("true")).toBe(false)
     expect(parseStoredLineNumbers("")).toBe(false)
+  })
+})
+
+// Unit 27A: the left margin and the place of the block handle.
+describe("left margin and block handle", () => {
+  it("is Normal unless the stored value is exactly minimal", () => {
+    expect(LEFT_MARGIN_STORAGE_KEY).toBe("x-editor.left-margin")
+    expect(parseStoredLeftMargin("minimal")).toBe("minimal")
+    expect(parseStoredLeftMargin(null)).toBe("normal")
+    expect(parseStoredLeftMargin("normal")).toBe("normal")
+    expect(parseStoredLeftMargin("Minimal")).toBe("normal")
+  })
+
+  it("counts at least 2 digits, so the Minimal strip does not change at 10 blocks", () => {
+    expect([0, 1, 9, 10, 99, 100, 999, 1000, 2000].map(gutterDigits)).toEqual([2, 2, 2, 2, 2, 3, 3, 4, 4])
+  })
+
+  it("keeps the 16px of Crepe with no numbers, puts the handle left of the numbers in Normal, and next to the text in Minimal", () => {
+    expect(blockHandleOffset({ numbersOn: false, margin: "normal", labelWidth: 0 })).toBe(CREPE_HANDLE_OFFSET_PX)
+    expect(CREPE_HANDLE_OFFSET_PX).toBe(16)
+    expect(NUMBER_TEXT_GAP_PX).toBe(8)
+    // 8px to the text, the label, and 4px to the handle.
+    expect(blockHandleOffset({ numbersOn: true, margin: "normal", labelWidth: 15.4 })).toBe(28)
+    expect(blockHandleOffset({ numbersOn: true, margin: "normal", labelWidth: 0 })).toBe(12)
+    expect(blockHandleOffset({ numbersOn: true, margin: "minimal", labelWidth: 30 })).toBe(4)
+    expect(blockHandleOffset({ numbersOn: false, margin: "minimal", labelWidth: 0 })).toBe(4)
+  })
+})
+
+describe("cursor block", () => {
+  const doc = schema.node("doc", null, [p("one"), h(2, "two"), p("three")])
+
+  it("is the top-level block that holds the cursor, or the block after a position between blocks", () => {
+    expect(cursorBlockIndex(doc.resolve(2), 3)).toBe(0)
+    expect(cursorBlockIndex(doc.resolve(7), 3)).toBe(1)
+    // Right before the third block, at the top level.
+    const beforeThird = doc.child(0).nodeSize + doc.child(1).nodeSize
+    expect(cursorBlockIndex(doc.resolve(beforeThird), 3)).toBe(2)
+    // The end of the document counts for the last block.
+    expect(cursorBlockIndex(doc.resolve(doc.content.size), 3)).toBe(2)
+    expect(cursorBlockIndex(doc.resolve(2), 0)).toBe(-1)
   })
 })
 

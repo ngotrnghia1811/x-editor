@@ -17,6 +17,9 @@ export interface CreateEditorOptions {
   // Unit 24A, W1: runs when the editor refuses an image file
   // (`./image-refusal.ts`), so the caller can show the message.
   onImageRefused: () => void
+  // Unit 27A: the distance in pixels from a block to Crepe's block handle,
+  // read each time the handle shows. With no value, Crepe keeps its 16px.
+  blockHandleOffset?: () => number
 }
 
 // Section 3.3 forbids any inline mark the fidelity contract does not name.
@@ -46,6 +49,9 @@ export function createEditor(options: CreateEditorOptions): Crepe {
         onUpload: refuseImageUpload(options.onImageRefused),
         proxyDomURL: driveImageProxy(() => getHostFilesBridge()),
       },
+      // Unit 27A: the handle moves left of the line numbers
+      // (`line-numbers/line-numbers-logic.ts`, `blockHandleOffset`).
+      ...(options.blockHandleOffset ? { [Crepe.Feature.BlockEdit]: { blockHandle: { getOffset: options.blockHandleOffset } } } : {}),
     },
   })
 

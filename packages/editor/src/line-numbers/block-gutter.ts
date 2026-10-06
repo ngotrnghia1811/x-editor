@@ -1,9 +1,12 @@
 import type { Node as ProseNode } from "@milkdown/kit/prose/model"
+import { NodeSelection } from "@milkdown/kit/prose/state"
 import type { EditorView } from "@milkdown/kit/prose/view"
 import {
+  cursorBlockIndex,
   firstLineOffset,
   firstLineSelectors,
   firstLineShift,
+  gutterDigits,
   numberTopLevelBlocks,
   planGutter,
   type BlockKind,
@@ -19,18 +22,30 @@ export interface BlockGutter {
   // Called after each change of the document, local or remote. The update
   // runs once in the next animation frame, however many changes came in.
   scheduleUpdate(): void
+  // Unit 27A: marks the number of the block that holds the cursor (or the
+  // head of the selection). Cheap: it reads the selection and writes at
+  // most two class names, so it runs on every selection change.
+  refreshCurrent(): void
+  // Unit 27A: the width in pixels of the widest number that shows, or 0.
+  // The block handle uses it to stay left of the numbers.
+  labelWidth(): number
   destroy(): void
 }
+
+// Unit 27A: the CSS value on `<html>` with the digit count of the widest
+// number. The Minimal margin (`line-numbers.css`) makes the strip that wide.
+export const GUTTER_DIGITS_PROPERTY = "--x-gutter-digits"
 
 // Round 22 (Unit 22C), the document gutter: one number for each top-level
 // block of the document, beside the first line of the block.
 //
-// Position: a 2.5rem strip left of `.milkdown`, in the extra left padding
-// that `line-numbers.css` gives `#editor-root` and `#title-root` while the
-// numbers are on. WHY there: Crepe's block handle fills the 88px gutter
-// inside `.ProseMirror` (from 6px to 72px of it), so a number inside that
-// gutter overlaps the handle. The 88px gutter keeps its width, and the
-// title keeps the same left edge as the text.
+// Position, unit 27A: inside the left padding of `.ProseMirror`, with the
+// right edge of each number 8px left of the first letter of its block
+// (`line-numbers.css`). Round 22 put the strip left of `.milkdown`, about
+// 98px from the text, and the user found the numbers too far away to read
+// across. The block handle of Crepe moves left of the numbers
+// (`blockHandleOffset` in `line-numbers-logic.ts`), so the text keeps its
+// place when the numbers turn on.
 //
 // The strip is outside the editable element, `aria-hidden`, and not
 // selectable, so a copy, the Markdown export, and a screen reader never
@@ -52,6 +67,8 @@ export function createBlockGutter(view: EditorView): BlockGutter {
   let frame = 0
   let rows: HTMLElement[] = []
   let painted: GutterRow[] = []
+  let currentIndex = -1
+  let digits = 0
   // WHY a cache: `view.nodeDOM` walks the children of the document from the
   // start for each call, so a lookup of all 2000 blocks costs 2000 walks.
   // ProseMirror keeps the element of a block that did not change, and it
@@ -144,6 +161,24 @@ export function createBlockGutter(view: EditorView): BlockGutter {
       row.style.height = target.height === undefined ? "" : `${target.height}px`
     }
     painted = [...next]
+    const nextDigits = gutterDigits(next.length)
+    if (nextDigits !== digits) {
+      digits = nextDigits
+      document.documentElement.style.setProperty(GUTTER_DIGITS_PROPERTY, String(digits))
+    }
+  }
+
+  function refreshCurrent(): void {
+    if (!enabled || destroyed) return
+    const selection = view.state.selection
+    // A selected block (for example a divider or an image) has its head
+    // after the block, so its start names it.
+    const head = selection instanceof NodeSelection ? selection.$from : selection.$head
+    const next = cursorBlockIndex(head, rows.length)
+    if (next === currentIndex && rows[next]?.classList.contains("is-current")) return
+    rows[currentIndex]?.classList.remove("is-current")
+    currentIndex = next
+    rows[currentIndex]?.classList.add("is-current")
   }
 
   function update(): void {
@@ -156,6 +191,7 @@ export function createBlockGutter(view: EditorView): BlockGutter {
       next = readRows(true)
     }
     if (next) paint(next)
+    refreshCurrent()
     performance.clearMeasures(BLOCK_GUTTER_MEASURE)
     performance.measure(BLOCK_GUTTER_MEASURE, { start, end: performance.now() })
   }
@@ -191,9 +227,18 @@ export function createBlockGutter(view: EditorView): BlockGutter {
       element.replaceChildren()
       rows = []
       painted = []
+      currentIndex = -1
     },
 
     scheduleUpdate,
+
+    refreshCurrent,
+
+    labelWidth(): number {
+      if (!enabled) return 0
+      const last = rows[rows.length - 1]?.firstElementChild
+      return last instanceof HTMLElement ? last.getBoundingClientRect().width : 0
+    },
 
     destroy(): void {
       destroyed = true

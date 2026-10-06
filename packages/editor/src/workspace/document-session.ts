@@ -27,8 +27,10 @@ import {
 import { createFileTransferControls, readExportMarkdown, type ImportedDocumentSeed } from "../file-transfer/file-transfer-controls"
 import { findMatches } from "../find-replace/find-logic"
 import { createFindReplacePanel } from "../find-replace/find-replace-panel"
-import { createBlockGutter } from "../line-numbers/block-gutter"
+import { createBlockGutter, type BlockGutter } from "../line-numbers/block-gutter"
+import type { LeftMarginSetting } from "../line-numbers/left-margin"
 import type { LineNumbersToggle } from "../line-numbers/line-numbers"
+import { blockHandleOffset } from "../line-numbers/line-numbers-logic"
 import type { FrontmatterExtras } from "../markdown/frontmatter"
 import type { OutlinePanel } from "../outline/outline-panel"
 import { commandsFromToolbarItems, type PaletteItem } from "../palette/palette-commands"
@@ -66,6 +68,9 @@ export interface DocumentSessionOptions {
   // Round 22 (Unit 22C): the page-wide "Line numbers" toggle, owned by
   // `main.ts`. The session draws the numbers of its own document gutter.
   lineNumbers: LineNumbersToggle
+  // Unit 27A: the page-wide "Left margin" setting, owned by `main.ts`. The
+  // session reads it for the place of the block handle.
+  leftMargin: LeftMarginSetting
   // Set only by `main.ts`'s import handler, for the one document open this
   // session must seed instead of starting empty. Every other open (new
   // document, sidebar click, page load, popstate) leaves this undefined.
@@ -230,7 +235,16 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
   // feature (on by default) shows hint text until the user types. Once
   // `setupCollab` connects below, `ySyncPlugin` replaces this seed with
   // whatever the room already holds, from IndexedDB or from the hub.
-  const crepe = createEditor({ root: editorRoot, defaultValue: "", onImageRefused: () => options.onNotice(IMAGE_REFUSED_MESSAGE) })
+  // Unit 27A: the gutter exists only after the editor, and the handle reads
+  // its width only when it shows, so this holds the gutter once it exists.
+  let gutterForHandle: BlockGutter | null = null
+  const crepe = createEditor({
+    root: editorRoot,
+    defaultValue: "",
+    onImageRefused: () => options.onNotice(IMAGE_REFUSED_MESSAGE),
+    blockHandleOffset: () =>
+      blockHandleOffset({ numbersOn: options.lineNumbers.isOn(), margin: options.leftMargin.get(), labelWidth: gutterForHandle?.labelWidth() ?? 0 }),
+  })
   await crepe.create()
   await setupCollab(crepe, syncClient)
 
@@ -351,11 +365,15 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
   // Round 22 (Unit 22C): the numbers of the document gutter. The same
   // `Y.Doc` event tells the gutter about a local and a remote edit.
   const blockGutter = createBlockGutter(crepe.editor.ctx.get(editorViewCtx))
+  gutterForHandle = blockGutter
   blockGutter.setEnabled(options.lineNumbers.isOn())
   const unsubscribeLineNumbers = options.lineNumbers.subscribe((on) => {
     blockGutter.setEnabled(on)
     toolbar.refresh()
   })
+  // Unit 27A: a new margin changes the width of the text, so lines can wrap
+  // in another place and the blocks below move.
+  const unsubscribeLeftMargin = options.leftMargin.subscribe(() => blockGutter.scheduleUpdate())
 
   const onDocUpdate = (_update: Uint8Array, origin: unknown): void => {
     sourcePane.noteChange()
@@ -383,6 +401,8 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
 
   crepe.on((listenerApi) => {
     listenerApi.selectionUpdated(() => {
+      // Unit 27A: the number of the cursor block.
+      blockGutter.refreshCurrent()
       toolbar.refresh()
       wordCountBar.scheduleUpdate()
       options.outlinePanel.refresh()
@@ -515,6 +535,7 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
       options.outlinePanel.detach()
       syncClient.doc.off("update", onDocUpdate)
       unsubscribeLineNumbers()
+      unsubscribeLeftMargin()
       blockGutter.destroy()
       unsubscribeSourcePane()
       sourcePane.detach()

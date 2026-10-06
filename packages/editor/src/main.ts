@@ -50,6 +50,7 @@ import { createFilesIndexClient } from "./files/files-index"
 import { createFilesWorkspace } from "./files/files-workspace"
 import { getHostFilesBridge } from "./files/host-files-bridge"
 import { createFocusMode } from "./focus-mode/focus-mode"
+import { createLeftMarginSetting } from "./line-numbers/left-margin"
 import { createLineNumbersToggle } from "./line-numbers/line-numbers"
 import { createOfflineStatus } from "./offline/offline-status"
 import { createReplicationQueue } from "./offline/replication-queue"
@@ -259,6 +260,7 @@ async function main(): Promise<void> {
         themeDisplay,
         themePicker,
         lineNumbers,
+        leftMargin,
         initialContent,
         onImportFile: importMarkdownFile,
         onNotice: (message) => appAlert.show(message),
@@ -585,7 +587,11 @@ async function main(): Promise<void> {
   // the order of the `register` calls below. Unit 26B adds "File storage"
   // with one more `register` call.
   const hubSection = createHubSection()
-  const themeSection = createThemeSection({ openPicker: (state) => themePicker.open(state) })
+  // Unit 27A: the "Left margin" setting of this machine, in
+  // `localStorage` (`x-editor.left-margin`), Normal by default. It lives
+  // here, before the sessions, because the Theme section shows it.
+  const leftMargin = createLeftMarginSetting()
+  const themeSection = createThemeSection({ openPicker: (state) => themePicker.open(state), leftMargin })
   const settingsRegistry = createSettingsRegistry()
   settingsRegistry.register(hubSection.section)
   settingsRegistry.register(themeSection.section)

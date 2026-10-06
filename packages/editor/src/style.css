@@ -523,9 +523,11 @@ body {
 /* Crepe places the block handle (the add and drag buttons, 66px wide)
    16px left of the block. WHY this padding: the left side keeps a gutter
    for that handle, and the rest drops Crepe's own 120px side padding,
-   which took 240px from the text column. */
+   which took 240px from the text column. Unit 27A: the left padding is
+   `--x-text-inset` (`line-numbers/line-numbers.css`), 5.5rem in the
+   Normal margin. */
 #editor-root .milkdown .ProseMirror {
-  padding: 0.5rem 1rem 2rem 5.5rem;
+  padding: 0.5rem 1rem 2rem var(--x-text-inset, 5.5rem);
 }
 
 /* Section 3.2 of the brief: the accent colour applies to links and to the

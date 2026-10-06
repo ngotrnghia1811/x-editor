@@ -1,26 +1,65 @@
 /* Round 22 (Unit 22C), line numbers. `line-numbers.ts` puts the
    `x-line-numbers` class on `<html>` while the toggle is on.
 
-   The document gutter (`block-gutter.ts`) is a 2.5rem strip left of
-   `.milkdown`. While the numbers show, `#editor-root` and `#title-root`
-   get 2.5rem more left padding for it, so the 88px block-handle gutter
-   inside `.ProseMirror` keeps its width and the title keeps the left edge
-   of the text. */
-html.x-line-numbers #editor-root,
-html.x-line-numbers #title-root {
-  padding-left: 3.5rem;
+   Unit 27A: `--x-text-inset` is the left padding of `.ProseMirror` and of
+   the title field, so the title keeps the left edge of the text. Normal
+   keeps 5.5rem (88px), with the numbers on or off, so the text does not
+   move when the numbers turn on. Minimal (`left-margin.ts` puts the
+   `x-margin-minimal` class on `<html>`) makes the strip as wide as the
+   numbers need: the digits at 0.8rem of a monospace font (0.6em each),
+   the 8px gap to the text, and 4px on the left. With the numbers off,
+   Minimal keeps 1.5rem, so the block handle still fits beside the text. */
+:root {
+  --x-text-inset: 5.5rem;
 }
 
+html.x-margin-minimal {
+  --x-text-inset: 1.5rem;
+}
+
+html.x-margin-minimal.x-line-numbers {
+  --x-text-inset: max(1.5rem, calc(var(--x-gutter-digits, 2) * 0.48rem + 12px));
+}
+
+/* Unit 27A: the document gutter fills the left padding of `.ProseMirror`
+   up to 8px left of the text (`NUMBER_TEXT_GAP_PX`), and each number sits
+   at its right edge. `block-gutter.ts` holds the reasons. */
 .x-block-gutter {
   position: absolute;
   top: 0;
-  right: 100%;
-  width: 2.5rem;
+  left: 0;
+  width: calc(var(--x-text-inset) - 8px);
   height: 0;
   color: var(--x-chrome-muted-color, #666666);
   pointer-events: none;
   user-select: none;
   -webkit-user-select: none;
+}
+
+/* The number of the block that holds the cursor shows in the text colour,
+   like the active line of a code block (`.cm-activeLineGutter` below). */
+.x-block-number.is-current {
+  color: var(--x-text-color, #1a1a1a);
+}
+
+/* Unit 27A: the block handle of Crepe paints above the numbers. WHY: both
+   are absolute children of `.milkdown`, and the gutter comes later in the
+   page, so with no z-index the numbers paint over the handle. */
+#editor-root .milkdown .milkdown-block-handle {
+  z-index: 1;
+}
+
+/* Unit 27A, Minimal margin: the strip is narrower than the handle (two
+   32px buttons side by side), so the two buttons stack, and the handle
+   shows over the number area, right next to the text, while the pointer is
+   on a line. The background hides the numbers under it. WHY stacked: side
+   by side, the handle reaches about 30px past the left edge of the column,
+   and in a narrow window (the iPad in portrait) Crepe then flips it to the
+   right side of the block, over the text. */
+html.x-margin-minimal #editor-root .milkdown .milkdown-block-handle {
+  flex-direction: column;
+  background: var(--x-bg-color, #ffffff);
+  border-radius: 4px;
 }
 
 .x-block-gutter[hidden] {
@@ -34,7 +73,6 @@ html.x-line-numbers #title-root {
   position: absolute;
   left: 0;
   right: 0;
-  padding-right: 0.6rem;
   text-align: right;
   white-space: nowrap;
   font-family: var(--x-font-family);
@@ -73,9 +111,10 @@ html.x-line-numbers #title-root {
   line-height: 1;
 }
 
+/* Unit 27A: 0.8rem, up from 0.7rem, so the numbers are easier to read. */
 .x-block-number > span {
   font-family: var(--x-font-family-code);
-  font-size: 0.7rem;
+  font-size: 0.8rem;
   font-variant-numeric: tabular-nums;
 }
 

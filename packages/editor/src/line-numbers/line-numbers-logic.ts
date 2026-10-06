@@ -179,6 +179,71 @@ export function planGutter(previous: readonly GutterRow[], next: readonly Gutter
   return { countChange: next.length - previous.length, changed }
 }
 
+// Unit 27A: the left margin of the document, a view option of this
+// machine. "normal" keeps the 88px (5.5rem) strip left of the text.
+// "minimal" makes the strip only as wide as the numbers need.
+export type LeftMargin = "normal" | "minimal"
+
+export const LEFT_MARGIN_STORAGE_KEY = "x-editor.left-margin"
+
+// Normal unless the stored value is exactly "minimal". Default: normal.
+export function parseStoredLeftMargin(raw: string | null): LeftMargin {
+  return raw === "minimal" ? "minimal" : "normal"
+}
+
+// Unit 27A: the gap in pixels between the right edge of a number and the
+// first letter of its block. `line-numbers.css` uses the same value.
+export const NUMBER_TEXT_GAP_PX = 8
+
+// Unit 27A: the gap in pixels between the block handle and the numbers.
+export const HANDLE_NUMBER_GAP_PX = 4
+
+// Crepe's own gap between the block handle and the text, the default of
+// `getOffset` in `@milkdown/crepe` (feature/block-edit/handle/index.ts).
+export const CREPE_HANDLE_OFFSET_PX = 16
+
+// Unit 27A: how many digits the widest number of the gutter has. At least
+// 2, so a document that grows from 9 to 10 blocks does not move its text
+// in the Minimal margin.
+export function gutterDigits(blockCount: number): number {
+  return Math.max(2, String(Math.max(0, Math.floor(blockCount))).length)
+}
+
+export interface HandleOffsetInput {
+  readonly numbersOn: boolean
+  readonly margin: LeftMargin
+  // The width in pixels of the widest number label, 0 when none shows.
+  readonly labelWidth: number
+}
+
+// Unit 27A: the distance in pixels from the left edge of a block to the
+// right edge of Crepe's block handle (the `getOffset` of the handle).
+// - Normal margin, numbers off: Crepe's own 16px.
+// - Normal margin, numbers on: the handle goes left of the numbers, so the
+//   number sits next to its text and the handle does not cover it.
+// - Minimal margin: the strip is too narrow for the handle, so the handle
+//   shows over the number area (`line-numbers.css` stacks its two buttons),
+//   right next to the text.
+export function blockHandleOffset(input: HandleOffsetInput): number {
+  if (input.margin === "minimal") return HANDLE_NUMBER_GAP_PX
+  if (!input.numbersOn) return CREPE_HANDLE_OFFSET_PX
+  return NUMBER_TEXT_GAP_PX + Math.ceil(Math.max(0, input.labelWidth)) + HANDLE_NUMBER_GAP_PX
+}
+
+// The part of a ProseMirror resolved position this module reads.
+export interface ResolvedPosLike {
+  index(depth: number): number
+}
+
+// Unit 27A: the index of the top-level block that holds `head` (the
+// cursor, or the head of the selection), or -1 for an empty document. A
+// position between two blocks counts for the block after it, and a
+// position after the last block for the last block.
+export function cursorBlockIndex(head: ResolvedPosLike, blockCount: number): number {
+  if (blockCount <= 0) return -1
+  return Math.min(Math.max(0, head.index(0)), blockCount - 1)
+}
+
 // One line of the Markdown text, for the source pane. `text` keeps the line
 // break at its end, so the lines joined together give back the exact
 // input, and the text that a reader copies from the pane is the Markdown.

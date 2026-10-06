@@ -1,9 +1,15 @@
+import type { LeftMarginSetting } from "../line-numbers/left-margin"
+import type { LeftMargin } from "../line-numbers/line-numbers-logic"
 import { isThemeName, THEME_LABELS, THEME_NAMES, type ThemeState } from "../themes"
 import type { SettingsSection } from "./settings-registry"
 
 // Unit 26A: the "Theme" section of Settings. It shows the theme of the open
 // document, the same synced value as the theme list in the toolbar, and a
 // button that opens the theme picker with its live preview.
+// Unit 27A: it also holds "Left margin: Normal or Minimal", a view option
+// of this machine. WHY here and not a new section: the margin changes how
+// the document looks, like the theme, and one row needs no section of its
+// own. The note under the row says that it applies to this machine only.
 
 export const THEME_SECTION_ID = "theme"
 
@@ -12,6 +18,8 @@ export interface ThemeSectionOptions {
   // of the open document. The picker opens above the dialog, and its close
   // puts the focus back on the button.
   openPicker(state: ThemeState): void
+  // Unit 27A: the page-wide "Left margin" setting.
+  leftMargin: LeftMarginSetting
 }
 
 export interface ThemeSection {
@@ -22,6 +30,13 @@ export interface ThemeSection {
 }
 
 const SELECT_ID = "x-settings-theme-select"
+const MARGIN_SELECT_ID = "x-settings-margin-select"
+
+// The options of the "Left margin" list, in this order.
+export const LEFT_MARGIN_OPTIONS: ReadonlyArray<{ value: LeftMargin; label: string }> = [
+  { value: "normal", label: "Normal" },
+  { value: "minimal", label: "Minimal" },
+]
 
 export function createThemeSection(options: ThemeSectionOptions): ThemeSection {
   const root = document.createElement("div")
@@ -55,7 +70,29 @@ export function createThemeSection(options: ThemeSectionOptions): ThemeSection {
   pickerButton.setAttribute("aria-haspopup", "dialog")
 
   row.append(label, select, pickerButton)
-  root.append(note, row)
+
+  const marginRow = document.createElement("div")
+  marginRow.className = "x-settings-row"
+  const marginLabel = document.createElement("label")
+  marginLabel.className = "x-settings-label"
+  marginLabel.htmlFor = MARGIN_SELECT_ID
+  marginLabel.textContent = "Left margin"
+  const marginSelect = document.createElement("select")
+  marginSelect.className = "x-settings-select x-settings-margin-select"
+  marginSelect.id = MARGIN_SELECT_ID
+  for (const choice of LEFT_MARGIN_OPTIONS) {
+    const option = document.createElement("option")
+    option.value = choice.value
+    option.textContent = choice.label
+    marginSelect.appendChild(option)
+  }
+  marginRow.append(marginLabel, marginSelect)
+  const marginNote = document.createElement("p")
+  marginNote.className = "x-settings-note"
+  marginNote.textContent =
+    "The left margin applies to this machine only. Minimal makes the strip left of the text only as wide as the line numbers. The block handle then shows over the numbers while the pointer is on a line."
+
+  root.append(note, row, marginRow, marginNote)
 
   let state: ThemeState | null = null
   let unsubscribe: (() => void) | null = null
@@ -76,6 +113,16 @@ export function createThemeSection(options: ThemeSectionOptions): ThemeSection {
 
   pickerButton.addEventListener("click", () => {
     if (state) options.openPicker(state)
+  })
+
+  marginSelect.value = options.leftMargin.get()
+  marginSelect.addEventListener("change", () => {
+    const value = marginSelect.value
+    if (value === "normal" || value === "minimal") options.leftMargin.set(value)
+  })
+  // A change from the command palette shows here at once.
+  options.leftMargin.subscribe((margin) => {
+    marginSelect.value = margin
   })
 
   paint()
