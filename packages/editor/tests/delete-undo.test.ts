@@ -65,6 +65,18 @@ function createWorld(openId: string | null) {
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 describe("createDeleteUndo", () => {
+  // Unit 27C, W3: the undo puts the document into a new room. The old id
+  // goes with the entry, so a link to it still opens the document.
+  it("restores the entry with the old id as a former id", async () => {
+    const world = createWorld("b")
+    const controller = createDeleteUndo(world.deps)
+    await controller.deleteDocument("a")
+    world.resolveCapture(new Uint8Array([9]))
+    const restored = await controller.undo()
+    expect(restored?.id).toBe("restored-1")
+    expect(world.index.get("restored-1")?.formerIds).toEqual(["a"])
+  })
+
   it("removes a closed document at once, and queues its hub delete only after its state is saved", async () => {
     const world = createWorld("b")
     const controller = createDeleteUndo(world.deps)
@@ -132,7 +144,8 @@ describe("createDeleteUndo", () => {
     await controller.deleteDocument("a")
     const restored = await controller.undo()
     expect(restored).toEqual({ id: "restored-1", wasOpen: true })
-    expect(world.index.get("restored-1")).toEqual({ ...summary("a", "Alpha"), id: "restored-1" })
+    // Unit 27C: plus the old id as a former id.
+    expect(world.index.get("restored-1")).toEqual({ ...summary("a", "Alpha"), id: "restored-1", formerIds: ["a"] })
     expect(world.seeded.get("restored-1")).toEqual(new Uint8Array([1, 2, 3]))
     expect(world.log.indexOf("seed restored-1")).toBeLessThan(world.log.indexOf("restore restored-1"))
     expect(controller.hasPending()).toBe(false)

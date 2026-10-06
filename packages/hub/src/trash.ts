@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import path from "node:path"
+import { validateRoomName } from "./room-name"
 
 // Unit 24B, S2: the hub trash. A room delete (`server.ts`,
 // `DELETE /rooms/:name`) moves the Yjs state of the room into this folder
@@ -41,7 +42,15 @@ export interface TrashMetadata {
   createdAt: number | null
   updatedAt: number | null
   pinned: boolean
+  // Unit 27C, W3: the ids that the document had before this room, from
+  // earlier restores. A restore answers with them and with the old room
+  // name, so a link to any old id still finds the document.
+  formerIds: string[]
 }
+
+// Unit 27C: the most former ids that the hub keeps, the same limit as the
+// editor (`MAX_FORMER_IDS` in `packages/editor/src/documents/document-index.ts`).
+export const MAX_FORMER_IDS = 20
 
 export interface TrashEntry extends TrashMetadata {
   id: string
@@ -57,6 +66,7 @@ export const EMPTY_TRASH_METADATA: TrashMetadata = {
   createdAt: null,
   updatedAt: null,
   pinned: false,
+  formerIds: [],
 }
 
 export function trashDir(dataDir: string): string {
@@ -94,7 +104,16 @@ export function parseTrashMetadata(value: unknown): TrashMetadata {
     createdAt: finiteOrNull(record["createdAt"]),
     updatedAt: finiteOrNull(record["updatedAt"]),
     pinned: record["pinned"] === true,
+    formerIds: parseFormerIds(record["formerIds"]),
   }
+}
+
+// Each former id must be a room name that this hub accepts, and not a
+// reserved name. Any other item is left out.
+function parseFormerIds(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  const ids = value.filter((item): item is string => typeof item === "string" && validateRoomName(item).valid && !item.startsWith("__"))
+  return [...new Set(ids)].slice(-MAX_FORMER_IDS)
 }
 
 function parseEntry(value: unknown, id: string): TrashEntry | null {

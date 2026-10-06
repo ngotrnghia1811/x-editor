@@ -68,13 +68,15 @@ export function buildRoomDeleteUrl(hubUrl: unknown, room: unknown): string | nul
 // The hub itself reads at most 1 MiB of body.
 const MAX_STATE_VECTOR_TEXT_LENGTH = 900 * 1024
 const BASE64_PATTERN = /^[A-Za-z0-9+/]*={0,2}$/
+// Unit 27C: the same limit as the editor and the hub.
+const MAX_FORMER_IDS = 20
 
 // Unit 24B: the index fields that the hub keeps with a trash item. They
 // arrive from the renderer, so only these fields, with these types, go on
 // to the hub. Returns null for a value that is not an object.
 // Unit 25A: plus `seenStateVector`, the base64 state vector of the document
 // that a queued delete names, and `copiedTo`, the new room of an undo
-// (`packages/hub/src/server.ts`).
+// (`packages/hub/src/server.ts`). Unit 27C: plus `formerIds`.
 export function roomDeleteBody(metadata: unknown): string | null {
   if (typeof metadata !== "object" || metadata === null) return null
   const record = metadata as Record<string, unknown>
@@ -83,12 +85,19 @@ export function roomDeleteBody(metadata: unknown): string | null {
   const seenStateVector = typeof vector === "string" && vector.length <= MAX_STATE_VECTOR_TEXT_LENGTH && BASE64_PATTERN.test(vector) ? vector : null
   const copy = record["copiedTo"]
   const copiedTo = typeof copy === "string" && validateRoomName(copy).valid && !copy.startsWith("__") ? copy : null
+  // Unit 27C, W3: the former ids of the document, for the links to them.
+  // The hub checks them again (`packages/hub/src/trash.ts`).
+  const rawFormerIds = record["formerIds"]
+  const formerIds = Array.isArray(rawFormerIds)
+    ? rawFormerIds.filter((id): id is string => typeof id === "string" && validateRoomName(id).valid && !id.startsWith("__")).slice(-MAX_FORMER_IDS)
+    : []
   return JSON.stringify({
     title: typeof record["title"] === "string" ? record["title"].slice(0, 1000) : null,
     titleIsExplicit: record["titleIsExplicit"] === true,
     createdAt: number(record["createdAt"]),
     updatedAt: number(record["updatedAt"]),
     pinned: record["pinned"] === true,
+    ...(formerIds.length === 0 ? {} : { formerIds }),
     ...(seenStateVector === null ? {} : { seenStateVector }),
     ...(copiedTo === null ? {} : { copiedTo }),
   })

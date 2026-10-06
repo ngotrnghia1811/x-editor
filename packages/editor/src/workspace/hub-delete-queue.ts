@@ -98,8 +98,8 @@ export function seenStateVectorOf(state: Uint8Array | null): string | null {
 
 // The index fields of a kept delete, for the entry that `onKept` adds back.
 export function summaryOfQueuedDelete(entry: QueuedHubDelete): DocumentSummary {
-  const { title, titleIsExplicit, createdAt, updatedAt, pinned } = entry.body
-  return { id: entry.room, title, titleIsExplicit, createdAt, updatedAt, pinned }
+  const { title, titleIsExplicit, createdAt, updatedAt, pinned, formerIds } = entry.body
+  return { id: entry.room, title, titleIsExplicit, createdAt, updatedAt, pinned, ...(formerIds && formerIds.length > 0 ? { formerIds } : {}) }
 }
 
 export interface HubDeleteQueueOptions {
@@ -131,6 +131,8 @@ function parseEntry(text: string | null): QueuedHubDelete | null {
     if (typeof value["room"] !== "string" || typeof body !== "object" || body === null || typeof body["title"] !== "string") return null
     const vector = body["seenStateVector"]
     const copiedTo = body["copiedTo"]
+    // Unit 27C, W3.
+    const formerIds = Array.isArray(body["formerIds"]) ? body["formerIds"].filter((id): id is string => typeof id === "string" && id.length > 0) : []
     return {
       room: value["room"],
       queuedAt: typeof value["queuedAt"] === "number" ? value["queuedAt"] : 0,
@@ -142,6 +144,7 @@ function parseEntry(text: string | null): QueuedHubDelete | null {
         createdAt: typeof body["createdAt"] === "number" ? body["createdAt"] : 0,
         updatedAt: typeof body["updatedAt"] === "number" ? body["updatedAt"] : 0,
         pinned: body["pinned"] === true,
+        ...(formerIds.length > 0 ? { formerIds } : {}),
         ...(typeof vector === "string" ? { seenStateVector: vector } : {}),
         ...(typeof copiedTo === "string" ? { copiedTo } : {}),
       },

@@ -148,6 +148,19 @@ describe("createHubDeleteQueue", () => {
     expect(storage.data.size).toBe(0)
   })
 
+  // Unit 27C, W3: the former ids go with the delete to the hub trash, also
+  // after a restart, and come back with a kept delete.
+  it("keeps the former ids of a delete across a restart, and in the entry of a kept delete", async () => {
+    const storage = createStorage()
+    const first = setup([], {}, storage)
+    first.setOnline(false)
+    first.queue.add("room-a", { ...META, formerIds: ["older-id"] }, null)
+    const second = setup([{ status: 409 }], {}, storage)
+    expect(second.queue.entries()[0]?.body.formerIds).toEqual(["older-id"])
+    await second.queue.flush()
+    expect(summaryOfQueuedDelete(second.kept[0] as QueuedHubDelete).formerIds).toEqual(["older-id"])
+  })
+
   it("keeps the delete of each tab: two queues on one storage lose no entry", async () => {
     const storage = createStorage()
     const tabA = setup([], {}, storage)

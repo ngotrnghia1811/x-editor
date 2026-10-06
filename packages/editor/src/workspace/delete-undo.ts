@@ -1,4 +1,4 @@
-import type { DocumentSummary } from "../documents/document-index"
+import { withFormerId, type DocumentSummary } from "../documents/document-index"
 
 // Round 22, delete with undo. A delete removes the document at once, with
 // no confirmation, and keeps what the undo needs:
@@ -127,7 +127,9 @@ export function createDeleteUndo(deps: DeleteUndoDependencies): DeleteUndo {
       // WHY the state first: a click on the restored entry must never open
       // an empty local copy.
       await deps.seedState(id, state)
-      deps.restoreEntry(current.snapshot, id)
+      // Unit 27C, W3: the old id becomes a former id of the new entry, so a
+      // link to the old id still opens the document.
+      deps.restoreEntry(withFormerId(current.snapshot, current.snapshot.id), id)
       // Unit 25A: the hub delete never went out as a trash delete. The old
       // room now leaves the hub with no trash item.
       deps.discardHubDelete(current.snapshot.id, id)

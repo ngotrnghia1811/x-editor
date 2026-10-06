@@ -59,6 +59,18 @@ describe("parseRestoreAnswer", () => {
     })
   })
 
+  // Unit 27C, W3: the old room and the earlier ids become former ids of the
+  // new entry, so a link to any of them opens the restored document.
+  it("keeps the old room and the earlier ids of a restore as former ids, with no reserved or unsafe id", () => {
+    const result = parseRestoreAnswer({
+      status: 200,
+      body: { room: "new-room", title: "Alpha", deletedAt: 30, formerRoom: "old-room", formerIds: ["first", "__index", "a/b", 4, "new-room"], state },
+    })
+    expect(result.ok && result.value.snapshot.formerIds).toEqual(["first", "old-room"])
+    const older = parseRestoreAnswer({ status: 200, body: { room: "r", deletedAt: 30, state } })
+    expect(older.ok && older.value.snapshot.formerIds).toBeUndefined()
+  })
+
   it("uses the delete time for an item from an older editor with no times", () => {
     const result = parseRestoreAnswer({ status: 200, body: { room: "r", title: null, deletedAt: 30, state } })
     expect(result.ok && result.value.snapshot).toEqual({ id: "r", title: "Untitled", titleIsExplicit: false, createdAt: 30, updatedAt: 30, pinned: false })

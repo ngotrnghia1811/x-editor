@@ -23,11 +23,13 @@ export function httpOriginFromHubUrl(hubUrl: string): string | null {
 
 // Unit 24B: the index fields that the hub keeps with the trash item, so
 // the trash can show the title of the document.
-export type RoomDeleteMetadata = Pick<DocumentSummary, "title" | "titleIsExplicit" | "createdAt" | "updatedAt" | "pinned">
+// Unit 27C, W3: plus the former ids, so a restore from the trash keeps the
+// links to the old ids working.
+export type RoomDeleteMetadata = Pick<DocumentSummary, "title" | "titleIsExplicit" | "createdAt" | "updatedAt" | "pinned" | "formerIds">
 
 export function roomDeleteMetadata(snapshot: DocumentSummary): RoomDeleteMetadata {
-  const { title, titleIsExplicit, createdAt, updatedAt, pinned } = snapshot
-  return { title, titleIsExplicit, createdAt, updatedAt, pinned }
+  const { title, titleIsExplicit, createdAt, updatedAt, pinned, formerIds } = snapshot
+  return { title, titleIsExplicit, createdAt, updatedAt, pinned, ...(formerIds && formerIds.length > 0 ? { formerIds } : {}) }
 }
 
 // Unit 25A: the body of a delete. `seenStateVector` is the base64 state

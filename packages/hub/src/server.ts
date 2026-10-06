@@ -915,6 +915,11 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         updatedAt: entry.updatedAt,
         pinned: entry.pinned,
         deletedAt: entry.deletedAt,
+        // Unit 27C, W3: the old room name and the earlier ids. The editor
+        // keeps them as former ids of the new entry, so a link to an old id
+        // opens the restored document.
+        formerRoom: entry.room,
+        formerIds: entry.formerIds,
         state: Buffer.from(item.state).toString("base64"),
       })
     } catch (error) {

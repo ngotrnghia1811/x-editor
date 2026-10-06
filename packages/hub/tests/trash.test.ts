@@ -33,6 +33,8 @@ interface RestoreBody {
   updatedAt: number | null
   pinned: boolean
   deletedAt: number
+  formerRoom?: string
+  formerIds?: string[]
   state: string
 }
 
@@ -167,6 +169,10 @@ describe("hub trash", () => {
     const body = (await response.json()) as RestoreBody
     expect(body.room).not.toBe(room)
     expect(body).toMatchObject({ title: "Restore Me", titleIsExplicit: true, createdAt: 100, updatedAt: 200, pinned: false, deletedAt: START_TIME })
+    // Unit 27C, W3: the answer names the old room, so a link to it still
+    // finds the restored document.
+    expect(body.formerRoom).toBe(room)
+    expect(body.formerIds).toEqual([])
     expect(existsSync(roomFilePath(dataDir, body.room))).toBe(true)
     expect(existsSync(roomFilePath(dataDir, room))).toBe(false)
     expect((await listTrash()).items).toHaveLength(0)
@@ -177,6 +183,19 @@ describe("hub trash", () => {
     await waitForState(reader.connectionState, "synced")
     expect(reader.doc.getText("body").toString()).toBe("text to restore")
     await reader.destroy()
+  })
+
+  // Unit 27C, W3: a document that a restore moved once already carries its
+  // earlier ids. The trash keeps them, and the next restore gives them back
+  // with the room that the delete removed.
+  it("keeps the former ids of a delete, and a restore answers with them and with the old room", async () => {
+    await start()
+    const room = await roomWithText("restored twice")
+    await deleteRoom(room, { title: "Twice", formerIds: ["first-id", "__index"] })
+    const [item] = (await listTrash()).items
+    const body = (await (await restore(item?.id ?? "")).json()) as RestoreBody
+    expect(body.formerRoom).toBe(room)
+    expect(body.formerIds).toEqual(["first-id"])
   })
 
   it("answers 404 for a restore of an item that is not in the trash, and 400 for a bad id", async () => {
@@ -283,9 +302,18 @@ describe("purgeTrash", () => {
       createdAt: 1,
       updatedAt: 2,
       pinned: true,
+      formerIds: [],
     })
     expect(parseTrashMetadata({ title: 5, titleIsExplicit: "yes", createdAt: Number.NaN, pinned: 1 })).toEqual(EMPTY_TRASH_METADATA)
     expect(parseTrashMetadata("text")).toEqual(EMPTY_TRASH_METADATA)
     expect(parseTrashMetadata({ title: "x".repeat(5000) }).title).toHaveLength(1000)
+  })
+
+  // Unit 27C, W3: the former ids of a document come from the network too.
+  it("keeps only former ids that are room names, with no reserved name, no repeat, and at most 20", () => {
+    expect(parseTrashMetadata({ formerIds: ["a-1", "a-1", "__index", "x/y", "", 7, "b_2"] }).formerIds).toEqual(["a-1", "b_2"])
+    expect(parseTrashMetadata({ formerIds: "a-1" }).formerIds).toEqual([])
+    const many = Array.from({ length: 30 }, (_, index) => `id-${index}`)
+    expect(parseTrashMetadata({ formerIds: many }).formerIds).toEqual(many.slice(-20))
   })
 })

@@ -27,7 +27,19 @@ export interface DocumentSummary {
   // Unit 24A, O2: a pinned document stays at the top of the list. The flag
   // lives in the synced index entry, so a pin reaches every machine.
   pinned: boolean
+  // Unit 27C, W3: the ids that this document had before. A trash restore
+  // and the undo of a delete put a document into a NEW room, so a link to
+  // the old id resolves to this entry (`resolveDocumentId`). The list
+  // lives in the synced index entry, so every machine follows it. Absent
+  // for a document that never changed its id.
+  formerIds?: readonly string[]
 }
+
+// Unit 27C: the most former ids that one entry keeps. WHY a limit: each
+// restore adds one id, and a list with no limit grows with each delete and
+// restore of the same document. 20 restores of one document is far more
+// than normal use.
+export const MAX_FORMER_IDS = 20
 
 export interface CreateDocumentOptions {
   id?: string
@@ -47,7 +59,25 @@ function readSummary(id: string, entry: DocumentEntry): DocumentSummary {
     // WHY `=== true`: an entry that an older build wrote has no flag, and
     // it reads as not pinned.
     pinned: entry.get("pinned") === true,
+    ...readFormerIds(entry.get("formerIds")),
   }
+}
+
+// WHY a check of each item: the entry comes from the network, from any
+// build on any machine.
+function readFormerIds(value: unknown): { formerIds?: readonly string[] } {
+  if (!Array.isArray(value)) return {}
+  const ids = value.filter((item): item is string => typeof item === "string" && item.length > 0)
+  return ids.length > 0 ? { formerIds: ids } : {}
+}
+
+// Unit 27C: `snapshot` with `oldId` added to its former ids, newest last,
+// with no repeat, and at most `MAX_FORMER_IDS` of them. The undo of a
+// delete and a trash restore call this before they add the entry under
+// its new id.
+export function withFormerId(snapshot: DocumentSummary, oldId: string): DocumentSummary {
+  const ids = [...(snapshot.formerIds ?? []).filter((id) => id !== oldId && id !== snapshot.id), oldId].slice(-MAX_FORMER_IDS)
+  return { ...snapshot, formerIds: ids }
 }
 
 // ---------------------------------------------------------------------
@@ -154,8 +184,39 @@ export function restoreDocumentEntry(documents: DocumentsMap, snapshot: Document
   entry.set("updatedAt", snapshot.updatedAt)
   // Unit 24A, O2: the undo of a delete keeps the pin.
   if (snapshot.pinned) entry.set("pinned", true)
+  // Unit 27C: a link to an old id of the document still finds it.
+  const formerIds = (snapshot.formerIds ?? []).filter((formerId) => formerId !== id)
+  if (formerIds.length > 0) entry.set("formerIds", formerIds.slice(-MAX_FORMER_IDS))
   documents.set(id, entry)
   return id
+}
+
+// Unit 27C, W3: the id that a document link goes to now. The id itself
+// while the index holds it. Else the entry that lists the id among its
+// former ids, the newest such entry when more than one does. Null when no
+// entry has the id, for example a document in the trash.
+export function resolveDocumentId(documents: DocumentsMap, id: string): string | null {
+  if (documents.has(id)) return id
+  let found: string | null = null
+  let foundUpdatedAt = -Infinity
+  documents.forEach((entry, key) => {
+    const formerIds = readFormerIds(entry.get("formerIds")).formerIds
+    if (!formerIds?.includes(id)) return
+    const updatedAt = entry.get("updatedAt")
+    const time = typeof updatedAt === "number" ? updatedAt : 0
+    if (found === null || time > foundUpdatedAt) {
+      found = key
+      foundUpdatedAt = time
+    }
+  })
+  return found
+}
+
+// Unit 27C: every id that a link to this document can carry: its id now
+// and its former ids.
+export function documentAliases(documents: DocumentsMap, id: string): string[] {
+  const entry = documents.get(id)
+  return [id, ...(entry ? (readFormerIds(entry.get("formerIds")).formerIds ?? []) : [])]
 }
 
 export function touchUpdatedAt(documents: DocumentsMap, id: string): void {
@@ -243,6 +304,9 @@ export interface DocumentIndexClient {
   deleteDocument(id: string): void
   snapshotDocument(id: string): DocumentSummary | null
   restoreDocument(snapshot: DocumentSummary, id?: string): string
+  // Unit 27C, W3: see `resolveDocumentId` and `documentAliases`.
+  resolveDocumentId(id: string): string | null
+  documentAliases(id: string): string[]
   scheduleBodyChange(id: string, deriveTitle: () => string): void
   cancelBodyChange(id: string): void
   destroy(): Promise<void>
@@ -316,6 +380,14 @@ export function createDocumentIndexClient(): DocumentIndexClient {
 
     restoreDocument(snapshot, id) {
       return restoreDocumentEntry(documents, snapshot, id)
+    },
+
+    resolveDocumentId(id) {
+      return resolveDocumentId(documents, id)
+    },
+
+    documentAliases(id) {
+      return documentAliases(documents, id)
     },
 
     scheduleBodyChange(id, deriveTitle): void {

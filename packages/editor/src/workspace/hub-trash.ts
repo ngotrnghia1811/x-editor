@@ -1,7 +1,7 @@
 import { getHostHubBridge } from "../collab/host-hub-bridge"
 import { isReservedRoomName } from "../collab/room"
 import { UNTITLED } from "../documents/derive-title"
-import type { DocumentSummary } from "../documents/document-index"
+import { withFormerId, type DocumentSummary } from "../documents/document-index"
 import { describeError } from "./describe-error"
 import { httpOriginFromHubUrl } from "./hub-http"
 
@@ -130,19 +130,27 @@ export function parseRestoreAnswer(answer: HubAnswer | null): TrashResult<Restor
   // WHY the delete time as a fallback: an item from an older editor has no
   // times, and the delete time is the newest time the document had.
   const updatedAt = finiteNumber(record["updatedAt"]) ?? deletedAt
+  const snapshot: DocumentSummary = {
+    id: room,
+    title: titleOf(record["title"]),
+    titleIsExplicit: record["titleIsExplicit"] === true,
+    createdAt: finiteNumber(record["createdAt"]) ?? updatedAt,
+    updatedAt,
+    pinned: record["pinned"] === true,
+  }
+  // Unit 27C, W3: the old room and the earlier ids become former ids of the
+  // new entry, so a link to any of them opens the restored document. A hub
+  // older than Unit 27C sends neither, and the old links then show as
+  // broken.
+  const formerIds = Array.isArray(record["formerIds"]) ? record["formerIds"].filter((id): id is string => isDocumentRoom(id) && id !== room) : []
+  const formerRoom = record["formerRoom"]
+  const withEarlier: DocumentSummary = formerIds.length > 0 ? { ...snapshot, formerIds } : snapshot
   return {
     ok: true,
     value: {
       room,
       state,
-      snapshot: {
-        id: room,
-        title: titleOf(record["title"]),
-        titleIsExplicit: record["titleIsExplicit"] === true,
-        createdAt: finiteNumber(record["createdAt"]) ?? updatedAt,
-        updatedAt,
-        pinned: record["pinned"] === true,
-      },
+      snapshot: isDocumentRoom(formerRoom) && formerRoom !== room ? withFormerId(withEarlier, formerRoom) : withEarlier,
     },
   }
 }

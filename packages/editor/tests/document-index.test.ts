@@ -6,12 +6,17 @@ import {
   createBodyChangeScheduler,
   createDocumentEntry,
   deleteDocumentEntry,
+  documentAliases,
   listDocuments,
+  MAX_FORMER_IDS,
   removedDocumentIds,
   renameDocumentEntry,
+  resolveDocumentId,
   restoreDocumentEntry,
   setDocumentPinnedEntry,
   snapshotDocumentEntry,
+  withFormerId,
+  type DocumentSummary,
   type DocumentsMap,
 } from "../src/documents/document-index"
 
@@ -385,5 +390,70 @@ describe("pinned documents", () => {
     deleteDocumentEntry(documents, oldestId ?? "")
     const restoredId = restoreDocumentEntry(documents, snapshot)
     expect(listDocuments(documents)[0]).toMatchObject({ id: restoredId, title: "Oldest", pinned: true })
+  })
+})
+
+// Unit 27C, W3: a link goes to an id. A rename keeps the id. A trash
+// restore and the undo of a delete make a new id, and the new entry keeps
+// the old one as a former id, so a link to the old id still resolves.
+describe("link targets and former ids", () => {
+  it("resolves a link to its own id after a rename", () => {
+    const documents = freshDocumentsMap()
+    const id = createDocumentEntry(documents, { title: "Before" })
+    renameDocumentEntry(documents, id, "After the rename")
+    expect(resolveDocumentId(documents, id)).toBe(id)
+    expect(snapshotDocumentEntry(documents, id)?.title).toBe("After the rename")
+  })
+
+  it("resolves a link to the old id after a restore under a new id, and keeps the chain of earlier ids", () => {
+    const documents = freshDocumentsMap()
+    const first = createDocumentEntry(documents, { title: "Moved twice" })
+    const snapshot = snapshotDocumentEntry(documents, first)
+    if (!snapshot) throw new Error("no snapshot")
+    deleteDocumentEntry(documents, first)
+    expect(resolveDocumentId(documents, first)).toBeNull()
+    const second = restoreDocumentEntry(documents, withFormerId(snapshot, first))
+    expect(resolveDocumentId(documents, first)).toBe(second)
+    expect(snapshotDocumentEntry(documents, second)?.formerIds).toEqual([first])
+
+    const again = snapshotDocumentEntry(documents, second)
+    if (!again) throw new Error("no snapshot")
+    deleteDocumentEntry(documents, second)
+    const third = restoreDocumentEntry(documents, withFormerId(again, second))
+    expect(resolveDocumentId(documents, first)).toBe(third)
+    expect(resolveDocumentId(documents, second)).toBe(third)
+    expect(documentAliases(documents, third)).toEqual([third, first, second])
+  })
+
+  it("picks the newest entry when two entries list the same former id, and null for an unknown id", () => {
+    const documents = freshDocumentsMap()
+    const base = { id: "x", title: "Copy", titleIsExplicit: true, createdAt: 1, updatedAt: 5, pinned: false, formerIds: ["old"] }
+    restoreDocumentEntry(documents, base, "older")
+    restoreDocumentEntry(documents, { ...base, updatedAt: 9 }, "newer")
+    expect(resolveDocumentId(documents, "old")).toBe("newer")
+    expect(resolveDocumentId(documents, "never")).toBeNull()
+  })
+
+  it("keeps at most the newest former ids, with no repeat, and reads a broken list from another build as none", () => {
+    let snapshot: DocumentSummary = { id: "now", title: "T", titleIsExplicit: false, createdAt: 1, updatedAt: 1, pinned: false }
+    for (let index = 0; index < MAX_FORMER_IDS + 5; index += 1) snapshot = withFormerId(snapshot, `id-${index}`)
+    snapshot = withFormerId(snapshot, `id-${MAX_FORMER_IDS + 4}`)
+    expect(snapshot.formerIds).toHaveLength(MAX_FORMER_IDS)
+    expect(snapshot.formerIds?.at(-1)).toBe(`id-${MAX_FORMER_IDS + 4}`)
+    const documents = freshDocumentsMap()
+    const id = createDocumentEntry(documents, { title: "Odd" })
+    documents.get(id)?.set("formerIds", "not-a-list")
+    expect(snapshotDocumentEntry(documents, id)?.formerIds).toBeUndefined()
+    expect(resolveDocumentId(documents, "not-a-list")).toBeNull()
+  })
+
+  it("syncs the former ids to a second machine", () => {
+    const docA = new Y.Doc()
+    const docB = new Y.Doc()
+    const documentsA: DocumentsMap = docA.getMap("documents")
+    const documentsB: DocumentsMap = docB.getMap("documents")
+    const restored = restoreDocumentEntry(documentsA, { id: "a", title: "T", titleIsExplicit: true, createdAt: 1, updatedAt: 2, pinned: false, formerIds: ["gone"] })
+    Y.applyUpdate(docB, Y.encodeStateAsUpdate(docA))
+    expect(resolveDocumentId(documentsB, "gone")).toBe(restored)
   })
 })

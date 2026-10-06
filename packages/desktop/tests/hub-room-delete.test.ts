@@ -97,6 +97,14 @@ describe("roomDeleteBody (Unit 24B, Unit 25A)", () => {
     }
   })
 
+  // Unit 27C, W3: the former ids of the document, for the links to them.
+  it("passes on the former ids that the hub would accept as room names", () => {
+    const body = JSON.parse(roomDeleteBody({ title: "T", formerIds: ["old-1", "__index", "a/b", 3, "old-2"] }) ?? "null") as Record<string, unknown>
+    expect(body["formerIds"]).toEqual(["old-1", "old-2"])
+    const none = JSON.parse(roomDeleteBody({ title: "T", formerIds: "old-1" }) ?? "null") as Record<string, unknown>
+    expect(none["formerIds"]).toBeUndefined()
+  })
+
   it("drops a state vector that is not base64 text", () => {
     for (const seenStateVector of [42, "not base64!", "A".repeat(900 * 1024 + 4)]) {
       const body = JSON.parse(roomDeleteBody({ title: "T", seenStateVector }) ?? "null") as Record<string, unknown>
