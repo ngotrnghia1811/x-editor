@@ -1,5 +1,3 @@
-import { Plugin, PluginKey } from "@milkdown/kit/prose/state"
-import { $prose } from "@milkdown/kit/utils"
 import { driveIdFromViewUrl, driveImageDisplayUrl } from "../files/drive-links"
 
 // Unit 26B: how a file of the Files table shows in a document.
@@ -11,9 +9,9 @@ import { driveIdFromViewUrl, driveImageDisplayUrl } from "../files/drive-links"
 //   (`packages/desktop/src/main/drive-files/drive-file-scheme.ts`). In a
 //   browser it is a small picture with one sentence that names the
 //   desktop app, because a browser page has no token.
-// - Any other file: a link, which `files/files.css` draws as a chip. A
-//   click opens the Drive page in the system browser (`window.open`, which
-//   the desktop app hands to the system browser, `create-window.ts`).
+// - Any other file: a link, which `files/files.css` draws as a chip.
+//   Unit 28A: Cmd+click (Ctrl+click) opens the Drive page in the system
+//   browser, the same rule as every other link (`links/link-open-plugin.ts`).
 
 export const BROWSER_IMAGE_TEXT = "Open the x-editor desktop app to see this image."
 
@@ -43,32 +41,4 @@ export function driveImageProxy(client: () => { imageUrl?(driveId: string): stri
     if (!current) return placeholderImageUrl(BROWSER_IMAGE_TEXT)
     return current.imageUrl ? current.imageUrl(id) : driveImageDisplayUrl(id)
   }
-}
-
-export const driveChipClickPluginKey = new PluginKey("xDriveChipClick")
-
-// A plain click on a file chip opens the Drive page. WHY `window.open`:
-// the desktop app hands it to the system browser, and a browser opens a
-// new tab. WHY no other link: a click on a normal link places the caret,
-// the way it did before this unit.
-export function driveChipClickPlugin(open: (url: string) => void = (url) => void window.open(url, "_blank", "noopener,noreferrer")) {
-  return $prose(
-    () =>
-      new Plugin({
-        key: driveChipClickPluginKey,
-        props: {
-          handleDOMEvents: {
-            click(_view, event) {
-              if (event.button !== 0 || event.altKey || event.shiftKey) return false
-              const target = event.target instanceof Element ? event.target.closest("a[href]") : null
-              const href = target?.getAttribute("href") ?? ""
-              if (driveIdFromViewUrl(href) === null) return false
-              event.preventDefault()
-              open(href)
-              return true
-            },
-          },
-        },
-      }),
-  )
 }

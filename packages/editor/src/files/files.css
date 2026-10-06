@@ -310,7 +310,9 @@
   background: color-mix(in srgb, var(--x-accent-color, #1e6fd9) 10%, transparent);
   line-height: 1.5;
   text-decoration: none;
-  cursor: pointer;
+  /* Unit 28A: a plain click edits the chip text. Cmd+click (Ctrl+click)
+     opens it, and `links/links.css` shows the pointer then. */
+  cursor: text;
 }
 
 #editor-root .milkdown a[href^="https://drive.google.com/file/d/"]::before {

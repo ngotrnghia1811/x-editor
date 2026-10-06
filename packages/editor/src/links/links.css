@@ -1,12 +1,46 @@
 /* Unit 27C, W3: the links between documents. */
 
 /* A link to a document. It keeps the link colour of the theme, with a
-   solid underline, and a pointer, because a click opens the document. */
+   solid underline. Unit 28A: a plain click edits the link text, so the
+   cursor is the text cursor. While Cmd (Ctrl) is down, every link shows
+   the pointer, because a click then opens it. */
 #editor-root .milkdown a.x-doc-link {
-  cursor: pointer;
+  cursor: text;
   text-decoration-line: underline;
   text-decoration-style: solid;
   text-underline-offset: 0.15em;
+}
+
+#editor-root .milkdown .x-link-modifier-held a[href] {
+  cursor: pointer;
+}
+
+/* Unit 28A: the "Open" button above a link at the caret. It is the way to
+   open a link on a touch screen, which has no modifier key. */
+.x-link-open {
+  position: fixed;
+  z-index: 80;
+  min-width: 2.75rem;
+  min-height: 1.75rem;
+  padding: 0.15rem 0.6rem;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 6px;
+  background: var(--x-surface-color, #ffffff);
+  color: var(--x-accent-color, #1e6fd9);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.x-link-open[hidden] {
+  display: none;
+}
+
+.x-link-open:focus-visible {
+  outline: 2px solid var(--x-accent-color, #1e6fd9);
+  outline-offset: 2px;
 }
 
 /* A link to a document that is not in the list (deleted, or in the

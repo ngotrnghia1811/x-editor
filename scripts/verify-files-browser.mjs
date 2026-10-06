@@ -249,7 +249,7 @@ async function main() {
     await reportRow.getByRole("button", { name: "Insert report [draft].pdf in the open document" }).click()
     const backToDocument = await settled(page.locator("#document-row").waitFor({ state: "visible", timeout: 5000 }))
     const focusAfterInsert = await describeFocus(page)
-    const chip = page.locator("#editor-root .milkdown a[href='https://drive.google.com/file/d/fakeDriveReport01/view']")
+    const chip = page.locator("#editor-root .milkdown a[href='https://drive.google.com/file/d/fakeDriveReport01/view']:not(.link-display)")
     const chipText = ((await chip.textContent().catch(() => "")) ?? "").trim()
     const chipStyle = await chip.evaluate((element) => ({ radius: getComputedStyle(element).borderRadius, display: getComputedStyle(element).display })).catch(() => null)
     await filesRow.click()
@@ -276,8 +276,12 @@ async function main() {
       `export text=${JSON.stringify((exported ?? "").slice(0, 300))}`,
     )
 
-    // 5. Open in browser, a click on a chip, and Copy link.
-    const [chipPopup] = await Promise.all([context.waitForEvent("page", { timeout: 5000 }).catch(() => null), chip.click()])
+    // 5. Open in browser, a click on a chip, and Copy link. Unit 28A: a plain
+    // click on a chip edits its text and opens nothing. Cmd+click (Ctrl+click)
+    // opens the Drive page.
+    const [plainPopup] = await Promise.all([context.waitForEvent("page", { timeout: 1500 }).catch(() => null), chip.click()])
+    await plainPopup?.close()
+    const [chipPopup] = await Promise.all([context.waitForEvent("page", { timeout: 5000 }).catch(() => null), chip.click({ modifiers: [mod === "Meta" ? "Meta" : "Control"] })])
     const chipPopupUrl = chipPopup?.url() ?? ""
     await chipPopup?.close()
     await filesRow.click()
@@ -293,9 +297,10 @@ async function main() {
     const clipboard = await page.evaluate(() => navigator.clipboard.readText()).catch((error) => `unreadable: ${error}`)
     const viewUrl = "https://drive.google.com/file/d/fakeDriveReport01/view"
     record(
-      "A click on a chip and Open in browser open the Drive page, and Copy link copies the view address",
-      chipPopupUrl === viewUrl && openPopupUrl === viewUrl && copyMessage.startsWith("Copied the link") && clipboard === viewUrl,
-      `chip opened=${JSON.stringify(chipPopupUrl)}, Open in browser opened=${JSON.stringify(openPopupUrl)}, message=${JSON.stringify(copyMessage)}, clipboard=${JSON.stringify(clipboard)}, local Drive answers=${drivePages.length}`,
+      "A plain click on a chip opens nothing, Cmd+click on a chip and Open in browser open the Drive page, and Copy link copies the view address",
+      plainPopup === null &&
+        chipPopupUrl === viewUrl && openPopupUrl === viewUrl && copyMessage.startsWith("Copied the link") && clipboard === viewUrl,
+      `plain click opened=${JSON.stringify(plainPopup?.url() ?? null)}, chip opened=${JSON.stringify(chipPopupUrl)}, Open in browser opened=${JSON.stringify(openPopupUrl)}, message=${JSON.stringify(copyMessage)}, clipboard=${JSON.stringify(clipboard)}, local Drive answers=${drivePages.length}`,
     )
 
     // 6. Settings, File storage.

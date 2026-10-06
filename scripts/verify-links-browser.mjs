@@ -8,13 +8,14 @@
 //   web app,
 // - `vite preview` of the editor on a loopback origin for Chromium.
 // Chromium rows: the "[[" picker with the keyboard, the stored link in the
-// page, the source pane, and the hub, a click that opens the document in the
-// same page, the "Linked from" panel with a snippet, a rename and a reload,
+// page, the source pane, and the hub, a plain click that edits the link text
+// and a Cmd+click that opens the document in the same page (Unit 28A), the "Linked from" panel with a snippet, a rename and a reload,
 // the hidden panel, the export text, the palette commands, a live update
 // from a second browser, the broken style and the message of a deleted
 // target, and a link after a trash restore and after the undo of a delete.
 // WebKit rows, iPad Pro 11 profile over https: the picker with a hardware
-// keyboard, a tap that opens the document, the panel, and the broken link.
+// keyboard, a tap that puts the caret in the link and the "Open" button that
+// opens the document (Unit 28A), the panel, and the broken link.
 //
 // WHY `ignoreHTTPSErrors` in WebKit: the same reason as
 // `verify-ipad-browser.mjs`. Playwright WebKit on macOS trusts the system
@@ -376,17 +377,47 @@ async function main() {
     )
     await runPalette(page, "Toggle Markdown source")
 
-    // 4. A click opens the target in the same page.
+    // 4. Unit 28A: a plain click puts the caret in the link text and opens
+    // nothing. Cmd+click opens the target in the same page.
     const pagesBefore = context.pages().length
     const navigationsBefore = navigations.length
-    await page.locator("#editor-root a.x-doc-link").first().click()
+    const linkAnchor = page.locator("#editor-root a.x-doc-link").first()
+    const hint = await linkAnchor.getAttribute("title")
+    await linkAnchor.click()
+    await sleep(500)
+    const roomAfterPlainClick = await roomOf(page)
+    const caretInLink = await page.evaluate(() => {
+      const selection = window.getSelection()
+      return selection !== null && selection.isCollapsed && selection.anchorNode !== null && selection.anchorNode.parentElement?.closest("a.x-doc-link") !== null
+    })
+    const openButton = await waitUntil(async () => {
+      const facts = await page.evaluate(() => {
+        const button = document.querySelector(".x-link-open")
+        return button && !button.hidden ? { text: button.textContent, name: button.getAttribute("aria-label") } : null
+      })
+      return facts
+    }, 3000)
+    await page.keyboard.type("X")
+    const editedText = (await linkAnchor.textContent()) ?? ""
+    await page.keyboard.press("Backspace")
+    await linkAnchor.click({ modifiers: ["Meta"] })
     const openedRoom = await waitUntil(async () => ((await roomOf(page)) === target ? target : null), 5000)
     const titleAfterClick = await page.locator(".x-title-input").inputValue()
     const navigatedAway = navigations.slice(navigationsBefore).some((url) => !url.startsWith(appOrigin))
     add(
-      "A click on the link opens the linked document in the same page, with no new page, no popup, and no navigation away",
-      openedRoom === target && titleAfterClick === "Links Target Alpha" && context.pages().length === pagesBefore && popups.length === 0 && !navigatedAway,
-      `room after the click ${JSON.stringify(await roomOf(page))} (want ${target}), title ${JSON.stringify(titleAfterClick)}, pages ${pagesBefore} -> ${context.pages().length}, popups ${JSON.stringify(popups)}, page addresses ${JSON.stringify(navigations.slice(navigationsBefore))}`,
+      'A plain click on the link puts the caret in the link text, opens nothing, and shows the "Open" button; typed text goes into the link; the tooltip says "Cmd+click to open"; Cmd+click opens the linked document in the same page, with no new page, no popup, and no navigation away',
+      roomAfterPlainClick === source &&
+        caretInLink &&
+        openButton?.text === "Open" &&
+        openButton?.name === "Open the linked document Links Target Alpha" &&
+        editedText.includes("X") &&
+        hint === "Cmd+click to open" &&
+        openedRoom === target &&
+        titleAfterClick === "Links Target Alpha" &&
+        context.pages().length === pagesBefore &&
+        popups.length === 0 &&
+        !navigatedAway,
+      `room after the plain click ${JSON.stringify(roomAfterPlainClick)} (want ${source}), caret in the link=${caretInLink}, Open button ${JSON.stringify(openButton)}, link text after typing ${JSON.stringify(editedText)}, tooltip ${JSON.stringify(hint)}, room after Cmd+click ${JSON.stringify(await roomOf(page))} (want ${target}), title ${JSON.stringify(titleAfterClick)}, pages ${pagesBefore} -> ${context.pages().length}, popups ${JSON.stringify(popups)}, page addresses ${JSON.stringify(navigations.slice(navigationsBefore))}`,
     )
 
     // 5. The "Linked from" panel of the target.
@@ -428,7 +459,7 @@ async function main() {
       const facts = await anchorFacts(page)
       return facts.length > 0 ? facts : null
     })
-    await page.locator("#editor-root a.x-doc-link").first().click()
+    await page.locator("#editor-root a.x-doc-link").first().click({ modifiers: ["Meta"] })
     const openedAfterReload = await waitUntil(async () => ((await roomOf(page)) === target ? target : null), 5000)
     const renamedTitle = await page.locator(".x-title-input").inputValue()
     add(
@@ -523,7 +554,7 @@ async function main() {
       return facts[0]?.broken ? facts : null
     }, 5000)
     const roomBeforeBrokenClick = await roomOf(page)
-    await page.locator("#editor-root a.x-doc-link").first().click()
+    await page.locator("#editor-root a.x-doc-link").first().click({ modifiers: ["Meta"] })
     const alertText = await waitUntil(async () => {
       const text = await page.locator(".x-app-alert").textContent().catch(() => "")
       return text?.includes(MISSING_MESSAGE) ? text : null
@@ -531,7 +562,7 @@ async function main() {
     const alertButtons = await page.locator(".x-app-alert button").allTextContents()
     await page.screenshot({ path: path.join(outDir, "links-broken-chromium.png") })
     add(
-      "A link to a deleted document shows the broken style (muted, dashed, line through), and a click shows a message that the document was deleted, offers no destructive action, and stays on the page",
+      "A link to a deleted document shows the broken style (muted, dashed, line through), and a Cmd+click shows a message that the document was deleted, offers no destructive action, and stays on the page",
       broken !== null && broken[0].decoration.includes("line-through") && alertText !== null && (await roomOf(page)) === roomBeforeBrokenClick && !alertButtons.some((label) => /delete|remove/i.test(label)),
       `anchors ${JSON.stringify(broken)}, alert ${JSON.stringify(alertText)}, alert buttons ${JSON.stringify(alertButtons)}, room ${JSON.stringify(await roomOf(page))}`,
     )
@@ -555,7 +586,7 @@ async function main() {
       const facts = await anchorFacts(page)
       return facts[0] && !facts[0].broken ? facts : null
     }, 5000)
-    await page.locator("#editor-root a.x-doc-link").first().click()
+    await page.locator("#editor-root a.x-doc-link").first().click({ modifiers: ["Meta"] })
     const openedRestored = await waitUntil(async () => ((await roomOf(page)) === restoredRoom ? restoredRoom : null), 5000)
     const restoredPanel = await waitUntil(async () => {
       const facts = await panelFacts(page)
@@ -575,7 +606,7 @@ async function main() {
       return room !== restoredRoom && room !== source && (await page.locator(".x-title-input").inputValue()) === "Renamed Target" ? room : null
     })
     await openRoom(page, source)
-    await page.locator("#editor-root a.x-doc-link").first().click()
+    await page.locator("#editor-root a.x-doc-link").first().click({ modifiers: ["Meta"] })
     const openedUndone = await waitUntil(async () => ((await roomOf(page)) === undoneRoom ? undoneRoom : null), 5000)
     add(
       "After the undo of a delete, which gives the document a new id, the old link still opens the document",
@@ -623,7 +654,19 @@ async function main() {
       ipadPicker !== null && JSON.stringify(ipadPicker.options) === JSON.stringify(["iPad Link Target"]) && ipadMoved.active === 0 && ipadAnchors[0]?.href === `${LINK_PREFIX}${ipadTarget}` && ipadAnchors[0]?.text === "iPad Link Target",
       `picker ${JSON.stringify(ipadPicker)}, after ArrowDown ${JSON.stringify(ipadMoved.active)}, anchors ${JSON.stringify(ipadAnchors)}`,
     )
+    // Unit 28A: a tap puts the caret in the link and opens nothing. The
+    // "Open" button above the link opens it.
     await ipadPage.locator("#editor-root a.x-doc-link").first().tap()
+    await sleep(500)
+    const ipadRoomAfterTap = await roomOf(ipadPage)
+    const ipadOpenButton = ipadPage.locator(".x-link-open:not([hidden])")
+    const ipadButtonShown = await ipadOpenButton.waitFor({ timeout: 5000 }).then(
+      () => true,
+      () => false,
+    )
+    const ipadButtonBox = ipadButtonShown ? await ipadOpenButton.boundingBox() : null
+    await ipadPage.screenshot({ path: path.join(outDir, "links-open-button-ipad.png") })
+    if (ipadButtonShown) await ipadOpenButton.tap()
     const ipadOpened = await waitUntil(async () => ((await roomOf(ipadPage)) === ipadTarget ? ipadTarget : null), 5000)
     const ipadPanel = await waitUntil(async () => {
       const facts = await panelFacts(ipadPage)
@@ -632,9 +675,9 @@ async function main() {
     await ipadPage.locator(".x-backlinks-row").first().tap()
     const ipadBack = await waitUntil(async () => ((await roomOf(ipadPage)) === ipadSource ? ipadSource : null), 5000)
     add(
-      'WebKit iPad: a tap on the link opens the document in the same page, its "Linked from" panel lists the source, and a tap on the row opens the source',
-      ipadOpened === ipadTarget && ipadPanel !== null && ipadBack === ipadSource && ipadPopups.length === 0,
-      `opened ${JSON.stringify(ipadOpened)}, panel ${JSON.stringify(ipadPanel?.rows ?? null)}, back ${JSON.stringify(ipadBack)}, popups ${JSON.stringify(ipadPopups)}`,
+      'WebKit iPad: a tap on the link puts the caret in it and opens nothing; a tap on the "Open" button (at least 28 px high) opens the document in the same page, its "Linked from" panel lists the source, and a tap on the row opens the source',
+      ipadRoomAfterTap === ipadSource && ipadButtonShown && (ipadButtonBox?.height ?? 0) >= 28 && ipadOpened === ipadTarget && ipadPanel !== null && ipadBack === ipadSource && ipadPopups.length === 0,
+      `room after the tap ${JSON.stringify(ipadRoomAfterTap)} (want ${ipadSource}), Open button shown=${ipadButtonShown} box ${JSON.stringify(ipadButtonBox)}, opened ${JSON.stringify(ipadOpened)}, panel ${JSON.stringify(ipadPanel?.rows ?? null)}, back ${JSON.stringify(ipadBack)}, popups ${JSON.stringify(ipadPopups)}`,
     )
     await openRoom(ipadPage, ipadTarget)
     await runPalette(ipadPage, "Delete this document", { tap: true })
@@ -645,12 +688,13 @@ async function main() {
       return facts[0]?.broken ? facts : null
     }, 5000)
     await ipadPage.locator("#editor-root a.x-doc-link").first().tap()
+    await ipadPage.locator(".x-link-open:not([hidden])").tap({ timeout: 5000 })
     const ipadAlert = await waitUntil(async () => {
       const text = await ipadPage.locator(".x-app-alert").textContent().catch(() => "")
       return text?.includes(MISSING_MESSAGE) ? text : null
     }, 5000)
     add(
-      "WebKit iPad: a link to a deleted document shows the broken style, and a tap shows the message and stays on the page",
+      "WebKit iPad: a link to a deleted document shows the broken style, and a tap on its Open button shows the message and stays on the page",
       ipadBroken !== null && ipadAlert !== null && (await roomOf(ipadPage)) === ipadSource,
       `anchors ${JSON.stringify(ipadBroken)}, alert ${JSON.stringify(ipadAlert)}`,
     )

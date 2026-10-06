@@ -6,7 +6,7 @@ import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/
 import { $prose } from "@milkdown/kit/utils"
 import { ySyncPluginKey } from "y-prosemirror"
 import { moveActiveIndex } from "../palette/palette-logic"
-import { documentIdFromHref, documentLinkHref } from "./document-link"
+import { documentLinkHref } from "./document-link"
 import {
   brokenLinkRanges,
   documentLinkAt,
@@ -20,7 +20,8 @@ import {
 
 // Unit 27C, W3: the document links inside one editor:
 // - the "[[" picker at the cursor,
-// - a click on a document link opens the document in this window,
+// - Unit 28A: Cmd+click (Ctrl+click) on a link opens it, in
+//   `./link-open-plugin.ts`, which holds the click rule for every link,
 // - a link to a document that is not in the list shows the broken style,
 // - the edit form of the Crepe link tooltip does not drop a document link.
 // `main.ts` gives the facts of the page through `DocumentLinkHost`, and each
@@ -51,7 +52,6 @@ type PickerMeta = { type: "open"; from: number; byCommand: boolean } | { type: "
 
 export const linkPickerKey = new PluginKey<PickerState | null>("xDocumentLinkPicker")
 const brokenLinksKey = new PluginKey<DecorationSet>("xBrokenDocumentLinks")
-const linkClickKey = new PluginKey("xDocumentLinkClick")
 const linkGuardKey = new PluginKey("xDocumentLinkGuard")
 
 let pickerCount = 0
@@ -360,57 +360,6 @@ function brokenLinksPlugin(ctx: Ctx, host: DocumentLinkHost): Plugin {
   })
 }
 
-function linkClickPlugin(host: DocumentLinkHost): Plugin {
-  // The preview of the link tooltip of Crepe shows the address as a link
-  // with `target="_blank"`. Its sanitizer turns a document address into an
-  // empty one, and a click on it opened this page again in a new tab. A
-  // click there opens the document in this window instead.
-  function onPreviewClick(event: MouseEvent): void {
-    const anchor = event.target instanceof Element ? event.target.closest(".milkdown-link-preview a.link-display") : null
-    const id = anchor ? documentIdFromHref(anchor.textContent?.trim() ?? "") : null
-    if (id === null) return
-    event.preventDefault()
-    event.stopPropagation()
-    if (event.type === "click") host.openLink(id)
-  }
-  return new Plugin({
-    key: linkClickKey,
-    props: {
-      handleDOMEvents: {
-        // A plain click opens the document. WHY no modifier key: a document
-        // link never leaves the app, so every click opens the document in
-        // this window. A drag that selects text in the link opens nothing.
-        click(view, event) {
-          const anchor = event.target instanceof Element ? event.target.closest("a.x-doc-link") : null
-          if (!anchor || !view.dom.contains(anchor) || event.button !== 0) return false
-          event.preventDefault()
-          if (!view.state.selection.empty) return true
-          const id = anchor.getAttribute("data-x-doc-id")
-          if (id) host.openLink(id)
-          return true
-        },
-        // A middle click must not open the address in a new tab.
-        auxclick(_view, event) {
-          const anchor = event.target instanceof Element ? event.target.closest("a.x-doc-link") : null
-          if (!anchor) return false
-          event.preventDefault()
-          return true
-        },
-      },
-    },
-    view() {
-      document.addEventListener("click", onPreviewClick, true)
-      document.addEventListener("auxclick", onPreviewClick, true)
-      return {
-        destroy: () => {
-          document.removeEventListener("click", onPreviewClick, true)
-          document.removeEventListener("auxclick", onPreviewClick, true)
-        },
-      }
-    },
-  })
-}
-
 function linkGuardPlugin(ctx: Ctx): Plugin {
   return new Plugin({
     key: linkGuardKey,
@@ -418,12 +367,11 @@ function linkGuardPlugin(ctx: Ctx): Plugin {
   })
 }
 
-// The four plugins of the document links, for `editor.use`.
+// The three plugins of the document links, for `editor.use`.
 export function documentLinkPlugins(host: DocumentLinkHost) {
   return [
     $prose((ctx) => pickerPlugin(ctx, host)),
     $prose((ctx) => brokenLinksPlugin(ctx, host)),
-    $prose(() => linkClickPlugin(host)),
     $prose((ctx) => linkGuardPlugin(ctx)),
   ]
 }

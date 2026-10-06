@@ -8,11 +8,12 @@ import { plainEmptyLineParagraphSchema } from "../markdown/plain-empty-lines"
 import { normalizeTrailingBreakPlugins } from "../markdown/normalize-trailing-break-plugin"
 import { taskListPlugins } from "../markdown/task-list"
 import { getHostFilesBridge } from "../files/host-files-bridge"
-import { driveChipClickPlugin, driveImageProxy } from "./drive-file-display"
+import { driveImageProxy } from "./drive-file-display"
 import { extraShortcutsPlugins } from "./extra-keymap"
 import { imageRefusalPlugin, refuseImageUpload } from "./image-refusal"
 import { documentLinkPlugins, type DocumentLinkHost } from "../links/document-links-plugin"
 import { documentLinkSchema } from "../links/link-schema"
+import { linkOpenPlugin } from "../links/link-open-plugin"
 
 export interface CreateEditorOptions {
   root: HTMLElement
@@ -90,7 +91,9 @@ export function createEditor(options: CreateEditorOptions): Crepe {
     .use(extraShortcutsPlugins)
     .use(findReplacePlugin)
     .use(imageRefusalPlugin(options.onImageRefused))
-    .use(driveChipClickPlugin())
+    // Unit 28A: Cmd+click (Ctrl+click) opens a link of any kind, and an
+    // "Open" button shows at a link at the caret, for a touch screen.
+    .use(linkOpenPlugin(options.documentLinks ? { openDocument: (id) => options.documentLinks?.openLink(id) } : null))
     .use(options.documentLinks ? documentLinkPlugins(options.documentLinks) : [])
     .use(collab)
 
