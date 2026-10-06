@@ -30,7 +30,12 @@ html.x-margin-minimal.x-line-numbers {
   left: 0;
   width: calc(var(--x-text-inset) - 8px);
   height: 0;
-  color: var(--x-chrome-muted-color, #666666);
+  /* Unit 27A: a dim mix of the text colour, not `--x-chrome-muted-color`.
+     WHY: some themes make the muted colour equal to the text colour (nord)
+     or stronger than it (solarized-light), and then the number of the
+     cursor block does not stand out. 65% keeps the default theme close to
+     the old #666666 (about 5.4:1 on white). */
+  color: color-mix(in srgb, var(--x-text-color, #1a1a1a) 65%, var(--x-bg-color, #ffffff));
   pointer-events: none;
   user-select: none;
   -webkit-user-select: none;
