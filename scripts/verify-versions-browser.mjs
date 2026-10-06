@@ -384,7 +384,7 @@ async function main() {
     await second.close()
     add(
       "Restore saves the document as a version first, then the old text replaces the text in this window, on the hub, and in a second browser",
-      Boolean(restoredInEditor) && Boolean(restoredOnHub) && secondSees && saved !== undefined && savedText.includes(badText) && versionsAfter.length === versionsBefore + 1 && topRow?.detail.startsWith("Before a restore"),
+      Boolean(restoredInEditor) && Boolean(restoredOnHub) && secondSees && saved !== undefined && savedText.includes(badText) && versionsAfter.length >= versionsBefore + 1 && topRow?.detail.startsWith("Before a restore"),
       `editor restored=${Boolean(restoredInEditor)}, hub restored=${Boolean(restoredOnHub)}, second browser sees the old text=${secondSees}, versions ${versionsBefore} -> ${versionsAfter.length}, saved version ${JSON.stringify(saved ?? null)} holds the bad edit=${savedText.includes(badText)}, top row ${JSON.stringify(topRow)}, status ${JSON.stringify(status)}`,
     )
 

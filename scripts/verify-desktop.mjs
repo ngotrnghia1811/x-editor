@@ -41,6 +41,8 @@ const HUB_START_TIMEOUT_MS = 10000
 const WINDOW_READY_TIMEOUT_MS = 15000
 const SYNC_TIMEOUT_MS = 10000
 const DISCOVERY_TIMEOUT_MS = 35000
+// Unit 27B: the save gap of the versions of the test hub.
+const VERSION_GAP_MS = 1500
 
 // Round 17 checks 12-14 (find and replace, word count, outline) send
 // `Mod-f` and `Mod-Alt-0` through Playwright's keyboard API, which needs
@@ -131,6 +133,9 @@ function spawnHubProcess(port, dataDir) {
       // NEVER the user's real Google Drive. Part 6 of the brief requires
       // this for every hub this script starts.
       X_EDITOR_DRIVE: "0",
+      // Unit 27B: a version comes 1.5 s after the first change, not after
+      // 10 real minutes (`packages/hub/src/hub-config.ts`).
+      X_EDITOR_VERSION_GAP_MS: String(VERSION_GAP_MS),
     },
     stdio: ["ignore", "pipe", "pipe"],
   })
@@ -1774,6 +1779,122 @@ async function runTrashCheck(rows, page, hub) {
   await reopenRoom(page, startRoom)
 }
 
+// Unit 27B, S4: the version history against the test hub, which saves a
+// version 1.5 s after the first change (`X_EDITOR_VERSION_GAP_MS`). The list,
+// the read, and the save before a restore run through the main process,
+// because the window's Content-Security-Policy blocks a renderer `fetch` to
+// the hub. A second client reads the room from the hub after the restore.
+async function hubVersionList(hub, room) {
+  try {
+    const response = await fetch(`http://127.0.0.1:${hub.port}/versions/${encodeURIComponent(room)}`)
+    return response.status === 200 ? (await response.json()).items : []
+  } catch {
+    return []
+  }
+}
+
+async function runVersionHistoryChecks(rows, page, hub) {
+  const original = "Verify history original text"
+  const badText = "Verify history bad edit"
+  const synced = await waitForConnectionLabel(page, "Synced", SYNC_TIMEOUT_MS)
+  const startRoom = await currentRoom(page)
+  await page.getByRole("button", { name: "New document", exact: true }).click()
+  await waitForRoomChange(page, startRoom)
+  const room = (await currentRoom(page)) ?? ""
+  await page.locator("#editor-root .milkdown").first().waitFor({ timeout: WINDOW_READY_TIMEOUT_MS })
+  await page.locator(".x-title-input").fill("Verify History Target")
+  await page.locator(".x-title-input").press("Enter")
+  await page.keyboard.type(original)
+  // One paragraph: its characters and one line break.
+  const firstSeen = await waitForAsync(async () => (await hubVersionList(hub, room)).some((item) => item.chars === original.length + 1), SYNC_TIMEOUT_MS)
+  const versionFiles = existsSync(path.join(hub.dataDir, "versions", encodeURIComponent(room))) ? (await readdir(path.join(hub.dataDir, "versions", encodeURIComponent(room)))).sort() : []
+  addResult(
+    rows,
+    `Version history: the hub saves a version of a document after an edit, one save gap (${VERSION_GAP_MS} ms, X_EDITOR_VERSION_GAP_MS) after the first change`,
+    synced && firstSeen && versionFiles.some((name) => name.endsWith(".ybin.gz")) && versionFiles.some((name) => name.endsWith(".json")),
+    `synced=${synced}, room="${room}", version with the whole text=${firstSeen}, files in the versions folder of the room=${JSON.stringify(versionFiles)}`,
+  )
+
+  await page.locator("#editor-root .milkdown [contenteditable='true']").first().click()
+  await page.keyboard.press(`${MOD_KEY}+a`)
+  await page.keyboard.type(badText)
+  const badSeen = await waitForAsync(async () => (await hubVersionList(hub, room)).some((item) => item.chars === badText.length + 1), SYNC_TIMEOUT_MS)
+  await page.keyboard.press(`${MOD_KEY}+p`)
+  await page.locator(".x-palette-backdrop:not([hidden])").waitFor({ timeout: 5000 }).catch(() => {})
+  await page.locator(".x-palette-input").fill("version history")
+  const paletteRow = await page.locator(".x-palette-option-label").first().textContent().catch(() => null)
+  await page.keyboard.press("Enter")
+  const dialogShown = await page.locator(".x-history-backdrop:not([hidden])").waitFor({ timeout: 5000 }).then(() => true, () => false)
+  const listed = await page.locator(".x-history-item").nth(1).waitFor({ timeout: SYNC_TIMEOUT_MS }).then(() => true, () => false)
+  const details = await page.locator(".x-history-item-detail").allTextContents()
+  addResult(
+    rows,
+    "Version history: Show version history in Cmd+P opens the History dialog, which lists the versions newest first through the main process",
+    badSeen && paletteRow === "Show version history" && dialogShown && listed && details.length >= 2,
+    `version of the bad edit on the hub=${badSeen}, palette row=${JSON.stringify(paletteRow)}, dialog shown=${dialogShown}, rows=${JSON.stringify(details)}`,
+  )
+
+  await page.locator(".x-history-item").last().click()
+  const marks = await page
+    .waitForFunction(
+      () => {
+        const added = document.querySelector(".x-history-preview ins.x-history-added")
+        const removed = document.querySelector(".x-history-preview del.x-history-removed")
+        if (!added || !removed) return null
+        const rgb = (element) => (getComputedStyle(element).backgroundColor.match(/[\d.]+/g) ?? []).map(Number)
+        return { added: added.textContent, removed: removed.textContent, addedTint: rgb(added), removedTint: rgb(removed) }
+      },
+      undefined,
+      { timeout: SYNC_TIMEOUT_MS },
+    )
+    .then(
+      (handle) => handle.jsonValue(),
+      () => null,
+    )
+  const green = marks !== null && marks.addedTint[1] > marks.addedTint[0]
+  const red = marks !== null && marks.removedTint[0] > marks.removedTint[1]
+  addResult(
+    rows,
+    "Version history: the preview of the old version marks the added text green and the removed text red",
+    marks !== null && green && red && (marks.added ?? "").includes("bad edit") && (marks.removed ?? "").includes("original"),
+    `marks=${JSON.stringify(marks)}, green tint=${green}, red tint=${red}`,
+  )
+
+  const countBefore = (await hubVersionList(hub, room)).length
+  await page.locator(".x-history-restore").click()
+  const restoredHere = await page
+    .waitForFunction(
+      ([want, bad]) => {
+        const text = document.querySelector("#editor-root .ProseMirror")?.textContent ?? ""
+        return text.includes(want) && !text.includes(bad)
+      },
+      [original, badText],
+      { timeout: SYNC_TIMEOUT_MS },
+    )
+    .then(
+      () => true,
+      () => false,
+    )
+  let hubText = ""
+  const restoredOnHub = await waitForAsync(async () => {
+    await editRoom(hub.hubUrl, room, (doc) => {
+      hubText = doc.getXmlFragment("prosemirror").toString()
+    })
+    return hubText.includes(original) && !hubText.includes(badText)
+  }, SYNC_TIMEOUT_MS)
+  const after = await hubVersionList(hub, room)
+  const savedBefore = after.find((item) => item.reason === "restore")
+  const status = (await page.locator(".x-history-status").textContent().catch(() => "")) ?? ""
+  addResult(
+    rows,
+    "Version history: Restore saves the document as a version first, then the old text replaces the text, and a second client reads the old text from the hub",
+    restoredHere && restoredOnHub && savedBefore !== undefined && savedBefore.chars === badText.length + 1 && after.length >= countBefore + 1,
+    `window shows the old text=${restoredHere}, second client reads=${JSON.stringify(hubText.slice(0, 160))}, versions ${countBefore} -> ${after.length}, version saved before the restore=${JSON.stringify(savedBefore ?? null)}, status=${JSON.stringify(status)}`,
+  )
+  if (await page.locator(".x-history-backdrop").isVisible()) await page.keyboard.press("Escape")
+  await reopenRoom(page, startRoom)
+}
+
 // Unit 25A: a delete while the hub is away waits in the queue of the page,
 // stays there across a reload, and reaches the hub trash when the hub is
 // back. The row stops the test hub, deletes, reloads the window, and starts
@@ -3184,6 +3305,37 @@ async function runQuickOpenCheck(rows, page) {
   )
 }
 
+// Unit 27B: a query that matches the title of a document lists the
+// documents first. A query with no title match keeps the commands first.
+async function runPaletteRankingCheck(rows, page) {
+  const suffix = Math.random().toString(36).slice(2, 8)
+  const title = `Theme Ranking ${suffix}`
+  const startRoom = await currentRoom(page)
+  await page.getByRole("button", { name: "New document", exact: true }).click()
+  await waitForRoomChange(page, startRoom)
+  await page.locator(".x-title-input").fill(title)
+  await page.keyboard.press("Enter")
+  await page.keyboard.type("Ranking body.")
+  const groupsFor = async (query) => {
+    await page.locator(".x-palette-input").fill(query)
+    return page.locator(".x-palette-list > li").evaluateAll((items) =>
+      items.slice(0, 2).map((item) => (item.classList.contains("x-palette-group") ? `group:${item.textContent}` : (item.querySelector(".x-palette-option-label")?.textContent ?? ""))),
+    )
+  }
+  await page.keyboard.press(`${MOD_KEY}+p`)
+  await page.locator(".x-palette-backdrop:not([hidden])").waitFor({ timeout: 5000 }).catch(() => {})
+  const theme = await groupsFor("theme")
+  const bold = await groupsFor("bold")
+  await page.keyboard.press("Escape")
+  addResult(
+    rows,
+    "Command palette ranking: a query that matches a document title lists Documents first, and a query with no title match keeps Commands first",
+    theme[0] === "group:Documents" && theme[1]?.startsWith("Theme Ranking") && bold[0] === "group:Commands" && bold[1] === "Bold",
+    `first rows for "theme"=${JSON.stringify(theme)}, first rows for "bold"=${JSON.stringify(bold)}`,
+  )
+  await reopenRoom(page, startRoom)
+}
+
 // Unit 27A: `Mod-p` opens one list of commands, documents, and text
 // matches, and a leading ">" keeps the commands. `Mod-Shift-p` opens the
 // same list with ">" typed. `runQuickOpenCheck` leaves the document
@@ -3700,6 +3852,8 @@ async function main() {
     // Unit 24B, S2: needs the test hub, so it runs while the window is
     // still connected to it.
     await runTrashCheck(rows, page, hub)
+    // Unit 27B: the version history needs the test hub too.
+    await runVersionHistoryChecks(rows, page, hub)
     // Unit 24C, S1 and O1: need the test hub too.
     await runOfflineCopyChecks(rows, page, hub)
     // Unit 25A: stops the test hub and starts it again.
@@ -3721,6 +3875,7 @@ async function main() {
     await runFilesChecks(rows, page, electronApp, { fakeDrive, filesDir, downloadsDir, userDataDir: electronUserDataDir, hub })
     await runQuickOpenCheck(rows, page)
     await runOneListPaletteChecks(rows, page)
+    await runPaletteRankingCheck(rows, page)
     await runRetryNowCheck(rows, page, hub)
     await runDiscoveryCheck(rows, page)
     const inProcessHubUrl = await runHubToggleOnCheck(rows, page, inProcessHubPort)
