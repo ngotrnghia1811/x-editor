@@ -634,6 +634,40 @@ async function main() {
     if (sideShown) await shot(page, "view-modes.png")
     await page.getByRole("radio", { name: "Editor" }).click()
     record("View modes: Side by side shows the Markdown source left of the editor", sideShown, `source line "Serve it warm." shown=${sideShown}`)
+
+    // 17. Unit 28C: the folds, a toggle block, and the indent guides. A new
+    // document from a Markdown file, with the heading "Beds" folded.
+    const gardenBefore = new URL(page.url()).searchParams.get("room")
+    await page.locator(".x-file-transfer-input").setInputFiles({
+      name: "Garden plan.md",
+      mimeType: "text/markdown",
+      buffer: Buffer.from(
+        "# Spring\n\nSeeds to buy this week.\n\n- Tomatoes\n    - Cherry\n    - Plum\n- Basil\n\n## Beds\n\nBed one gets compost.\n\nBed two gets straw.\n\n# Summer\n\n<details>\n<summary>Watering rules</summary>\n\nWater at dawn.\n\nSkip the day after rain.\n\n</details>\n\nHarvest notes come later.\n",
+      ),
+    })
+    await page.waitForFunction((previous) => new URL(location.href).searchParams.get("room") !== previous, gardenBefore, { timeout: TIMEOUT_MS })
+    await page.locator("#editor-root .x-toggle").first().waitFor({ timeout: TIMEOUT_MS })
+    const beds = page.locator("#editor-root .ProseMirror > h2", { hasText: "Beds" })
+    const bedsBox = await beds.boundingBox()
+    if (bedsBox) {
+      await page.mouse.move(bedsBox.x + 20, bedsBox.y + 4)
+      await page.mouse.click(bedsBox.x - 12, bedsBox.y + bedsBox.height / 2)
+    }
+    const bedsFolded = await waitTrue(page.locator("#editor-root .ProseMirror > h2.x-folded").first().waitFor({ timeout: TIMEOUT_MS }))
+    await page.locator("#editor-root .ProseMirror p", { hasText: "Harvest notes come later." }).click()
+    await page.mouse.move(5, 5)
+    await page.waitForTimeout(300)
+    if (bedsFolded) await shot(page, "folds.png")
+    record("Folds: a folded heading with its marker, a toggle block, and the guides of a nested list", bedsFolded, `"Beds" folded=${bedsFolded}`)
+
+    // 18. Unit 28C: the Page setup section of Settings.
+    await page.keyboard.press("ControlOrMeta+Shift+p")
+    await page.locator(".x-palette-input").fill(">Open page setup")
+    await page.keyboard.press("Enter")
+    const pageSetupShown = await waitTrue(page.locator(".x-settings-panel[data-section='page-setup']").waitFor({ state: "visible", timeout: TIMEOUT_MS }))
+    if (pageSetupShown) await shot(page.locator(".x-settings"), "page-setup.png")
+    await page.keyboard.press("Escape")
+    record("Settings: the Page setup section", pageSetupShown, `section shown=${pageSetupShown}`)
     await third.close()
     await second.close()
     await first.close()

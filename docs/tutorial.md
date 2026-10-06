@@ -543,6 +543,50 @@ of the switch to see its name.
 - **Copy** above the source copies the Markdown for use outside x-editor. A link to a document becomes its title. **Copy the document as Markdown** in `Mod+P` does the same in every mode.
 - The `[[` list of documents and the tag list do not open in the source. Type the link `[Title](x-editor://doc/<id>)` or the tag `#tag` as text.
 
+## 26. Fold and toggle blocks
+
+A fold hides a part of a long document on this machine. The text stays in
+the document, in the export, and on your other machines.
+
+1. Open a document with two headings and some text below each one.
+2. Point at the first heading. An arrow shows left of it. Click the arrow. The text below the heading hides, up to the next heading of the same level. A marker after the heading shows the number of hidden blocks.
+3. Click the arrow again. The text shows again.
+4. Put the cursor in the text below a heading, and press `Mod+Alt+Enter`. The heading folds, and the cursor goes to the end of the heading.
+5. Press `Mod+P`, and run **Unfold all**.
+6. On an empty line, type `>> `. A toggle block shows, with the cursor in its title. Type a title, and press Enter. The cursor goes into the body. Type some lines.
+7. Click the arrow left of the title. The body closes. Click it again to open it.
+
+![A folded heading with its marker, a toggle block, and the guides of a nested list](images/folds.png)
+
+- A list item with sub-items has an arrow too. It hides the sub-items.
+- On the iPad, the arrows always show. Tap an arrow.
+- The palette has **Fold or unfold the block at the cursor**, **Fold all headings**, **Unfold all**, and **Insert toggle block**.
+- The `/` menu, and the **+** of the block handle, have **Toggle** in the **Advanced** group.
+- The folds and the open state of each toggle block stay on this machine after a restart. Another machine keeps its own.
+- The arrow keys skip the hidden blocks. A search match, a find match, **Go to heading**, a link, or a tag inside a fold opens the fold.
+- Backspace at the start of an empty toggle title takes the toggle away. The body stays as normal blocks.
+- **Export Markdown** writes a toggle block as `<details>`, with the title in `<summary>`. An import of that Markdown gives a toggle block again.
+
+## 27. Page setup and indent guides
+
+**Page setup** sets the look of every document on this machine.
+
+1. Press `Mod+P`, and run **Open page setup**. Settings opens at **Page setup**.
+2. Move the **Font size** slider to the right. The text grows at once. The value shows next to the slider.
+3. Move **Line spacing** and **Paragraph spacing**. The lines and the paragraphs move apart.
+4. Click **Reset** next to **Font size**. The font size of the theme comes back.
+5. Clear **Show indent guides**. The thin lines in the nested lists go away. Select it again.
+6. Click **Reset all**. Every field goes back to its default.
+
+![The Page setup section of Settings](images/page-setup.png)
+
+- The fields are **Page width** (or **Full width**), **Side margins**, **Font size**, **Line spacing**, **Paragraph spacing**, and **Letter spacing**.
+- The defaults give the look of the theme of the open document.
+- The setup belongs to this machine and stays after a restart. The iPad keeps its own setup.
+- The font size applies to the Markdown source too. The line spacing and the letter spacing apply to the editor only.
+- **Guide step** sets the guides of the Markdown source and of code blocks: one guide at every 2, 3, 4, or 8 spaces at the start of a line.
+- `Mod+P`, then **Reset page setup**, gives back every default, the indent guides too.
+
 ## Reference
 
 ### Title field

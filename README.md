@@ -19,6 +19,10 @@ Version 1.0.0. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
   - 14 themes for each document, with a picker that shows a live preview.
   - Find and replace, a word count, a document outline, and line numbers next to the text, with a Normal or a Minimal left margin.
   - Three view modes: Editor, Source (an editable Markdown source), and Side by side. Type Markdown in the source, and the editor follows after a short pause.
+  - Folds: fold a heading with its section, or a list item with its sub-items. The folds belong to each machine and stay after a restart.
+  - A toggle block: a title line and a body that opens and closes. The Markdown is `<details>` with `<summary>`.
+  - Indent guides in nested lists, in toggle blocks, in code blocks, and in the Markdown source.
+  - Page setup for each machine: page width, side margins, font size, line spacing, paragraph spacing, and letter spacing.
   - Focus mode.
   - Paste as plain text, and a Copy button on each code block.
 - Documents
@@ -32,7 +36,7 @@ Version 1.0.0. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
   - Tags: type `#tag` in the text. Each tag shows as a chip, `Mod+P` then `#` lists the tags, and `Mod+click` on a tag lists the documents with it.
   - One list for everything on `Mod+P`: every command, the documents by title, and the text matches of every document. When a title matches, the documents come first. Type `>` first for commands only, or press `Mod+Shift+P`. Each command shows its key.
   - The **Search and commands** row at the top of the document list opens the same list, for a touch screen.
-  - One Settings dialog for the hub connection, the theme, the offline copy, File storage, the keyboard shortcuts, and About. Open it with the gear (⚙) at the top of the document list, or with `Mod+,`.
+  - One Settings dialog for the hub connection, the theme, Page setup, the offline copy, File storage, the keyboard shortcuts, and About. Open it with the gear (⚙) at the top of the document list, or with `Mod+,`.
   - Import and export of `.md` files.
 - Sync and hub
   - Real-time sync between your machines through a hub on your local network.
@@ -343,6 +347,53 @@ iPad, for all documents, and it stays after a restart.
 - In Source mode, `Mod+F` searches the source, and **Go to heading** puts the cursor on the heading line.
 - The **Copy** button above the source copies the Markdown for use outside x-editor. A link to a document becomes its title. The command **Copy the document as Markdown** does the same in every mode.
 
+## Folds and toggle blocks
+
+A fold hides a part of the document on this machine only. The text stays in
+the document, in the export, and on the other machines.
+
+![A folded heading with its marker, a toggle block, and the guides of a nested list](docs/images/folds.png)
+
+- Point at a heading. An arrow shows left of it. Click the arrow, and the blocks below the heading hide, up to the next heading of the same or a higher level. A marker after the heading shows the number of hidden blocks, for example `… 2 blocks`. Click the arrow again to show the blocks.
+- A list item with sub-items has the same arrow. It hides the sub-items, and the marker shows their number, for example `… 3 items`.
+- On the iPad, the arrows always show. Tap an arrow.
+- `Mod+Alt+Enter` folds or unfolds the block at the cursor. The palette has **Fold or unfold the block at the cursor**, **Fold all headings**, and **Unfold all**.
+- The folds of each document stay on this machine after a restart. Another machine and the iPad keep their own folds.
+- The cursor never goes into a hidden block. The arrow keys skip the hidden blocks. A search match, a find match, **Go to heading**, a link, or a tag inside a fold opens the fold first.
+- Export, Copy, and print hold every block, folded or not.
+- A toggle block has a title line and a body that holds any blocks. Click the arrow left of the title to open or close the body. A new toggle block starts open.
+- To add a toggle block, type `/` and pick **Toggle** (the **+** of the block handle opens the same menu), type `>> ` at the start of an empty line, or use the palette command **Insert toggle block**.
+- Enter in the title goes into the body. Backspace at the start of an empty title takes the toggle away and keeps the body as normal blocks.
+- The open state of a toggle block belongs to this machine, like a fold. The title and the body sync to every machine.
+- The Markdown of a toggle block is the HTML element `<details>`, which GitHub shows the same way:
+
+  ```
+  <details>
+  <summary>Title</summary>
+
+  The text of the body.
+
+  </details>
+  ```
+
+## Page setup and indent guides
+
+**Page setup** in Settings sets how the page looks on this machine, for every
+document. `Mod+P`, then **Open page setup**, opens it.
+
+![The Page setup section of Settings](docs/images/page-setup.png)
+
+- **Page width**: 560 px to 1,400 px, or **Full width**. A narrow window uses its own width.
+- **Side margins**: 0 px to 96 px. A narrow window uses at most 8% of its width for each side.
+- **Font size**: 12 px to 24 px. The headings, the title, and the Markdown source follow it.
+- **Line spacing**: 1.00 to 2.40.
+- **Paragraph spacing**: 0 px to 24 px above and below each paragraph.
+- **Letter spacing**: -0.05 em to 0.20 em.
+- Each field shows its value and has **Reset**. **Reset all**, or the palette command **Reset page setup**, gives back the defaults. The defaults give the look of the theme of the document.
+- **Show indent guides** (on by default) draws a thin line below the marker of each list item along its nested list, and along the body of a toggle block. **Guides in nested lists** (on by default) turns off the list guides only.
+- **Guide step** (4 spaces by default) applies to the Markdown source and to code blocks: a guide at every step of spaces at the start of a line. A tab counts as 4 spaces. In the editor, the guides follow the levels of the list, so the step does not change them.
+- The guides do not move the text and do not show in a print. The palette command **Show indent guides** or **Hide indent guides** turns them on or off.
+
 ## Keyboard shortcuts
 
 `Mod` is Cmd on macOS and Ctrl on Ubuntu.
@@ -358,6 +409,7 @@ iPad, for all documents, and it stays after a restart.
 | Paste as plain text | Mod+Shift+V |
 | Next view mode (Editor, Source, Side by side) | Mod+Shift+E |
 | Focus mode | Mod+Shift+Enter |
+| Fold or unfold the block at the cursor | Mod+Alt+Enter |
 | Undo, redo | Mod+Z, Mod+Y |
 | Bold, italic, inline code | Mod+B, Mod+I, Mod+E |
 | Strikethrough, highlight | Mod+Alt+X, Mod+Alt+H |
@@ -392,6 +444,9 @@ heading, `- ` for a list, `> ` for a quote, or `**text**` for bold.
 - `Mod+P` with `#` first lists tags. To search the text for a word with `#`, type the word with no `#`.
 - Two machines that make the daily note of the same day while they are apart keep two notes. The older note is the daily note on every machine, and the other one stays a normal document.
 - A placeholder that a format splits, for example `{{da` in bold and `te}}` plain, stays as it is in the new document.
+- A fold finds its block again by the text of the block and its place among the blocks with the same text. A fold of a heading that another machine renamed opens.
+- The title of a toggle block is plain text, with no bold, link, or other format.
+- An older build of the app does not know the toggle block. Update every machine and reload the iPad web app before you use toggle blocks.
 
 ## More documentation
 

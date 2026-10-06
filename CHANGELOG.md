@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Folds, toggle blocks, indent guides, and Page setup (unit 28C)
+
+- New (user request: "Foldable block (like notion)", user choice "Add a Toggle block too"): folds. An arrow left of a heading folds the blocks below it, up to the next heading of the same or a higher level. A list item with sub-items folds its sub-items. A marker after the first line shows the number of hidden blocks or items. On the iPad, the arrows always show.
+- The folds belong to each machine and each document, and stay after a restart. They never change the document, the Markdown, or the other machines. Export, Copy, and print hold every block.
+- The cursor never goes into a hidden block. A search match, a find match, **Go to heading**, a link, or a tag inside a fold opens the fold.
+- `Mod+Alt+Enter` folds or unfolds the block at the cursor. New palette commands: **Fold or unfold the block at the cursor**, **Fold all headings**, **Unfold all**, and **Insert toggle block**.
+- New: the toggle block, a title line and a body that opens and closes. Insert it with **Toggle** in the `/` menu or the **+** of the block handle, with `>> ` at the start of an empty line, or with **Insert toggle block**. Enter in the title goes into the body. Backspace at the start of an empty title keeps the body as normal blocks. A new toggle starts open, and the open state belongs to each machine.
+- The Markdown of a toggle block is `<details>`, `<summary>Title</summary>`, a blank line, the body, a blank line, and `</details>`. An import of that Markdown, and the Markdown source, give a toggle block again.
+- New (user choice "just make it configurable (default: every tab (4 spaces)), Nested lists"): indent guides. A thin line goes down from the marker of each list item along its nested list, and along the body of a toggle block. In the Markdown source and in code blocks, a guide goes at every step of 4 spaces. Settings has **Show indent guides**, **Guide step**, and **Guides in nested lists**, all on and 4 spaces by default. New palette command: **Show indent guides** or **Hide indent guides**.
+- New (user choice "Each machine, all docs"): the Settings section **Page setup**, with page width (or full width), side margins, font size, line spacing, paragraph spacing, and letter spacing. Each field shows its value and has **Reset**. **Reset all** gives the look of the theme back. New palette commands: **Open page setup** and **Reset page setup**.
+- The line numbers hide the rows of the hidden blocks and keep the numbers of the other blocks.
+- Fix of three checks that failed once in earlier runs: the `verify-desktop` tag row now waits up to 25 seconds for the tag index of the second document. The **Retry now** row waits until the button is the top element at its centre, fails when the list of found hubs covers it, and tries again when an automatic attempt reconnects first. `verify-links-browser` counts only the 412 of a retried hub delete as a known console error.
+- New checks: `node scripts/verify-blocks-browser.mjs` (19 rows, Chromium and the WebKit iPad profile), and 7 rows more in `pnpm verify-desktop` (137 rows).
+
 ### View modes: Editor, Source, and Side by side (unit 28B)
 
 - New (user request: "Cant change mode to markdown source (need 3 mode (source, editor, side-by-side))"): three view modes. **Editor** shows the editor only. **Source** shows the Markdown of the document in one editable text column. **Side by side** shows the source on the left and the editor on the right, and both are editable.

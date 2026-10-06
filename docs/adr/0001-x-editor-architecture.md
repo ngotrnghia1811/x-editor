@@ -482,6 +482,36 @@
   - The startup JavaScript grows by about 225 kB (86 kB gzip), because the Markdown language of CodeMirror imports the HTML, CSS, and JavaScript languages.
   - The `[[` picker, the tag list, and Cmd+click work in the editor only. In the source, the user types the link or the tag as text.
 
+## Decision 17: Folds and toggle state as decorations of each machine, the toggle block as `<details>`, and Page setup as CSS values of each machine
+
+- **Status:** Accepted, 2026-10-06 (Unit 28C). The user asked for foldable blocks like Notion, chose a toggle block too, asked for configurable indent guides (a guide at every 4 spaces, nested lists on), and chose a Page setup for each machine and all documents.
+- **Decision:**
+  - A fold is a ProseMirror decoration of this machine. The key of a folded block is its kind, its text, and its place among the blocks with the same kind and text. The keys of each document stay in `localStorage`. A heading folds its section, a list item folds its blocks after the first one, and a toggle block folds its body.
+  - A selection that a program puts in a hidden block opens the folds that hide it. A selection that moves into a hidden block with the arrow keys skips it.
+  - The toggle block is a node `toggle_block` with a `toggle_title` and a body of blocks. Its open state is a fold, not a node attribute. Its Markdown is the HTML element `<details>` with `<summary>`, with the body as normal Markdown between them.
+  - The indent guides of the editor are CSS pseudo elements that follow the list structure. The guides of CodeMirror are mark decorations at each step of spaces.
+  - Page setup is a set of CSS values on `<html>` for each machine. A field at its default sets nothing.
+- **Reasons:**
+  - Decorations keep the Yjs document free of view state. The user chose folds per machine, and a fold in the document closes the same block on every machine and in every export.
+  - A key from the text survives a reload, an edit above the block, and a remote edit that replaces the whole fragment, with no id in the document. The position map of each local edit keeps the fold of a block whose text the user edits.
+  - The rule for the selection covers every reveal path (the search, the find panel, Go to heading, the link and tag reveal) with one place in the code.
+  - `<details>` and `<summary>` render as a toggle on GitHub and in many Markdown tools, and CommonMark parses them as HTML blocks around normal Markdown, so the body keeps its formats.
+  - A pseudo element and a mark decoration move no text, take no click, and are not in the text of a copy or an export.
+  - With no value set at the defaults, the page with the defaults is exactly the page of before, and a test compares the two builds.
+- **Rejected alternatives:**
+  - A fold flag in the document: it reaches every machine and every export.
+  - A block id attribute in the document for the fold key: every block of every old document needs one, and the Markdown does not keep it.
+  - A toggle Markdown of its own, for example a `> [!toggle]` callout: other tools do not show it as a toggle, and `> ` belongs to the quote.
+  - An open attribute on the toggle node: the open state syncs then, and the user chose view state of each machine.
+  - Widget decorations for the arrows: a widget in the text of a heading changes the caret moves at the start of the line.
+  - Page setup in the front matter of each document: the user chose one setup for each machine and all documents.
+- **Consequences:**
+  - A fold of a block that another machine renames opens. A deleted document keeps its fold key on the machine.
+  - The fold plugin reads every block after each edit: about 1 ms at 1,000 blocks and about 36 ms at 10,000 blocks.
+  - The title of a toggle block is plain text.
+  - An older build does not know the toggle block. Every machine and the iPad web app need the new build before the user makes toggle blocks.
+  - The Markdown source shows every line. It has no folds.
+
 ## Markdown fidelity contract
 
 - `remark-stringify` promises compatibility with the Markdown format. It does not promise byte-for-byte stability. Read every "Yes" in this table as "yes, subject to the idempotency test required in Decision 5."
@@ -501,6 +531,7 @@
 | Blockquote | `> text` | Yes | Base CommonMark syntax. |
 | Empty line | A blank line between blocks | Lossy | Unit 28A: an empty paragraph exports as a plain empty line, and a run of empty paragraphs as one blank line, in place of `<br />` (user choice). An import of the file gives one empty line there. An import of `<br />` lines still gives empty paragraphs. |
 | Tag | `#tag` | Yes | Plain text (Decision 15). A tag at the start of a line exports with no backslash. |
+| Toggle block | `<details>`, `<summary>Title</summary>`, a blank line, the body, a blank line, `</details>` | Yes | Decision 17. The title is plain text, with `&`, `<`, and `>` escaped. The open state is not in the Markdown. |
 | Table | Rows of cells. Each row starts and ends with a vertical bar character. A vertical bar sits between cells. | Yes | Covered by `remark-gfm`. |
 | Fenced code | A block that opens and closes with a line of 3 backtick characters, with an optional language tag after the opening line | Yes | Base CommonMark syntax. Also the CodeMirror 6 node view described in Decision 6. |
 | Image | `![alt](url)` | Yes | Base CommonMark syntax. |
