@@ -27,6 +27,9 @@ const IPC_HUB_STATE_CHANGED = "hub:state-changed"
 const IPC_HUB_DELETE_ROOM = "hub:delete-room"
 const IPC_HUB_LIST_TRASH = "hub:list-trash"
 const IPC_HUB_RESTORE_TRASH = "hub:restore-trash"
+const IPC_HUB_LIST_VERSIONS = "hub:list-versions"
+const IPC_HUB_READ_VERSION = "hub:read-version"
+const IPC_HUB_SAVE_VERSION = "hub:save-version"
 const IPC_MENU_OPEN_SETTINGS = "menu:open-settings"
 const IPC_FILES_GET_STATUS = "files:get-status"
 const IPC_FILES_STATUS_CHANGED = "files:status-changed"
@@ -95,6 +98,12 @@ contextBridge.exposeInMainWorld("xEditorHostHub", {
   // the HTTP status and the JSON body, or null.
   listTrash: (hubUrl: string): Promise<unknown> => ipcRenderer.invoke(IPC_HUB_LIST_TRASH, hubUrl),
   restoreTrash: (hubUrl: string, id: string): Promise<unknown> => ipcRenderer.invoke(IPC_HUB_RESTORE_TRASH, hubUrl, id),
+  // Unit 27B, S4: the version history of the hub, through the main process
+  // for the same reason (`../main/hub-versions.ts`). Each call resolves to
+  // the HTTP status and the JSON body, or null.
+  listVersions: (hubUrl: string, room: string): Promise<unknown> => ipcRenderer.invoke(IPC_HUB_LIST_VERSIONS, hubUrl, room),
+  readVersion: (hubUrl: string, room: string, id: string): Promise<unknown> => ipcRenderer.invoke(IPC_HUB_READ_VERSION, hubUrl, room, id),
+  saveVersion: (hubUrl: string, room: string): Promise<unknown> => ipcRenderer.invoke(IPC_HUB_SAVE_VERSION, hubUrl, room),
 })
 
 // Unit 26A: the app menu item "Settings…" (`../main/app-menu.ts`) opens the

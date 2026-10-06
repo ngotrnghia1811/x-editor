@@ -11,6 +11,7 @@ import { startHubDiscoveryListener, type HubDiscoveryListener } from "./hub-disc
 import { resolveHubAutoStart, type HubAutoStartOutcome } from "./hub-auto-start"
 import { deleteRoomFromMain, type HubStatusAnswer } from "./hub-room-delete"
 import { listTrashFromMain, restoreTrashFromMain, type HubJsonAnswer } from "./hub-trash"
+import { listVersionsFromMain, readVersionFromMain, saveVersionFromMain } from "./hub-versions"
 import { loadHubSettings, saveHubSettings } from "./hub-settings"
 import { InProcessHubController, type HubToggleState, type StartInProcessHubOptions } from "./in-process-hub"
 import { createHubFileRoutes } from "./web-app/hub-file-routes"
@@ -25,6 +26,9 @@ import {
   IPC_HUB_GET_STATE,
   IPC_HUB_LIST_TRASH,
   IPC_HUB_RESTORE_TRASH,
+  IPC_HUB_LIST_VERSIONS,
+  IPC_HUB_READ_VERSION,
+  IPC_HUB_SAVE_VERSION,
   IPC_HUB_SET_ENABLED,
   IPC_HUB_STATE_CHANGED,
   IPC_MENU_OPEN_SETTINGS,
@@ -81,6 +85,19 @@ ipcMain.handle(IPC_HUB_LIST_TRASH, (_event, hubUrl: unknown): Promise<HubJsonAns
 })
 ipcMain.handle(IPC_HUB_RESTORE_TRASH, (_event, hubUrl: unknown, id: unknown): Promise<HubJsonAnswer | null> => {
   return restoreTrashFromMain(hubUrl, id)
+})
+
+// Unit 27B, S4: the version list, one version, and the save before a
+// restore reach the hub through here. Each function checks its values and
+// never throws.
+ipcMain.handle(IPC_HUB_LIST_VERSIONS, (_event, hubUrl: unknown, room: unknown): Promise<HubJsonAnswer | null> => {
+  return listVersionsFromMain(hubUrl, room)
+})
+ipcMain.handle(IPC_HUB_READ_VERSION, (_event, hubUrl: unknown, room: unknown, id: unknown): Promise<HubJsonAnswer | null> => {
+  return readVersionFromMain(hubUrl, room, id)
+})
+ipcMain.handle(IPC_HUB_SAVE_VERSION, (_event, hubUrl: unknown, room: unknown): Promise<HubJsonAnswer | null> => {
+  return saveVersionFromMain(hubUrl, room)
 })
 
 // `X_EDITOR_HUB_PORT` and `X_EDITOR_HUB_DATA_DIR` reuse the exact env var
