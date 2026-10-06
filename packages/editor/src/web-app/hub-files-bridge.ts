@@ -1,6 +1,5 @@
 import {
   HUB_LOGIN_MESSAGE,
-  HUB_REMOVE_MESSAGE,
   HUB_UNREACHABLE_MESSAGE,
   UPLOAD_LIMIT_BYTES,
   type DriveAnswer,
@@ -21,7 +20,10 @@ import {
 // - download: the bytes come from the hub, and a link with `download`
 //   saves them.
 // - images: `/files/image/<id>` of the hub.
-// - Log in, Log out, and Remove stay on the desktop app.
+// - Unit 27A, Remove and its Undo: `POST /files/remove/<id>` and
+//   `POST /files/restore/<id>` of the hub move the file to the Drive trash
+//   and back.
+// - Log in and Log out stay on the desktop app.
 // The pure parts (`readUploadLines`, `combinedProgress`, the status) have
 // unit tests in `tests/web-app.test.ts`.
 
@@ -232,6 +234,22 @@ export function createHubFilesBridge(options: HubFilesBridgeOptions): HostFilesB
     return { ok: true, path: name }
   }
 
+  // Unit 27A: the same answer shape as the desktop bridge, so
+  // `files/file-remove-undo.ts` runs the same steps on the iPad.
+  async function setTrashed(driveId: string, trashed: boolean): Promise<DriveAnswer> {
+    let response: Response
+    try {
+      response = await fetch(`${origin}/files/${trashed ? "remove" : "restore"}/${encodeURIComponent(driveId)}`, { method: "POST", cache: "no-store" })
+    } catch {
+      return { ok: false, kind: "network", message: HUB_UNREACHABLE_MESSAGE }
+    }
+    try {
+      return readDriveAnswer((await response.json() as Record<string, unknown>)["answer"])
+    } catch {
+      return { ok: false, kind: "server", message: `The hub answered ${response.status}.` }
+    }
+  }
+
   return {
     viaHub: true,
     imageUrl: (driveId) => `${origin}/files/image/${encodeURIComponent(driveId)}`,
@@ -251,7 +269,7 @@ export function createHubFilesBridge(options: HubFilesBridgeOptions): HostFilesB
       return () => progressListeners.delete(callback)
     },
     download,
-    setTrashed: async () => ({ ok: false, kind: "other", message: HUB_REMOVE_MESSAGE }),
+    setTrashed,
     clearCache: getStatus,
   }
 }

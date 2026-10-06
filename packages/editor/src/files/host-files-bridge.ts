@@ -59,7 +59,8 @@ export interface UploadProgress {
 export interface HostFilesBridge {
   // Unit 26C-1: true for the bridge of the iPad web app, which sends each
   // request to the hub (`../web-app/hub-files-bridge.ts`). That machine
-  // holds the Google login, so this page has no Log in and no Remove.
+  // holds the Google login, so this page has no Log in. Unit 27A: Remove
+  // works through the hub.
   readonly viaHub?: boolean
   // Unit 26C-1: the address of the bytes of a Drive image for this page.
   // With no value, the desktop scheme `x-editor-file://drive/<id>` shows
@@ -97,7 +98,6 @@ export const UPLOAD_LIMIT_BYTES = 100 * 1024 * 1024
 export const DESKTOP_ONLY_MESSAGE = "This needs the x-editor desktop app. In a browser, the Files table shows the files and opens their links only."
 
 // Unit 26C-1: the sentences of the iPad web app.
-export const HUB_REMOVE_MESSAGE = "Remove works in the desktop app only. The iPad web app can upload, insert, download, and show files."
 export const HUB_LOGIN_MESSAGE =
   "The Mac that acts as hub is not logged in to Google, so no file uploaded. On that Mac, open Settings, File storage, and press Log in."
 export const HUB_UNREACHABLE_MESSAGE =

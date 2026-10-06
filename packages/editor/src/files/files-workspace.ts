@@ -6,7 +6,7 @@ import { createFileRemoveUndo } from "./file-remove-undo"
 import { staleUploadRowIds, type FileRow, type FilesIndexClient } from "./files-index"
 import { createFilesView, type FilesView } from "./files-view"
 import { formatFileSize, planUploads, STALLED_UPLOAD_AGE_MS, type RowAction } from "./files-view-logic"
-import { DESKTOP_ONLY_MESSAGE, HUB_LOGIN_MESSAGE, HUB_REMOVE_MESSAGE, UPLOAD_LIMIT_BYTES, type DriveErrorKind, type HostFilesBridge } from "./host-files-bridge"
+import { DESKTOP_ONLY_MESSAGE, HUB_LOGIN_MESSAGE, UPLOAD_LIMIT_BYTES, type DriveErrorKind, type HostFilesBridge } from "./host-files-bridge"
 import { createUploadQueue } from "./upload-queue"
 
 // Unit 26B: the Files view of the main area, with its actions. `main.ts`
@@ -56,7 +56,6 @@ export function createFilesWorkspace(options: FilesWorkspaceOptions): FilesWorks
   const { filesIndex, bridge, root, mainRoot } = options
   // Unit 26C-1: the iPad web app, where the hub machine holds the login.
   const viaHub = bridge?.viaHub === true
-  const removeOnlyMessage = viaHub ? HUB_REMOVE_MESSAGE : DESKTOP_ONLY_MESSAGE
   let machine: string | null = null
   let view: FilesView | null = null
 
@@ -104,7 +103,13 @@ export function createFilesWorkspace(options: FilesWorkspaceOptions): FilesWorks
     removeRow: (id) => filesIndex.remove(id),
     restoreRow: (row) => filesIndex.restore(row),
     hasRow: (id) => filesIndex.snapshot(id) !== null,
-    setTrashed: bridge && !viaHub ? (driveId, trashed) => bridge.setTrashed(driveId, trashed) : null,
+    // Unit 27A: the iPad web app too, through the hub. WHY the same Undo as
+    // the desktop (the file comes back from the Drive trash) and not a
+    // request held back until the toast ends: Safari can stop a Home Screen
+    // app at any time, and a held request then never runs, so the row is
+    // gone on every machine and the file stays in the folder. The Drive
+    // trash also keeps the file 30 days, a second way back.
+    setTrashed: bridge ? (driveId, trashed) => bridge.setTrashed(driveId, trashed) : null,
     onRemoved: (row, byKeyboard) => {
       options.beforeToast()
       options.undoToast.show({
@@ -118,9 +123,9 @@ export function createFilesWorkspace(options: FilesWorkspaceOptions): FilesWorks
     onError: (message) => {
       showMessage(message)
       // The desktop-only note is no failure, so it needs no log line.
-      if (message !== removeOnlyMessage) console.error(`[x-editor] ${message}`)
+      if (message !== DESKTOP_ONLY_MESSAGE) console.error(`[x-editor] ${message}`)
     },
-    desktopOnlyMessage: removeOnlyMessage,
+    desktopOnlyMessage: DESKTOP_ONLY_MESSAGE,
   })
 
   async function undoRemove(): Promise<void> {

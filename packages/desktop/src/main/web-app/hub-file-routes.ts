@@ -29,6 +29,10 @@ import { isDriveId } from "../drive-files/drive-rest"
 // - `GET /files/download/<id>?name=`: the bytes, as an attachment.
 // - `GET /files/image/<id>`: the bytes of an image, or a small picture
 //   with the reason.
+// - Unit 27A: `POST /files/remove/<id>` moves the Drive file to the Drive
+//   trash, and `POST /files/restore/<id>` moves it back (the Undo of a
+//   Remove). The answer is `{"answer":...}`, the same shape as the desktop
+//   bridge.
 // The origin check of the hub runs before these routes: a POST from another
 // origin gets 403 there (`packages/hub/src/server.ts`).
 
@@ -44,6 +48,7 @@ export interface HubFilesService {
   cancelUpload(uploadId: string): void
   readImage(driveId: string): Promise<ImageAnswer>
   openFile(driveId: string): Promise<FileReadAnswer>
+  setTrashed(driveId: string, trashed: boolean): Promise<DriveAnswer>
 }
 
 export interface HubFileRoutesOptions {
@@ -258,6 +263,16 @@ export function createHubFileRoutes(options: HubFileRoutesOptions): (request: In
     }
   }
 
+  async function handleTrash(response: ServerResponse, driveId: string, trashed: boolean): Promise<void> {
+    let answer: DriveAnswer
+    try {
+      answer = await (await options.service()).setTrashed(driveId, trashed)
+    } catch (error) {
+      answer = serviceMissing(error)
+    }
+    sendAnswer(response, answer.ok ? 200 : statusForKind(answer.kind), answer)
+  }
+
   return (request, response) => {
     const url = new URL(request.url ?? "/", "http://hub.invalid")
     const pathname = url.pathname
@@ -293,6 +308,19 @@ export function createHubFileRoutes(options: HubFileRoutesOptions): (request: In
         return true
       }
       handleDownload(response, id, url.searchParams.get("name") ?? id).catch(fail)
+      return true
+    }
+    const trash = /^\/files\/(remove|restore)\/([^/]+)$/.exec(pathname)
+    if (trash && request.method === "POST") {
+      // The route reads no body. `resume` drains any body, so the
+      // connection stays usable.
+      request.resume()
+      const id = decodeURIComponent(trash[2] ?? "")
+      if (!isDriveId(id)) {
+        sendAnswer(response, 400, { ok: false, kind: "other", message: "The file id is not valid." })
+        return true
+      }
+      handleTrash(response, id, trash[1] === "remove").catch(fail)
       return true
     }
     sendJson(response, 404, { error: "No such Files route." })

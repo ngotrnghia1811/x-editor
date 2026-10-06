@@ -1,8 +1,8 @@
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { webAppStatusLines } from "../src/collab/web-app-status"
 import { HUB_LOGIN_MESSAGE, HUB_UNREACHABLE_MESSAGE, UPLOAD_LIMIT_BYTES } from "../src/files/host-files-bridge"
 import { fileStorageText } from "../src/settings/file-storage-section"
-import { combinedProgress, hubStatusForPage, readDriveAnswer, readUploadLines, unreachableStatus } from "../src/web-app/hub-files-bridge"
+import { combinedProgress, createHubFilesBridge, hubStatusForPage, readDriveAnswer, readUploadLines, unreachableStatus } from "../src/web-app/hub-files-bridge"
 import { hubUrlForPage, isHubWebApp, webAppMachineName } from "../src/web-app/web-app-mode"
 
 // Unit 26C-1: the pure rules of the iPad web app in the editor.
@@ -89,5 +89,36 @@ describe("Settings text of the web app", () => {
     ])
     expect(webAppStatusLines({ status: "off", url: null, setupUrl: "http://192.0.2.14:17017/ipad-setup", certificateExpiresAt: null, reason: "No certificate." })[0]).toEqual({ kind: "state", text: "iPad web app: off. No certificate." })
     expect(webAppStatusLines({ status: "error", url: null, setupUrl: null, certificateExpiresAt: "2028-01-05T10:00:00.000Z", reason: "Port 17018 is in use." }).map((line) => line.kind)).toEqual(["state", "expiry"])
+  })
+})
+
+// Unit 27A: Remove and its Undo on the iPad go to the hub.
+describe("Remove through the hub", () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it("posts to /files/remove/<id> and /files/restore/<id>, and reads the answer of the hub", async () => {
+    const calls: Array<[string, string | undefined]> = []
+    const answers = [{ answer: { ok: true } }, { answer: { ok: false, kind: "not-found", message: "Gone." } }]
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      calls.push([url, init?.method])
+      return new Response(JSON.stringify(answers.shift()), { status: 200 })
+    })
+    const bridge = createHubFilesBridge({ origin: "https://hub.local:17018", machineName: "iPad" })
+    expect(await bridge.setTrashed("abc 1", true)).toEqual({ ok: true })
+    expect(await bridge.setTrashed("abc", false)).toEqual({ ok: false, kind: "not-found", message: "Gone." })
+    expect(calls).toEqual([
+      ["https://hub.local:17018/files/remove/abc%201", "POST"],
+      ["https://hub.local:17018/files/restore/abc", "POST"],
+    ])
+  })
+
+  it("names the hub when it does not answer, and when its answer is not readable", async () => {
+    vi.stubGlobal("fetch", async () => {
+      throw new TypeError("Load failed")
+    })
+    const bridge = createHubFilesBridge({ origin: "https://hub.local:17018", machineName: "iPad" })
+    expect(await bridge.setTrashed("abc", true)).toEqual({ ok: false, kind: "network", message: HUB_UNREACHABLE_MESSAGE })
+    vi.stubGlobal("fetch", async () => new Response("<html>", { status: 502 }))
+    expect(await bridge.setTrashed("abc", true)).toEqual({ ok: false, kind: "server", message: "The hub answered 502." })
   })
 })

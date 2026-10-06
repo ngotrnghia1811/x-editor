@@ -267,6 +267,38 @@ describe("Files routes of the web app through the hub", () => {
     // Unit 27A: the service worker of the iPad never caches this picture.
     expect(image.headers["x-editor-placeholder"]).toBe("1")
   })
+
+  // Unit 27A: Remove on the iPad moves the Drive file to the Drive trash
+  // through the Drive client of the hub machine, and Undo moves it back.
+  it("moves a file to the Drive trash and back through the hub, with the origin rule of the other POST routes", async () => {
+    await service.login()
+    const result = await upload("remove-me.png", Buffer.from("png bytes"))
+    const driveId = (answerOf(result.body).answer["file"] as { driveId: string }).driveId
+    expect(server.file(driveId)?.trashed).toBe(false)
+    expect((await httpsCall(`${base}/files/image/${driveId}`, tls.caPem)).headers["x-editor-placeholder"]).toBeUndefined()
+
+    const post = (route: string, origin = base) => httpsCall(`${base}/files/${route}`, tls.caPem, { method: "POST", headers: { origin, "content-length": "0" }, body: Buffer.alloc(0) })
+    const foreign = await post(`remove/${driveId}`, "https://evil.example")
+    expect(foreign.status).toBe(403)
+    expect(server.file(driveId)?.trashed).toBe(false)
+
+    const removed = await post(`remove/${driveId}`)
+    expect(removed.status).toBe(200)
+    expect(JSON.parse(removed.body.toString()).answer).toEqual({ ok: true })
+    expect(server.file(driveId)?.trashed).toBe(true)
+
+    const restored = await post(`restore/${driveId}`)
+    expect(JSON.parse(restored.body.toString()).answer).toEqual({ ok: true })
+    expect(server.file(driveId)?.trashed).toBe(false)
+
+    expect((await post("remove/not*valid")).status).toBe(400)
+    const missing = await post("remove/doesNotExist123")
+    expect(missing.status).toBe(404)
+    expect(JSON.parse(missing.body.toString()).answer).toMatchObject({ ok: false, kind: "not-found" })
+    // A GET is no Remove.
+    expect((await httpsCall(`${base}/files/remove/${driveId}`, tls.caPem)).status).toBe(404)
+    expect(server.file(driveId)?.trashed).toBe(false)
+  })
 })
 
 describe("Act as hub with the web app", () => {
