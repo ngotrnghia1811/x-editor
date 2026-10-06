@@ -12,7 +12,7 @@ export function createIndentGuidesRows(setting: IndentGuidesSetting) {
   heading.textContent = "Indent guides"
 
   const onLabel = document.createElement("label")
-  onLabel.className = "x-page-setup-extra x-indent-guides-on"
+  onLabel.className = "x-page-setup-extra x-guides-on-row"
   const on = document.createElement("input")
   on.type = "checkbox"
   onLabel.append(on, document.createTextNode("Show indent guides"))
@@ -34,7 +34,7 @@ export function createIndentGuidesRows(setting: IndentGuidesSetting) {
   stepRow.append(stepLabel, step)
 
   const listsLabel = document.createElement("label")
-  listsLabel.className = "x-page-setup-extra x-indent-guides-lists"
+  listsLabel.className = "x-page-setup-extra x-guides-lists-row"
   const lists = document.createElement("input")
   lists.type = "checkbox"
   listsLabel.append(lists, document.createTextNode("Guides in nested lists"))

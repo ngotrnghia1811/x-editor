@@ -6,10 +6,11 @@
    The arrow is the `::before` of its block: a heading, a list item, or the
    title of a toggle block. It sits left of the box of the block, so it does
    not move the text. A press on it folds the block (`fold-plugin.ts`
-   reads the place of the press). The colour is the dim mix of the text
-   colour that the line numbers use. */
+   reads the place of the press). The colour is a dim mix of the text
+   colour, 80% of it, so the arrow keeps 3:1 on the page in every theme
+   (Solarized light gave 2.58:1 at the 65% of the line numbers). */
 #editor-root .milkdown {
-  --x-fold-arrow-color: color-mix(in srgb, var(--x-text-color, #1a1a1a) 65%, var(--x-bg-color, #ffffff));
+  --x-fold-arrow-color: color-mix(in srgb, var(--x-text-color, #1a1a1a) 80%, var(--x-bg-color, #ffffff));
 }
 
 #editor-root .ProseMirror .x-foldable {
@@ -124,6 +125,12 @@
 #editor-root .ProseMirror .x-toggle > .x-toggle-title:empty::after,
 #editor-root .ProseMirror .x-toggle > .x-toggle-title:has(> br:only-child)::after {
   content: "Toggle title";
+  /* WHY absolute, the same as the hint of Crepe: text in the line box of
+     an empty block stops the caret from moving into it with ArrowUp. */
+  position: absolute;
+  top: 4px;
+  left: 0;
+  height: 0;
   color: color-mix(in srgb, var(--x-text-color, #1a1a1a), transparent 60%);
   font-weight: 400;
   pointer-events: none;
