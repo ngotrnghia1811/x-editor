@@ -4,17 +4,21 @@ import { OPEN_SETTINGS_SHORTCUT } from "../src/editor/shortcuts"
 import { offlineSectionText } from "../src/settings/offline-section"
 import { settingsPaletteCommands } from "../src/settings/settings-commands"
 
-describe("settingsPaletteCommands (unit 26A)", () => {
-  it("opens Settings with Open settings, and opens it at About with About x-editor", () => {
+describe("settingsPaletteCommands (unit 26A, unit 27A)", () => {
+  it("opens Settings with Open settings, at each section with its own command, and at About with About x-editor", () => {
     const open = vi.fn()
     const commands = settingsPaletteCommands(open)
     expect(commands.map((command) => [command.id, command.label, command.shortcut])).toEqual([
       ["app:open-settings", "Open settings", "Mod-,"],
+      ["app:settings-hub", "Settings: Hub connection", undefined],
+      ["app:settings-theme", "Settings: Theme and left margin", undefined],
+      ["app:settings-offline", "Settings: Offline copy", undefined],
+      ["app:settings-file-storage", "Settings: File storage", undefined],
+      ["app:settings-shortcuts", "Settings: Keyboard shortcuts", undefined],
       ["app:about", "About x-editor", undefined],
     ])
-    commands[0]?.run()
-    commands[1]?.run()
-    expect(open.mock.calls).toEqual([[], ["about"]])
+    for (const command of commands) command.run()
+    expect(open.mock.calls).toEqual([[], ["hub"], ["theme"], ["offline"], ["file-storage"], ["shortcuts"], ["about"]])
   })
 })
 

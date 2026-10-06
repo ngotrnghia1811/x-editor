@@ -120,3 +120,16 @@
   color: var(--x-chrome-text-color, #1a1a1a);
   font-weight: 600;
 }
+
+/* Unit 27A: the heading of a group in the one list of `Mod-p`: Commands,
+   Documents, or Text matches. It is not a row, so the arrow keys skip it. */
+.x-palette-group {
+  padding: 0.5rem 0.75rem 0.2rem;
+  color: var(--x-chrome-muted-color, #666666);
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  user-select: none;
+  -webkit-user-select: none;
+}

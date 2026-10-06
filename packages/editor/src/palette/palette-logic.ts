@@ -79,3 +79,48 @@ export function formatShortcut(shortcut: string, isMac: boolean): string {
   })
   return [...names, key.length === 1 ? key.toUpperCase() : key].join("+")
 }
+
+// Unit 27A: the one list of `Mod-p`. A leading ">" asks for commands only,
+// the same sign as the command palette of VS Code. `Mod-Shift-p` opens the
+// list with ">" already typed.
+export const COMMANDS_ONLY_PREFIX = ">"
+
+export interface PaletteQuery {
+  commandsOnly: boolean
+  // The text to match, with the prefix and the outer spaces gone.
+  text: string
+}
+
+export function parsePaletteQuery(raw: string): PaletteQuery {
+  const start = raw.trimStart()
+  if (start.startsWith(COMMANDS_ONLY_PREFIX)) return { commandsOnly: true, text: start.slice(COMMANDS_ONLY_PREFIX.length).trim() }
+  return { commandsOnly: false, text: raw.trim() }
+}
+
+// The three groups of the one list, in this order.
+export const PALETTE_GROUPS = { commands: "Commands", documents: "Documents", textMatches: "Text matches" } as const
+
+export interface DocumentRows<T> {
+  // Documents whose title holds the text.
+  titleMatches: T[]
+  // Documents whose text holds it, with a snippet.
+  textMatches: T[]
+}
+
+// Unit 27A: the rows of the one list for the typed text: the commands whose
+// label holds the text, then the documents with a title match, then the
+// text matches. Each row gets the name of its group. With a leading ">",
+// only the commands.
+export function unifiedPaletteRows<T extends { label: string; group?: string }>(
+  raw: string,
+  commands: readonly T[],
+  documents: (text: string) => DocumentRows<T>
+): T[] {
+  const query = parsePaletteQuery(raw)
+  const rows: T[] = filterByLabel(commands, query.text).map((row) => ({ ...row, group: PALETTE_GROUPS.commands }))
+  if (query.commandsOnly) return rows
+  const found = documents(query.text)
+  for (const row of found.titleMatches) rows.push({ ...row, group: PALETTE_GROUPS.documents })
+  for (const row of found.textMatches) rows.push({ ...row, group: PALETTE_GROUPS.textMatches })
+  return rows
+}

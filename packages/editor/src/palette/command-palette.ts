@@ -13,6 +13,9 @@ export interface PaletteOpenOptions {
   // Unit 24C, O1: gives the rows for the typed text. When absent, the rows
   // are the items whose label holds the text (`filterByLabel`).
   search?: (query: string) => PaletteItem[]
+  // Unit 27A: the text in the field when the palette opens, for example
+  // ">" for commands only. The caret goes after it.
+  initialQuery?: string
 }
 
 export interface CommandPaletteOptions {
@@ -37,10 +40,12 @@ function optionId(index: number): string {
   return `x-palette-option-${index}`
 }
 
-// Round 19, I1 and I2: one palette shell for two lists. `main.ts` opens it
-// with the command list (`Mod-Shift-p`) or with the document list
-// (`Mod-p`, quick open). `main.ts` creates this once, outside every
-// document session, because quick open must work across a document switch.
+// Round 19, I1 and I2: one palette shell. `main.ts` creates this once,
+// outside every document session, because the list must work across a
+// document switch. Unit 27A: `main.ts` opens one list of commands,
+// documents, and text matches (`Mod-p`), or the same list with ">" typed
+// for commands only (`Mod-Shift-p`). A row with a `group` gets a small
+// heading above the first row of its group.
 //
 // Accessibility follows the WAI-ARIA combobox pattern: focus stays in the
 // text field the whole time, and `aria-activedescendant` on the field names
@@ -86,10 +91,12 @@ export function createCommandPalette(options: CommandPaletteOptions): CommandPal
   let allItems: readonly PaletteItem[] = []
   let search: ((query: string) => PaletteItem[]) | undefined
   let shown: PaletteItem[] = []
+  // The option rows, without the group headings, in the order of `shown`.
+  let optionRows: HTMLElement[] = []
   let activeIndex = -1
 
   function paintActive(): void {
-    Array.from(list.children).forEach((row, index) => {
+    optionRows.forEach((row, index) => {
       const active = index === activeIndex
       row.classList.toggle("is-active", active)
       row.setAttribute("aria-selected", String(active))
@@ -99,14 +106,17 @@ export function createCommandPalette(options: CommandPaletteOptions): CommandPal
       return
     }
     input.setAttribute("aria-activedescendant", optionId(activeIndex))
-    list.children[activeIndex]?.scrollIntoView({ block: "nearest" })
+    const row = optionRows[activeIndex]
+    // The first row of a group brings its heading into view too.
+    const heading = row?.previousElementSibling
+    if (heading instanceof HTMLElement && heading.classList.contains("x-palette-group")) heading.scrollIntoView({ block: "nearest" })
+    row?.scrollIntoView({ block: "nearest" })
   }
 
   function renderRows(): void {
     shown = search ? search(input.value) : filterByLabel(allItems, input.value)
     activeIndex = shown.length > 0 ? 0 : -1
-    list.replaceChildren(
-      ...shown.map((item, index) => {
+    optionRows = shown.map((item, index) => {
         const row = document.createElement("li")
         row.className = "x-palette-option"
         row.id = optionId(index)
@@ -155,7 +165,21 @@ export function createCommandPalette(options: CommandPaletteOptions): CommandPal
         })
         return row
       })
-    )
+    const children: HTMLElement[] = []
+    let group: string | undefined
+    shown.forEach((item, index) => {
+      if (item.group && item.group !== group) {
+        const heading = document.createElement("li")
+        heading.className = "x-palette-group"
+        heading.setAttribute("role", "presentation")
+        heading.textContent = item.group
+        children.push(heading)
+      }
+      group = item.group
+      const row = optionRows[index]
+      if (row) children.push(row)
+    })
+    list.replaceChildren(...children)
     empty.hidden = shown.length > 0
     paintActive()
   }
@@ -234,10 +258,11 @@ export function createCommandPalette(options: CommandPaletteOptions): CommandPal
       empty.textContent = openOptions.emptyText
       allItems = openOptions.items
       search = openOptions.search
-      input.value = ""
+      input.value = openOptions.initialQuery ?? ""
       renderRows()
       backdrop.hidden = false
       input.focus()
+      input.setSelectionRange(input.value.length, input.value.length)
     },
 
     close,

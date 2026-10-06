@@ -11,6 +11,9 @@ export interface PaletteItem {
   // Unit 24C, O1: the text around a match in the document text. Quick open
   // shows it on a second line of the row.
   snippet?: Snippet
+  // Unit 27A: the group of the row in the one list of `Mod-p`
+  // ("Commands", "Documents", or "Text matches").
+  group?: string
   run: () => void
 }
 

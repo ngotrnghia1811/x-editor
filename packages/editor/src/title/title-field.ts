@@ -19,6 +19,10 @@ export interface TitleField {
   // Binds the field to one document, or to none after a switch that
   // failed. A text that is not saved yet goes to the old document first.
   setDocument(id: string | null): void
+  // Unit 27A: puts the focus in the field with its text selected, for the
+  // palette command "Rename this document". Enter saves, Escape keeps the
+  // old title.
+  focusForRename(): void
   destroy(): void
 }
 
@@ -127,6 +131,12 @@ export function createTitleField(options: TitleFieldOptions): TitleField {
       dirty = false
       input.readOnly = id === null
       paint()
+    },
+
+    focusForRename(): void {
+      if (currentId === null) return
+      input.focus()
+      input.select()
     },
 
     destroy(): void {

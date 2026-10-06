@@ -58,7 +58,8 @@ import type { FrontmatterExtras } from "./markdown/frontmatter"
 import { createOutlinePanel } from "./outline/outline-panel"
 import { createCommandPalette } from "./palette/command-palette"
 import type { PaletteItem } from "./palette/palette-commands"
-import { formatShortcut, isMacPlatform, matchesShortcut } from "./palette/palette-logic"
+import { buildCommands, familyCommand, APP_COMMANDS } from "./palette/command-catalog"
+import { COMMANDS_ONLY_PREFIX, formatShortcut, isMacPlatform, matchesShortcut, unifiedPaletteRows, type DocumentRows } from "./palette/palette-logic"
 import { searchDocuments, toSearchText, type SearchText } from "./search/document-search"
 import { extractPlainText } from "./search/plain-text"
 import { createAboutSection } from "./settings/about-section"
@@ -527,6 +528,10 @@ async function main(): Promise<void> {
     onOpenTrash: () => trashPanel.open(),
     onOpenSettings: () => settingsDialog.open(),
     settingsShortcutText: formatShortcut(OPEN_SETTINGS_SHORTCUT, isMac),
+    // Unit 27A: the visible way to the palette, for a touch screen with no
+    // keyboard (the iPad web app).
+    onOpenPalette: () => openPalette(false),
+    paletteShortcutText: formatShortcut(QUICK_OPEN_SHORTCUT, isMac),
   })
   // Unit 24C, S1: below the document list, above the outline.
   sidebarRoot.appendChild(offlineStatus.element)
@@ -658,48 +663,49 @@ async function main(): Promise<void> {
     currentSession?.focusEditor()
   }
 
+  // Unit 27A: every palette command that is not a toolbar command, from
+  // `palette/command-catalog.ts`. A handler of null leaves the command out
+  // of the list for now, for example Delete with no document open. The
+  // label names the action that the command does now.
   function commandPaletteItems(): PaletteItem[] {
-    const appCommands: PaletteItem[] = [
-      {
-        id: "app:new-document",
-        label: "New document",
-        run: () => void openAndFocus(documentIndex.createDocument()),
-      },
-      // Unit 26B: the Files table, the same as the "Files" row of the sidebar.
-      {
-        id: "app:open-files",
-        label: "Open the Files table",
-        run: () => filesWorkspace.open(),
-      },
-      {
-        id: "app:toggle-sidebar",
-        label: "Collapse or expand the sidebar",
-        run: () => sidebar.toggleCollapsed(),
-      },
-      {
-        id: "app:toggle-focus-mode",
-        label: focusMode.isActive() ? "Leave focus mode" : "Enter focus mode",
-        shortcut: TOGGLE_FOCUS_MODE_SHORTCUT,
-        run: () => focusMode.toggle(),
-      },
-    ]
-    // Unit 24A, O2: pin or unpin the open document. The label names the
-    // action that the command does now.
-    const openRoom = currentSession?.room
+    const openRoom = currentSession?.room ?? null
     const openSummary = openRoom ? documentIndex.snapshotDocument(openRoom) : null
-    if (openRoom && openSummary) {
-      appCommands.push({
-        id: "app:toggle-pin",
-        label: openSummary.pinned ? "Unpin this document" : "Pin this document",
-        run: () => {
-          documentIndex.setDocumentPinned(openRoom, !openSummary.pinned)
-        },
-      })
-    }
-    // Unit 26A: "Open settings", and "About x-editor", which opens Settings
-    // at the About section.
-    appCommands.push(...settingsPaletteCommands((sectionId) => settingsDialog.open(sectionId)))
-    return [...(currentSession?.paletteCommands() ?? []), ...appCommands]
+    const appCommands = buildCommands(APP_COMMANDS, {
+      "app:new-document": () => void openAndFocus(documentIndex.createDocument()),
+      // Unit 26B: the Files table, the same as the "Files" row of the sidebar.
+      "app:open-files": () => filesWorkspace.open(),
+      "app:upload-files": () => filesWorkspace.chooseUploadFiles(),
+      "app:open-trash": () => trashPanel.open(),
+      "app:toggle-sidebar": () => sidebar.toggleCollapsed(),
+      "app:toggle-outline": () => outlinePanel.toggleCollapsed(),
+      "app:toggle-focus-mode": { label: focusMode.isActive() ? "Leave focus mode" : "Enter focus mode", run: () => focusMode.toggle() },
+      "app:left-margin-normal": leftMargin.get() === "normal" ? null : () => leftMargin.set("normal"),
+      "app:left-margin-minimal": leftMargin.get() === "minimal" ? null : () => leftMargin.set("minimal"),
+      // Unit 24A, O2: pin or unpin the open document.
+      "app:toggle-pin":
+        openRoom && openSummary
+          ? {
+              label: openSummary.pinned ? "Unpin this document" : "Pin this document",
+              run: () => documentIndex.setDocumentPinned(openRoom, !openSummary.pinned),
+            }
+          : null,
+      "app:rename-document": openRoom ? () => titleField.focusForRename() : null,
+      "app:delete-document": openRoom ? () => void deleteDocument(openRoom, true) : null,
+    })
+    // Unit 27A: Insert, Download, and Remove for each file of the Files
+    // table that is in Drive. Insert needs an open document.
+    const fileCommands = filesWorkspace.rows().flatMap((row) => {
+      if (row.state !== "ready" || !row.driveId) return []
+      return [
+        ...(currentSession ? [familyCommand("files:insert", row.id, row.name, () => filesWorkspace.runRowAction("insert", row.id))] : []),
+        familyCommand("files:download", row.id, row.name, () => filesWorkspace.runRowAction("download", row.id)),
+        familyCommand("files:remove", row.id, row.name, () => filesWorkspace.runRowAction("remove", row.id)),
+      ]
+    })
+    // Unit 26A: "Open settings", one command for each section, and "About
+    // x-editor", which opens Settings at the About section.
+    const settingsCommands = settingsPaletteCommands((sectionId) => settingsDialog.open(sectionId))
+    return [...(currentSession?.paletteCommands() ?? []), ...appCommands, ...settingsCommands, ...fileCommands]
   }
 
   // Unit 24C, O1: opens a document for a text match, and selects the match.
@@ -708,33 +714,46 @@ async function main(): Promise<void> {
     if (currentSession?.room === id) currentSession.revealText(query)
   }
 
-  // Unit 24C, O1: quick open searches the titles and the text of every
+  // Unit 27A: the one list of `Mod-p`: the commands, then the documents
+  // with a title match, then the text matches (`unifiedPaletteRows`). A
+  // leading ">" keeps the commands only. `Mod-Shift-p` opens it with ">"
+  // typed. Unit 24C, O1: the search reads the titles and the text of every
   // document (`search/document-search.ts`). The text of a closed document
   // comes from the replication queue. The text of the open document is read
-  // once, when quick open opens, so it holds the last edits.
-  function openQuickOpen(): void {
+  // once, when the list opens, so it holds the last edits.
+  function openPalette(commandsOnly: boolean): void {
+    const commands = commandPaletteItems()
     const summaries = documentIndex.list()
     const openId = currentSession?.room ?? null
     const openText = currentSession ? toSearchText(currentSession.searchText()) : undefined
     const textOf = (id: string): SearchText | undefined => (id === openId ? openText : searchTexts.get(id))
     const waiting = summaries.filter((summary) => summary.id !== openId && !searchTexts.has(summary.id)).length
-    palette.open({
-      title: "Open a document",
-      inputLabel: "Search documents",
-      placeholder: "Type a title or a word from the text",
-      emptyText:
-        waiting > 0
-          ? `No document matches this text. The text of ${waiting} ${waiting === 1 ? "document is" : "documents are"} not ready for search yet.`
-          : "No document matches this text.",
-      items: [],
-      search: (query) =>
-        searchDocuments(summaries, query, textOf).map(({ summary, snippet }) => ({
+    const documents = (text: string): DocumentRows<PaletteItem> => {
+      const rows: DocumentRows<PaletteItem> = { titleMatches: [], textMatches: [] }
+      for (const { summary, snippet } of searchDocuments(summaries, text, textOf)) {
+        const row: PaletteItem = {
           id: `document:${summary.id}`,
           label: summary.title,
           detail: summary.id === openId ? "Open now" : formatRelativeTime(summary.updatedAt),
           snippet: snippet ?? undefined,
-          run: () => void (snippet ? openAndReveal(summary.id, query) : openAndFocus(summary.id)),
-        })),
+          run: () => void (snippet ? openAndReveal(summary.id, text) : openAndFocus(summary.id)),
+        }
+        if (snippet) rows.textMatches.push(row)
+        else rows.titleMatches.push(row)
+      }
+      return rows
+    }
+    palette.open({
+      title: "Commands and documents",
+      inputLabel: "Search commands and documents",
+      placeholder: "Type a command, a title, or a word. Start with > for commands only.",
+      emptyText:
+        waiting > 0
+          ? `Nothing matches this text. The text of ${waiting} ${waiting === 1 ? "document is" : "documents are"} not ready for search yet.`
+          : "Nothing matches this text.",
+      items: [],
+      search: (query) => unifiedPaletteRows(query, commands, documents),
+      initialQuery: commandsOnly ? COMMANDS_ONLY_PREFIX : "",
     })
   }
 
@@ -743,20 +762,14 @@ async function main(): Promise<void> {
   window.addEventListener("keydown", (event) => {
     if (matchesShortcut(event, OPEN_COMMAND_PALETTE_SHORTCUT, isMac)) {
       event.preventDefault()
-      palette.open({
-        title: "Commands",
-        inputLabel: "Search commands",
-        placeholder: "Type a command name",
-        emptyText: "No command matches this text.",
-        items: commandPaletteItems(),
-      })
+      openPalette(true)
     } else if (matchesShortcut(event, TOGGLE_SOURCE_PANE_SHORTCUT, isMac)) {
       event.preventDefault()
       sourcePane.toggle()
     } else if (matchesShortcut(event, QUICK_OPEN_SHORTCUT, isMac)) {
       // WHY: in a plain browser, `Mod-p` opens the print dialog.
       event.preventDefault()
-      openQuickOpen()
+      openPalette(false)
     } else if (matchesShortcut(event, OPEN_SETTINGS_SHORTCUT, isMac)) {
       // Unit 26A. In the desktop app, the app menu item "Settings…" can take
       // the key first. A second open of an open dialog changes nothing.

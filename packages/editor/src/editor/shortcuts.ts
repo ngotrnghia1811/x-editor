@@ -25,7 +25,9 @@ export const INSERT_HR_SHORTCUT = "Mod-Alt-r"
 export const INSERT_TABLE_SHORTCUT = "Mod-Alt-t"
 
 // `main.ts`, round 19 (I1 and I2): the command palette and quick open, the
-// same two keys most code editors use. A grep of `packages/editor/src` and
+// same two keys most code editors use. Unit 27A: both keys open one list of
+// commands, documents, and text matches. `Mod-Shift-p` opens it with ">"
+// typed, for commands only. A grep of `packages/editor/src` and
 // of the installed Milkdown, ProseMirror, and CodeMirror packages found no
 // binding for either key. CodeMirror binds `Ctrl-p` on macOS only, which
 // is not `Mod-p` there. In a plain browser, `Mod-p` opens the print

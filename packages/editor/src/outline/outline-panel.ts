@@ -42,6 +42,12 @@ export interface OutlinePanel {
   // previous document's headings never flash on screen during the brief
   // gap before the next session's own `attach` call runs.
   detach(): void
+  // Unit 27A: the headings of the open document, for the palette rows
+  // "Go to heading: ...", and the jump of one row.
+  entries(): readonly OutlineEntry[]
+  jumpTo(entry: OutlineEntry): void
+  // Unit 27A: the same action as the "Outline" button.
+  toggleCollapsed(): void
 }
 
 // Section 2.3 (document outline). `main.ts` creates this panel ONCE and
@@ -94,11 +100,12 @@ export function createOutlinePanel(): OutlinePanel {
   }
   applyCollapsed()
 
-  collapseButton.addEventListener("click", () => {
+  function toggleCollapsed(): void {
     collapsed = !collapsed
     applyCollapsed()
     writeCollapsed(collapsed)
-  })
+  }
+  collapseButton.addEventListener("click", toggleCollapsed)
 
   let currentCtx: Ctx | null = null
   let entries: OutlineEntry[] = []
@@ -163,5 +170,13 @@ export function createOutlinePanel(): OutlinePanel {
       root.hidden = true
       list.replaceChildren()
     },
+
+    entries(): readonly OutlineEntry[] {
+      return currentCtx ? extractOutline(currentCtx.get(editorViewCtx).state.doc) : []
+    },
+
+    jumpTo,
+
+    toggleCollapsed,
   }
 }

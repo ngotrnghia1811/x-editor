@@ -46,6 +46,9 @@ export interface FilesView {
   clearMessage(): void
   focusHeading(): void
   focusRow(id: string): void
+  // Unit 27A: opens the file picker of the system, the same as "Upload
+  // files". The command palette calls it.
+  chooseFiles(): void
 }
 
 const ACTION_LABELS: Record<RowAction, string> = {
@@ -360,6 +363,9 @@ export function createFilesView(options: FilesViewOptions): FilesView {
     },
     focusRow(id) {
       rowElements.get(id)?.actions.querySelector<HTMLButtonElement>("button")?.focus()
+    },
+    chooseFiles() {
+      picker.click()
     },
   }
 }

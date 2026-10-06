@@ -1,13 +1,16 @@
-import { OPEN_SETTINGS_SHORTCUT } from "../editor/shortcuts"
+import { buildCommands, SETTINGS_COMMANDS, type CommandHandler, type SettingsCommandId } from "../palette/command-catalog"
 import type { PaletteItem } from "../palette/palette-commands"
-import { ABOUT_SECTION_ID } from "./about-section"
 
-// Unit 26A: the two palette commands that open Settings. "About x-editor"
+// Unit 26A: the palette commands that open Settings. "About x-editor"
 // opened a read-only palette list before. It now opens Settings at the
-// About section. Pure, for `tests/settings-commands.test.ts`.
+// About section. Unit 27A: one command for each section, from
+// `palette/command-catalog.ts`. Pure, for `tests/settings-sections.test.ts`.
 export function settingsPaletteCommands(openSettings: (sectionId?: string) => void): PaletteItem[] {
-  return [
-    { id: "app:open-settings", label: "Open settings", shortcut: OPEN_SETTINGS_SHORTCUT, run: () => openSettings() },
-    { id: "app:about", label: "About x-editor", run: () => openSettings(ABOUT_SECTION_ID) },
-  ]
+  const handlers = {} as Record<SettingsCommandId, CommandHandler>
+  for (const id of Object.keys(SETTINGS_COMMANDS) as SettingsCommandId[]) {
+    const spec = SETTINGS_COMMANDS[id]
+    const section = "section" in spec ? spec.section : undefined
+    handlers[id] = section === undefined ? () => openSettings() : () => openSettings(section)
+  }
+  return buildCommands(SETTINGS_COMMANDS, handlers)
 }

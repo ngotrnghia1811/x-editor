@@ -1,0 +1,117 @@
+import {
+  EXPORT_MARKDOWN_SHORTCUT,
+  IMPORT_MARKDOWN_SHORTCUT,
+  OPEN_FIND_REPLACE_SHORTCUT,
+  OPEN_SETTINGS_SHORTCUT,
+  PASTE_PLAIN_TEXT_SHORTCUT,
+  TOGGLE_FOCUS_MODE_SHORTCUT,
+} from "../editor/shortcuts"
+import type { PaletteItem } from "./palette-commands"
+
+// Unit 27A: the one list of every palette command that is not a toolbar
+// command. The toolbar commands come from `toolbar/toolbar-items.ts`
+// (`commandsFromToolbarItems`). Each id has its label and its key here,
+// so the label and the key live in one place, and
+// `tests/palette-coverage.test.ts` checks the list without a browser:
+// - every feature of `feature-registry.ts` names a command of this list
+//   or of the toolbar,
+// - every `*_SHORTCUT` constant of `editor/shortcuts.ts` belongs to a
+//   command.
+// `main.ts` and `workspace/document-session.ts` must give a handler for
+// each id of their part. A missing handler fails `pnpm typecheck`.
+//
+// Only type imports of the palette, so the test runs under plain Node.
+
+export interface CommandSpec {
+  readonly label: string
+  // The raw "Mod-b" form. The palette shows it on the row.
+  readonly shortcut?: string
+}
+
+// The commands of `main.ts`, which work with any document open.
+export const APP_COMMANDS = {
+  "app:new-document": { label: "New document" },
+  "app:open-files": { label: "Open the Files table" },
+  "app:upload-files": { label: "Upload files to File storage" },
+  "app:open-trash": { label: "Open the Trash" },
+  "app:toggle-sidebar": { label: "Collapse or expand the sidebar" },
+  "app:toggle-outline": { label: "Collapse or expand the outline" },
+  "app:toggle-focus-mode": { label: "Enter or leave focus mode", shortcut: TOGGLE_FOCUS_MODE_SHORTCUT },
+  "app:left-margin-normal": { label: "Left margin: Normal" },
+  "app:left-margin-minimal": { label: "Left margin: Minimal" },
+  "app:toggle-pin": { label: "Pin or unpin this document" },
+  "app:rename-document": { label: "Rename this document" },
+  "app:delete-document": { label: "Delete this document" },
+} as const satisfies Record<string, CommandSpec>
+
+export type AppCommandId = keyof typeof APP_COMMANDS
+
+// The commands that open Settings, each at one section (`section`, the id
+// of the section), or at the first section (no `section`).
+// `settings/settings-commands.ts` builds them.
+export const SETTINGS_COMMANDS = {
+  "app:open-settings": { label: "Open settings", shortcut: OPEN_SETTINGS_SHORTCUT },
+  "app:settings-hub": { label: "Settings: Hub connection", section: "hub" },
+  "app:settings-theme": { label: "Settings: Theme and left margin", section: "theme" },
+  "app:settings-offline": { label: "Settings: Offline copy", section: "offline" },
+  "app:settings-file-storage": { label: "Settings: File storage", section: "file-storage" },
+  "app:settings-shortcuts": { label: "Settings: Keyboard shortcuts", section: "shortcuts" },
+  "app:about": { label: "About x-editor", section: "about" },
+} as const satisfies Record<string, CommandSpec & { section?: string }>
+
+export type SettingsCommandId = keyof typeof SETTINGS_COMMANDS
+
+// The commands of one document session, beside the toolbar commands.
+export const SESSION_COMMANDS = {
+  "panel:find-replace": { label: "Find and replace", shortcut: OPEN_FIND_REPLACE_SHORTCUT },
+  "panel:export": { label: "Export Markdown", shortcut: EXPORT_MARKDOWN_SHORTCUT },
+  "panel:import": { label: "Import Markdown", shortcut: IMPORT_MARKDOWN_SHORTCUT },
+  "editor:paste-plain-text": { label: "Paste as plain text", shortcut: PASTE_PLAIN_TEXT_SHORTCUT },
+  "session:connect": { label: "Connect to the hub" },
+  "session:disconnect": { label: "Disconnect from the hub" },
+} as const satisfies Record<string, CommandSpec>
+
+export type SessionCommandId = keyof typeof SESSION_COMMANDS
+
+// The commands with one row for each heading or each file. The row label is
+// "<label>: <name>", and the id is "<family>:<key>".
+export const COMMAND_FAMILIES = {
+  "outline:go": { label: "Go to heading" },
+  "files:insert": { label: "Insert file" },
+  "files:download": { label: "Download file" },
+  "files:remove": { label: "Remove file" },
+} as const satisfies Record<string, CommandSpec>
+
+export type CommandFamilyId = keyof typeof COMMAND_FAMILIES
+
+// The two keys that open the palette itself. They need no palette row.
+export const PALETTE_OWN_SHORTCUT_NAMES = ["OPEN_COMMAND_PALETTE_SHORTCUT", "QUICK_OPEN_SHORTCUT"] as const
+
+// A handler, a handler with a label for the state of now (for example
+// "Unpin this document"), or null when the command does not apply now (for
+// example Delete with no document open). A null command stays out of the
+// list.
+export interface CommandWithLabel {
+  run: () => void
+  label?: string
+}
+export type CommandHandler = (() => void) | CommandWithLabel | null
+
+// The palette rows of `specs`, in the order of `specs`.
+export function buildCommands<Id extends string>(specs: Readonly<Record<Id, CommandSpec>>, handlers: Readonly<Record<Id, CommandHandler>>): PaletteItem[] {
+  const items: PaletteItem[] = []
+  for (const id of Object.keys(specs) as Id[]) {
+    const handler: CommandHandler = handlers[id]
+    if (handler === null) continue
+    const spec = specs[id]
+    const run = typeof handler === "function" ? handler : handler.run
+    const label = typeof handler === "function" ? spec.label : (handler.label ?? spec.label)
+    items.push({ id, label, ...(spec.shortcut ? { shortcut: spec.shortcut } : {}), run })
+  }
+  return items
+}
+
+// One row of a command family.
+export function familyCommand(family: CommandFamilyId, key: string, name: string, run: () => void): PaletteItem {
+  return { id: `${family}:${key}`, label: `${COMMAND_FAMILIES[family].label}: ${name}`, run }
+}

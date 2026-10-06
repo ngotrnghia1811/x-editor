@@ -5,6 +5,9 @@ import {
   isMacPlatform,
   matchesShortcut,
   moveActiveIndex,
+  PALETTE_GROUPS,
+  parsePaletteQuery,
+  unifiedPaletteRows,
   type ShortcutKeyEvent,
 } from "../src/palette/palette-logic"
 import { OPEN_COMMAND_PALETTE_SHORTCUT, QUICK_OPEN_SHORTCUT } from "../src/editor/shortcuts"
@@ -76,5 +79,47 @@ describe("formatShortcut and isMacPlatform", () => {
     expect(isMacPlatform("MacIntel")).toBe(true)
     expect(isMacPlatform("iPhone")).toBe(true)
     expect(isMacPlatform("Linux x86_64")).toBe(false)
+  })
+})
+
+// Unit 27A: one list for commands, documents, and text matches.
+describe("the one list of Mod-p (unit 27A)", () => {
+  const commands: Array<{ label: string; group?: string }> = [{ label: "Bold" }, { label: "New document" }, { label: "Open the Trash" }]
+  const documents = (text: string): { titleMatches: Array<{ label: string; group?: string }>; textMatches: Array<{ label: string; group?: string }> } => ({
+    titleMatches: [{ label: `Doc titled ${text}` }],
+    textMatches: [{ label: `Doc with ${text} in its text` }],
+  })
+
+  it("reads a leading > as commands only, with any spaces around it", () => {
+    expect(parsePaletteQuery(">")).toEqual({ commandsOnly: true, text: "" })
+    expect(parsePaletteQuery("  > bold ")).toEqual({ commandsOnly: true, text: "bold" })
+    expect(parsePaletteQuery(" doc ")).toEqual({ commandsOnly: false, text: "doc" })
+    expect(parsePaletteQuery("a > b")).toEqual({ commandsOnly: false, text: "a > b" })
+  })
+
+  it("lists the matching commands, then the title matches, then the text matches, each with its group", () => {
+    const rows = unifiedPaletteRows("doc", commands, documents)
+    expect(rows.map((row) => [row.group, row.label])).toEqual([
+      [PALETTE_GROUPS.commands, "New document"],
+      [PALETTE_GROUPS.documents, "Doc titled doc"],
+      [PALETTE_GROUPS.textMatches, "Doc with doc in its text"],
+    ])
+    expect(Object.values(PALETTE_GROUPS)).toEqual(["Commands", "Documents", "Text matches"])
+  })
+
+  it("lists only the commands after a leading >, and never asks for documents", () => {
+    let asked = 0
+    const rows = unifiedPaletteRows(">o", commands, (text) => {
+      asked += 1
+      return documents(text)
+    })
+    expect(rows.map((row) => row.label)).toEqual(["Bold", "New document", "Open the Trash"])
+    expect(asked).toBe(0)
+  })
+
+  it("keeps the items it gets unchanged", () => {
+    const own = [{ label: "Bold" }]
+    unifiedPaletteRows("", own, () => ({ titleMatches: [], textMatches: [] }))
+    expect(own).toEqual([{ label: "Bold" }])
   })
 })

@@ -35,8 +35,8 @@ export interface ShortcutRow {
 // `file-transfer/file-transfer-controls.ts`, and `focus-mode/focus-mode.ts`
 // bind with a window listener.
 export const WINDOW_SHORTCUT_ROWS: readonly ShortcutRow[] = [
-  { label: "Open the command palette", shortcut: OPEN_COMMAND_PALETTE_SHORTCUT },
-  { label: "Open a document (quick open)", shortcut: QUICK_OPEN_SHORTCUT },
+  { label: "Search commands, documents, and text", shortcut: QUICK_OPEN_SHORTCUT },
+  { label: "Search commands only", shortcut: OPEN_COMMAND_PALETTE_SHORTCUT },
   { label: "Open settings", shortcut: OPEN_SETTINGS_SHORTCUT },
   { label: "Find and replace", shortcut: OPEN_FIND_REPLACE_SHORTCUT },
   { label: "Export Markdown", shortcut: EXPORT_MARKDOWN_SHORTCUT },

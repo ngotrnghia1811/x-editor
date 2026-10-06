@@ -43,6 +43,11 @@ export interface FilesWorkspace {
   focus(): void
   // Forgets the newest Remove, because a document delete replaced its toast.
   forgetRemove(): void
+  // Unit 27A, the command palette: the rows of the table, one action of a
+  // row, and the file picker of "Upload files".
+  rows(): readonly FileRow[]
+  runRowAction(action: RowAction, id: string): void
+  chooseUploadFiles(): void
 }
 
 const LOGIN_KINDS: ReadonlySet<DriveErrorKind> = new Set(["login-needed", "auth", "not-configured"])
@@ -271,20 +276,39 @@ export function createFilesWorkspace(options: FilesWorkspaceOptions): FilesWorks
     options.onViewChange(false)
   }
 
+  function open(): void {
+    if (!isOpen()) {
+      root.hidden = false
+      mainRoot.classList.add("is-files-view")
+      mainRoot.scrollTop = 0
+      options.onViewChange(true)
+      view?.render()
+    }
+    view?.focusHeading()
+  }
+
   return {
-    open() {
-      if (!isOpen()) {
-        root.hidden = false
-        mainRoot.classList.add("is-files-view")
-        mainRoot.scrollTop = 0
-        options.onViewChange(true)
-        view?.render()
-      }
-      view?.focusHeading()
-    },
+    open,
     close,
     isOpen,
     focus: () => view?.focusHeading(),
     forgetRemove: () => removeUndo.forget(),
+    rows: () => filesIndex.list(),
+    runRowAction(action, id) {
+      const row = filesIndex.list().find((candidate) => candidate.id === id)
+      if (!row) return
+      // A message of the action (a download path, a failure) shows in the
+      // table, so the table opens first. Insert goes to the document.
+      if (action !== "insert") open()
+      // The palette is a keyboard path, so a Remove puts the focus on Undo.
+      runAction(action, row, true).catch((error: unknown) => {
+        showMessage(`The action failed. ${describeError(error)}`)
+        console.error(`[x-editor] the Files action "${action}" failed: ${describeError(error)}`)
+      })
+    },
+    chooseUploadFiles() {
+      open()
+      view?.chooseFiles()
+    },
   }
 }

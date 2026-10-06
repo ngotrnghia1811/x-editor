@@ -1,0 +1,100 @@
+// Unit 27A: the audit of every feature that the user reaches in the page,
+// and the palette entry that reaches it. The user asked that `Mod-p`
+// reach every feature. `tests/palette-coverage.test.ts` fails when an entry
+// names a command that does not exist.
+//
+// Each entry names one of these:
+// - `command`: an id of `command-catalog.ts`, a family of it (for example
+//   "files:insert", one row for each file), or a toolbar command
+//   ("toolbar:<id>" for a button, "toolbar:<id>:<value>" for a list option).
+//   A control inside a dialog or a table names the command that opens that
+//   dialog or that table, for example Log in names "Settings: File
+//   storage".
+// - `documents`: the document rows of the palette, which open a document.
+// - `exempt`: no palette entry, with the reason.
+//
+// To add a feature, add its entry here, and its command to
+// `command-catalog.ts` or to the toolbar.
+
+export type FeatureReach = { readonly command: string } | { readonly documents: true } | { readonly exempt: string }
+
+export interface FeatureEntry {
+  // Where the user finds the feature in the page, and what it does.
+  readonly feature: string
+  readonly reach: FeatureReach
+}
+
+export const FEATURES: readonly FeatureEntry[] = [
+  // The sidebar.
+  { feature: "Sidebar header: New document", reach: { command: "app:new-document" } },
+  { feature: "Sidebar header: collapse or expand the document list", reach: { command: "app:toggle-sidebar" } },
+  { feature: "Sidebar header: Trash", reach: { command: "app:open-trash" } },
+  { feature: "Sidebar header: Settings (the gear)", reach: { command: "app:open-settings" } },
+  { feature: "Sidebar: the Files row", reach: { command: "app:open-files" } },
+  { feature: "Sidebar: a document row opens the document", reach: { documents: true } },
+  { feature: "Sidebar row: Pin and Unpin", reach: { command: "app:toggle-pin" } },
+  { feature: "Sidebar row: Rename", reach: { command: "app:rename-document" } },
+  { feature: "Sidebar row: Delete, with Undo", reach: { command: "app:delete-document" } },
+  { feature: "Sidebar: the outline jumps to a heading", reach: { command: "outline:go" } },
+  { feature: "Sidebar: collapse or expand the outline", reach: { command: "app:toggle-outline" } },
+  {
+    feature: "Sidebar: the resize strip",
+    reach: { exempt: "A width, not an action. Tab reaches the strip, and ArrowLeft and ArrowRight change the width." },
+  },
+  // The title above the document.
+  { feature: "Title field: rename the open document", reach: { command: "app:rename-document" } },
+  // The toolbar. Each button and each list option is a palette command
+  // (`commandsFromToolbarItems`). These entries name the ones that are not
+  // a formatting command.
+  { feature: "Toolbar: Undo", reach: { command: "toolbar:undo" } },
+  { feature: "Toolbar: Redo", reach: { command: "toolbar:redo" } },
+  { feature: "Toolbar: Paragraph style", reach: { command: "toolbar:heading:1" } },
+  { feature: "Toolbar: Link", reach: { command: "toolbar:link" } },
+  { feature: "Toolbar: Image", reach: { command: "toolbar:image" } },
+  { feature: "Toolbar: Table", reach: { command: "toolbar:table" } },
+  { feature: "Toolbar: the theme list", reach: { command: "toolbar:theme:nord" } },
+  { feature: "Toolbar: Choose theme (the theme picker)", reach: { command: "toolbar:theme-picker" } },
+  { feature: "Toolbar: Markdown source pane", reach: { command: "toolbar:source-pane" } },
+  { feature: "Toolbar: line numbers", reach: { command: "toolbar:line-numbers" } },
+  { feature: "Toolbar: Export Markdown", reach: { command: "panel:export" } },
+  { feature: "Toolbar: Import Markdown", reach: { command: "panel:import" } },
+  // Keys and panels of the document.
+  { feature: "Find and replace panel", reach: { command: "panel:find-replace" } },
+  { feature: "Paste as plain text", reach: { command: "editor:paste-plain-text" } },
+  { feature: "Focus mode, and its Exit button", reach: { command: "app:toggle-focus-mode" } },
+  { feature: "Left margin: Normal", reach: { command: "app:left-margin-normal" } },
+  { feature: "Left margin: Minimal", reach: { command: "app:left-margin-minimal" } },
+  {
+    feature: "Block handle: add a block below, and drag a block",
+    reach: { exempt: "A pointer action on the block under the pointer. The toolbar commands add each kind of block at the cursor." },
+  },
+  {
+    feature: "Code block: the Copy button",
+    reach: { exempt: "Acts on the code block under the pointer. Select the code and copy it, or export the document." },
+  },
+  {
+    feature: "Undo toast: Undo after a delete or a Remove",
+    reach: { exempt: "The toast shows for 7 seconds. Tab reaches its button, and the delete command shows the same toast." },
+  },
+  // The status row and the hub.
+  { feature: "Status row: the connection status opens Hub connection", reach: { command: "app:settings-hub" } },
+  { feature: "Hub connection: Connect, and Retry now", reach: { command: "session:connect" } },
+  { feature: "Hub connection: Disconnect", reach: { command: "session:disconnect" } },
+  { feature: "Hub connection: the hub address, the found hubs, Act as hub, and the iPad web app state", reach: { command: "app:settings-hub" } },
+  // Settings.
+  { feature: "Settings: Theme section", reach: { command: "app:settings-theme" } },
+  { feature: "Settings: Offline copy section", reach: { command: "app:settings-offline" } },
+  { feature: "Settings: File storage (Log in, Log out, Clear cache)", reach: { command: "app:settings-file-storage" } },
+  { feature: "Settings: Keyboard shortcuts section", reach: { command: "app:settings-shortcuts" } },
+  { feature: "Settings: About section", reach: { command: "app:about" } },
+  { feature: "Desktop app menu: Settings…", reach: { command: "app:open-settings" } },
+  // Trash.
+  { feature: "Trash dialog: Restore", reach: { command: "app:open-trash" } },
+  // Files.
+  { feature: "Files table: Upload files", reach: { command: "app:upload-files" } },
+  { feature: "Files table: Back to the document", reach: { documents: true } },
+  { feature: "Files row: Insert", reach: { command: "files:insert" } },
+  { feature: "Files row: Download", reach: { command: "files:download" } },
+  { feature: "Files row: Remove, with Undo", reach: { command: "files:remove" } },
+  { feature: "Files row: Copy link, Open in browser, and Cancel", reach: { command: "app:open-files" } },
+]

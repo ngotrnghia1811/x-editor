@@ -18,12 +18,7 @@ import type { DocumentIndexClient } from "../documents/document-index"
 import { createEditor } from "../editor/create-editor"
 import { IMAGE_REFUSED_MESSAGE } from "../editor/image-refusal"
 import { extractPlainText } from "../search/plain-text"
-import {
-  EXPORT_MARKDOWN_SHORTCUT,
-  IMPORT_MARKDOWN_SHORTCUT,
-  OPEN_FIND_REPLACE_SHORTCUT,
-  PASTE_PLAIN_TEXT_SHORTCUT,
-} from "../editor/shortcuts"
+import { PASTE_PLAIN_TEXT_SHORTCUT } from "../editor/shortcuts"
 import { createFileTransferControls, readExportMarkdown, type ImportedDocumentSeed } from "../file-transfer/file-transfer-controls"
 import { findMatches } from "../find-replace/find-logic"
 import { createFindReplacePanel } from "../find-replace/find-replace-panel"
@@ -33,6 +28,7 @@ import type { LineNumbersToggle } from "../line-numbers/line-numbers"
 import { blockHandleOffset } from "../line-numbers/line-numbers-logic"
 import type { FrontmatterExtras } from "../markdown/frontmatter"
 import type { OutlinePanel } from "../outline/outline-panel"
+import { buildCommands, familyCommand, SESSION_COMMANDS } from "../palette/command-catalog"
 import { commandsFromToolbarItems, type PaletteItem } from "../palette/palette-commands"
 import { isMacPlatform, matchesShortcut } from "../palette/palette-logic"
 import { createSaveIndicator } from "../save-indicator/save-indicator"
@@ -323,7 +319,8 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
   // collapsed sidebar hides its footer.
   // Unit 26A: a click opens Settings at the "Hub connection" section, which
   // shows `connectionPanel.settingsElement` (`main.ts`).
-  const connectionPanel = createConnectionPanel(withMirroredHubUrl(syncClient, [documentIndex.syncClient, ...(options.mirroredClients ?? [])]), {
+  const connectionClient = withMirroredHubUrl(syncClient, [documentIndex.syncClient, ...(options.mirroredClients ?? [])])
+  const connectionPanel = createConnectionPanel(connectionClient, {
     openSettings: options.openConnectionSettings,
   })
   wordCountBar.element.appendChild(connectionPanel.element)
@@ -511,13 +508,25 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
 
     paletteCommands(): PaletteItem[] {
       if (destroyed) return []
-      return [
-        ...commandsFromToolbarItems(buildToolbarItems(), toolbarContext, () => toolbar.refresh()),
-        { id: "panel:find-replace", label: "Find and replace", shortcut: OPEN_FIND_REPLACE_SHORTCUT, run: () => findReplacePanel.open() },
-        { id: "panel:export", label: "Export Markdown", shortcut: EXPORT_MARKDOWN_SHORTCUT, run: () => fileTransferControls.exportDocument() },
-        { id: "panel:import", label: "Import Markdown", shortcut: IMPORT_MARKDOWN_SHORTCUT, run: () => fileTransferControls.chooseImportFile() },
-        { id: "editor:paste-plain-text", label: "Paste as plain text", shortcut: PASTE_PLAIN_TEXT_SHORTCUT, run: () => void runPastePlainText() },
-      ]
+      // Unit 27A: Connect with no hub address opens Hub connection, where
+      // the user types one. With an address, it starts a new attempt now,
+      // the same as Retry now. Disconnect shows only while a hub address
+      // exists.
+      const hubUrl = connectionClient.getHubUrl()
+      const state = connectionClient.connectionState.getState()
+      const sessionCommands = buildCommands(SESSION_COMMANDS, {
+        "panel:find-replace": () => findReplacePanel.open(),
+        "panel:export": () => fileTransferControls.exportDocument(),
+        "panel:import": () => fileTransferControls.chooseImportFile(),
+        "editor:paste-plain-text": () => void runPastePlainText(),
+        "session:connect": state === "synced" ? null : () => (hubUrl === null ? options.openConnectionSettings() : connectionClient.connect()),
+        "session:disconnect": hubUrl === null || state === "offline" ? null : () => connectionClient.disconnect(),
+      })
+      // Unit 27A: one row for each heading of the outline.
+      const headings = options.outlinePanel.entries().map((entry, index) =>
+        familyCommand("outline:go", String(index), entry.text.length > 0 ? entry.text : "(empty heading)", () => options.outlinePanel.jumpTo(entry))
+      )
+      return [...commandsFromToolbarItems(buildToolbarItems(), toolbarContext, () => toolbar.refresh()), ...sessionCommands, ...headings]
     },
 
     async destroy(): Promise<void> {

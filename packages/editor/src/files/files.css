@@ -218,7 +218,9 @@
   outline-offset: 2px;
 }
 
-/* The pinned "Files" row of the sidebar (`sidebar/sidebar.ts`). */
+/* The pinned "Files" row of the sidebar (`sidebar/sidebar.ts`). Unit 27A:
+   the "Search and commands" row above it has the same shape. */
+.x-sidebar-palette-row,
 .x-sidebar-files-row {
   display: flex;
   align-items: center;
@@ -237,10 +239,12 @@
   text-align: left;
 }
 
+.x-sidebar-palette-row:hover,
 .x-sidebar-files-row:hover {
   background: var(--x-chrome-hover-color, rgba(0, 0, 0, 0.06));
 }
 
+.x-sidebar-palette-row:focus-visible,
 .x-sidebar-files-row:focus-visible {
   outline: 2px solid var(--x-accent-color, #1e6fd9);
   outline-offset: -2px;
@@ -260,8 +264,35 @@
   font-weight: 400;
 }
 
-.x-sidebar.is-collapsed .x-sidebar-files-row {
+.x-sidebar.is-collapsed .x-sidebar-files-row,
+.x-sidebar.is-collapsed .x-sidebar-palette-row {
   display: none;
+}
+
+/* Unit 27A: the search row has no accent bar and a normal weight, so the
+   Files row stays the one pinned place. */
+.x-sidebar-palette-row {
+  box-shadow: none;
+  color: var(--x-chrome-muted-color, #666666);
+  font-weight: 400;
+}
+
+.x-sidebar-palette-icon {
+  flex: none;
+  width: 0.9rem;
+  height: 0.9rem;
+}
+
+.x-sidebar-palette-label {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.x-sidebar-palette-key {
+  flex: none;
+  font-size: 0.75rem;
 }
 
 /* In the Files view, no document row shows as the current one. */

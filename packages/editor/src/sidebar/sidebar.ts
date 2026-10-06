@@ -45,6 +45,10 @@ export interface SidebarOptions {
   settingsShortcutText: string
   // Unit 26B: the pinned "Files" row opens the Files table (`main.ts`).
   onOpenFiles: () => void
+  // Unit 27A: the "Search and commands" row opens the one list of `Mod-p`.
+  onOpenPalette: () => void
+  // The key of that list for this machine, for example "Cmd+P".
+  paletteShortcutText: string
 }
 
 export interface Sidebar {
@@ -139,7 +143,31 @@ export function createSidebar(options: SidebarOptions): Sidebar {
   filesRow.append(filesLabel, filesCount)
   filesRow.addEventListener("click", () => onOpenFiles())
 
-  root.append(header, filesRow, list)
+  // Unit 27A: a visible way to the command palette. WHY a row and not a
+  // header button: the header has no room left at the default width, and
+  // the iPad web app needs a target for a finger, because iPadOS can keep
+  // a Cmd key for itself. The row looks like the Files row, with the key on
+  // the right, so a keyboard user learns it.
+  const paletteRow = document.createElement("button")
+  paletteRow.type = "button"
+  paletteRow.className = "x-sidebar-palette-row"
+  paletteRow.setAttribute("aria-haspopup", "dialog")
+  paletteRow.title = `Search and commands (${options.paletteShortcutText})`
+  const paletteIcon = document.createElementNS("http://www.w3.org/2000/svg", "svg")
+  paletteIcon.setAttribute("class", "x-sidebar-palette-icon")
+  paletteIcon.setAttribute("viewBox", "0 0 16 16")
+  paletteIcon.setAttribute("aria-hidden", "true")
+  paletteIcon.innerHTML = '<circle cx="6.5" cy="6.5" r="4.5" fill="none" stroke="currentColor" stroke-width="1.6"/><line x1="10" y1="10" x2="14.5" y2="14.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>'
+  const paletteLabel = document.createElement("span")
+  paletteLabel.className = "x-sidebar-palette-label"
+  paletteLabel.textContent = "Search and commands"
+  const paletteKey = document.createElement("span")
+  paletteKey.className = "x-sidebar-palette-key"
+  paletteKey.textContent = options.paletteShortcutText
+  paletteRow.append(paletteIcon, paletteLabel, paletteKey)
+  paletteRow.addEventListener("click", () => options.onOpenPalette())
+
+  root.append(header, paletteRow, filesRow, list)
 
   let currentId: string | null = null
   // Round 20, C1 item 1: the row that shows the inline rename field now.
