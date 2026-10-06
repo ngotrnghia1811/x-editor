@@ -171,6 +171,15 @@ async function historyRows(page) {
   )
 }
 
+// The status of the end of a restore, with the Restore button on again, or
+// null.
+function restoreEnded(page) {
+  return waitUntil(async () => {
+    const text = (await page.locator(".x-history-status").textContent()) ?? ""
+    return text.startsWith("Restored") && !(await page.locator(".x-history-restore").isDisabled()) ? text : null
+  })
+}
+
 async function previewMarks(page) {
   return page.evaluate(() => ({
     added: [...document.querySelectorAll(".x-history-preview ins.x-history-added")].map((element) => element.textContent),
@@ -350,10 +359,7 @@ async function main() {
       const text = (await page.locator("#editor-root .ProseMirror").textContent()) ?? ""
       return text.includes(original) && !text.includes(badText)
     })
-    const status = await waitUntil(async () => {
-      const text = (await page.locator(".x-history-status").textContent()) ?? ""
-      return text.startsWith("Restored") ? text : null
-    })
+    const status = await restoreEnded(page)
     const restoredOnHub = await waitUntil(async () => {
       const text = await hubText(hubUrl, room)
       return text.includes(original) && !text.includes(badText)
@@ -384,8 +390,8 @@ async function main() {
     await second.close()
     add(
       "Restore saves the document as a version first, then the old text replaces the text in this window, on the hub, and in a second browser",
-      Boolean(restoredInEditor) && Boolean(restoredOnHub) && secondSees && saved !== undefined && savedText.includes(badText) && versionsAfter.length >= versionsBefore + 1 && topRow?.detail.startsWith("Before a restore"),
-      `editor restored=${Boolean(restoredInEditor)}, hub restored=${Boolean(restoredOnHub)}, second browser sees the old text=${secondSees}, versions ${versionsBefore} -> ${versionsAfter.length}, saved version ${JSON.stringify(saved ?? null)} holds the bad edit=${savedText.includes(badText)}, top row ${JSON.stringify(topRow)}, status ${JSON.stringify(status)}`,
+      Boolean(restoredInEditor) && Boolean(restoredOnHub) && status !== null && secondSees && saved !== undefined && savedText.includes(badText) && versionsAfter.length >= versionsBefore + 1 && topRow?.detail.startsWith("Before a restore"),
+      `editor restored=${Boolean(restoredInEditor)}, hub restored=${Boolean(restoredOnHub)}, second browser sees the old text=${secondSees}, versions ${versionsBefore} -> ${versionsAfter.length}, saved version ${JSON.stringify(saved ?? null)} holds the bad edit=${savedText.includes(badText)}, top row ${JSON.stringify(topRow)}, status after the restore with Restore on again ${JSON.stringify(status)}`,
     )
 
     // 6. The version from before the restore undoes it.
@@ -393,13 +399,28 @@ async function main() {
     await waitUntil(async () => !(await page.locator(".x-history-restore").isDisabled()), 5000)
     await page.locator(".x-history-restore").click()
     const undone = await waitUntil(async () => ((await page.locator("#editor-root .ProseMirror").textContent()) ?? "").includes(badText))
+    await restoreEnded(page)
     add("A restore of the version from before the restore brings the replaced text back", Boolean(undone), `editor shows the bad edit again=${Boolean(undone)}`)
 
-    // 7. Escape closes the dialog, and the focus goes back to the document.
+    // 7. Escape closes the dialog, also while a restore runs, and the focus
+    // goes back to the document. WHY during a restore: the Restore button is
+    // off then, and a button that turns off drops the focus out of the
+    // dialog.
+    await page.locator(".x-history-item").last().click()
+    await waitUntil(async () => !(await page.locator(".x-history-restore").isDisabled()), 5000)
+    await page.locator(".x-history-restore").click()
     await page.keyboard.press("Escape")
     const closed = await page.locator(".x-history-backdrop").isHidden()
     const focusInEditor = await page.evaluate(() => document.activeElement?.closest(".milkdown") !== null)
-    add("Escape closes the History dialog, and the focus goes back to the document", closed && focusInEditor, `closed=${closed}, focus in the editor=${focusInEditor}`)
+    const finished = await waitUntil(async () => {
+      const text = (await page.locator("#editor-root .ProseMirror").textContent()) ?? ""
+      return text.includes(original) && !text.includes(badText)
+    })
+    add(
+      "Escape closes the History dialog, also while a restore runs, the focus goes back to the document, and the restore still ends",
+      closed && focusInEditor && Boolean(finished),
+      `closed=${closed}, focus in the editor=${focusInEditor}, restore ended=${Boolean(finished)}`,
+    )
     add("No console error in the page", consoleErrors.length === 0, consoleErrors.length === 0 ? "none" : JSON.stringify(consoleErrors))
 
     // 8. No hub address, and a hub that does not answer.
@@ -447,6 +468,13 @@ async function main() {
     await ipadPage.goto(`${webOrigin}/`, { timeout: TIMEOUT_MS })
     await ipadPage.waitForSelector(".milkdown .ProseMirror", { timeout: TIMEOUT_MS })
     await ipadPage.waitForFunction(() => document.querySelector(".x-connection-label")?.textContent === "Synced", undefined, { timeout: TIMEOUT_MS })
+    // A new document of its own. WHY: the first page can open the newest
+    // document of the list, which the Chromium rows wrote, when the list
+    // reaches the page before the start.
+    const ipadStart = await ipadPage.evaluate(() => new URL(location.href).searchParams.get("room"))
+    await ipadPage.getByRole("button", { name: "New document", exact: true }).tap()
+    await ipadPage.waitForFunction((previous) => new URL(location.href).searchParams.get("room") !== previous, ipadStart, { timeout: TIMEOUT_MS })
+    await ipadPage.waitForSelector(".milkdown .ProseMirror", { timeout: TIMEOUT_MS })
     const ipadRoom = await ipadPage.evaluate(() => new URL(location.href).searchParams.get("room"))
     const ipadOriginal = "Written on the iPad before a change."
     await ipadPage.locator(".milkdown .ProseMirror").click()

@@ -1884,14 +1884,22 @@ async function runVersionHistoryChecks(rows, page, hub) {
   }, SYNC_TIMEOUT_MS)
   const after = await hubVersionList(hub, room)
   const savedBefore = after.find((item) => item.reason === "restore")
-  const status = (await page.locator(".x-history-status").textContent().catch(() => "")) ?? ""
+  // The dialog lists the versions again at the end of a restore, and turns
+  // Restore on again.
+  let status = ""
+  const ended = await waitForAsync(async () => {
+    status = (await page.locator(".x-history-status").textContent().catch(() => "")) ?? ""
+    return status.startsWith("Restored") && !(await page.locator(".x-history-restore").isDisabled())
+  }, SYNC_TIMEOUT_MS)
   addResult(
     rows,
     "Version history: Restore saves the document as a version first, then the old text replaces the text, and a second client reads the old text from the hub",
-    restoredHere && restoredOnHub && savedBefore !== undefined && savedBefore.chars === badText.length + 1 && after.length >= countBefore + 1,
-    `window shows the old text=${restoredHere}, second client reads=${JSON.stringify(hubText.slice(0, 160))}, versions ${countBefore} -> ${after.length}, version saved before the restore=${JSON.stringify(savedBefore ?? null)}, status=${JSON.stringify(status)}`,
+    restoredHere && restoredOnHub && ended && savedBefore !== undefined && savedBefore.chars === badText.length + 1 && after.length >= countBefore + 1,
+    `window shows the old text=${restoredHere}, second client reads=${JSON.stringify(hubText.slice(0, 160))}, versions ${countBefore} -> ${after.length}, version saved before the restore=${JSON.stringify(savedBefore ?? null)}, restore ended with Restore on again=${ended}, status=${JSON.stringify(status)}`,
   )
   if (await page.locator(".x-history-backdrop").isVisible()) await page.keyboard.press("Escape")
+  // A failed row must not leave the dialog over the page for the next rows.
+  if (await page.locator(".x-history-backdrop").isVisible()) await page.locator(".x-history-close").click()
   await reopenRoom(page, startRoom)
 }
 
