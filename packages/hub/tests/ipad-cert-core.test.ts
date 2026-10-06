@@ -5,13 +5,16 @@ import path from "node:path"
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest"
 // Relative paths, the same reason as `install-core.test.ts`.
 import {
+  chooseCaroot,
   DEFAULT_CERT_NAMES,
   DEFAULT_MKCERT,
   destinationFolder,
+  isInsideFolder,
   leafCertificateProblems,
   MAX_LEAF_DAYS,
   parseIpadCertArgs,
   runIpadCert,
+  safeCaroot,
   type IpadCertOptions,
 } from "../../../scripts/lib/ipad-cert-core.mjs"
 import { createTestTls, type TestTls } from "../../../scripts/lib/test-tls.mjs"
@@ -130,6 +133,74 @@ describe("runIpadCert", () => {
     const missing = parseIpadCertArgs(["--dest", path.join(dir, "out"), "--caroot", caroot, "--names", "localhost,other.local"]) as IpadCertOptions
     await expect(runIpadCert(missing, { exec: fakeExec(caroot, []) })).rejects.toThrow(/SubjectAltName has no dns:other.local/)
     expect(existsSync(path.join(dir, "out"))).toBe(false)
+  })
+
+  // Unit 27A: opencode sets XDG_DATA_HOME inside the repository, and mkcert
+  // once made its CA there. The tool must never let mkcert write a CA into
+  // the repository. Every case uses a temporary "repository" and a
+  // temporary home folder.
+  describe("CAROOT guard (unit 27A)", () => {
+    const options = (extra: string[] = []) => parseIpadCertArgs(["--dest", path.join(dir, "out"), "--mkcert", "/fake/mkcert", ...extra]) as IpadCertOptions
+
+    it("names the safe CAROOT of a normal Terminal on macOS and on Linux, and compares folders with no case on macOS", () => {
+      expect(safeCaroot("darwin", "/Users/me")).toBe(path.join("/Users/me", "Library", "Application Support", "mkcert"))
+      expect(safeCaroot("linux", "/home/me")).toBe(path.join("/home/me", ".local", "share", "mkcert"))
+      expect(isInsideFolder("/Repo/A/b", "/repo/a", "darwin")).toBe(true)
+      expect(isInsideFolder("/Repo/A/b", "/repo/a", "linux")).toBe(false)
+      expect(isInsideFolder("/repo/ab", "/repo/a", "darwin")).toBe(false)
+      expect(isInsideFolder("/repo/a", "/repo/a", "linux")).toBe(true)
+    })
+
+    it("refuses a --caroot inside the repository before mkcert runs, and names the safe folder and the command", async () => {
+      const repo = path.join(dir, "repo")
+      const calls: string[][] = []
+      const run = runIpadCert(options(["--caroot", path.join(repo, ".opencode-workspace", "data", "mkcert")]), {
+        exec: fakeExec(path.join(dir, "unused"), calls),
+        repoRoot: repo,
+        platform: "darwin",
+        home: path.join(dir, "home"),
+        env: {},
+      })
+      await expect(run).rejects.toThrow(/is inside the repository/)
+      await expect(run).rejects.toThrow(`CAROOT="${path.join(dir, "home", "Library", "Application Support", "mkcert")}" node scripts/ipad-cert.mjs`)
+      expect(calls).toEqual([])
+      expect(existsSync(path.join(dir, "out"))).toBe(false)
+    })
+
+    it("refuses a CAROOT variable inside the repository, and a CAROOT that mkcert names inside it", async () => {
+      const repo = path.join(dir, "repo")
+      const inside = path.join(repo, "data", "mkcert")
+      const calls: string[][] = []
+      await expect(runIpadCert(options(), { exec: fakeExec(inside, calls), repoRoot: repo, platform: "linux", home: path.join(dir, "home"), env: { CAROOT: inside } })).rejects.toThrow(/is inside the repository/)
+      expect(calls).toEqual([])
+      // Linux reads XDG_DATA_HOME itself, so only the answer of mkcert names the folder.
+      await expect(runIpadCert(options(), { exec: fakeExec(inside, calls), repoRoot: repo, platform: "linux", home: path.join(dir, "home"), env: { XDG_DATA_HOME: path.join(repo, "data") } })).rejects.toThrow(/is inside the repository/)
+      expect(calls.map((call) => call[1])).toEqual(["-version", "-CAROOT"])
+    })
+
+    it("on macOS with XDG_DATA_HOME inside the repository and no CAROOT, passes the CAROOT of a normal Terminal to every mkcert call", async () => {
+      const repo = path.join(dir, "repo")
+      const home = path.join(dir, "home")
+      const safe = path.join(home, "Library", "Application Support", "mkcert")
+      expect(chooseCaroot({ optionCaroot: null, env: { XDG_DATA_HOME: path.join(repo, ".opencode-workspace", "data") }, platform: "darwin", home, repoRoot: repo })).toMatchObject({ caroot: safe })
+      expect(chooseCaroot({ optionCaroot: null, env: { XDG_DATA_HOME: path.join(dir, "elsewhere") }, platform: "darwin", home, repoRoot: repo })).toEqual({ caroot: null, source: "mkcert -CAROOT" })
+      await import("node:fs/promises").then((fs) => fs.mkdir(safe, { recursive: true }))
+      await writeFile(path.join(safe, "rootCA.pem"), tls.caPem)
+      const calls: string[][] = []
+      const lines: string[] = []
+      const result = await runIpadCert(options(), {
+        exec: fakeExec(safe, calls),
+        repoRoot: repo,
+        platform: "darwin",
+        home,
+        env: { XDG_DATA_HOME: path.join(repo, ".opencode-workspace", "data") },
+        log: (line) => lines.push(line),
+      })
+      expect(result.caroot).toBe(safe)
+      expect(calls.length).toBe(3)
+      expect(calls.every((call) => call.at(-1) === `CAROOT=${safe}`)).toBe(true)
+      expect(lines[0]).toContain("XDG_DATA_HOME points inside the repository")
+    })
   })
 
   // The real mkcert of this Mac, with a temporary CAROOT. The machines with

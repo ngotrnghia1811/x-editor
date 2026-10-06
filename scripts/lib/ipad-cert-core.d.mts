@@ -14,6 +14,16 @@ export interface IpadCertOptions {
 
 export declare function parseIpadCertArgs(argv: string[]): IpadCertOptions | { help: true } | { error: string }
 export declare function destinationFolder(options: IpadCertOptions): string
+export declare function safeCaroot(platform: string, home: string): string
+export declare function isInsideFolder(child: string, parent: string, platform?: string): boolean
+export declare function chooseCaroot(input: {
+  optionCaroot: string | null
+  env: NodeJS.ProcessEnv
+  platform: string
+  home: string
+  repoRoot: string | null
+}): { caroot: string | null; source: string }
+export declare function carootInRepoMessage(caroot: string, repoRoot: string, platform: string, home: string): string
 export declare function leafCertificateProblems(input: { certPem: string; keyPem: string; caPem: string; names: string[]; now?: number }): string[]
 
 export interface IpadCertResult {
@@ -36,5 +46,7 @@ export declare function runIpadCert(
     now?: number
     repoRoot?: string | null
     log?: (line: string) => void
+    platform?: string
+    home?: string
   },
 ): Promise<IpadCertResult>

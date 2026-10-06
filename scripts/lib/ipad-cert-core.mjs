@@ -43,7 +43,11 @@ export const IPAD_CERT_USAGE = [
   "  --dest <folder>           The folder of the files.",
   `  --names <a,b,c>           The names of the hub. Default: ${DEFAULT_CERT_NAMES.join(",")}.`,
   `  --mkcert <path>           The mkcert program. Default: ${DEFAULT_MKCERT}, or mkcert on the PATH.`,
-  "  --caroot <folder>         The CAROOT of mkcert. Default: the CAROOT of mkcert on this Mac.",
+  "  --caroot <folder>         The CAROOT of mkcert. Default: the CAROOT variable, or the CAROOT of mkcert on this Mac.",
+  "",
+  "The tool refuses a CAROOT inside the repository. On macOS, when XDG_DATA_HOME",
+  "points inside the repository and no CAROOT is set, it uses",
+  `${JSON.stringify("$HOME/Library/Application Support/mkcert")}, the CAROOT of a normal Terminal.`,
   "  --help                    Show this text.",
 ].join("\n")
 
@@ -78,6 +82,51 @@ export function parseIpadCertArgs(argv) {
     if (!/^[A-Za-z0-9.:-]+$/.test(name)) return { error: `The name ${JSON.stringify(name)} is not a host name or an IP address.` }
   }
   return options
+}
+
+/**
+ * The CAROOT folder that keeps the CA key out of any repository: the
+ * default of mkcert for a normal Terminal on each system.
+ */
+export function safeCaroot(platform, home) {
+  if (platform === "darwin") return path.join(home, "Library", "Application Support", "mkcert")
+  return path.join(home, ".local", "share", "mkcert")
+}
+
+/**
+ * `true` when `child` is `parent` or a folder inside it. On macOS the file
+ * system ignores case, so the compare does too.
+ */
+export function isInsideFolder(child, parent, platform = process.platform) {
+  const fold = (value) => (platform === "darwin" ? value.toLowerCase() : value)
+  const inner = fold(path.resolve(child))
+  const outer = fold(path.resolve(parent))
+  return inner === outer || inner.startsWith(outer + path.sep)
+}
+
+/**
+ * Unit 27A: the CAROOT to pass to mkcert, before mkcert runs. Returns
+ * `{ caroot, source }`, where `caroot` is null when mkcert keeps its own
+ * default. WHY: opencode sets XDG_DATA_HOME to a folder inside the
+ * repository, and mkcert then made its CA (with the CA key) there.
+ */
+export function chooseCaroot({ optionCaroot, env, platform, home, repoRoot }) {
+  if (optionCaroot) return { caroot: path.resolve(optionCaroot), source: "--caroot" }
+  if (env.CAROOT) return { caroot: path.resolve(env.CAROOT), source: "the CAROOT variable" }
+  if (platform === "darwin" && repoRoot && env.XDG_DATA_HOME && isInsideFolder(env.XDG_DATA_HOME, repoRoot, platform)) {
+    return { caroot: safeCaroot(platform, home), source: "XDG_DATA_HOME points inside the repository, so the tool uses the CAROOT of a normal Terminal" }
+  }
+  return { caroot: null, source: "mkcert -CAROOT" }
+}
+
+/** The message of a refused CAROOT inside the repository. */
+export function carootInRepoMessage(caroot, repoRoot, platform, home) {
+  const safe = safeCaroot(platform, home)
+  return [
+    `The mkcert CA folder (CAROOT) ${caroot} is inside the repository ${path.resolve(repoRoot)}, so the CA key could reach a commit. The tool did not run mkcert.`,
+    `Keep the CA in ${safe}. Run the tool again with that folder, for example:`,
+    `  CAROOT="${safe}" node scripts/ipad-cert.mjs --user-data-dir "$HOME/Library/Application Support/@x-editor/desktop"`,
+  ].join("\n")
 }
 
 export function destinationFolder(options) {
@@ -142,14 +191,22 @@ function defaultExec(command, args, env) {
  * `repoRoot`: the tool refuses a destination inside the repository, so no
  * key file can reach a commit.
  */
-export async function runIpadCert(options, { env = process.env, exec = defaultExec, now = Date.now(), repoRoot = null, log = () => {} } = {}) {
+export async function runIpadCert(
+  options,
+  { env = process.env, exec = defaultExec, now = Date.now(), repoRoot = null, log = () => {}, platform = process.platform, home = os.homedir() } = {},
+) {
   const dest = destinationFolder(options)
   if (repoRoot) {
     const root = path.resolve(repoRoot)
     if (dest === root || dest.startsWith(root + path.sep)) throw new Error(`The destination ${dest} is inside the repository. Use a folder outside it, so no key file can reach a commit.`)
   }
+  // Unit 27A: the CAROOT check comes before any run of mkcert that can
+  // write. `mkcert -version` and `mkcert -CAROOT` only print.
+  const chosen = chooseCaroot({ optionCaroot: options.caroot, env, platform, home, repoRoot })
+  if (repoRoot && chosen.caroot && isInsideFolder(chosen.caroot, repoRoot, platform)) throw new Error(carootInRepoMessage(chosen.caroot, repoRoot, platform, home))
   const mkcert = options.mkcert ?? (existsSync(DEFAULT_MKCERT) ? DEFAULT_MKCERT : "mkcert")
-  const mkcertEnv = { ...env, ...(options.caroot ? { CAROOT: path.resolve(options.caroot) } : {}) }
+  const mkcertEnv = { ...env, ...(chosen.caroot ? { CAROOT: chosen.caroot } : {}) }
+  if (chosen.caroot && chosen.source !== "--caroot" && chosen.source !== "the CAROOT variable") log(`${chosen.source}: CAROOT=${chosen.caroot}`)
   let version
   try {
     version = exec(mkcert, ["-version"], mkcertEnv).trim()
@@ -158,6 +215,9 @@ export async function runIpadCert(options, { env = process.env, exec = defaultEx
   }
   const caroot = exec(mkcert, ["-CAROOT"], mkcertEnv).trim()
   if (!caroot) throw new Error("mkcert named no CAROOT folder.")
+  // The folder that mkcert itself names, for example from XDG_DATA_HOME on
+  // Linux. The tool stops before mkcert makes a CA there.
+  if (repoRoot && isInsideFolder(caroot, repoRoot, platform)) throw new Error(carootInRepoMessage(caroot, repoRoot, platform, home))
   log(`mkcert ${version}, CAROOT ${caroot}`)
 
   const work = await mkdtemp(path.join(os.tmpdir(), "x-editor-ipad-cert-"))
