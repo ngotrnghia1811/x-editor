@@ -39,6 +39,11 @@
   font-size: 0.85rem;
 }
 
+/* The dialog takes the focus only for a moment during a restore. */
+.x-history:focus {
+  outline: none;
+}
+
 .x-history-header,
 .x-history-footer {
   display: flex;

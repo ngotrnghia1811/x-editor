@@ -88,6 +88,9 @@ export function createHistoryPanel(options: HistoryPanelOptions): HistoryPanel {
   dialog.setAttribute("aria-modal", "true")
   dialog.setAttribute("aria-labelledby", TITLE_ID)
   dialog.setAttribute("aria-describedby", NOTE_ID)
+  // The dialog itself takes the focus while the Restore button is off, so
+  // Escape and Tab keep working during a restore.
+  dialog.tabIndex = -1
 
   const header = document.createElement("div")
   header.className = "x-history-header"
@@ -269,13 +272,15 @@ export function createHistoryPanel(options: HistoryPanelOptions): HistoryPanel {
     const version = shown
     if (busy || !room || !version) return
     busy = true
+    // A button that turns off drops the focus to the page, out of reach of
+    // the Escape handler of the dialog.
+    if (document.activeElement === restoreButton) dialog.focus()
     restoreButton.disabled = true
     status.textContent = "Saving the document as a version, then restoring."
     try {
       const failure = await options.restore(room, version)
       if (failure !== null) {
         status.textContent = failure
-        restoreButton.disabled = false
         return
       }
       // The list loads again, with the version from before the restore on
@@ -283,10 +288,10 @@ export function createHistoryPanel(options: HistoryPanelOptions): HistoryPanel {
       await load(`Restored the version of ${formatVersionTime(version.createdAt)}. To undo the restore, restore the version "${REASON_LABELS.restore}" at the top of the list.`)
     } finally {
       busy = false
-      // The Restore button lost the focus while it was off. The focus stays
-      // in the dialog, on the newest version, so Escape and the arrow keys
-      // still work.
-      if (isOpen() && !dialog.contains(document.activeElement)) (rowButtons()[0] ?? closeButton).focus()
+      restoreButton.disabled = shown === null
+      // The focus goes from the dialog to the newest version, so the arrow
+      // keys work again.
+      if (isOpen() && (document.activeElement === dialog || !dialog.contains(document.activeElement))) (rowButtons()[0] ?? closeButton).focus()
     }
   }
 
