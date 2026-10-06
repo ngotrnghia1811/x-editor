@@ -355,6 +355,68 @@ async function main() {
     await page.keyboard.press("Escape")
     record("Delete shows Undo, and the deleted document is in the Trash dialog", toastShown && trashListed, `toast shown=${toastShown}, trash row shown=${trashListed}`)
 
+    // 10b. Unit 27B: the version history. The hub saved a version of "Tomato
+    // soup" when the room left its memory, 10 s after the page left the
+    // document. An edit now gives the preview one added and one removed
+    // word.
+    const soup = page.locator(".x-sidebar-item", { hasText: "Tomato soup" }).first()
+    const soupRoom = await soup.getAttribute("data-document-id")
+    const versionSaved = await waitTrue(
+      (async () => {
+        const end = Date.now() + 3 * TIMEOUT_MS
+        while (Date.now() < end) {
+          const response = await fetch(`http://127.0.0.1:${hubPort}/versions/${soupRoom}`).catch(() => null)
+          if (response?.status === 200 && (await response.json()).items.length > 0) return
+          await new Promise((resolve) => setTimeout(resolve, 500))
+        }
+        throw new Error("no version")
+      })(),
+    )
+    await soup.locator(".x-sidebar-item-title").click()
+    await page.locator("#editor-root .ProseMirror p", { hasText: "garlic" }).waitFor({ timeout: TIMEOUT_MS })
+    // Selects the word "garlic" through a DOM range, which the editor reads
+    // as its selection, and types over it.
+    await page.locator("#editor-root .ProseMirror p", { hasText: "garlic" }).click()
+    await page.evaluate(() => {
+      const paragraph = [...document.querySelectorAll("#editor-root .ProseMirror p")].find((element) => element.textContent?.includes("garlic"))
+      const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT)
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const at = node.textContent?.indexOf("garlic") ?? -1
+        if (at < 0) continue
+        const range = document.createRange()
+        range.setStart(node, at)
+        range.setEnd(node, at + "garlic".length)
+        window.getSelection()?.removeAllRanges()
+        window.getSelection()?.addRange(range)
+        return
+      }
+    })
+    await page.waitForTimeout(ENTER_PAUSE_MS)
+    await page.keyboard.type("onion", { delay: KEY_DELAY_MS })
+    await page.locator("#editor-root .ProseMirror p", { hasText: "then blend." }).click()
+    await page.keyboard.press("End")
+    await page.keyboard.type(" Serve it warm.", { delay: KEY_DELAY_MS })
+    await page.keyboard.press("ControlOrMeta+p")
+    await page.locator(".x-palette-input").fill("version history")
+    await page.keyboard.press("Enter")
+    const historyRow = page.locator(".x-history-item").first()
+    const historyShown = await waitTrue(historyRow.waitFor({ timeout: TIMEOUT_MS }))
+    const marked = historyShown && (await waitTrue(page.locator(".x-history-preview del.x-history-removed").first().waitFor({ timeout: TIMEOUT_MS })))
+    if (marked) await shot(page, "version-history.png")
+    const marks = await page.evaluate(() => ({
+      added: [...document.querySelectorAll(".x-history-preview ins")].map((element) => element.textContent),
+      removed: [...document.querySelectorAll(".x-history-preview del")].map((element) => element.textContent),
+    }))
+    await page.keyboard.press("Escape")
+    // The steps below use "Weekly plan" again.
+    await page.locator(".x-sidebar-item-title", { hasText: "Weekly plan" }).click()
+    await page.locator("#editor-root .ProseMirror", { hasText: "Small steps every day." }).waitFor({ timeout: TIMEOUT_MS })
+    record(
+      "The History dialog shows a version with the added text green and the removed text red",
+      versionSaved && marked && marks.added.some((text) => text.includes("onion")) && marks.removed.some((text) => text.includes("garlic")),
+      `version on the hub=${versionSaved}, marks ${JSON.stringify(marks)}`,
+    )
+
     // 11. A second machine: a second browser profile on the same hub.
     const second = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 1 })
     const other = await second.newPage()
