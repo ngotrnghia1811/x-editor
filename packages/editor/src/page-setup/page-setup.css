@@ -1,0 +1,106 @@
+/* Unit 28C: the Page setup of this machine (`page-setup.ts`). Each rule
+   needs the class of its field on `<html>`, and `page-setup-logic.ts` sets
+   no class for a field at its default. So with every field at its default
+   no rule here applies, and the page looks as before this unit. The font
+   size and the line spacing change the theme values `--x-font-size` and
+   `--x-line-height` on `<html>` themselves, so every rule that reads them
+   follows: the text, the headings, the title, the line numbers, and the
+   Markdown source (its size only). */
+
+/* The page width: the title, the text, the "Linked from" panel, and the
+   source in Source mode keep one column. */
+html.x-page-width #title-root,
+html.x-page-width #editor-root,
+html.x-page-width .x-backlinks,
+html.x-page-width #document-row[data-view-mode="source"] #source-root {
+  max-width: var(--x-page-width);
+}
+
+/* The side margins of the title and the text. WHY `min` with 8vw: a wide
+   margin in a narrow window (the iPad in portrait) must leave room for the
+   text, and the page must never scroll sideways. */
+html.x-page-side-margin #title-root,
+html.x-page-side-margin #editor-root {
+  padding-left: min(var(--x-side-margin), 8vw);
+  padding-right: min(var(--x-side-margin), 8vw);
+}
+
+/* The paragraph spacing: the paragraphs of the page and of a toggle body.
+   A paragraph in a list, a quote, or a table keeps the 4 px of Crepe, so the
+   list markers stay on their lines. `line-numbers/block-gutter.ts` reads
+   the same value for the place of each number. */
+html.x-page-paragraph-spacing #editor-root .milkdown .ProseMirror > p,
+html.x-page-paragraph-spacing #editor-root .milkdown .ProseMirror .x-toggle > p {
+  padding-top: var(--x-paragraph-spacing);
+  padding-bottom: var(--x-paragraph-spacing);
+}
+
+/* The letter spacing of the text and of the title. The code keeps its own
+   spacing. */
+html.x-page-letter-spacing #editor-root .milkdown .ProseMirror,
+html.x-page-letter-spacing .x-title-input {
+  letter-spacing: var(--x-letter-spacing);
+}
+
+html.x-page-letter-spacing #editor-root .milkdown .ProseMirror :is(code, pre, .cm-editor) {
+  letter-spacing: normal;
+}
+
+/* The rows of the Page setup section of Settings. */
+.x-page-setup-row {
+  display: grid;
+  grid-template-columns: 9rem minmax(6rem, 1fr) 6.5rem auto;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.4rem 0 0.15rem;
+}
+
+.x-page-setup-row input[type="range"] {
+  width: 100%;
+  accent-color: var(--x-accent-color, #1e6fd9);
+}
+
+.x-page-setup-value {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.x-page-setup-extra {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0 0 0.25rem 9.5rem;
+}
+
+.x-page-setup-hint {
+  margin: 0 0 0.5rem;
+  color: var(--x-chrome-muted-color, #666666);
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+
+.x-page-setup-heading {
+  margin: 1rem 0 0.25rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.x-page-setup-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 0.75rem;
+}
+
+@media (max-width: 640px) {
+  .x-page-setup-row {
+    grid-template-columns: 1fr auto auto;
+  }
+
+  .x-page-setup-row > label {
+    grid-column: 1 / -1;
+  }
+
+  .x-page-setup-extra {
+    margin-left: 0;
+  }
+}

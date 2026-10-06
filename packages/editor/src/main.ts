@@ -35,6 +35,7 @@ import "./links/links.css"
 import "./tags/tags.css"
 import "./workspace/confirm-dialog.css"
 import "./folding/folding.css"
+import "./page-setup/page-setup.css"
 
 import { clearLocalRoomData, replicateRoom, waitForConnectionState } from "@x-editor/sync"
 import { APP_VERSION } from "./about/about"
@@ -81,6 +82,9 @@ import { createFileStorageSection, FILE_STORAGE_SECTION_ID } from "./settings/fi
 import { getHostMenuBridge } from "./settings/host-menu-bridge"
 import { createHubSection, HUB_SECTION_ID } from "./settings/hub-section"
 import { createOfflineSection } from "./settings/offline-section"
+import { createPageSetupSection } from "./settings/page-setup-section"
+import { createPageSetupSetting } from "./page-setup/page-setup"
+import { isDefaultPageSetup } from "./page-setup/page-setup-logic"
 import { settingsPaletteCommands } from "./settings/settings-commands"
 import { createSettingsDialog } from "./settings/settings-dialog"
 import { createSettingsRegistry } from "./settings/settings-registry"
@@ -798,9 +802,14 @@ async function main(): Promise<void> {
   // here, before the sessions, because the Theme section shows it.
   const leftMargin = createLeftMarginSetting()
   const themeSection = createThemeSection({ openPicker: (state) => themePicker.open(state), leftMargin })
+  // Unit 28C: the Page setup of this machine, in `localStorage`
+  // (`x-editor.page-setup`), for every document. It applies to the page at
+  // once, before the first document opens.
+  const pageSetup = createPageSetupSetting()
   const settingsRegistry = createSettingsRegistry()
   settingsRegistry.register(hubSection.section)
   settingsRegistry.register(themeSection.section)
+  settingsRegistry.register(createPageSetupSection({ pageSetup }))
   settingsRegistry.register(createOfflineSection(offlineStatus))
   settingsRegistry.register(
     createFileStorageSection({
@@ -929,6 +938,8 @@ async function main(): Promise<void> {
       "app:view-source": viewMode.get() === "source" ? null : () => viewMode.set("source"),
       "app:view-side-by-side": viewMode.get() === "side" ? null : () => viewMode.set("side"),
       "app:view-next": () => viewMode.cycle(),
+      // Unit 28C: only while a field differs from its default.
+      "app:reset-page-setup": isDefaultPageSetup(pageSetup.get()) ? null : () => pageSetup.reset(),
     })
     // Unit 27D: one row for each group and each template.
     const groupCommands = groups.flatMap((group, index) => [

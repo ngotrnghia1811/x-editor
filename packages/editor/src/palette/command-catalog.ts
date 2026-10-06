@@ -71,6 +71,9 @@ export const APP_COMMANDS = {
   "app:view-source": { label: "View: Source" },
   "app:view-side-by-side": { label: "View: Side by side" },
   "app:view-next": { label: "View: Next mode", shortcut: CYCLE_VIEW_MODE_SHORTCUT },
+  // Unit 28C: the Page setup of this machine (and its indent guides) back to
+  // the defaults, the same as "Reset all" in Settings.
+  "app:reset-page-setup": { label: "Reset page setup" },
 } as const satisfies Record<string, CommandSpec>
 
 export type AppCommandId = keyof typeof APP_COMMANDS
@@ -82,6 +85,9 @@ export const SETTINGS_COMMANDS = {
   "app:open-settings": { label: "Open settings", shortcut: OPEN_SETTINGS_SHORTCUT },
   "app:settings-hub": { label: "Settings: Hub connection", section: "hub" },
   "app:settings-theme": { label: "Settings: Theme and left margin", section: "theme" },
+  // Unit 28C: the name that the user asked for, in the order of the
+  // sections in Settings.
+  "app:settings-page-setup": { label: "Open page setup", section: "page-setup" },
   "app:settings-offline": { label: "Settings: Offline copy", section: "offline" },
   "app:settings-file-storage": { label: "Settings: File storage", section: "file-storage" },
   "app:settings-shortcuts": { label: "Settings: Keyboard shortcuts", section: "shortcuts" },

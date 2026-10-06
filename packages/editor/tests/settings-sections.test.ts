@@ -12,13 +12,14 @@ describe("settingsPaletteCommands (unit 26A, unit 27A)", () => {
       ["app:open-settings", "Open settings", "Mod-,"],
       ["app:settings-hub", "Settings: Hub connection", undefined],
       ["app:settings-theme", "Settings: Theme and left margin", undefined],
+      ["app:settings-page-setup", "Open page setup", undefined],
       ["app:settings-offline", "Settings: Offline copy", undefined],
       ["app:settings-file-storage", "Settings: File storage", undefined],
       ["app:settings-shortcuts", "Settings: Keyboard shortcuts", undefined],
       ["app:about", "About x-editor", undefined],
     ])
     for (const command of commands) command.run()
-    expect(open.mock.calls).toEqual([[], ["hub"], ["theme"], ["offline"], ["file-storage"], ["shortcuts"], ["about"]])
+    expect(open.mock.calls).toEqual([[], ["hub"], ["theme"], ["page-setup"], ["offline"], ["file-storage"], ["shortcuts"], ["about"]])
   })
 })
 
