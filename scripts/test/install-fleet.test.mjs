@@ -188,7 +188,7 @@ if (kind === "preflight") {
   const clientStatus = { version: 1, app: { name: "@x-editor/desktop" }, client: noClientFile ? { available: false, source: null } : { available: true, source: "user-data-file" }, login: { state: "logged-out" }, startupCheck: { result: noClientFile ? "not-configured" : "no-token" } }
   const probe = noEditor
     ? { ok: false, stage: "first load", error: "timed out waiting for the editor of the first load", consoleErrors: [] }
-    : { ok: true, stage: "done", consoleErrors: [], title: "Untitled - x-editor", href: "file:///tmp/fake-dest/run/.mount_x-ediAB/resources/editor/index.html?room=r1", milkdown: true, connectionLabel: "Offline", hubUrl: null }
+    : { ok: true, stage: "done", consoleErrors: [], title: "Untitled - x-editor", href: "file:///tmp/fake-dest/run/.mount_x-ediAB/resources/editor/index.html?room=r1", milkdown: true, connectionLabel: "Offline", hubUrl: null, urlAtAttach: "about:blank", bridges: ["xEditorHostClipboard", "xEditorHostDiscovery", "xEditorHostHub", "xEditorHostMenu", "xEditorHostFiles", "xEditorHostOpenFile", "xEditorHostPrint", "xEditorHostSpelling"] }
   out([
     "LAUNCH_CHECK=1",
     "CDP_PORT=40001",

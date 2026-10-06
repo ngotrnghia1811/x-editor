@@ -1023,15 +1023,20 @@ export function evaluateLaunchCheck({ stdout, values, probe, platform, clientExp
     .filter((line) => line.startsWith("APP_LOG=") || line.startsWith("SANDBOX_LOG="))
     .map((line) => line.slice(line.indexOf("=") + 1))
   const logNote = appLog.length > 0 ? `. App output: ${appLog.join(" | ")}` : ""
-  const started = probeFailed === null && probe?.milkdown === true && title.endsWith("x-editor") && isPackagedEditorUrl(probe?.href)
+  // Unit 28D: the preload of the real page ran: its clipboard bridge exists.
+  const bridges = Array.isArray(probe?.bridges) ? probe.bridges : []
+  const started = probeFailed === null && probe?.milkdown === true && title.endsWith("x-editor") && isPackagedEditorUrl(probe?.href) && bridges.includes("xEditorHostClipboard")
   rows.push(
     launchRow(
       LAUNCH_CHECKS.start,
       started,
-      `${values["LAUNCH_COMMAND"] ?? "no LAUNCH_COMMAND line"}. ${probeFailed ?? `window title ${JSON.stringify(title)}, .milkdown present=${probe?.milkdown}, page ${probe?.href ?? "(no URL)"}`}${started ? "" : logNote}`,
+      `${values["LAUNCH_COMMAND"] ?? "no LAUNCH_COMMAND line"}. ${probeFailed ?? `window title ${JSON.stringify(title)}, .milkdown present=${probe?.milkdown}, page ${probe?.href ?? "(no URL)"}, preload bridges ${bridges.length > 0 ? bridges.join(" ") : "none"}`}${started ? "" : logNote}`,
     ),
   )
-  rows.push(launchRow(LAUNCH_CHECKS.console, probeFailed === null && errors.length === 0, probeFailed ?? (errors.length === 0 ? "no console error during a full page load" : JSON.stringify(errors))))
+  // Unit 28D: the address of the window when the probe attached tells
+  // whether the probe attached before the first navigation.
+  const attach = probe?.urlAtAttach === undefined ? "" : `, address when the probe attached ${JSON.stringify(probe.urlAtAttach)}`
+  rows.push(launchRow(LAUNCH_CHECKS.console, probeFailed === null && errors.length === 0, probeFailed ?? (errors.length === 0 ? `no console error during a full page load${attach}` : `${JSON.stringify(errors)}${attach}`)))
   const sockets = Number.parseInt(values[`PORT_${REAL_HUB_PORT}_SOCKETS`] ?? "", 10)
   const listening = String(values["LISTEN_BY_APP"] ?? "")
   const hubUrl = probe?.hubUrl ?? null

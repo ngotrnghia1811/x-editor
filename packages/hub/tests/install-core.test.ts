@@ -385,6 +385,8 @@ describe("launch check (Unit 25A)", () => {
     milkdown: true,
     connectionLabel: "Offline",
     hubUrl: null,
+    urlAtAttach: "about:blank",
+    bridges: ["xEditorHostClipboard", "xEditorHostDiscovery", "xEditorHostHub", "xEditorHostMenu", "xEditorHostFiles", "xEditorHostOpenFile", "xEditorHostPrint", "xEditorHostSpelling"],
   }
   const quitLines = { SENT_TERM: "7001", EXITED_IN_TIME: "yes", EXIT_WAIT_MS: "800", PROFILE_REMOVED: "yes" }
 
@@ -452,9 +454,15 @@ describe("launch check (Unit 25A)", () => {
     expect(hubRow(base, { ...goodProbe, hubUrl: "ws://192.0.2.2:17017" })?.status).toBe("FAIL")
   })
 
+  it("fails the start row when the real page has no preload bridge (unit 28D)", () => {
+    const rows = evaluateLaunchCheck({ stdout: "", values: { PORT_17017_SOCKETS: "0", ...quitLines }, probe: { ...goodProbe, bridges: [] }, platform: "mac" })
+    expect(rows[0]?.status).toBe("FAIL")
+    expect(rows[0]?.evidence).toContain("preload bridges none")
+  })
+
   it("fails the console row for an error, and every page row when the probe failed", () => {
     const withError = evaluateLaunchCheck({ stdout: "", values: { PORT_17017_SOCKETS: "0", ...quitLines }, probe: { ...goodProbe, consoleErrors: ["exception: boom"] }, platform: "mac" })
-    expect(withError[1]).toMatchObject({ status: "FAIL", evidence: '["exception: boom"]' })
+    expect(withError[1]).toMatchObject({ status: "FAIL", evidence: '["exception: boom"], address when the probe attached "about:blank"' })
     const noProbe = evaluateLaunchCheck({ stdout: "APP_LOG=[1:FATAL] boom", values: quitLines, probe: null, platform: "mac" })
     expect(noProbe.slice(0, 3).every((row) => row.status === "FAIL")).toBe(true)
     expect(noProbe[0]?.evidence).toContain("App output: [1:FATAL] boom")

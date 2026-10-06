@@ -174,6 +174,27 @@ async function runCheck(session, interact) {
     result.consoleErrors.push(formatErrorWithSource(text, source, errorScriptUrl(method, params)))
   })
   try {
+    // Unit 28D: the address of the main frame when the probe attached. An
+    // empty address or "about:blank" means that the probe attached before
+    // the first navigation of the window, for example on a machine under a
+    // heavy load.
+    result.urlAtAttach = await evaluate(session, "location.href").catch((error) => `(no answer: ${describe(error)})`)
+    const ready = `document.readyState === "complete" && document.querySelector(${JSON.stringify(EDITABLE)}) !== null`
+    // Unit 28D: the first load ends BEFORE the probe turns on any listener.
+    // WHY: the window starts with the initial empty document of Chromium
+    // (origin "://"), and Electron runs its sandboxed preload bundle in the
+    // "Electron Isolated Context" world of that document with no startup
+    // data, which logs "sandboxed_renderer.bundle.js script failed to run"
+    // and "Cannot destructure property 'preloadScripts' of
+    // 'binding.startupData' as it is null". That document never shows, and
+    // the real page gets its preload (the bridges of `window.xEditorHost*`).
+    // A probe with its listeners on before the first navigation saw those
+    // two errors: install-fleet --restart at 6938d54, load average 43, and
+    // Unit 24A Q1 under a FUSE launch. `Runtime.evaluate` needs no listener,
+    // so the wait below sees no console message. The reload after it still
+    // runs a whole page load with every listener on.
+    result.stage = "first load"
+    await waitForExpression(session, ready, "the editor of the first load")
     // Unit 24A, Q1: the order of these calls changes the result under a
     // FUSE launch. The order before Unit 24A (Runtime, Log, then Page)
     // logged two Electron preload errors ("sandboxed_renderer.bundle.js
@@ -198,13 +219,10 @@ async function runCheck(session, interact) {
     await session.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true })
     await session.send("Runtime.enable")
     await session.send("Log.enable")
-    // WHY a reload: the page loaded before this probe attached, so its
+    // WHY a reload: the page loaded before the listeners were on, so its
     // first console messages are gone. The reload runs the whole load again
-    // with the listeners on. WHY the wait first: a reload during the first
-    // load stops that load, and the main process logs the stopped load.
-    const ready = `document.readyState === "complete" && document.querySelector(${JSON.stringify(EDITABLE)}) !== null`
-    result.stage = "first load"
-    await waitForExpression(session, ready, "the editor of the first load")
+    // with the listeners on. WHY the wait first (above): a reload during the
+    // first load stops that load, and the main process logs the stopped load.
     result.stage = "reload"
     // The marker goes away with the old page, so the wait below never reads
     // the editor of the page before the reload.
@@ -225,6 +243,8 @@ async function runCheck(session, interact) {
           milkdown: document.querySelector("#editor-root .milkdown") !== null,
           connectionLabel: document.querySelector(".x-connection-label")?.textContent ?? null,
           hubUrl: localStorage.getItem("x-editor.hub-url"),
+          // Unit 28D: the preload of the real page ran when its bridges exist.
+          bridges: ["xEditorHostClipboard", "xEditorHostDiscovery", "xEditorHostHub", "xEditorHostMenu", "xEditorHostFiles", "xEditorHostOpenFile", "xEditorHostPrint", "xEditorHostSpelling"].filter((name) => typeof window[name] === "object" && window[name] !== null),
         })`,
       ),
     )
