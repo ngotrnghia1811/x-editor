@@ -12,18 +12,77 @@ export const PROSEMIRROR_FRAGMENT_NAME = "prosemirror"
 // give nothing.
 export function extractPlainText(doc: Y.Doc): string {
   const parts: string[] = []
-  collect(doc.getXmlFragment(PROSEMIRROR_FRAGMENT_NAME), parts)
+  collect(doc.getXmlFragment(PROSEMIRROR_FRAGMENT_NAME), parts, null)
   return parts.join("")
 }
 
-function collect(node: Y.XmlFragment | Y.XmlElement | Y.XmlText | Y.XmlHook, parts: string[]): void {
+// Unit 27C, W3: one link in the plain text: its address, and the place of
+// its text in the string that `extractPlainText` gives.
+export interface TextLink {
+  href: string
+  index: number
+  length: number
+}
+
+export interface PlainTextWithLinks {
+  text: string
+  links: TextLink[]
+}
+
+// Unit 27C, W3: the same text as `extractPlainText`, plus every link in it.
+// `y-prosemirror` keeps a mark as an attribute of the text, under the mark
+// name ("link"), or under "link--<hash>" for a mark that can overlap
+// (`sync-plugin.js`, `marksToAttributes`). Two pieces of text next to each
+// other with the same address, for example a link with a bold word, count
+// as one link.
+export function extractPlainTextWithLinks(doc: Y.Doc): PlainTextWithLinks {
+  const parts: string[] = []
+  const links: TextLink[] = []
+  collect(doc.getXmlFragment(PROSEMIRROR_FRAGMENT_NAME), parts, { links, offset: 0 })
+  return { text: parts.join(""), links }
+}
+
+interface LinkCollector {
+  links: TextLink[]
+  // The length of the text in `parts` so far.
+  offset: number
+}
+
+function hrefOf(attributes: unknown): string | null {
+  if (typeof attributes !== "object" || attributes === null) return null
+  for (const [name, value] of Object.entries(attributes as Record<string, unknown>)) {
+    if (name !== "link" && !name.startsWith("link--")) continue
+    const href = typeof value === "object" && value !== null ? (value as Record<string, unknown>)["href"] : undefined
+    if (typeof href === "string") return href
+  }
+  return null
+}
+
+function collect(node: Y.XmlFragment | Y.XmlElement | Y.XmlText | Y.XmlHook, parts: string[], collector: LinkCollector | null): void {
   if (node instanceof Y.XmlText) {
-    for (const op of node.toDelta() as Array<{ insert?: unknown }>) {
-      if (typeof op.insert === "string") parts.push(op.insert)
+    let previous: TextLink | null = null
+    for (const op of node.toDelta() as Array<{ insert?: unknown; attributes?: unknown }>) {
+      if (typeof op.insert !== "string") continue
+      parts.push(op.insert)
+      if (!collector) continue
+      const href = hrefOf(op.attributes)
+      if (href !== null) {
+        if (previous && previous.href === href && previous.index + previous.length === collector.offset) previous.length += op.insert.length
+        else {
+          previous = { href, index: collector.offset, length: op.insert.length }
+          collector.links.push(previous)
+        }
+      } else {
+        previous = null
+      }
+      collector.offset += op.insert.length
     }
     return
   }
   if (node instanceof Y.XmlHook) return
-  for (const child of node.toArray()) collect(child, parts)
-  if (node instanceof Y.XmlElement) parts.push("\n")
+  for (const child of node.toArray()) collect(child, parts, collector)
+  if (node instanceof Y.XmlElement) {
+    parts.push("\n")
+    if (collector) collector.offset += 1
+  }
 }

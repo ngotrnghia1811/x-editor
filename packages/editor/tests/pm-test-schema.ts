@@ -39,5 +39,11 @@ export const testSchema = new Schema({
   },
   marks: {
     strong: {},
+    // Unit 27C: the real link mark of `@milkdown/preset-commonmark`
+    // (`mark/link.ts`): an `href` and a `title`, and the default `excludes`,
+    // so two links never overlap. `inlineCode` has `code: true`, the same as
+    // the real `inlineCode` mark.
+    link: { attrs: { href: {}, title: { default: null } } },
+    inlineCode: { code: true },
   },
 })

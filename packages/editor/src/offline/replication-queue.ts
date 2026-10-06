@@ -1,3 +1,5 @@
+import type { TextLink } from "../search/plain-text"
+
 // Unit 24C, S1: the background queue that keeps an offline copy of every
 // document in the synced index on this machine. `main.ts` gives it the
 // index and a `replicate` function (`@x-editor/sync`, `replicateRoom`),
@@ -47,6 +49,10 @@ export interface IndexedDocument {
 export interface ReplicationJobResult {
   availableOffline: boolean
   text: string
+  // Unit 27C, W3: the links in `text`, for the backlink index
+  // (`links/backlink-index.ts`). The same job reads them from the same
+  // `Y.Doc`, so the queue opens no document a second time.
+  links?: readonly TextLink[]
 }
 
 export interface ReplicationStatus {
