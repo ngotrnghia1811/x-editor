@@ -383,7 +383,7 @@
   - Amended 2026-10-06 (Unit 28A, user choice "Open links with Cmd+click only"): Cmd+click (Ctrl+click on Linux and on a non-Mac browser) opens a link. A plain click or a tap places the caret, so the link text stays editable. An **Open** button next to a link at the caret is the way on a touch screen. Drive file chips and web links follow the same rule, so one rule covers every link in the text.
   - Alias rule: a trash restore and the undo of a delete give a document a NEW id (Decision 9 and the trash of unit 24B). The new index entry keeps the old ids in `formerIds`, at most 20. A link resolves to the id itself, else to the newest entry that lists the id in `formerIds`, else it shows as broken. The hub trash keeps `formerIds` with the item, and a restore answers with the old room name and the earlier ids.
   - Backlink index: in the memory of each window. The offline copy queue (Decision 8) reads the links of each document in the same pass as its search text. The open document gives its links 300 ms after each change. The "Linked from" panel below the document lists the sources for the id of the open document and its former ids. A source that is not in the list, and the open document itself, never show.
-  - Export (user choice): Export Markdown and the Copy button of the source pane write a document link as its text only.
+  - Export (user choice): Export Markdown and the Copy button of the source pane (the Markdown source after Decision 16) write a document link as its text only.
 - **Reasons:**
   - A Markdown link keeps the file readable in any Markdown tool, and the title as text reads well in the export. The `[[Title]]` syntax of Obsidian breaks on a rename and is not CommonMark.
   - The sanitizer of Milkdown drew the address as an empty one, so the page could not tell which document a link named. The parser and the serializer already kept the address, so a change of the draw step alone fixes it, and the sanitizer keeps its job for every other address.
@@ -398,7 +398,7 @@
   - The panel lists only the documents that the offline copy of this machine read. A new machine shows the full list after its first pass.
   - The link text does not follow a rename of the target. The panel and the click use the id.
   - A hub older than unit 27C sends no former ids at a restore, so a link to the old id then shows as broken.
-  - Markdown text with the stored form, for example the text of the source pane that the user selects by hand, carries an address that only x-editor opens.
+  - Markdown text with the stored form, for example the text of the Markdown source that the user selects by hand, carries an address that only x-editor opens.
 
 ## Decision 14: Groups, templates, and daily notes as fields of the synced index
 
@@ -452,6 +452,35 @@
   - The tag list covers the documents that the offline copy of this machine read. A new machine shows the full list after its first pass.
   - A word with `#` at the start of the `Mod+P` field now lists tags, not text matches.
   - A `#` before a letter at a word start is always a tag in the editor. An imported file with `\#word` gives the text `#word`, which shows as a chip and exports as `#word` with no backslash.
+
+## Decision 16: Three view modes, with an editable Markdown source that applies changed blocks after a pause
+
+- **Status:** Accepted, 2026-10-06 (Unit 28B). The user asked for three modes (source, editor, side by side), and chose: an editable source, the editor follows, x-editor writes the standard form after each pause, and sync continues. The switch sits at the right end of the toolbar, with three palette commands and one key that cycles the modes, and the mode belongs to each machine and each iPad. The modes replace the read-only source pane.
+- **Decision:**
+  - Modes: Editor, Source, and Side by side, one value in `localStorage` for each machine, Editor by default. Below a main column of 680 px, Side by side puts the source above the editor.
+  - Source editor: CodeMirror 6, with the Markdown language, history, search, and the theme colours.
+  - Apply: 600 ms after the last typed key, the Milkdown parser reads the whole source, and only the changed top-level blocks replace the blocks of the document, in one transaction. Empty paragraphs do not count.
+  - Concurrency: the source keeps `base`, the document Markdown that it agrees with. A document change while the source holds typed text goes into the source as a three-way merge of `base`, the typed text, and the new Markdown: lines first, then characters inside a changed line. Two edits of the same characters keep both versions.
+  - Standard form: after the apply, the source gets the document Markdown where it differs, as the smallest edits, so the caret and the scroll stay.
+  - Undo: the apply is out of the Yjs undo history, and the document changes in the source are out of the CodeMirror history.
+  - Dropped Markdown: a note names the words that the document did not keep, and the rewrite leaves that text in the source.
+- **Reasons:**
+  - The Yjs document stays the one source of truth. The source is a view of it with a short buffer of typed text, so sync, the offline copy, versions, links, and tags need no change.
+  - A replace of the changed blocks keeps the Yjs items of every other block, so the cursor of another machine and an edit that arrives at the same time stay. A replace of the whole fragment loses the remote cursor, and a unit test with two Y.Docs shows it.
+  - The three-way merge never drops the typed text or the remote text. The character step merges the common case of two edits in one paragraph, which is one Markdown line.
+  - The pause keeps the parse out of the typing. At 10,000 lines the parse and apply take about 1 s, and the pause hides the cost for a document of normal size (about 90 ms at 1,000 lines).
+  - Two separate undo histories match what the user sees: each side undoes its own typing, and neither removes the text of the other side.
+  - CodeMirror ships with Crepe already, so the source adds no new editor library.
+- **Rejected alternatives:**
+  - A `Y.Text` for the Markdown beside the `Y.XmlFragment`: two synced copies of one document that can disagree, and every older build ignores one of them.
+  - A replace of the whole document with the parsed source on each pause (the `replaceAll` of Milkdown), with no merge: it moves the remote cursors, and a remote edit that arrives during the typing vanishes.
+  - A plain `<textarea>`: no Markdown colours, no search, and no undo history of its own that the app can keep apart from the document changes.
+  - The formatting buttons as Markdown inserts in Source mode: more code for a mode in which the user types the Markdown. The buttons are disabled there.
+- **Consequences:**
+  - Markdown that the schema cannot hold, for example a link reference definition, stays in the source of this window only. The note says so. The document and the other machines never get it.
+  - Two edits of the same characters keep both lines in the source and then in the document, the document version first. The user removes one.
+  - The startup JavaScript grows by about 225 kB (86 kB gzip), because the Markdown language of CodeMirror imports the HTML, CSS, and JavaScript languages.
+  - The `[[` picker, the tag list, and Cmd+click work in the editor only. In the source, the user types the link or the tag as text.
 
 ## Markdown fidelity contract
 

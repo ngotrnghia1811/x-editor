@@ -622,6 +622,18 @@ async function main() {
     if (tagRow) await shot(page, "tags.png")
     await page.keyboard.press("Escape")
     record('Tags: chips in the text, and the palette lists the tags after "#" with their document counts', tagRow && chipCount === 2, `"#dinner" with 2 documents=${tagRow}, chips in Weekly plan=${chipCount}`)
+
+    // 16. Unit 28B: the view modes. "Tomato soup" in Side by side: the
+    // editable Markdown source on the left, the editor on the right.
+    await page.locator(".x-sidebar-item-title", { hasText: "Tomato soup" }).first().click()
+    await page.locator("#editor-root .ProseMirror p", { hasText: "Serve it warm." }).first().waitFor({ timeout: TIMEOUT_MS })
+    await page.getByRole("radio", { name: "Side by side" }).click()
+    const sideShown = await waitTrue(page.locator(".x-source .cm-line", { hasText: "Serve it warm." }).first().waitFor({ timeout: TIMEOUT_MS }))
+    await page.mouse.move(5, 5)
+    await page.waitForTimeout(300)
+    if (sideShown) await shot(page, "view-modes.png")
+    await page.getByRole("radio", { name: "Editor" }).click()
+    record("View modes: Side by side shows the Markdown source left of the editor", sideShown, `source line "Serve it warm." shown=${sideShown}`)
     await third.close()
     await second.close()
     await first.close()

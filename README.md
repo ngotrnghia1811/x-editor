@@ -18,7 +18,8 @@ Version 1.0.0. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
   - Headings, lists, task lists, quotes, code blocks, tables, links, and web images.
   - 14 themes for each document, with a picker that shows a live preview.
   - Find and replace, a word count, a document outline, and line numbers next to the text, with a Normal or a Minimal left margin.
-  - A read-only Markdown source pane, and focus mode.
+  - Three view modes: Editor, Source (an editable Markdown source), and Side by side. Type Markdown in the source, and the editor follows after a short pause.
+  - Focus mode.
   - Paste as plain text, and a Copy button on each code block.
 - Documents
   - A document list with pin, rename, and delete.
@@ -278,7 +279,7 @@ rename, a trash restore, or the undo of a delete.
 - Below the text of each document, the **Linked from** panel lists each document with a link to it, with the text around the link. A click on a row opens that document and selects the link. The panel hides when no document links to the open one.
 - The command **Show linked documents** puts the focus on the first row of the panel.
 - A link to a deleted document shows with a line through. `Mod+click` or **Open** tells you that the document was deleted. Restore the document from the Trash, and the link works again.
-- **Export Markdown** and the **Copy** button of the source pane write a link as its title only, because the `x-editor://` address works only inside x-editor.
+- **Export Markdown** and the **Copy** button of the Markdown source write a link as its title only, because the `x-editor://` address works only inside x-editor.
 
 ## Groups, templates, and the daily note
 
@@ -323,6 +324,25 @@ same form as in Obsidian. The Markdown keeps the tag as plain text.
 - The tags come from the offline copy of each document on this machine, so the list covers every document in the list. An edit on another machine shows after the offline copy reads it.
 - **Export Markdown** writes each tag as `#tag`.
 
+## View modes
+
+The switch at the right end of the toolbar has three parts: ¶ Editor, M↓
+Source, and ◫ Side by side. The mode is a setting of each machine and each
+iPad, for all documents, and it stays after a restart.
+
+![Side by side: the Markdown source on the left, the editor on the right](docs/images/view-modes.png)
+
+- **Editor** shows the editor only.
+- **Source** shows the Markdown of the document in one editable text column. The formatting buttons of the toolbar are off there, because you type the Markdown.
+- **Side by side** shows the source on the left and the editor on the right. Both are editable. In a narrow window, for example an iPad in portrait, the source goes above the editor.
+- `Mod+Shift+E` moves to the next mode. The palette has **View: Editor**, **View: Source**, **View: Side by side**, and **View: Next mode**.
+- Type Markdown in the source. After a pause of 0.6 seconds, the document takes the change, and the source shows the standard form of the Markdown, for example `* item` for `+ item`. The cursor stays in its place.
+- An edit from the editor or from another machine shows in the source. When it arrives while you type, the source keeps both texts.
+- Undo in the source undoes only what you typed in the source. Undo in the editor undoes only what you typed in the editor.
+- Markdown that the editor has no place for, for example a link reference definition `[ref]: https://…`, stays in the source with a note above it. The document, the export, and the other machines do not get that text.
+- In Source mode, `Mod+F` searches the source, and **Go to heading** puts the cursor on the heading line.
+- The **Copy** button above the source copies the Markdown for use outside x-editor. A link to a document becomes its title. The command **Copy the document as Markdown** does the same in every mode.
+
 ## Keyboard shortcuts
 
 `Mod` is Cmd on macOS and Ctrl on Ubuntu.
@@ -336,7 +356,7 @@ same form as in Obsidian. The Markdown keeps the tag as plain text.
 | Export Markdown | Mod+S |
 | Import Markdown | Mod+O |
 | Paste as plain text | Mod+Shift+V |
-| Markdown source pane | Mod+Shift+E |
+| Next view mode (Editor, Source, Side by side) | Mod+Shift+E |
 | Focus mode | Mod+Shift+Enter |
 | Undo, redo | Mod+Z, Mod+Y |
 | Bold, italic, inline code | Mod+B, Mod+I, Mod+E |

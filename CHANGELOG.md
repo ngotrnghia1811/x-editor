@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### View modes: Editor, Source, and Side by side (unit 28B)
+
+- New (user request: "Cant change mode to markdown source (need 3 mode (source, editor, side-by-side))"): three view modes. **Editor** shows the editor only. **Source** shows the Markdown of the document in one editable text column. **Side by side** shows the source on the left and the editor on the right, and both are editable.
+- The switch sits at the right end of the toolbar, with three parts: ¶ Editor, M↓ Source, and ◫ Side by side. Point at a part to see its name. `Mod+Shift+E` moves to the next mode. New palette commands: **View: Editor**, **View: Source**, **View: Side by side**, **View: Next mode**, and **Copy the document as Markdown**.
+- The mode is a setting of each machine and each iPad, for all documents. It stays after a restart. The first mode is **Editor**.
+- Type Markdown in the source. After a pause of 0.6 seconds, the document takes the change, and the source shows the standard form of the Markdown where it differs, for example `* item` for `+ item`. The cursor stays in its place. An edit from the editor or from another machine shows in the source. When it arrives while you type, the source keeps both texts.
+- Undo in the source undoes only what you typed in the source, and undo in the editor only what you typed in the editor.
+- Markdown that the editor has no place for, for example a link reference definition, stays in the source with a note above it. The document does not get that text.
+- In Source mode, the formatting buttons are off, `Mod+F` searches the source, and **Go to heading** puts the cursor on the heading line.
+- In a window narrower than 680 pixels for the editor area, for example an iPad in portrait, **Side by side** puts the source above the editor.
+- Removed: the read-only source pane, its **M↓** button, and its command **Toggle Markdown source**. Its **Copy** button is now above the source, and `Mod+Shift+E` now moves to the next mode. A machine with the pane open starts in **Side by side** once.
+- Changed: focus mode keeps the view mode. Before, it hid the source pane.
+- The app loads about 225 kB more JavaScript at startup (86 kB gzip), for the Markdown language of CodeMirror.
+- Fix: the `verify-desktop` row "Typing and backspace work" read the text right after the third Backspace, and failed once. It now waits up to 2 seconds for the text.
+- New checks: `node scripts/verify-view-modes-browser.mjs` (23 rows, Chromium and the WebKit iPad profile), and 9 rows more in `pnpm verify-desktop` (130 rows).
+
 ### Tags, Cmd+click links, group delete and drag, and two fixes (unit 28A)
 
 - New: tags. Type `#tag` in the text, the same form as in Obsidian. A tag starts with `#` and a letter, and can hold letters of every language, digits, `-`, `_`, and `/` (nested tags such as `#project/x`). `#Work` and `#work` are one tag. A `#` in code, in a link, in a web address, or after a letter makes no tag.

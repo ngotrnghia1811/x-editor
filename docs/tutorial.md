@@ -518,6 +518,31 @@ that belong together, across groups.
 - The commands **Show tags** and **Show documents with a tag** are in `Mod+P`.
 - **Export Markdown** keeps each tag as `#tag` text.
 
+## 25. View modes
+
+The switch at the right end of the toolbar shows the document in three
+ways: ¶ **Editor**, M↓ **Source**, and ◫ **Side by side**. Point at a part
+of the switch to see its name.
+
+1. Open a document, and click ◫ **Side by side**. The Markdown of the document shows on the left, and the editor on the right.
+2. Click in the source, and type `## Shopping` on a new line. Stop typing. After about 0.6 seconds, the editor shows the heading.
+3. Type `+   milk` on a new line, and stop. The source changes it to `* milk`, the standard form, and the cursor stays at the end of the line.
+4. Click in the editor, and type a word. The word shows in the source.
+5. Click M↓ **Source**. The source fills the column, and the formatting buttons of the toolbar turn off.
+6. Press `Mod+Shift+E` to go to the next mode. Press it again to come back to **Editor**.
+
+![Side by side: the Markdown source on the left, the editor on the right](images/view-modes.png)
+
+- The mode is a setting of each machine and each iPad, for all documents. It stays after a restart. The first mode is **Editor**.
+- The palette has **View: Editor**, **View: Source**, **View: Side by side**, and **View: Next mode**.
+- In a narrow window, for example an iPad in portrait, **Side by side** puts the source above the editor. Both stay editable.
+- An edit from another machine that arrives while you type in the source goes into the source too. The source keeps your text and the other text.
+- `Mod+Z` in the source undoes only what you typed in the source. `Mod+Z` in the editor undoes only what you typed in the editor.
+- Markdown that the editor has no place for, for example a link reference definition `[ref]: https://…`, stays in the source with a note above it. The document does not get that text.
+- In **Source**, `Mod+F` opens the search of the source, and **Go to heading** in `Mod+P` puts the cursor on the heading line.
+- **Copy** above the source copies the Markdown for use outside x-editor. A link to a document becomes its title. **Copy the document as Markdown** in `Mod+P` does the same in every mode.
+- The `[[` list of documents and the tag list do not open in the source. Type the link `[Title](x-editor://doc/<id>)` or the tag `#tag` as text.
+
 ## Reference
 
 ### Title field
@@ -555,7 +580,7 @@ that belong together, across groups.
 
 ### Focus mode
 
-- Press `Mod+Shift+Enter`, or run **Enter focus mode**, to hide the list, the toolbar, the status rows, and the source pane.
+- Press `Mod+Shift+Enter`, or run **Enter focus mode**, to hide the list, the toolbar, and the status rows. The view mode stays, so **Source** and **Side by side** keep the source.
 - Press Escape, press the same keys again, or click **Exit focus mode**, to leave it.
 - An Escape that closes a menu, the palette, or a form closes only that item.
 - The app remembers focus mode after a reload.
@@ -586,15 +611,15 @@ A theme that another machine chooses while the picker is open moves the
 - **Normal** keeps the wide strip left of the text.
 - **Minimal** makes the strip only as wide as the line numbers, or a narrow strip with the numbers off. The block handle then shows over the numbers, with its two buttons one above the other, while the pointer is on a line.
 - The left margin applies to this machine only. The title keeps the left edge of the text in both.
-- The source pane gets one number for each Markdown line, and each code block gets one number for each code line.
+- The Markdown source gets one number for each line, and each code block gets one number for each code line.
 - A copy and an export never hold the numbers.
 
-### Markdown source pane
+### View modes and the Markdown source
 
-- Press `Mod+Shift+E`, click **M↓** in the toolbar, or run **Toggle Markdown source**, to show the Markdown of the open document on the right.
-- The pane shows the same text as **Export**. It is read-only, and it follows every edit about 0.2 seconds later.
-- **Copy** in the pane copies the whole Markdown text.
-- The pane goes below the document when the editor area is narrower than 640 pixels.
+- The switch at the right end of the toolbar, the palette commands **View: Editor**, **View: Source**, and **View: Side by side**, and `Mod+Shift+E` change the mode. Step 25 shows each mode.
+- The source shows the stored form of the Markdown. A link to a document keeps its `x-editor://doc/<id>` address there.
+- The source takes the theme of the document, and its line numbers follow **Toggle line numbers**.
+- **Side by side** puts the source above the editor when the editor area is narrower than 680 pixels.
 
 ### Code blocks and paste
 
