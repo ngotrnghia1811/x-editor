@@ -1372,6 +1372,114 @@ async function runCodeCopyButtonCheck(rows, page, electronApp) {
   )
 }
 
+// Unit 27A: the facts of the line numbers of the open document. The gap
+// is from the right edge of each number to the first letter of a paragraph
+// or a heading, or to the left edge of any other block.
+function readNumberLayout(page) {
+  return page.evaluate(() => {
+    const view = document.querySelector("#editor-root .ProseMirror")
+    const blocks = [...(view?.children ?? [])].filter((child) => !child.matches(".ProseMirror-widget, .ProseMirror-gapcursor, .prosemirror-virtual-cursor"))
+    const rows = [...document.querySelectorAll(".x-block-gutter .x-block-number")]
+    const gaps = []
+    blocks.forEach((block, index) => {
+      const label = rows[index]?.querySelector("span")
+      if (!label || block.getBoundingClientRect().height === 0) return
+      const tag = block.tagName.toLowerCase()
+      let left = block.getBoundingClientRect().left
+      if (/^(p|h[1-6])$/.test(tag)) {
+        const text = document.createTreeWalker(block, NodeFilter.SHOW_TEXT).nextNode()
+        if (!text) return
+        const range = document.createRange()
+        range.setStart(text, 0)
+        range.setEnd(text, 1)
+        left = range.getBoundingClientRect().left
+      }
+      gaps.push(Math.round((left - label.getBoundingClientRect().right) * 10) / 10)
+    })
+    const style = view ? getComputedStyle(view) : null
+    const title = document.querySelector(".x-title-input")
+    const current = rows.filter((row) => row.classList.contains("is-current"))
+    const other = rows.find((row) => !row.classList.contains("is-current"))
+    const handle = document.querySelector('.milkdown-block-handle[data-show="true"]')?.getBoundingClientRect()
+    return {
+      numbers: rows.length,
+      gaps,
+      paddingLeft: style?.paddingLeft ?? "",
+      textLeft: view ? Math.round((view.getBoundingClientRect().left + Number.parseFloat(style.paddingLeft)) * 10) / 10 : 0,
+      titleLeft: title ? Math.round((title.getBoundingClientRect().left + Number.parseFloat(getComputedStyle(title).paddingLeft)) * 10) / 10 : 0,
+      size: rows[0]?.querySelector("span") ? getComputedStyle(rows[0].querySelector("span")).fontSize : "",
+      current: current.length,
+      currentColour: current[0] ? getComputedStyle(current[0]).color : "",
+      otherColour: other ? getComputedStyle(other).color : "",
+      textColour: style?.color ?? "",
+      handle: handle ? { left: Math.round(handle.left), right: Math.round(handle.right), width: Math.round(handle.width), height: Math.round(handle.height) } : null,
+    }
+  })
+}
+
+// Unit 27A: the user found the numbers too far from their text (about
+// 98 px). Each number now sits about 8 px left of its text, the text keeps
+// its place when the numbers turn on, the cursor block number shows in the
+// text colour, and Settings, Theme, has "Left margin: Normal or Minimal".
+// The checks before this one leave the numbers off.
+async function runLineNumberPlacementChecks(rows, page) {
+  const toggle = page.getByRole("button", { name: "Toggle line numbers" })
+  const paragraph = page.locator("#editor-root .ProseMirror > :is(p, h1, h2, h3, h4, h5, h6)").filter({ hasText: /\S/ }).first()
+  const off = await readNumberLayout(page)
+  await toggle.click()
+  await paragraph.click()
+  await page.waitForTimeout(400)
+  const on = await readNumberLayout(page)
+  addResult(
+    rows,
+    "Line numbers: each number sits about 8 px left of the first letter of its block at 0.8rem, and the text and the title keep their place when the numbers turn on",
+    on.gaps.length >= 2 && on.gaps.every((gap) => Math.abs(gap - 8) <= 3) && on.paddingLeft === "88px" && Math.abs(on.textLeft - off.textLeft) <= 0.5 && Math.abs(on.titleLeft - on.textLeft) <= 0.5 && on.size === "12.8px",
+    `gaps=${JSON.stringify(on.gaps)}, padding=${on.paddingLeft}, text left off=${off.textLeft} on=${on.textLeft}, title left=${on.titleLeft}, number size=${on.size}`,
+  )
+  addResult(
+    rows,
+    "Line numbers: the number of the block with the cursor shows in the text colour, the others in a dimmer colour",
+    on.current === 1 && on.currentColour === on.textColour && on.otherColour !== on.currentColour,
+    `current rows=${on.current}, current=${on.currentColour}, text=${on.textColour}, other=${on.otherColour}`,
+  )
+
+  await page.locator(".x-sidebar-settings-button").click()
+  const dialog = page.getByRole("dialog", { name: "Settings" })
+  await dialog.waitFor({ state: "visible", timeout: 5000 })
+  await page.locator(".x-settings-nav-item", { hasText: "Theme" }).click()
+  await page.getByRole("combobox", { name: "Left margin" }).selectOption("minimal")
+  await page.locator(".x-settings-close").click()
+  await dialog.waitFor({ state: "hidden", timeout: 5000 })
+  await page.waitForTimeout(400)
+  await paragraph.hover({ position: { x: 20, y: 6 } })
+  await page.waitForTimeout(600)
+  const minimal = await readNumberLayout(page)
+  const stored = await page.evaluate(() => localStorage.getItem("x-editor.left-margin"))
+  // Back to Normal through the palette, the other way to the setting.
+  await page.keyboard.press(`${MOD_KEY}+Shift+p`)
+  await page.keyboard.type("left margin: normal")
+  await page.keyboard.press("Enter")
+  await page.waitForTimeout(300)
+  const normalAgain = await readNumberLayout(page)
+  await toggle.click()
+  const padding = Number.parseFloat(minimal.paddingLeft)
+  addResult(
+    rows,
+    "Left margin Minimal (Settings, Theme): the strip is only as wide as the numbers, the title keeps the text edge, and the block handle shows stacked over the numbers; the palette sets Normal again",
+    stored === "minimal" &&
+      padding >= 24 &&
+      padding <= 32 &&
+      minimal.gaps.every((gap) => Math.abs(gap - 8) <= 3) &&
+      Math.abs(minimal.titleLeft - minimal.textLeft) <= 0.5 &&
+      minimal.textLeft < on.textLeft - 50 &&
+      minimal.handle !== null &&
+      minimal.handle.width <= 34 &&
+      minimal.handle.right <= minimal.textLeft &&
+      normalAgain.paddingLeft === "88px",
+    `stored=${stored}, padding=${minimal.paddingLeft}, gaps=${JSON.stringify(minimal.gaps)}, text left=${minimal.textLeft} (Normal ${on.textLeft}), title left=${minimal.titleLeft}, handle=${JSON.stringify(minimal.handle)}, padding after the palette command=${normalAgain.paddingLeft}`,
+  )
+}
+
 // Round 19, A1: the toolbar's roving tabindex used to take ArrowRight
 // inside the hub address field and move focus to Undo. This puts the
 // caret at the start of the field, presses ArrowRight, and reads where
@@ -3076,6 +3184,97 @@ async function runQuickOpenCheck(rows, page) {
   )
 }
 
+// Unit 27A: `Mod-p` opens one list of commands, documents, and text
+// matches, and a leading ">" keeps the commands. `Mod-Shift-p` opens the
+// same list with ">" typed. `runQuickOpenCheck` leaves the document
+// "Verify Quick Open Target" open, and the offline copy check made a
+// document with a word that only its text holds.
+async function runOneListPaletteChecks(rows, page) {
+  const suffix = Math.random().toString(36).slice(2, 8)
+  const word = `onelistword${suffix}`
+  const startRoom = await currentRoom(page)
+  await page.getByRole("button", { name: "New document", exact: true }).click()
+  await waitForRoomChange(page, startRoom)
+  const wordRoom = await currentRoom(page)
+  await page.locator(".x-title-input").fill(`Verify One List ${suffix}`)
+  await page.keyboard.press("Enter")
+  await page.keyboard.type(`The word ${word} is here.`)
+  await page.getByRole("button", { name: "New document", exact: true }).click()
+  await waitForRoomChange(page, wordRoom)
+  const rowsOf = () =>
+    page.locator(".x-palette-list > li").evaluateAll((items) =>
+      items.map((item) => ({
+        group: item.classList.contains("x-palette-group"),
+        label: item.querySelector(".x-palette-option-label")?.textContent ?? item.textContent,
+        shortcut: item.querySelector(".x-palette-option-shortcut")?.textContent ?? null,
+        mark: item.querySelector("mark")?.textContent ?? null,
+      })),
+    )
+  // WHY an input event and not a fill: a key press pauses the offline copy
+  // queue for 3 s, and the queue gives the search the text of the closed
+  // document.
+  const setQuery = (value) =>
+    page.locator(".x-palette-input").evaluate((input, text) => {
+      input.value = text
+      input.dispatchEvent(new Event("input"))
+    }, value)
+  await page.keyboard.press(`${MOD_KEY}+p`)
+  const opened = await page.locator(".x-palette-backdrop:not([hidden])").waitFor({ timeout: 5000 }).then(() => true, () => false)
+  let textRows = []
+  for (let attempt = 0; attempt < 40 && !textRows.some((row) => row.mark === word); attempt += 1) {
+    await setQuery(word)
+    textRows = await rowsOf()
+    if (!textRows.some((row) => row.mark === word)) await new Promise((resolve) => setTimeout(resolve, 500))
+  }
+  await setQuery("quick open target")
+  const titleRows = await rowsOf()
+  await setQuery("open the trash")
+  const commandRows = await rowsOf()
+  await setQuery(">quick open target")
+  const filtered = await rowsOf()
+  await setQuery(`Verify One List ${suffix}`)
+  await page.keyboard.press("Enter")
+  const switched = await page.waitForFunction((room) => new URL(location.href).searchParams.get("room") === room, wordRoom, { timeout: SYNC_TIMEOUT_MS }).then(() => true, () => false)
+  if (await page.locator(".x-palette-backdrop").isVisible()) await page.keyboard.press("Escape")
+  addResult(
+    rows,
+    "Command palette one list: Mod-p lists commands, then documents by title, then text matches, a leading > keeps commands only, and Enter on a document opens it",
+    opened &&
+      textRows.some((row) => row.group && row.label === "Text matches") &&
+      textRows.some((row) => row.mark === word) &&
+      titleRows.some((row) => row.group && row.label === "Documents") &&
+      titleRows.some((row) => !row.group && row.label === "Verify Quick Open Target") &&
+      commandRows[0]?.label === "Commands" &&
+      commandRows.some((row) => row.label === "Open the Trash") &&
+      filtered.length === 0 &&
+      switched,
+    `opened=${opened}, rows for the word=${JSON.stringify(textRows)}, rows for the title=${JSON.stringify(titleRows)}, rows for "open the trash"=${JSON.stringify(commandRows)}, rows for ">quick open target"=${JSON.stringify(filtered)}, Enter opened the document=${switched}`,
+  )
+
+  await page.locator("#editor-root .milkdown [contenteditable='true']").first().click()
+  await page.keyboard.press(`${MOD_KEY}+Shift+p`)
+  const commandMode = await page.locator(".x-palette-backdrop:not([hidden])").waitFor({ timeout: 5000 }).then(() => true, () => false)
+  const typed = await page.locator(".x-palette-input").inputValue()
+  const all = await rowsOf()
+  await page.keyboard.type("export")
+  const exportRows = await rowsOf()
+  await page.keyboard.press("Escape")
+  const keyText = process.platform === "darwin" ? "Cmd+S" : "Ctrl+S"
+  addResult(
+    rows,
+    "Command palette: Mod-Shift-p opens the same list in command mode, with > typed, only commands, and the key on each row that has one",
+    commandMode &&
+      typed === ">" &&
+      all.filter((row) => row.group).map((row) => row.label).join() === "Commands" &&
+      all.length > 40 &&
+      exportRows.some((row) => row.label === "Export Markdown" && row.shortcut === keyText),
+    `opened=${commandMode}, field="${typed}", groups=${JSON.stringify(all.filter((row) => row.group).map((row) => row.label))}, rows=${all.length}, rows for "export"=${JSON.stringify(exportRows)}`,
+  )
+  // The later checks expect the document that `runQuickOpenCheck` left
+  // open, with its heading first.
+  await reopenRoom(page, startRoom)
+}
+
 // Round 19, I4: while the hub is away, the panel explains the state and
 // shows "Retry now". This stops the test hub, reads the panel, starts the
 // hub again on the same port, and presses "Retry now".
@@ -3521,6 +3720,7 @@ async function main() {
     // Unit 26B: needs the test hub, for the sync of the Files rows.
     await runFilesChecks(rows, page, electronApp, { fakeDrive, filesDir, downloadsDir, userDataDir: electronUserDataDir, hub })
     await runQuickOpenCheck(rows, page)
+    await runOneListPaletteChecks(rows, page)
     await runRetryNowCheck(rows, page, hub)
     await runDiscoveryCheck(rows, page)
     const inProcessHubUrl = await runHubToggleOnCheck(rows, page, inProcessHubPort)
@@ -3536,6 +3736,7 @@ async function main() {
     await runLineNumbersCheck(rows, page)
     await runCodeBlockNumbersCheck(rows, page)
     await runCodeCopyButtonCheck(rows, page, electronApp)
+    await runLineNumberPlacementChecks(rows, page)
     await runSidebarResizeCheck(rows, page)
     await runFocusModeCheck(rows, page)
     await runPinCheck(rows, page)

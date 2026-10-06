@@ -47,6 +47,15 @@ const REAL_PORTS = new Set([17017, 17018])
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
+async function waitUntil(check, timeoutMs = TIMEOUT_MS) {
+  const end = Date.now() + timeoutMs
+  while (Date.now() < end) {
+    if (await check()) return true
+    await sleep(100)
+  }
+  return false
+}
+
 function freePort() {
   return new Promise((resolve, reject) => {
     const server = net.createServer()
@@ -258,6 +267,30 @@ async function main() {
       `room ${room}, text on the hub ${JSON.stringify(hubText.slice(0, 160))}, WebSockets of the page: ${socketUrls.length}, all on wss://localhost:${webPort}=${socketUrls.every((url) => url.startsWith(`wss://localhost:${webPort}/`))}, the room socket opened=${socketUrls.includes(roomSocket)}`,
     )
 
+    // Unit 27A: the one list of the palette on the iPad. iPadOS can keep a
+    // Cmd key for itself, so the sidebar row "Search and commands" is the
+    // way that always works. Playwright WebKit on macOS sends the key to the
+    // page, so the key row only records what WebKit does here. A real iPad
+    // with a hardware keyboard is not verified.
+    {
+      await page.locator(".milkdown .ProseMirror").click()
+      await page.keyboard.press("Meta+p")
+      const byKey = await page.locator(".x-palette-backdrop:not([hidden])").waitFor({ timeout: 3000 }).then(() => true, () => false)
+      if (byKey) await page.keyboard.press("Escape")
+      await page.locator(".x-sidebar-palette-row").tap()
+      const byTap = await page.locator(".x-palette-backdrop:not([hidden])").waitFor({ timeout: 5000 }).then(() => true, () => false)
+      await page.locator(".x-palette-input").fill("Typed on the iPad")
+      const groups = await page.locator(".x-palette-group").allTextContents()
+      const textRow = await page.locator(".x-palette-option .x-palette-option-snippet mark").first().textContent().catch(() => null)
+      await page.keyboard.press("Escape")
+      const box = await page.locator(".x-sidebar-palette-row").boundingBox()
+      add(
+        "The palette opens on the iPad from the Search and commands row with a tap, and lists the text match of the open document; Cmd+P in Playwright WebKit is recorded",
+        byTap && groups.includes("Text matches") && textRow === "Typed on the iPad" && (box?.height ?? 0) >= 30,
+        `tap opened=${byTap}, groups=${JSON.stringify(groups)}, marked match=${JSON.stringify(textRow)}, row height=${box ? Math.round(box.height) : 0} px, Meta+P in Playwright WebKit opened=${byKey}`,
+      )
+    }
+
     // Row 6: an upload from the web app reaches the fake Drive through the hub.
     // A real PNG (the 512 pixel app icon), so the inline image can decode.
     const sourceFile = path.join(work, "ipad-photo.png")
@@ -338,6 +371,39 @@ async function main() {
       `image ${JSON.stringify(image)}, Drive id ${stored?.id ?? "none"}`,
     )
 
+    // Unit 27A: Remove on the iPad moves the Drive file to the Drive trash
+    // through the hub, and Undo moves it back from the Drive trash.
+    {
+      await page.locator(".x-sidebar-files-row").click()
+      const removeRequests = []
+      const onRequest = (request) => {
+        const pathname = new URL(request.url()).pathname
+        if (pathname.startsWith("/files/remove/") || pathname.startsWith("/files/restore/")) removeRequests.push(`${request.method()} ${pathname}`)
+      }
+      page.on("request", onRequest)
+      await page.getByRole("button", { name: "Remove ipad-photo.png" }).click()
+      const trashed = await waitUntil(() => fakeDrive.file(stored?.id)?.trashed === true)
+      const rowGone = await page.locator(".x-files-row", { hasText: "ipad-photo.png" }).waitFor({ state: "detached", timeout: TIMEOUT_MS }).then(() => true, () => false)
+      const toast = ((await page.locator(".x-undo-toast").textContent()) ?? "").trim()
+      const removeMessage = await page.locator(".x-files-message:not([hidden])").textContent().catch(() => null)
+      await page.locator(".x-undo-toast").getByRole("button", { name: "Undo" }).click()
+      const restored = await waitUntil(() => fakeDrive.file(stored?.id)?.trashed === false)
+      const rowBack = await page.locator(".x-files-row[data-state='ready']", { hasText: "ipad-photo.png" }).waitFor({ timeout: TIMEOUT_MS }).then(() => true, () => false)
+      const synced = (await readRemoteFileRows(plainHubUrl)).rows.some((row) => row.name === "ipad-photo.png" && row.driveId === stored?.id)
+      page.off("request", onRequest)
+      add(
+        "Remove on the web app moves the Drive file to the Drive trash through the hub, and Undo brings back the file and the synced row",
+        trashed && rowGone && restored && rowBack && synced && removeRequests.length === 2 && !String(removeMessage ?? "").includes("desktop app only"),
+        `trashed=${trashed}, row gone=${rowGone}, toast ${JSON.stringify(toast)}, restored=${restored}, row back=${rowBack}, row on the hub=${synced}, requests ${JSON.stringify(removeRequests)}, Files message ${JSON.stringify(removeMessage)}`,
+      )
+      await page.locator(".x-sidebar-item.is-current .x-sidebar-item-title").click()
+      await page.waitForSelector(".milkdown .ProseMirror", { timeout: TIMEOUT_MS })
+    }
+    const imageCached = await page.evaluate(async (driveId) => {
+      const cache = await caches.open("x-editor-images")
+      return (await cache.keys()).map((request) => new URL(request.url).pathname).includes(`/files/image/${driveId}`)
+    }, stored?.id)
+
     // The offline copy: a document of another machine, never opened here.
     const remoteId = randomUUID()
     const remoteWord = `remotecopy${Date.now().toString(36)}`
@@ -373,6 +439,26 @@ async function main() {
       "After the hub stops, a reload opens the app shell from the service worker and shows the document from IndexedDB",
       fromWorker && shown.includes(word) && label !== "Synced",
       `navigation from the service worker=${fromWorker}, status ${reload?.status()}, editor text ${JSON.stringify(shown.slice(0, 120))}, connection label ${JSON.stringify(label)}`,
+    )
+
+    // Unit 27A: the image of row 9 shows again with no hub, from the image
+    // cache of the service worker. The reload keeps the room of the page,
+    // the document with the image.
+    const offlineImage = await page
+      .waitForFunction(
+        () => {
+          const element = [...document.querySelectorAll(".milkdown img")].find((candidate) => candidate.src.includes("/files/image/"))
+          return element && element.complete && element.naturalWidth > 0 ? { src: element.src, width: element.naturalWidth } : null
+        },
+        undefined,
+        { timeout: TIMEOUT_MS },
+      )
+      .then((handle) => handle.jsonValue())
+      .catch(() => null)
+    add(
+      "After the hub stops and the page reloads, the image that the web app showed before still shows, from the image cache of the service worker",
+      imageCached && offlineImage !== null && offlineImage.width === 512,
+      `image in the cache x-editor-images before the stop=${imageCached}, image after the reload ${JSON.stringify(offlineImage)}`,
     )
 
     await page.locator(".x-sidebar-item-title", { hasText: "Written on the Mac" }).click()
