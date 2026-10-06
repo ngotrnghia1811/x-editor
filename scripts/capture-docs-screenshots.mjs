@@ -660,6 +660,26 @@ async function main() {
     if (bedsFolded) await shot(page, "folds.png")
     record("Folds: a folded heading with its marker, a toggle block, and the guides of a nested list", bedsFolded, `"Beds" folded=${bedsFolded}`)
 
+    // 17b. Unit 28D: the print of the same document, which "Export as PDF"
+    // writes: the title on top, the folded section open, and no app chrome.
+    // A page of 760 px width stands for the paper.
+    await page.setViewportSize({ width: 760, height: 760 })
+    // The paper margin of 2 cm shows only on paper, so the image gets a white
+    // border of its own.
+    const paperMargin = await page.addStyleTag({ content: "@media print { body { padding: 40px !important; box-sizing: border-box; } }" })
+    await page.emulateMedia({ media: "print" })
+    await page.waitForTimeout(300)
+    const printShown = await page.evaluate(() => {
+      const title = document.querySelector(".x-print-title")
+      const sidebar = document.querySelector("#sidebar-root")
+      return title instanceof HTMLElement && getComputedStyle(title).display !== "none" && sidebar instanceof HTMLElement && getComputedStyle(sidebar).display === "none" && (document.querySelector("#editor-root .ProseMirror")?.textContent ?? "").includes("Bed two gets straw.")
+    })
+    if (printShown) await shot(page, "print-preview.png")
+    await paperMargin.evaluate((element) => element.remove())
+    await page.emulateMedia({ media: "screen" })
+    await page.setViewportSize(VIEWPORT)
+    record("Export as PDF: the print of a document with a fold shows the title, the folded section, and no app chrome", printShown, `print media shown=${printShown}`)
+
     // 18. Unit 28C: the Page setup section of Settings.
     await page.keyboard.press("ControlOrMeta+Shift+p")
     await page.locator(".x-palette-input").fill(">Open page setup")
