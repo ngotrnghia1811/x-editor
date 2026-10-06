@@ -373,6 +373,32 @@
   - The versions of a deleted room take disk space for up to 90 days.
   - The test hooks: `X_EDITOR_VERSION_GAP_MS` sets the save gap, and the hub options `now`, `versionThinIntervalMs`, and `versionCapBytes` move the clock, the timer, and the cap in tests.
 
+## Decision 13: Links between documents by id, with an alias rule for a new id, and a backlink index from the offline copy
+
+- **Status:** Accepted, 2026-10-06 (Unit 27C).
+- **Decision:**
+  - Stored form (user choice, 2026-10-05): a normal Markdown link, `[Title](x-editor://doc/<id>)`. The text is the title at the time of the insert. The link goes to the id, so a rename never breaks it. The user types `[[` to pick the document.
+  - Draw: the link mark of Milkdown keeps its parser and its serializer. A narrow extension of its `toDOM` (`packages/editor/src/links/link-schema.ts`) keeps the address of a document link only, for an id of 1 to 128 letters, digits, `-`, and `_`. Every other address still goes through `sanitizeLinkHref`.
+  - Open: a click on a document link, or the palette command, opens the target through the same path as the document list. The desktop window refuses the address for a navigation and for the system browser (Decision 7).
+  - Alias rule: a trash restore and the undo of a delete give a document a NEW id (Decision 9 and the trash of unit 24B). The new index entry keeps the old ids in `formerIds`, at most 20. A link resolves to the id itself, else to the newest entry that lists the id in `formerIds`, else it shows as broken. The hub trash keeps `formerIds` with the item, and a restore answers with the old room name and the earlier ids.
+  - Backlink index: in the memory of each window. The offline copy queue (Decision 8) reads the links of each document in the same pass as its search text. The open document gives its links 300 ms after each change. The "Linked from" panel below the document lists the sources for the id of the open document and its former ids. A source that is not in the list, and the open document itself, never show.
+  - Export (user choice): Export Markdown and the Copy button of the source pane write a document link as its text only.
+- **Reasons:**
+  - A Markdown link keeps the file readable in any Markdown tool, and the title as text reads well in the export. The `[[Title]]` syntax of Obsidian breaks on a rename and is not CommonMark.
+  - The sanitizer of Milkdown drew the address as an empty one, so the page could not tell which document a link named. The parser and the serializer already kept the address, so a change of the draw step alone fixes it, and the sanitizer keeps its job for every other address.
+  - The new id of a restore keeps a restore safe from a late removal of the old room on another machine. An alias in the synced index keeps that rule, and keeps every old link working on every machine.
+  - The offline copy already opens every document for the search. The links come from the same read, so the panel costs no second pass and no second synced copy that can disagree with the text. Measured at 200 documents with 1,000 links: about 2.6 ms more than the text alone, and about 177 KiB of snippets.
+- **Rejected alternatives:**
+  - A link by title: a rename breaks it, and two documents can have the same title.
+  - An update of every link at a restore: it writes into documents that the user did not open, on one machine, while other machines can still hold the old text.
+  - Backlinks in the synced index: a second copy of the links, written by each machine that edits, which can disagree with the text.
+  - A full replacement of the link mark: it must copy the parser and the serializer of Milkdown, and it drifts at the next update.
+- **Consequences:**
+  - The panel lists only the documents that the offline copy of this machine read. A new machine shows the full list after its first pass.
+  - The link text does not follow a rename of the target. The panel and the click use the id.
+  - A hub older than unit 27C sends no former ids at a restore, so a link to the old id then shows as broken.
+  - Markdown text with the stored form, for example the text of the source pane that the user selects by hand, carries an address that only x-editor opens.
+
 ## Markdown fidelity contract
 
 - `remark-stringify` promises compatibility with the Markdown format. It does not promise byte-for-byte stability. Read every "Yes" in this table as "yes, subject to the idempotency test required in Decision 5."

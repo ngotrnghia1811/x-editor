@@ -24,6 +24,7 @@ Version 1.0.0. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
   - A document list with pin, rename, and delete.
   - Undo for a delete, and a Trash that keeps a deleted document for 30 days.
   - A version history of each document on the hub, thinned like Time Machine, with a preview that marks the changes and a Restore that you can undo.
+  - Links between documents: type `[[` to pick a document. A link never breaks on a rename, and a **Linked from** panel below each document lists the documents that link to it.
   - One list for everything on `Mod+P`: every command, the documents by title, and the text matches of every document. When a title matches, the documents come first. Type `>` first for commands only, or press `Mod+Shift+P`. Each command shows its key.
   - The **Search and commands** row at the top of the document list opens the same list, for a touch screen.
   - One Settings dialog for the hub connection, the theme, the offline copy, File storage, the keyboard shortcuts, and About. Open it with the gear (⚙) at the top of the document list, or with `Mod+,`.
@@ -256,6 +257,23 @@ never loses text for good. Open the document, press `Mod+P`, and run
 - **Restore this version** first saves the document as a version, then puts the old text back. Every machine gets the old text. To undo the restore, restore the version **Before a restore** at the top of the list.
 - The versions stay on the disk of the hub machine only. Google Drive storage does not hold them.
 
+## Links between documents
+
+A link goes to another document of your list. A link keeps working after a
+rename, a trash restore, or the undo of a delete.
+
+![A link to another document, and the Linked from panel below the document](docs/images/links.png)
+
+- Type `[[` in the text. A list of your other documents opens at the cursor. Type a part of a title to filter the list.
+- Use ArrowDown and ArrowUp to move, and Enter to insert the link. Escape closes the list and keeps the typed text.
+- The link shows the title of the document at the time you inserted it. The Markdown is `[Title](x-editor://doc/<id>)`.
+- A click on the link opens the document in the same window. The palette command **Open the linked document at the cursor** does the same with the keyboard.
+- The command **Insert link to a document** types `[[` for you.
+- Below the text of each document, the **Linked from** panel lists each document with a link to it, with the text around the link. A click on a row opens that document and selects the link. The panel hides when no document links to the open one.
+- The command **Show linked documents** puts the focus on the first row of the panel.
+- A link to a deleted document shows with a line through. A click on it tells you that the document was deleted. Restore the document from the Trash, and the link works again.
+- **Export Markdown** and the **Copy** button of the source pane write a link as its title only, because the `x-editor://` address works only inside x-editor.
+
 ## Keyboard shortcuts
 
 `Mod` is Cmd on macOS and Ctrl on Ubuntu.
@@ -296,6 +314,8 @@ heading, `- ` for a list, `> ` for a quote, or `**text**` for bold.
 - No auto-update. Use `pnpm install-fleet`, or build again.
 - A new machine adds one empty `Untitled` document to the shared list at its first start.
 - The version history needs a connection to the hub. A restore changes the text of the document only. The title stays, unless the title comes from the first heading. The theme stays.
+- The **Linked from** panel lists the documents that this machine has in its offline copy. A document that the offline copy did not read yet shows after its first read.
+- A link keeps the title of the time you inserted it. A rename of the target does not change the link text.
 
 ## More documentation
 

@@ -408,9 +408,33 @@ async function main() {
       removed: [...document.querySelectorAll(".x-history-preview del")].map((element) => element.textContent),
     }))
     await page.keyboard.press("Escape")
+
+    // 10c. Unit 27C: links between documents. "Tomato soup" gets a link to
+    // "Weekly plan" through the [[ picker, so the panel of "Weekly plan"
+    // lists it. "Weekly plan" then gets a link to "Tomato soup", so the image
+    // shows a link and the panel together.
+    const typeLink = async (before, query) => {
+      await page.keyboard.type(before, { delay: KEY_DELAY_MS })
+      await page.keyboard.type(`[[${query}`, { delay: KEY_DELAY_MS })
+      const picked = await waitTrue(page.locator(".x-link-picker:not([hidden]) .x-link-picker-option").first().waitFor({ timeout: TIMEOUT_MS }))
+      await page.keyboard.press("Enter")
+      await page.waitForTimeout(ENTER_PAUSE_MS)
+      return picked
+    }
+    await page.locator("#editor-root .ProseMirror p", { hasText: "Serve it warm." }).click()
+    await page.keyboard.press("End")
+    const soupLinked = await typeLink(" Plan it on the ", "Weekly")
+    await page.waitForTimeout(500)
     // The steps below use "Weekly plan" again.
     await page.locator(".x-sidebar-item-title", { hasText: "Weekly plan" }).click()
     await page.locator("#editor-root .ProseMirror", { hasText: "Small steps every day." }).waitFor({ timeout: TIMEOUT_MS })
+    await page.locator("#editor-root .ProseMirror p", { hasText: "Small steps every day." }).click()
+    await page.keyboard.press("End")
+    const weeklyLinked = await typeLink(" Friday dinner: ", "Tomato")
+    const panelShown = await waitTrue(page.locator(".x-backlinks:not([hidden]) .x-backlinks-row").first().waitFor({ timeout: TIMEOUT_MS }))
+    await page.mouse.move(5, 5)
+    if (soupLinked && weeklyLinked && panelShown) await shot(page, "links.png")
+    record("A link through the [[ picker, and the Linked from panel below the document", soupLinked && weeklyLinked && panelShown, `link in Tomato soup=${soupLinked}, link in Weekly plan=${weeklyLinked}, panel shown=${panelShown}`)
     record(
       "The History dialog shows a version with the added text green and the removed text red",
       versionSaved && marked && marks.added.some((text) => text.includes("onion")) && marks.removed.some((text) => text.includes("garlic")),

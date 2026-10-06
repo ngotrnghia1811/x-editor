@@ -410,6 +410,29 @@ iPad.
 - With no hub, the dialog says so and shows no version.
 - The versions stay on the disk of the hub machine only. Google Drive storage (step 18) does not hold them.
 
+## 21. Link one document to another
+
+A link goes to another document of your list. It works in the desktop app,
+in a browser, and on the iPad with a keyboard.
+
+1. Open the document that gets the link, and put the cursor in a paragraph.
+2. Type `[[`. A list of your other documents opens below the cursor.
+3. Type a part of the title, for example `meet`. The list shows only the titles with that text.
+4. Press ArrowDown or ArrowUp to choose a document, and press Enter. The title of the document replaces `[[` and the typed text, as a link.
+5. Click the link. The linked document opens in the same window.
+6. Scroll to the end of the linked document. The **Linked from** panel shows the first document, with the text around the link.
+7. Click the row in the panel. The first document opens, with the link selected.
+
+![A link to another document, and the Linked from panel below the document](images/links.png)
+
+- Escape closes the list, and the typed text stays.
+- With the keyboard, press `Mod+P` and choose **Insert link to a document**, **Open the linked document at the cursor**, or **Show linked documents**.
+- The link goes to the document, not to its title. A rename of the document keeps the link. The link text stays as you inserted it.
+- A trash restore and the undo of a delete give the document a new address. The old links still open it.
+- A link to a deleted document shows with a line through. A click on it shows a message, and nothing changes.
+- The panel hides when no document links to the open one.
+- **Export Markdown** writes a link as its title only.
+
 ## Reference
 
 ### Title field

@@ -82,7 +82,7 @@ that every native binary exists on disk.
 | `pnpm drive-login` | Asks Google for the Drive token of the hub. |
 | `pnpm drive-verify` | Writes, compacts, restores, and deletes real Drive chunks. |
 | `pnpm diagnostics` | Runs the webview diagnostics of ADR Decision 7. |
-| `pnpm verify-desktop` | Checks the Electron app on this machine (91 rows). |
+| `pnpm verify-desktop` | Checks the Electron app on this machine (99 rows). |
 | `pnpm verify-fleet` | Checks all three machines (46 rows). |
 | `pnpm verify-fleet-sigint` | Tests Ctrl+C of `verify-fleet` with fake machines. |
 | `pnpm verify-appimage` | Builds and checks the AppImage on the Ubuntu machine (29 rows). |
@@ -266,6 +266,22 @@ delete across a reload and a quit.
 - A document that leaves the list is never copied. A copy that runs for it stops, and the local copy goes.
 - A copy only reads from the hub (`replicate-room` of `packages/sync`). It sends the state vector and never sends an update, so it cannot bring back a document that another machine deleted.
 - The search text of each document stays in the memory of the window. The queue reads it when it copies the document.
+- Unit 27C: the same read gives the links of the document (`extractPlainTextWithLinks` in `search/plain-text.ts`). The backlink index takes them (see "Links between documents").
+
+### Links between documents
+
+Unit 27C. ADR 0001, Decision 13, holds the reasons.
+
+- The stored form is a normal Markdown link: `[Title](x-editor://doc/<id>)`. The text is the title of the target at the time of the insert. The id is the room name of the target. The editor accepts an id of 1 to 128 letters, digits, `-`, and `_`, that starts with a letter or a digit (`links/document-link.ts`). Any other `x-editor:` address is not a document link.
+- The Markdown parser, the serializer, and the Yjs binding keep any address. Only the `toDOM` of the link mark of Milkdown runs `sanitizeLinkHref`, which knows no `x-editor:` address. `links/link-schema.ts` extends the link mark (`linkSchema.extendSchema`) and keeps the address of a document link only, with the class `x-doc-link` and the attribute `data-x-doc-id`. Every other address still goes through the sanitizer.
+- `links/document-links-plugin.ts` holds four ProseMirror plugins: the `[[` picker, the click, the broken style (an inline decoration with the class `x-doc-link-broken`), and a guard. The guard puts a document link back when the edit form of the Crepe link tooltip replaced it with an empty address.
+- A click on a document link opens the target through the same path as a click in the document list. The desktop window never navigates to the address: `navigation-policy.ts` refuses it for a navigation and for the system browser.
+- Resolution (`resolveDocumentId` in `documents/document-index.ts`): the id itself while the index holds it. Else the entry that lists the id in `formerIds`, the newest such entry. Else the link is broken.
+- `formerIds` lives in the synced index entry. The undo of a delete adds the old id. A trash restore adds the old room name and the earlier ids, which the hub keeps in the JSON file of the trash item (`formerIds`) and sends back as `formerRoom` and `formerIds`. Each list keeps at most 20 ids.
+- The backlink index (`links/backlink-index.ts`) lives in the memory of the window. It maps each target id to the source documents and a snippet around each link. The offline copy queue fills it for every closed document. The open document gives its links 300 ms after each change. A document that leaves the list leaves the index.
+- The "Linked from" panel (`links/backlinks-panel.ts`) shows the sources for the id of the open document and its former ids, in the order of the document list. It shows no row for the open document itself, and none for a source that is not in the list.
+- Export Markdown and the Copy button of the source pane write a document link as its text only (`withoutDocumentLinks` in `links/link-logic.ts`). The source pane shows the stored form.
+- Cost at 200 documents, measured by `tests/backlink-index.test.ts` on this Mac: the text alone takes about 1.9 ms for all 200 documents, the text and the links into the index take about 4.5 ms (median of 5 runs), with 1,000 links and about 177 KiB of snippets as JSON.
 
 ## Google Drive tier
 
@@ -604,7 +620,7 @@ pnpm test
 pnpm build
 ```
 
-The unit tests after unit 27B: 1060 tests on this Mac (sync 24, editor 547, hub 344, desktop 145). The hub test of the real mkcert runs only on a machine with `/opt/homebrew/bin/mkcert`, so the other machines skip 1.
+The unit tests after unit 27C: 1090 tests on this Mac (sync 24, editor 573, hub 346, desktop 147). The hub test of the real mkcert runs only on a machine with `/opt/homebrew/bin/mkcert`, so the other machines skip 1.
 
 ### Checks in a real browser
 
@@ -623,6 +639,7 @@ Each script does these steps:
   - WebKit runs with `ignoreHTTPSErrors`, because Playwright WebKit trusts only the macOS trust store, and the test CA stays out of it. A row proves that WebKit refuses the page without the flag, and a row proves the chain in Node with the test CA.
 - `node scripts/verify-line-numbers-browser.mjs` checks the line numbers, the left margin, and the one list of the palette, with no hub, in Chromium at 1280 x 860 and in WebKit with the `iPad Pro 11 landscape` profile, in the themes `default` and `nord`. It measures the gap from each number to its text (8 px, within 3 px), the text and title edges, the colour of the cursor number, and the place of the block handle in Normal and Minimal. It also checks the code block and source pane numbers, `Mod+P` with its three groups, `>`, `Mod+Shift+P`, and the **Search and commands** row (31 rows). Unit 27B: Enter on a text match must select the word in a document with a list. It saves one screenshot of each layout. Pass `--out <dir>` to choose the folder.
 - `node scripts/verify-versions-browser.mjs` checks the version history (12 rows). It starts the hub of `packages/hub/dist` in the process of the script, with a save gap of 1.5 s and the TLS listener with a test certificate from openssl, and `vite preview` for Chromium. In Chromium it checks a version after an edit, the History dialog from `Mod+P`, the green and red marks with a contrast of at least 4.5 in all 14 themes, Restore with a second browser, the undo of a restore, Escape, and the messages with no hub and with a hub that does not answer. In WebKit with the `iPad Pro 11` profile over `https`, it checks the list, the preview, and Restore. Pass `--out <dir>` for the screenshots.
+- `node scripts/verify-links-browser.mjs` checks the links between documents (17 rows). It starts the hub of `packages/hub/dist` in the process of the script, with the TLS listener and a test certificate from openssl, and `vite preview` for Chromium. In Chromium it checks the `[[` picker with the keyboard, the stored link in the page, the source pane, and the hub, the export text, a click that opens the document in the same page, the "Linked from" panel, a rename and a reload, the hidden panel, the three palette commands, a live update from a second browser, the broken style and the message, and a link after a trash restore and after the undo of a delete. In WebKit with the `iPad Pro 11` profile over `https`, it checks the picker with a hardware keyboard, a tap on a link, the panel, and a broken link. Pass `--out <dir>` for the screenshots.
 - `node scripts/capture-docs-screenshots.mjs` makes the screenshots in `docs/images` again, with sample text only. Each image must be at most 1280 x 800 pixels and less than 200 KB, and all images together less than 3 MB. Pass `--out <dir>` to write them to another folder.
 
 Check that typed text survives a reload or a quit right after the last key,

@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Links between documents (unit 27C)
+
+- New: type `[[` in the text to pick another document. A list opens at the cursor. Typing filters it by title, the arrow keys move, Enter inserts the link, and Escape closes the list and keeps the typed text. The list has no row for the open document.
+- A link is a normal Markdown link with the title as its text: `[Title](x-editor://doc/<id>)`. It goes to the id, so a rename never breaks it. The link text stays as you inserted it.
+- A click on a link opens the document in the same window, in the desktop app, in a browser, and in the iPad web app. The window never navigates, and no system browser opens.
+- New: the **Linked from** panel below each document lists the documents that link to it, with the text around the link. A click on a row opens that document and selects the link. The panel hides when no document links here. It follows the offline copy of every document on this machine, and the edits of the open document.
+- A link to a deleted document shows muted, with a dashed underline and a line through. A click on it shows that the document was deleted, and offers no destructive action.
+- A trash restore and the undo of a delete give a document a new id. The index entry now keeps the old ids (`formerIds`), so the old links still open the document. The hub trash keeps them too, and a restore answers with `formerRoom` and `formerIds`.
+- New palette commands: **Insert link to a document**, **Open the linked document at the cursor**, and **Show linked documents**.
+- **Export Markdown** and the **Copy** button of the source pane write a document link as its title only. The source pane shows the stored link. Web links and Drive file links stay as they were.
+- Fix: the link mark drew a link with an unknown address as `<a href="">`. A document link now keeps its address in the page. Every other address still goes through the sanitizer of Milkdown.
+- New checks: `node scripts/verify-links-browser.mjs` (17 rows, Chromium and the WebKit iPad profile), and 8 rows in `pnpm verify-desktop` (99 rows).
+
 ### Version history (unit 27B)
 
 - New: the hub keeps old versions of each document. Run **Show version history** from `Mod+P` to see them.
