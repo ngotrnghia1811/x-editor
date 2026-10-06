@@ -1,4 +1,5 @@
 import {
+  CYCLE_VIEW_MODE_SHORTCUT,
   EXPORT_MARKDOWN_SHORTCUT,
   IMPORT_MARKDOWN_SHORTCUT,
   OPEN_FIND_REPLACE_SHORTCUT,
@@ -63,6 +64,12 @@ export const APP_COMMANDS = {
   // with the tag at the cursor, or the tags when the cursor is on no tag.
   "app:show-tags": { label: "Show tags" },
   "app:show-tag-documents": { label: "Show documents with a tag" },
+  // Unit 28B: the three view modes, and the key that moves to the next one.
+  // The command of the mode that shows now stays out of the list.
+  "app:view-editor": { label: "View: Editor" },
+  "app:view-source": { label: "View: Source" },
+  "app:view-side-by-side": { label: "View: Side by side" },
+  "app:view-next": { label: "View: Next mode", shortcut: CYCLE_VIEW_MODE_SHORTCUT },
 } as const satisfies Record<string, CommandSpec>
 
 export type AppCommandId = keyof typeof APP_COMMANDS
@@ -95,6 +102,9 @@ export const SESSION_COMMANDS = {
   // Unit 27C: opens the document of the link at the cursor, the same as a
   // Cmd+click (Ctrl+click) on the link (Unit 28A).
   "links:open-at-cursor": { label: "Open the linked document at the cursor" },
+  // Unit 28B: the same as the Copy button of the Markdown source, in every
+  // view mode. A document link becomes its title only.
+  "source:copy": { label: "Copy the document as Markdown" },
 } as const satisfies Record<string, CommandSpec>
 
 export type SessionCommandId = keyof typeof SESSION_COMMANDS

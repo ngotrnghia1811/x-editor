@@ -1,0 +1,118 @@
+import { handleRovingKeydown } from "../toolbar/roving-keys"
+import {
+  OLD_SOURCE_PANE_STORAGE_KEY,
+  parseStoredViewMode,
+  nextViewMode,
+  VIEW_MODE_LABELS,
+  VIEW_MODE_STORAGE_KEY,
+  VIEW_MODES,
+  type ViewMode,
+} from "./view-mode-logic"
+
+// Unit 28B: the one view mode of the page. `main.ts` creates it once. The
+// open document session shows its source and its editor by the mode, and
+// puts the switch at the right end of its toolbar.
+export interface ViewModeController {
+  get(): ViewMode
+  set(mode: ViewMode, how?: { focus?: boolean }): void
+  // The key: Editor, Source, Side by side, then Editor again.
+  cycle(): void
+  // Calls `listener` after each change of the mode.
+  subscribe(listener: (mode: ViewMode, how: { focus: boolean }) => void): () => void
+  // The three-part switch. The session moves it into its toolbar.
+  readonly switchElement: HTMLElement
+}
+
+// A browser in private mode can throw on `localStorage` access. Blocked
+// storage only means the default mode, Editor.
+function readStored(): ViewMode {
+  try {
+    const storage = window.localStorage
+    return parseStoredViewMode(storage.getItem(VIEW_MODE_STORAGE_KEY), storage.getItem(OLD_SOURCE_PANE_STORAGE_KEY))
+  } catch {
+    return "editor"
+  }
+}
+
+function writeStored(mode: ViewMode): void {
+  try {
+    window.localStorage.setItem(VIEW_MODE_STORAGE_KEY, mode)
+    // The old pane key has no use after the first start with the modes.
+    window.localStorage.removeItem(OLD_SOURCE_PANE_STORAGE_KEY)
+  } catch {
+    // See `readStored` above.
+  }
+}
+
+// `root` gets `data-view-mode`, which `view-mode.css` reads.
+export function createViewMode(root: HTMLElement): ViewModeController {
+  const listeners = new Set<(mode: ViewMode, how: { focus: boolean }) => void>()
+  let mode = readStored()
+
+  // A radio group: one Tab stop, the arrow keys move and choose, the same
+  // keys as the toolbar (`toolbar/roving-keys.ts`). WHY radios and not
+  // pressed buttons: exactly one mode is on at a time.
+  const group = document.createElement("div")
+  group.className = "x-view-switch"
+  group.setAttribute("role", "radiogroup")
+  group.setAttribute("aria-label", "View mode")
+
+  const radios = VIEW_MODES.map((value) => {
+    const button = document.createElement("button")
+    button.type = "button"
+    button.className = "x-view-switch-option"
+    button.dataset["mode"] = value
+    button.setAttribute("role", "radio")
+    button.textContent = VIEW_MODE_LABELS[value]
+    button.addEventListener("click", (event) => {
+      // A pointer click puts the focus into the text of the new mode. A
+      // key press on the switch keeps the focus on the switch.
+      set(value, { focus: event.detail > 0 })
+    })
+    return { element: button, value, isDisabled: () => false }
+  })
+  group.append(...radios.map((radio) => radio.element))
+
+  group.addEventListener("keydown", (event) => {
+    const moved = handleRovingKeydown(event, radios)
+    const next = radios.find((radio) => radio === moved)
+    if (!next) return
+    set(next.value, { focus: false })
+    next.element.focus()
+  })
+
+  function paint(): void {
+    root.dataset["viewMode"] = mode
+    for (const radio of radios) {
+      const checked = radio.value === mode
+      radio.element.setAttribute("aria-checked", String(checked))
+      radio.element.tabIndex = checked ? 0 : -1
+      radio.element.classList.toggle("is-active", checked)
+    }
+  }
+
+  function set(next: ViewMode, how: { focus?: boolean } = {}): void {
+    const focus = how.focus ?? true
+    if (next === mode) {
+      for (const listener of listeners) listener(mode, { focus })
+      return
+    }
+    mode = next
+    writeStored(mode)
+    paint()
+    for (const listener of listeners) listener(mode, { focus })
+  }
+
+  paint()
+
+  return {
+    get: () => mode,
+    set,
+    cycle: () => set(nextViewMode(mode)),
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    switchElement: group,
+  }
+}

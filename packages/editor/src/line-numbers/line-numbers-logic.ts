@@ -1,12 +1,12 @@
 // Round 22 (Unit 22C), line numbers: the parts with no DOM code, so
 // `tests/line-numbers-logic.test.ts` runs them under plain Node.
-// `line-numbers.ts`, `block-gutter.ts`, and `source-pane/source-pane.ts`
-// apply them.
+// `line-numbers.ts` and `block-gutter.ts` apply them. The Markdown source
+// of Unit 28B (`view-mode/source-view.ts`) draws its numbers with the gutter
+// of CodeMirror.
 
 export const LINE_NUMBERS_STORAGE_KEY = "x-editor.line-numbers"
 
-// Off unless the stored value is exactly "1", the same rule as the source
-// pane (`source-pane/source-pane-logic.ts`). Default: off.
+// Off unless the stored value is exactly "1". Default: off.
 export function parseStoredLineNumbers(raw: string | null): boolean {
   return raw === "1"
 }
@@ -242,27 +242,4 @@ export interface ResolvedPosLike {
 export function cursorBlockIndex(head: ResolvedPosLike, blockCount: number): number {
   if (blockCount <= 0) return -1
   return Math.min(Math.max(0, head.index(0)), blockCount - 1)
-}
-
-// One line of the Markdown text, for the source pane. `text` keeps the line
-// break at its end, so the lines joined together give back the exact
-// input, and the text that a reader copies from the pane is the Markdown.
-export interface SourceLine {
-  readonly number: number
-  readonly text: string
-}
-
-// A final line break ends the last line. It does not start a new, empty
-// line, the same way a text editor numbers the lines of a file.
-export function splitSourceLines(markdown: string): SourceLine[] {
-  if (markdown === "") return []
-  const lines: SourceLine[] = []
-  let start = 0
-  while (start < markdown.length) {
-    const end = markdown.indexOf("\n", start)
-    const stop = end === -1 ? markdown.length : end + 1
-    lines.push({ number: lines.length + 1, text: markdown.slice(start, stop) })
-    start = stop
-  }
-  return lines
 }

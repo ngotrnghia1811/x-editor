@@ -1,4 +1,5 @@
 import {
+  CYCLE_VIEW_MODE_SHORTCUT,
   EXPORT_MARKDOWN_SHORTCUT,
   IMPORT_MARKDOWN_SHORTCUT,
   OPEN_COMMAND_PALETTE_SHORTCUT,
@@ -45,6 +46,7 @@ export const WINDOW_SHORTCUT_ROWS: readonly ShortcutRow[] = [
   { label: "Import Markdown", shortcut: IMPORT_MARKDOWN_SHORTCUT },
   { label: "Paste as plain text", shortcut: PASTE_PLAIN_TEXT_SHORTCUT },
   { label: "Enter or leave focus mode", shortcut: TOGGLE_FOCUS_MODE_SHORTCUT },
+  { label: "Next view mode (Editor, Source, Side by side)", shortcut: CYCLE_VIEW_MODE_SHORTCUT },
 ]
 
 // The window keys first, then the toolbar keys in toolbar order. A key

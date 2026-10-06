@@ -3,7 +3,7 @@
 // line (`mdast-util-to-markdown`, the "unsafe" rule for "#" at a break),
 // because "# " there starts a heading. "#" and a letter is no heading in
 // CommonMark (a heading needs a space after its "#" marks), so the backslash
-// before a tag at the start of a line goes away. Export, the source pane,
+// before a tag at the start of a line goes away. Export, the Markdown source,
 // and its Copy button then write `#tag` the same as Obsidian reads it. No
 // DOM code here, so `tests/tag-markdown.test.ts` runs it under plain Node.
 

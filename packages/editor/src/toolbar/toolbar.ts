@@ -7,8 +7,10 @@ import { buildToolbarItems } from "./toolbar-items"
 // event. Without this, the next keystroke would go to the toolbar control
 // instead of the document, so every toolbar action returns focus to the
 // editor once it runs, matching how Word and Google Docs behave.
+// Unit 28B: in Source mode, the source takes the focus (`focusText`).
 function focusEditor(context: ToolbarContext): void {
-  context.ctx.get(editorViewCtx).focus()
+  if (context.focusText) context.focusText()
+  else context.ctx.get(editorViewCtx).focus()
 }
 
 export interface Toolbar {
@@ -94,9 +96,10 @@ export function createToolbar(context: ToolbarContext): Toolbar {
     })
     root.appendChild(select)
 
-    controls.push({ element: select, isDisabled: () => false })
+    controls.push({ element: select, isDisabled: () => item.isDisabled?.(context) ?? false })
     refreshers.push(() => {
       select.value = item.getValue(context)
+      select.disabled = item.isDisabled?.(context) ?? false
     })
   }
 

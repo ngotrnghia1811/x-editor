@@ -6,6 +6,10 @@ import { findReplacePluginKey, type FindReplaceMeta, type FindReplaceState } fro
 
 export interface FindReplacePanelOptions {
   ctx: Ctx
+  // Unit 28B: runs before the panel opens with `Mod-f`. A true result means
+  // that another search took the key, for example the search of the
+  // Markdown source in Source mode, and the panel stays closed.
+  openElsewhere?: () => boolean
 }
 
 export interface FindReplacePanel {
@@ -221,7 +225,11 @@ export function createFindReplacePanel(options: FindReplacePanelOptions): FindRe
   function onWindowKeydown(event: KeyboardEvent): void {
     const modifierPressed = event.metaKey || event.ctrlKey
     if (modifierPressed && event.key.toLowerCase() === "f") {
+      // Unit 28B: the search panel of the Markdown source took the key in
+      // the source already.
+      if (event.defaultPrevented) return
       event.preventDefault()
+      if (options.openElsewhere?.()) return
       open()
       return
     }

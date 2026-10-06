@@ -51,6 +51,9 @@ export function commandsFromToolbarItems(
       })
       continue
     }
+    // Unit 28B: a disabled list, for example the paragraph style in Source
+    // mode, gives no commands.
+    if (item.isDisabled?.(context) ?? false) continue
     for (const option of item.options) {
       commands.push({
         id: `toolbar:${item.id}:${option.value}`,

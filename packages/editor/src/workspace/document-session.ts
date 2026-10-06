@@ -22,7 +22,8 @@ import { firstLinkTo } from "../links/link-logic"
 import { extractPlainText, extractPlainTextWithLinks, type PlainTextWithLinks } from "../search/plain-text"
 import { revealWhenReady } from "../search/reveal-match"
 import { PASTE_PLAIN_TEXT_SHORTCUT } from "../editor/shortcuts"
-import { createFileTransferControls, readExportMarkdown, readSourceMarkdown, type ImportedDocumentSeed } from "../file-transfer/file-transfer-controls"
+import { createFileTransferControls, readExportMarkdown, type ImportedDocumentSeed } from "../file-transfer/file-transfer-controls"
+import { copyText } from "../clipboard/copy-text"
 import { findMatches } from "../find-replace/find-logic"
 import { replaceBodyWithVersion } from "../history/version-body"
 import { createFindReplacePanel } from "../find-replace/find-replace-panel"
@@ -36,7 +37,6 @@ import { buildCommands, familyCommand, SESSION_COMMANDS } from "../palette/comma
 import { commandsFromToolbarItems, type PaletteItem } from "../palette/palette-commands"
 import { isMacPlatform, matchesShortcut } from "../palette/palette-logic"
 import { createSaveIndicator } from "../save-indicator/save-indicator"
-import type { SourcePane } from "../source-pane/source-pane"
 import type { ThemePicker } from "../theme-picker/theme-picker"
 import type { ThemeDisplay } from "../theme-picker/theme-picker-logic"
 import { ThemeState, type ThemeName } from "../themes"
@@ -45,6 +45,8 @@ import { bodyEntryTransaction } from "../title/body-entry"
 import { createToolbar } from "../toolbar/toolbar"
 import { buildToolbarItems, type ToolbarContext } from "../toolbar/toolbar-items"
 import { createWordCountBar } from "../word-count/word-count-bar"
+import { createSourceSession } from "../view-mode/source-session"
+import type { ViewModeController } from "../view-mode/view-mode"
 import { describeError } from "./describe-error"
 
 export interface DocumentSessionOptions {
@@ -57,10 +59,11 @@ export interface DocumentSessionOptions {
   // below the document list. Each session only `attach()`es and
   // `detach()`es from it; it never creates or destroys the panel itself.
   outlinePanel: OutlinePanel
-  // Round 22: the read-only Markdown source pane. Owned by `main.ts` for
-  // the same reason as the outline panel. The session binds its export text
-  // to the pane and tells the pane about each change.
-  sourcePane: SourcePane
+  // Unit 28B: the view mode of the page, owned by `main.ts`, and the place
+  // of the Markdown source of this document. The session creates its
+  // source there, and puts the mode switch at the right end of its toolbar.
+  viewMode: ViewModeController
+  sourceRoot: HTMLElement
   // Round 22 (Unit 22C): the page-wide theme display and theme picker,
   // owned by `main.ts`. The session gives its committed theme to the
   // display, and binds the picker to its `ThemeState`.
@@ -282,7 +285,6 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
   const toolbarContext: ToolbarContext = {
     ctx: crepe.editor.ctx,
     themeState,
-    sourcePane: options.sourcePane,
     themePicker: { open: () => options.themePicker.open(themeState) },
     lineNumbers: options.lineNumbers,
   }
@@ -297,8 +299,13 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
     room,
     editorRoot,
     onImportFile: options.onImportFile,
+    beforeExport: () => source?.sync.flush(),
   })
   toolbar.element.appendChild(fileTransferControls.element)
+  // Unit 28B: the three-part switch of the view modes, at the right end of
+  // the toolbar. It is one element for the page, so each session moves it
+  // into its own toolbar.
+  toolbar.element.appendChild(options.viewMode.switchElement)
 
   // `toolbar.refresh()` otherwise only runs from `crepe.on("updated" |
   // "selectionUpdated")` below, both of which fire for a ProseMirror
@@ -315,9 +322,16 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
 
   let destroyed = false
 
+  // Unit 28B: the Markdown source of this document. It exists from the
+  // `createSourceSession` call below.
+  let source: ReturnType<typeof createSourceSession> | null = null
+
+  // Unit 28B: the text that takes the focus: the source in Source mode, and
+  // in Side by side when the source had the focus last.
   function focusSessionEditor(): void {
     if (destroyed) return
-    crepe.editor.ctx.get(editorViewCtx).focus()
+    if (source?.targetsSource()) source.view.focus()
+    else crepe.editor.ctx.get(editorViewCtx).focus()
   }
 
 
@@ -350,26 +364,18 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
   })
   wordCountBar.element.appendChild(connectionPanel.element)
 
-  const findReplacePanel = createFindReplacePanel({ ctx: crepe.editor.ctx })
+  // Unit 28B: in Source mode, `Mod-f` opens the search of the source.
+  const findReplacePanel = createFindReplacePanel({
+    ctx: crepe.editor.ctx,
+    openElsewhere: () => {
+      if (source?.mode() !== "source") return false
+      source.view.openSearch()
+      return true
+    },
+  })
   toolbarRoot.appendChild(findReplacePanel.element)
 
   options.outlinePanel.attach(crepe.editor.ctx)
-
-  // Round 22: the source pane shows the File export text of this document.
-  // WHY the `Y.Doc` update event and not `updated` below: Milkdown's
-  // listener plugin skips a transaction with `addToHistory: false`, and
-  // `ySyncPlugin` applies every remote edit that way. A real two-context
-  // browser check caught a pane that missed the edits of the other machine.
-  // The event fires for a local edit, a remote edit, and a change of the
-  // theme or the other frontmatter keys in `meta`, which live in the same
-  // `Y.Doc`.
-  const { sourcePane } = options
-  // Unit 27C: the pane shows the stored form, and its Copy button copies the
-  // export form, in which a document link is its text only.
-  sourcePane.attach(
-    () => readSourceMarkdown(crepe.editor.ctx, themeState, meta),
-    () => readExportMarkdown(crepe.editor.ctx, themeState, meta),
-  )
 
   // Round 22 (Unit 22C), a Unit 22B leftover: the same skip in Milkdown's
   // `updated` listener left the word count, the outline, the find panel,
@@ -402,16 +408,59 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
   // in another place and the blocks below move.
   const unsubscribeLeftMargin = options.leftMargin.subscribe(() => blockGutter.scheduleUpdate())
 
+  // Unit 28B: the Markdown source of this document, in `#source-root`.
+  // WHY the `Y.Doc` update event below tells it about each change, and not
+  // `updated`: Milkdown's listener plugin skips a transaction with
+  // `addToHistory: false`, and `ySyncPlugin` applies every remote edit that
+  // way. The event fires for a local edit, a remote edit, and a change of
+  // the theme or the other frontmatter keys in `meta`, which live in the
+  // same `Y.Doc`.
+  source = createSourceSession({
+    ctx: crepe.editor.ctx,
+    themeState,
+    meta,
+    root: options.sourceRoot,
+    viewMode: options.viewMode,
+    lineNumbers: options.lineNumbers,
+    onApplied: () => {
+      refreshAfterForeignChange()
+      onBodyChanged()
+    },
+    onSourceUpdate: () => {
+      if (source?.mode() === "source") toolbar.refresh()
+    },
+  })
+  toolbarContext.source = source.toolbarTarget
+  toolbarContext.focusText = focusSessionEditor
+  // The toolbar shows the buttons that work in the mode of now. A switch
+  // with the pointer, the palette, or the key puts the focus into the text
+  // of the new mode.
+  const unsubscribeViewMode = options.viewMode.subscribe((mode, how) => {
+    toolbar.refresh()
+    if (!how.focus || destroyed) return
+    if (mode === "source") source?.view.focus()
+    else if (mode === "editor") crepe.editor.ctx.get(editorViewCtx).focus()
+    else focusSessionEditor()
+  })
+  toolbar.refresh()
+  // Unit 28B: in Source mode, a jump to a heading goes to its line in the
+  // source. In Side by side, the editor jumps, and the source shows the
+  // same heading.
+  options.outlinePanel.setJumpHandler((_entry, index) => {
+    if (!source || source.mode() === "editor") return false
+    const start = source.view.headingStart(index)
+    if (start === null) return false
+    source.view.select(start, start)
+    return source.mode() === "source"
+  })
+
   const onDocUpdate = (_update: Uint8Array, origin: unknown): void => {
-    sourcePane.noteChange()
+    source?.noteDocumentChange()
     blockGutter.scheduleUpdate()
     options.onContentChange?.()
     if (isForeignDocChange(origin)) refreshAfterForeignChange()
   }
   syncClient.doc.on("update", onDocUpdate)
-  // The shortcut and the palette open the pane with no toolbar click, so
-  // the toolbar repaints the pressed state of its button here.
-  const unsubscribeSourcePane = sourcePane.subscribe(() => toolbar.refresh())
 
   // Section 2.6: title derivation and the `updatedAt` bump both ride the
   // same 5-second debounce, because both stem from "the body changed".
@@ -483,6 +532,10 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
     // reason are in `title/body-entry.ts`.
     focusEditorAtStart(): void {
       if (destroyed) return
+      if (source?.mode() === "source") {
+        source.view.focusAtStart()
+        return
+      }
       const view = crepe.editor.ctx.get(editorViewCtx)
       view.dispatch(bodyEntryTransaction(view.state))
       view.focus()
@@ -504,6 +557,14 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
     revealText(query: string): void {
       const needle = query.trim()
       if (needle.length === 0) return
+      // Unit 28B: in Source mode, the first match in the Markdown, with no
+      // case, the same rule as the search.
+      if (source?.mode() === "source") {
+        const at = source.view.readText().toLowerCase().indexOf(needle.toLowerCase())
+        if (at >= 0) source.view.select(at, at + needle.length)
+        else source.view.focus()
+        return
+      }
       const view = () => crepe.editor.ctx.get(editorViewCtx)
       revealWhenReady({
         // The same rule as the search: no case, and never across two blocks.
@@ -520,6 +581,12 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
 
     insertFile(insertion: FileInsertion): boolean {
       if (destroyed) return false
+      // Unit 28B: the Markdown goes in at the caret of the source in Source
+      // mode, and in Side by side when the source had the focus last.
+      if (source?.targetsSource()) {
+        source.view.insertAtCaret(insertion.kind === "link" ? `${insertion.markdown} ` : `![${insertion.alt}](${insertion.src})`)
+        return true
+      }
       if (insertion.kind === "link") {
         crepe.editor.action(insert(insertion.markdown, true))
         // A plain space after the chip, with no mark. WHY: with the caret at
@@ -540,6 +607,9 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
 
     restoreVersion(state: Uint8Array): void {
       if (destroyed) throw new Error("The document closed.")
+      // Unit 28B: the text typed in the source goes into the document first,
+      // so the version that the hub saves before the restore holds it.
+      source?.sync.flush()
       replaceBodyWithVersion(syncClient.doc, state)
       // The title of a document with no typed title follows its first
       // heading. Milkdown's `updated` listener skips a change from outside,
@@ -552,6 +622,13 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
     },
 
     revealDocumentLink(ids: readonly string[]): void {
+      if (source?.mode() === "source") {
+        const text = source.view.readText()
+        const found = ids.map((id) => text.indexOf(`x-editor://doc/${id})`)).filter((at) => at >= 0).sort((a, b) => a - b)[0]
+        if (found !== undefined) source.view.select(found, found + "x-editor://doc/".length)
+        else source.view.focus()
+        return
+      }
       const view = () => crepe.editor.ctx.get(editorViewCtx)
       const linkType = linkSchema.type(crepe.editor.ctx)
       revealWhenReady({
@@ -581,7 +658,7 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
       const state = connectionClient.connectionState.getState()
       const linkAtCursor = documentLinkAtCursor(crepe.editor.ctx, crepe.editor.ctx.get(editorViewCtx).state)
       const sessionCommands = buildCommands(SESSION_COMMANDS, {
-        "panel:find-replace": () => findReplacePanel.open(),
+        "panel:find-replace": () => (source?.mode() === "source" ? source.view.openSearch() : findReplacePanel.open()),
         "panel:export": () => fileTransferControls.exportDocument(),
         "panel:import": () => fileTransferControls.chooseImportFile(),
         "editor:paste-plain-text": () => void runPastePlainText(),
@@ -593,6 +670,17 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
           if (!openLinkPicker(crepe.editor.ctx.get(editorViewCtx))) options.onNotice("A link to a document goes in the text of a paragraph, a heading, or a list. Put the cursor there, outside code and outside a link.")
         },
         "links:open-at-cursor": linkAtCursor === null || !options.documentLinks ? null : () => options.documentLinks?.openLink(linkAtCursor),
+        // Unit 28B: the Copy button of the source, in every mode.
+        "source:copy": () => {
+          if (!source) return
+          if (source.mode() !== "editor") {
+            void source.view.copy()
+            return
+          }
+          void copyText(readExportMarkdown(crepe.editor.ctx, themeState, meta)).then((copied) =>
+            options.onNotice(copied ? "Copied the document as Markdown. Links to documents became plain titles." : "Copy failed. Open Source mode, select the text, and copy it with the keyboard."),
+          )
+        },
       })
       // Unit 27A: one row for each heading of the outline.
       const headings = options.outlinePanel.entries().map((entry, index) =>
@@ -608,6 +696,11 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
       // Stop everything this session owns OUTSIDE the sync client and the
       // editor first, so none of it can fire again while the five
       // numbered steps below run.
+      // Unit 28B: the text typed in the source goes into the document
+      // first, while the editor still exists.
+      source?.destroy()
+      options.outlinePanel.setJumpHandler(null)
+      unsubscribeViewMode()
       documentIndex.cancelBodyChange(room)
       window.removeEventListener("keydown", onPastePlainKeydown)
       disconnectCopyButtonWatcher()
@@ -618,8 +711,6 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
       unsubscribeLineNumbers()
       unsubscribeLeftMargin()
       blockGutter.destroy()
-      unsubscribeSourcePane()
-      sourcePane.detach()
       saveIndicator.destroy()
       wordCountBar.destroy()
       wordCountBar.element.remove()

@@ -5,7 +5,7 @@ import { paragraphSchema } from "@milkdown/kit/preset/commonmark"
 // `@milkdown/preset-commonmark` writes an empty paragraph as the HTML line
 // "<br />" (`node/paragraph.ts`, `toMarkdown`, when the plugin
 // `remarkPreserveEmptyLine` is in use, which Crepe adds). The user chose:
-// Export, Copy, and the source pane write a plain empty line in place of
+// Export, Copy, and the Markdown source write a plain empty line in place of
 // "<br />", and a run of empty lines becomes one blank line, the way
 // standard Markdown stores them.
 //
@@ -22,7 +22,7 @@ import { paragraphSchema } from "@milkdown/kit/preset/commonmark"
 // - The search text, the version preview, and the template copy read the
 //   Yjs document, not the Markdown, so they do not change.
 //
-// The Milkdown serializer runs for Export, the source pane, its Copy
+// The Milkdown serializer runs for Export, the Markdown source, its Copy
 // button, and the plain text that a copy out of the editor puts on the
 // clipboard (`@milkdown/plugin-clipboard`, `clipboardTextSerializer`). A
 // paste inside x-editor reads the HTML of the clipboard, so it keeps the

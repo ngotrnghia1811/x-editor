@@ -39,7 +39,7 @@ export interface FocusModeOptions {
   // Puts focus back in the document after a change, so typing goes on.
   focusEditor: () => void
   // Round 22: runs after each change, and once at creation with the stored
-  // state. The Markdown source pane hides itself in focus mode.
+  // state.
   onChange?: (active: boolean) => void
 }
 

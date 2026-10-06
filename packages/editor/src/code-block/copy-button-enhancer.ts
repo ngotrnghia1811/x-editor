@@ -42,7 +42,7 @@ function createButton(): HTMLButtonElement {
 // The button is plain DOM inside Crepe's code block node view. That node
 // view has no content element, so ProseMirror ignores every DOM change in
 // it. The button never reaches the document, the Yjs update, the Markdown
-// export, or the source pane.
+// export, or the Markdown source.
 export function enhanceCodeBlockCopyButtons(root: HTMLElement): () => void {
   // One polite live region for every Copy button of this document. It
   // exists before the first copy, so a screen reader reads the text that

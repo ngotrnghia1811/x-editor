@@ -143,31 +143,5 @@ html:not(.x-line-numbers) .milkdown .milkdown-code-block .cm-gutters {
   color: var(--x-chrome-text-color, #1a1a1a);
 }
 
-/* The line numbers of the Markdown source pane (`source-pane.ts`). Each
-   line is its own block, and its number is a CSS counter in `::before`,
-   so a copy of the pane text never holds a number. The alternative text
-   after the slash is empty, so a screen reader does not read the numbers
-   either. */
-.x-source-pane-text.has-line-numbers {
-  counter-reset: x-source-line;
-  padding-left: 3.25rem;
-}
-
-.x-source-pane-text.has-line-numbers .x-source-line {
-  display: block;
-  position: relative;
-  counter-increment: x-source-line;
-}
-
-.x-source-pane-text.has-line-numbers .x-source-line::before {
-  content: counter(x-source-line) / "";
-  position: absolute;
-  left: -3rem;
-  width: 2.25rem;
-  text-align: right;
-  white-space: nowrap;
-  color: var(--x-chrome-muted-color, #666666);
-  font-variant-numeric: tabular-nums;
-  user-select: none;
-  -webkit-user-select: none;
-}
+/* Unit 28B: the Markdown source draws its numbers with the gutter of
+   CodeMirror (`view-mode/source-view.ts`). */

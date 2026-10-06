@@ -15,7 +15,6 @@ import {
   parseStoredLeftMargin,
   parseStoredLineNumbers,
   planGutter,
-  splitSourceLines,
   type GutterRow,
 } from "../src/line-numbers/line-numbers-logic"
 
@@ -210,29 +209,5 @@ describe("first text line of a block", () => {
   it("adds the top padding and the top border of the line element to its distance from the block top", () => {
     expect(firstLineOffset(200, 242, 0, 0)).toBe(42)
     expect(firstLineOffset(357, 362.5, 4, 1)).toBe(10.5)
-  })
-})
-
-describe("source pane lines", () => {
-  it("numbers each line and gives back the exact text when joined", () => {
-    const markdown = "---\ntheme: nord\n---\n\n# Title\n\nText\n"
-    const lines = splitSourceLines(markdown)
-    expect(lines.map((line) => line.number)).toEqual([1, 2, 3, 4, 5, 6, 7])
-    expect(lines.map((line) => line.text).join("")).toBe(markdown)
-    expect(lines[3]?.text).toBe("\n")
-    expect(lines[6]?.text).toBe("Text\n")
-  })
-
-  it("counts a last line with no line break", () => {
-    const lines = splitSourceLines("a\nb")
-    expect(lines).toEqual([
-      { number: 1, text: "a\n" },
-      { number: 2, text: "b" },
-    ])
-  })
-
-  it("has no line for an empty text", () => {
-    expect(splitSourceLines("")).toEqual([])
-    expect(splitSourceLines("\n")).toEqual([{ number: 1, text: "\n" }])
   })
 })

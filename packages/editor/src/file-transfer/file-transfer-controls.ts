@@ -45,6 +45,9 @@ export interface FileTransferControlsOptions {
   // forbids overwriting the open document, so this callback always lands
   // on a document this component never touches directly.
   onImportFile: (seed: ImportedDocumentSeed) => Promise<void>
+  // Unit 28B: runs before Export reads the document, so the text typed in
+  // the Markdown source that waits for its pause goes into the file too.
+  beforeExport?: () => void
 }
 
 export interface FileTransferControls {
@@ -60,15 +63,17 @@ export interface FileTransferControls {
 // document has one, then the Markdown body. Unit 27C, W3: a link to another
 // document becomes its text only, as the user chose, because its
 // `x-editor://doc/` address works only inside x-editor. Web links and Drive
-// file links stay. The Copy button of the source pane copies this text too.
+// file links stay. The Copy button of the Markdown source (Unit 28B) copies
+// this text too.
 export function readExportMarkdown(ctx: Ctx, themeState: ThemeState, meta: Y.Map<unknown>): string {
   const doc = withoutDocumentLinks(ctx.get(editorViewCtx).state.doc, linkSchema.type(ctx))
   return buildExportContent(themeState.get(), ctx.get(serializerCtx)(doc), readFrontmatterExtrasFromMeta(meta))
 }
 
-// Round 22: the text of the read-only source pane (`source-pane/source-pane.ts`).
-// It is the export text with one difference (Unit 27C): a document link
-// keeps its address, so the pane shows the stored form of the document.
+// The text of the Markdown source (Unit 28B, `view-mode/source-view.ts`, the
+// read-only source pane of round 22 before). It is the export text with
+// one difference (Unit 27C): a document link keeps its address, so the
+// source shows the stored form of the document.
 export function readSourceMarkdown(ctx: Ctx, themeState: ThemeState, meta: Y.Map<unknown>): string {
   return buildExportContent(themeState.get(), getMarkdown()(ctx), readFrontmatterExtrasFromMeta(meta))
 }
@@ -128,6 +133,7 @@ export function createFileTransferControls(options: FileTransferControlsOptions)
 
   function handleExport(): void {
     try {
+      options.beforeExport?.()
       const content = readExportMarkdown(ctx, themeState, meta)
       const currentTitle = documentIndex.list().find((entry) => entry.id === room)?.title ?? ""
       const filename = buildExportFilename(currentTitle)

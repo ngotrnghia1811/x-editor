@@ -54,7 +54,6 @@ export const FEATURES: readonly FeatureEntry[] = [
   { feature: "Toolbar: Table", reach: { command: "toolbar:table" } },
   { feature: "Toolbar: the theme list", reach: { command: "toolbar:theme:nord" } },
   { feature: "Toolbar: Choose theme (the theme picker)", reach: { command: "toolbar:theme-picker" } },
-  { feature: "Toolbar: Markdown source pane", reach: { command: "toolbar:source-pane" } },
   { feature: "Toolbar: line numbers", reach: { command: "toolbar:line-numbers" } },
   { feature: "Toolbar: Export Markdown", reach: { command: "panel:export" } },
   { feature: "Toolbar: Import Markdown", reach: { command: "panel:import" } },
@@ -115,6 +114,12 @@ export const FEATURES: readonly FeatureEntry[] = [
   { feature: "Palette: type # for the list of the tags, with the number of documents of each", reach: { command: "app:show-tags" } },
   { feature: "Editor: type # and a letter for the list of the known tags", reach: { command: "app:show-tags" } },
   { feature: "Editor: Cmd+click (Ctrl+click) on a tag chip, or its Show button, lists the documents with the tag", reach: { command: "app:show-tag-documents" } },
+  // View modes (Unit 28B).
+  { feature: "Toolbar: the view switch, Editor", reach: { command: "app:view-editor" } },
+  { feature: "Toolbar: the view switch, Source", reach: { command: "app:view-source" } },
+  { feature: "Toolbar: the view switch, Side by side", reach: { command: "app:view-side-by-side" } },
+  { feature: "The key for the next view mode", reach: { command: "app:view-next" } },
+  { feature: "Markdown source: the Copy button", reach: { command: "source:copy" } },
   // Files.
   { feature: "Files table: Upload files", reach: { command: "app:upload-files" } },
   { feature: "Files table: Back to the document", reach: { documents: true } },

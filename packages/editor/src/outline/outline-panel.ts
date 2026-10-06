@@ -46,6 +46,11 @@ export interface OutlinePanel {
   // "Go to heading: ...", and the jump of one row.
   entries(): readonly OutlineEntry[]
   jumpTo(entry: OutlineEntry): void
+  // Unit 28B: the open session handles the jump in its own way, for
+  // example in the Markdown source in Source mode. The handler gets the
+  // index of the heading in the order of the document, and returns true
+  // when it did the jump. `null` removes the handler.
+  setJumpHandler(handler: ((entry: OutlineEntry, index: number) => boolean) | null): void
   // Unit 27A: the same action as the "Outline" button.
   toggleCollapsed(): void
 }
@@ -110,9 +115,15 @@ export function createOutlinePanel(): OutlinePanel {
   let currentCtx: Ctx | null = null
   let entries: OutlineEntry[] = []
 
+  let jumpHandler: ((entry: OutlineEntry, index: number) => boolean) | null = null
+
   function jumpTo(entry: OutlineEntry): void {
     if (!currentCtx) return
     const view = currentCtx.get(editorViewCtx)
+    if (jumpHandler) {
+      const index = extractOutline(view.state.doc).findIndex((candidate) => candidate.pos === entry.pos)
+      if (index >= 0 && jumpHandler(entry, index)) return
+    }
     // `entry.pos` is the position right BEFORE the heading node's own
     // opening token. One step further in lands inside its text content,
     // which is where a reader expects the cursor to land.
@@ -176,6 +187,10 @@ export function createOutlinePanel(): OutlinePanel {
     },
 
     jumpTo,
+
+    setJumpHandler(handler): void {
+      jumpHandler = handler
+    },
 
     toggleCollapsed,
   }

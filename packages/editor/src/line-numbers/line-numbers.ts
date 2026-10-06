@@ -1,7 +1,7 @@
 import { LINE_NUMBERS_STORAGE_KEY, parseStoredLineNumbers } from "./line-numbers-logic"
 
 // The one "Line numbers" toggle for the whole page. `main.ts` creates it
-// once. The document gutter (`block-gutter.ts`) and the source pane
+// once. The document gutter (`block-gutter.ts`) and the Markdown source
 // subscribe to it. The toolbar button and the command palette call
 // `toggle`.
 export interface LineNumbersToggle {
@@ -24,7 +24,7 @@ export interface LineNumbersToggleOptions {
 }
 
 // A browser in private mode can throw on `localStorage` access. The same
-// rule as the source pane: blocked storage only means the default, off.
+// rule as the collapsed sidebar: blocked storage only means the default, off.
 function readStored(options: LineNumbersToggleOptions): boolean {
   try {
     return parseStoredLineNumbers(options.storage().getItem(LINE_NUMBERS_STORAGE_KEY))

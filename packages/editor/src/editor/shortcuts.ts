@@ -57,15 +57,22 @@ export const IMPORT_MARKDOWN_SHORTCUT = "Mod-o"
 // changes `event.key` there.
 export const TOGGLE_FOCUS_MODE_SHORTCUT = "Mod-Shift-Enter"
 
-// Round 22, read-only Markdown source pane (`source-pane/source-pane.ts`).
-// `main.ts` binds it with a window listener. WHY this key: a grep of
-// `packages/editor/src` and of the installed Milkdown, ProseMirror, and
-// CodeMirror packages found no binding for it, and neither the Chrome
-// shortcut list nor the default Electron menu uses it. The keys near it are
-// taken: `Mod-e` is inline code (Milkdown), `Mod-Shift-m` switches the Chrome
-// profile, `Mod-Shift-u` starts Unicode input on Ubuntu (IBus), and
-// `Mod-Shift-l` and `Mod-Shift-k` are CodeMirror commands in a code block.
-export const TOGGLE_SOURCE_PANE_SHORTCUT = "Mod-Shift-e"
+// Unit 28B, the view modes (`view-mode/view-mode.ts`): the key moves to
+// the next mode, Editor, Source, Side by side, then Editor again. `main.ts`
+// binds it with a window listener. The key opened the read-only source
+// pane of round 22, which the modes replace, so the hand of the user keeps
+// it. WHY it is still free: a grep of `packages/editor/src` and of the
+// installed Milkdown, ProseMirror, y-prosemirror, and CodeMirror packages
+// (`@codemirror/commands`, `search`, `lang-markdown`, `view`, `language`,
+// `autocomplete`, `lint`) found no binding for it in any spelling.
+// CodeMirror binds `Ctrl-e` (end of line, macOS only), with no Shift, and
+// the exact match of `matchesShortcut` keeps the two apart. The menu roles
+// of Electron 44 (Edit, View, Window, File) use no Shift+Cmd+E or
+// Ctrl+Shift+E, and neither does the Chrome shortcut list. The keys near it
+// are taken: `Mod-e` is inline code (Milkdown), `Mod-Shift-m` switches the
+// Chrome profile, `Mod-Shift-u` starts Unicode input on Ubuntu (IBus), and
+// `Mod-Shift-l` and `Mod-Shift-k` are CodeMirror commands.
+export const CYCLE_VIEW_MODE_SHORTCUT = "Mod-Shift-e"
 
 // Unit 26A, the Settings dialog (`settings/settings-dialog.ts`). `Mod-,` is
 // the key that macOS apps and most editors use for their settings. A grep

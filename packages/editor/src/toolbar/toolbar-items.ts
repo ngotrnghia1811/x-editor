@@ -36,15 +36,19 @@ import {
   INSERT_TABLE_SHORTCUT,
   TOGGLE_HIGHLIGHT_SHORTCUT,
   TOGGLE_LINK_SHORTCUT,
-  TOGGLE_SOURCE_PANE_SHORTCUT,
   TOGGLE_TASK_LIST_SHORTCUT,
 } from "../editor/shortcuts"
 
-// Round 22: the part of the page-wide Markdown source pane
-// (`source-pane/source-pane.ts`) that the toolbar button needs.
-export interface SourcePaneToggle {
-  isOpen(): boolean
-  toggle(): void
+// Unit 28B: the part of the editable Markdown source
+// (`view-mode/source-view.ts`) that the toolbar needs. While `active()` is
+// true (Source mode, with no editor on screen), the formatting buttons are
+// disabled, and Undo and Redo act on the source.
+export interface SourceToolbarTarget {
+  active(): boolean
+  undo(): void
+  redo(): void
+  canUndo(): boolean
+  canRedo(): boolean
 }
 
 // Round 22 (Unit 22C): the part of the page-wide theme picker
@@ -64,10 +68,16 @@ export interface LineNumbersSwitch {
 export interface ToolbarContext {
   ctx: Ctx
   themeState: ThemeState
-  // Optional, so a test can build a context with no pane. With no pane,
-  // the toolbar button shows as disabled and the palette leaves it out.
-  sourcePane?: SourcePaneToggle
-  // Optional for the same reason as `sourcePane`.
+  // Optional, so a test can build a context with no source. With no
+  // source, every button acts on the editor.
+  source?: SourceToolbarTarget
+  // Unit 28B: puts the focus back into the text after a toolbar action:
+  // the source in Source mode, the editor otherwise. With no value, the
+  // editor takes the focus.
+  focusText?: () => void
+  // Optional, so a test can build a context with no picker. With no
+  // picker, the toolbar button shows as disabled and the palette leaves it
+  // out.
   themePicker?: ThemePickerOpener
   lineNumbers?: LineNumbersSwitch
 }
@@ -85,6 +95,10 @@ export interface ToolbarButtonItem {
   // The toolbar then does not put the focus back into the editor after
   // the click.
   keepsFocus?: boolean
+  // Unit 28B: true for a button that works in Source mode too. Every other
+  // button is disabled there, because it edits the editor, which does not
+  // show (`buildToolbarItems`).
+  worksInSource?: boolean
 }
 
 export interface ToolbarDropdownItem {
@@ -94,6 +108,10 @@ export interface ToolbarDropdownItem {
   options: ReadonlyArray<{ value: string; label: string }>
   getValue: (context: ToolbarContext) => string
   setValue: (context: ToolbarContext, value: string) => void
+  // Unit 28B: a disabled list shows, takes no change, and stays out of the
+  // palette.
+  isDisabled?: (context: ToolbarContext) => boolean
+  worksInSource?: boolean
 }
 
 export interface ToolbarSeparator {
@@ -162,7 +180,24 @@ export const HEADING_OPTIONS: ReadonlyArray<{ value: string; label: string }> = 
   { value: "6", label: "Heading 6" },
 ]
 
+// Unit 28B: in Source mode, a button or a list that edits the editor is
+// disabled. WHY disabled and not a Markdown insert at the caret of the
+// source: the user types the Markdown there, and a disabled button says
+// plainly that the formatting acts in the editor. Side by side keeps every
+// button on, for the editor on the right.
+function blockedInSource(context: ToolbarContext): boolean {
+  return context.source?.active() ?? false
+}
+
 export function buildToolbarItems(): ToolbarItem[] {
+  return allToolbarItems().map((item) => {
+    if (item.kind === "separator" || item.worksInSource) return item
+    const isDisabled = item.isDisabled
+    return { ...item, isDisabled: (context: ToolbarContext) => blockedInSource(context) || (isDisabled?.(context) ?? false) }
+  })
+}
+
+function allToolbarItems(): ToolbarItem[] {
   return [
     // Undo and redo call `y-prosemirror`'s own command functions directly,
     // not a Milkdown-wrapped command, because collab replaces
@@ -179,12 +214,19 @@ export function buildToolbarItems(): ToolbarItem[] {
       glyph: "\u21B6",
       shortcut: "Mod-z",
       run: (context) => {
+        // Unit 28B: in Source mode, the undo history of the source.
+        if (context.source?.active()) {
+          context.source.undo()
+          return
+        }
         // `y-prosemirror`'s plain `undo` takes only `state`: it calls
         // `undoManager.undo()` directly and the view repaints through
         // `ySyncPlugin`'s own Yjs observer, not a returned transaction.
         yUndo(context.ctx.get(editorViewCtx).state)
       },
-      isDisabled: (context) => !(yUndoPluginKey.getState(context.ctx.get(editorViewCtx).state)?.hasUndoOps ?? false),
+      isDisabled: (context) =>
+        context.source?.active() ? !context.source.canUndo() : !(yUndoPluginKey.getState(context.ctx.get(editorViewCtx).state)?.hasUndoOps ?? false),
+      worksInSource: true,
     },
     {
       kind: "button",
@@ -193,9 +235,15 @@ export function buildToolbarItems(): ToolbarItem[] {
       glyph: "\u21B7",
       shortcut: "Mod-y",
       run: (context) => {
+        if (context.source?.active()) {
+          context.source.redo()
+          return
+        }
         yRedo(context.ctx.get(editorViewCtx).state)
       },
-      isDisabled: (context) => !(yUndoPluginKey.getState(context.ctx.get(editorViewCtx).state)?.hasRedoOps ?? false),
+      isDisabled: (context) =>
+        context.source?.active() ? !context.source.canRedo() : !(yUndoPluginKey.getState(context.ctx.get(editorViewCtx).state)?.hasRedoOps ?? false),
+      worksInSource: true,
     },
     { kind: "separator" },
     {
@@ -342,6 +390,7 @@ export function buildToolbarItems(): ToolbarItem[] {
           context.themeState.set(value)
         }
       },
+      worksInSource: true,
     },
     // Round 22 (Unit 22C): the theme dropdown above stays, so every theme
     // stays one keyboard step away and the palette keeps its
@@ -355,22 +404,12 @@ export function buildToolbarItems(): ToolbarItem[] {
       run: (context) => context.themePicker?.open(),
       isDisabled: (context) => context.themePicker === undefined,
       keepsFocus: true,
+      worksInSource: true,
     },
     { kind: "separator" },
-    // Round 22: the toolbar shows this button as pressed while the pane is
-    // open (`aria-pressed`), and the command palette lists it by this label.
-    {
-      kind: "button",
-      id: "source-pane",
-      label: "Toggle Markdown source",
-      glyph: "M\u2193",
-      shortcut: TOGGLE_SOURCE_PANE_SHORTCUT,
-      run: (context) => context.sourcePane?.toggle(),
-      isActive: (context) => context.sourcePane?.isOpen() ?? false,
-      isDisabled: (context) => context.sourcePane === undefined,
-    },
     // Round 22 (Unit 22C): one toggle for the numbers of the document
-    // gutter and of the source pane. The palette lists it by this label.
+    // gutter, of the code blocks, and of the Markdown source (Unit 28B).
+    // The palette lists it by this label.
     // No shortcut: see the line numbers note in `editor/shortcuts.ts`.
     {
       kind: "button",
@@ -380,6 +419,7 @@ export function buildToolbarItems(): ToolbarItem[] {
       run: (context) => context.lineNumbers?.toggle(),
       isActive: (context) => context.lineNumbers?.isOn() ?? false,
       isDisabled: (context) => context.lineNumbers === undefined,
+      worksInSource: true,
     },
   ]
 }

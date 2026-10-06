@@ -36,6 +36,23 @@ const VENDOR_CHUNK_GROUPS = [
   // but `@milkdown/crepe`'s entry file imports `katex` statically. A
   // separate chunk at least keeps it out of the app chunk.
   { name: "vendor-katex", test: packages("katex"), priority: 80 },
+  // Unit 28B: the editable Markdown source (`view-mode/source-view.ts`).
+  // `@codemirror/lang-markdown` imports the HTML language at the top, and
+  // HTML imports CSS and JavaScript, so these load at startup. With them,
+  // one CodeMirror chunk came to 637 kB. Three groups keep each chunk under
+  // 500 kB. WHY the core group first: a group also takes the modules that
+  // its modules import, so the core (view and state) must have its own
+  // group with a higher priority, or the language group takes it.
+  {
+    name: "vendor-codemirror-core",
+    test: packages("@codemirror[\\\\/](view|state)|crelt|style-mod|w3c-keyname"),
+    priority: 72,
+  },
+  {
+    name: "vendor-codemirror-markdown",
+    test: packages("@codemirror[\\\\/]lang-(markdown|html|css|javascript)|@lezer[\\\\/](markdown|html|css|javascript)"),
+    priority: 71,
+  },
   {
     name: "vendor-codemirror",
     test: packages("@codemirror|@lezer|@marijn|codemirror|crelt|style-mod|w3c-keyname"),
