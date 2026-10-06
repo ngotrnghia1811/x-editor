@@ -35,6 +35,12 @@ export const testSchema = new Schema({
     // Round 22 (Unit 22D): a leaf block with the real divider name, for the
     // title Enter rule (`title/body-entry.ts`).
     hr: { group: "block" },
+    // Unit 28A: the real quote and list names of `@milkdown/preset-commonmark`
+    // (`node/blockquote.ts`, `node/bullet-list.ts`, `node/list-item.ts`),
+    // for the quote Backspace rule (`editor/quote-backspace.ts`).
+    blockquote: { group: "block", content: "block+", defining: true },
+    bullet_list: { group: "block", content: "list_item+" },
+    list_item: { content: "paragraph block*", defining: true },
     text: { group: "inline" },
   },
   marks: {

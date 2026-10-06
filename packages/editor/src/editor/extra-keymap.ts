@@ -3,6 +3,7 @@ import { insertHrCommand } from "@milkdown/kit/preset/commonmark"
 import { insertTableCommand } from "@milkdown/kit/preset/gfm"
 import { $useKeymap } from "@milkdown/kit/utils"
 import { insertImageWithForm, toggleOrInsertLink } from "./link-image-actions"
+import { liftQuoteLineBackward } from "./quote-backspace"
 import {
   INSERT_HR_SHORTCUT,
   INSERT_IMAGE_SHORTCUT,
@@ -40,6 +41,14 @@ export const extraShortcutsKeymap = $useKeymap("xEditorExtraKeymap", {
   InsertTable: {
     shortcuts: INSERT_TABLE_SHORTCUT,
     command: () => () => insertTableCommand.run({}),
+  },
+  // Unit 28A: Backspace at the start of a quote line lifts the line out of
+  // the quote (`./quote-backspace.ts`). WHY priority 60: the Backspace of
+  // Milkdown has the default priority 50, and this command must run first.
+  LiftQuoteLine: {
+    shortcuts: "Backspace",
+    priority: 60,
+    command: () => liftQuoteLineBackward,
   },
 })
 
