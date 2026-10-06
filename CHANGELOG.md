@@ -11,7 +11,7 @@
 - New (user choice D2 "spellcheck menu"): a right-click menu in the desktop app, with up to 5 spelling suggestions and **Add to dictionary** on a misspelled word, **Open link** and **Copy link address** on a link, and **Cut**, **Copy**, **Paste**, **Paste as plain text**, and **Select all**. Code blocks, inline code, and the Markdown source show no red lines. The Settings section **Spelling** turns the spellcheck on or off for each machine, and on Ubuntu picks the language. New palette commands: **Export as PDF**, **Turn spellcheck on or off**, and **Settings: Spelling**.
 - Fix: the launch check of `pnpm install-fleet` failed once under a heavy load with two Electron preload errors from the initial empty document of the window. The probe now turns on its console listeners only after the first load, and the launch rows name the preload bridges of the real page.
 - 17 screenshots that still showed the toolbar from before unit 28B now show the view switch. New screenshot: `print-preview.png`.
-- New checks: `node scripts/verify-print-browser.mjs` (13 rows, Chromium and the WebKit iPad profile), and 12 rows more in `pnpm verify-desktop` (149 rows).
+- New checks: `node scripts/verify-print-browser.mjs` (14 rows, Chromium and the WebKit iPad profile), and 12 rows more in `pnpm verify-desktop` (149 rows).
 
 ### Folds, toggle blocks, indent guides, and Page setup (unit 28C)
 

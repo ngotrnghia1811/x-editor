@@ -15,9 +15,9 @@
 // blocks and a closed toggle open, Page setup applies, no line numbers, the
 // rich document in Source mode, dark text in a dark theme, readable links,
 // and a PDF of the page with the title and the text. No console error.
-// WebKit rows, iPad Pro 11 profile over https: the command calls
-// `window.print`, the print media hides the chrome and shows the folded
-// blocks, and no console error.
+// WebKit rows, iPad Pro 11 profile over https: inline code keeps the
+// spellcheck of iPadOS, the command calls `window.print`, the print media
+// hides the chrome and shows the folded blocks, and no console error.
 //
 // WHY `ignoreHTTPSErrors` in WebKit: the same reason as
 // `verify-ipad-browser.mjs`. Playwright WebKit on macOS trusts the system
@@ -424,6 +424,13 @@ async function main() {
     const ipadAll = await visibleBlocks(ipadPage)
     await pressArrow(ipadPage, ipadPage.locator("#editor-root .ProseMirror > h2", { hasText: "Folded section" }), { tap: true })
     const ipadFolded = await visibleBlocks(ipadPage)
+    // Unit 28D, D2: the iPad web app keeps the spellcheck of iPadOS, so inline
+    // code has no spellcheck attribute there (the desktop app sets "false").
+    const ipadInlineSpellcheck = await ipadPage.evaluate(() => {
+      const code = document.querySelector("#editor-root .ProseMirror code")
+      return code ? code.getAttribute("spellcheck") : "no inline code"
+    })
+    add("WebKit iPad: inline code keeps the spellcheck of the browser (no spellcheck attribute), and only the desktop app turns it off", ipadInlineSpellcheck === null, `spellcheck attribute of inline code ${JSON.stringify(ipadInlineSpellcheck)}`)
     await stubPrint(ipadPage)
     const ipadCommand = await runPalette(ipadPage, "Export as PDF", "tap")
     const ipadCalls = await printCalls(ipadPage)

@@ -9,6 +9,7 @@ import { plainEmptyLineParagraphSchema } from "../markdown/plain-empty-lines"
 import { normalizeTrailingBreakPlugins } from "../markdown/normalize-trailing-break-plugin"
 import { taskListPlugins } from "../markdown/task-list"
 import { getHostFilesBridge } from "../files/host-files-bridge"
+import { getHostSpellingBridge } from "../spelling/host-spelling-bridge"
 import { driveImageProxy } from "./drive-file-display"
 import { extraShortcutsPlugins } from "./extra-keymap"
 import { imageRefusalPlugin, refuseImageUpload } from "./image-refusal"
@@ -121,10 +122,14 @@ export function createEditor(options: CreateEditorOptions): Crepe {
 
   // Unit 28D, D2: the spellchecker of the desktop app skips inline code, so
   // a name in code shows no red line. A code block is a CodeMirror editor,
-  // which sets `spellcheck="false"` on its own text.
-  crepe.editor.config((ctx) => {
-    ctx.set(inlineCodeAttr.key, () => ({ spellcheck: "false" }))
-  })
+  // which sets `spellcheck="false"` on its own text. WHY the desktop app
+  // only: the user chose that the iPad web app keeps the spellcheck of
+  // iPadOS as it is.
+  if (getHostSpellingBridge()) {
+    crepe.editor.config((ctx) => {
+      ctx.set(inlineCodeAttr.key, () => ({ spellcheck: "false" }))
+    })
+  }
 
   // `collab` only registers the plugin. `../collab/setup-collab.ts` binds
   // the Yjs document and connects it, once the sync client exists.
