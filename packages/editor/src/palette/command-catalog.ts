@@ -43,6 +43,9 @@ export const APP_COMMANDS = {
   "app:toggle-pin": { label: "Pin or unpin this document" },
   "app:rename-document": { label: "Rename this document" },
   "app:delete-document": { label: "Delete this document" },
+  // Unit 27C, W3: the focus goes to the first row of the "Linked from"
+  // panel below the document.
+  "app:show-linked": { label: "Show linked documents" },
 } as const satisfies Record<string, CommandSpec>
 
 export type AppCommandId = keyof typeof APP_COMMANDS
@@ -70,6 +73,11 @@ export const SESSION_COMMANDS = {
   "editor:paste-plain-text": { label: "Paste as plain text", shortcut: PASTE_PLAIN_TEXT_SHORTCUT },
   "session:connect": { label: "Connect to the hub" },
   "session:disconnect": { label: "Disconnect from the hub" },
+  // Unit 27C, W3: types "[[" at the cursor, which opens the document picker.
+  "links:insert": { label: "Insert link to a document" },
+  // Unit 27C: opens the document of the link at the cursor, the same as a
+  // click on the link.
+  "links:open-at-cursor": { label: "Open the linked document at the cursor" },
 } as const satisfies Record<string, CommandSpec>
 
 export type SessionCommandId = keyof typeof SESSION_COMMANDS

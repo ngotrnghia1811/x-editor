@@ -10,6 +10,8 @@ import { getHostFilesBridge } from "../files/host-files-bridge"
 import { driveChipClickPlugin, driveImageProxy } from "./drive-file-display"
 import { extraShortcutsPlugins } from "./extra-keymap"
 import { imageRefusalPlugin, refuseImageUpload } from "./image-refusal"
+import { documentLinkPlugins, type DocumentLinkHost } from "../links/document-links-plugin"
+import { documentLinkSchema } from "../links/link-schema"
 
 export interface CreateEditorOptions {
   root: HTMLElement
@@ -20,6 +22,10 @@ export interface CreateEditorOptions {
   // Unit 27A: the distance in pixels from a block to Crepe's block handle,
   // read each time the handle shows. With no value, Crepe keeps its 16px.
   blockHandleOffset?: () => number
+  // Unit 27C, W3: the facts of the page for the links between documents
+  // (`links/document-links-plugin.ts`). With no host, a document link still
+  // draws with its address, and nothing else happens on a click.
+  documentLinks?: DocumentLinkHost
 }
 
 // Section 3.3 forbids any inline mark the fidelity contract does not name.
@@ -72,6 +78,8 @@ export function createEditor(options: CreateEditorOptions): Crepe {
   // `collab` only registers the plugin. `../collab/setup-collab.ts` binds
   // the Yjs document and connects it, once the sync client exists.
   crepe.editor
+    // Unit 27C, W3: the link mark keeps a document address in the page.
+    .use(documentLinkSchema)
     .use(highlightMarkPlugins)
     .use(normalizeTrailingBreakPlugins)
     .use(taskListPlugins)
@@ -79,6 +87,7 @@ export function createEditor(options: CreateEditorOptions): Crepe {
     .use(findReplacePlugin)
     .use(imageRefusalPlugin(options.onImageRefused))
     .use(driveChipClickPlugin())
+    .use(options.documentLinks ? documentLinkPlugins(options.documentLinks) : [])
     .use(collab)
 
   return crepe

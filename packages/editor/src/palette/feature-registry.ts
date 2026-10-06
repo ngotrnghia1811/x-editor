@@ -92,6 +92,10 @@ export const FEATURES: readonly FeatureEntry[] = [
   { feature: "Trash dialog: Restore", reach: { command: "app:open-trash" } },
   // Version history (Unit 27B).
   { feature: "History dialog: the versions of the open document, the preview, and Restore", reach: { command: "app:version-history" } },
+  // Links between documents (Unit 27C).
+  { feature: "Editor: type [[ for the document picker, which inserts a link to a document", reach: { command: "links:insert" } },
+  { feature: "Editor: a click on a link to a document opens that document", reach: { command: "links:open-at-cursor" } },
+  { feature: "Linked from panel below the document: a row opens the linking document at the link", reach: { command: "app:show-linked" } },
   // Files.
   { feature: "Files table: Upload files", reach: { command: "app:upload-files" } },
   { feature: "Files table: Back to the document", reach: { documents: true } },

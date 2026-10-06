@@ -1,9 +1,12 @@
+import { editorViewCtx, serializerCtx } from "@milkdown/kit/core"
 import type { Ctx } from "@milkdown/kit/ctx"
+import { linkSchema } from "@milkdown/kit/preset/commonmark"
 import { getMarkdown } from "@milkdown/kit/utils"
 import type * as Y from "yjs"
 import { readFrontmatterExtrasFromMeta } from "../collab/frontmatter-sync"
 import type { DocumentIndexClient } from "../documents/document-index"
 import { EXPORT_MARKDOWN_SHORTCUT, IMPORT_MARKDOWN_SHORTCUT } from "../editor/shortcuts"
+import { withoutDocumentLinks } from "../links/link-logic"
 import type { FrontmatterExtras } from "../markdown/frontmatter"
 import type { ThemeName, ThemeState } from "../themes"
 import { buildExportContent, downloadMarkdownFile } from "./export-content"
@@ -54,10 +57,19 @@ export interface FileTransferControls {
 }
 
 // The whole text of one File export: the frontmatter block, when the
-// document has one, then the Markdown body. Round 22: the read-only source
-// pane (`source-pane/source-pane.ts`) shows this same text, so the pane and
-// the exported file always match.
+// document has one, then the Markdown body. Unit 27C, W3: a link to another
+// document becomes its text only, as the user chose, because its
+// `x-editor://doc/` address works only inside x-editor. Web links and Drive
+// file links stay. The Copy button of the source pane copies this text too.
 export function readExportMarkdown(ctx: Ctx, themeState: ThemeState, meta: Y.Map<unknown>): string {
+  const doc = withoutDocumentLinks(ctx.get(editorViewCtx).state.doc, linkSchema.type(ctx))
+  return buildExportContent(themeState.get(), ctx.get(serializerCtx)(doc), readFrontmatterExtrasFromMeta(meta))
+}
+
+// Round 22: the text of the read-only source pane (`source-pane/source-pane.ts`).
+// It is the export text with one difference (Unit 27C): a document link
+// keeps its address, so the pane shows the stored form of the document.
+export function readSourceMarkdown(ctx: Ctx, themeState: ThemeState, meta: Y.Map<unknown>): string {
   return buildExportContent(themeState.get(), getMarkdown()(ctx), readFrontmatterExtrasFromMeta(meta))
 }
 

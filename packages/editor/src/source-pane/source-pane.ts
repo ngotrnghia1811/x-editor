@@ -9,8 +9,10 @@ export interface SourcePane {
   // Focus mode calls this. The pane hides, and its open state stays.
   setSuppressed(suppressed: boolean): void
   // The open document session binds itself here after its mount, and
-  // unbinds itself in its teardown.
-  attach(read: () => string): void
+  // unbinds itself in its teardown. Unit 27C: `readCopy` gives the text of
+  // the Copy button, the export text, in which a document link is its text
+  // only. With no `readCopy`, Copy takes the text that the pane shows.
+  attach(read: () => string, readCopy?: () => string): void
   detach(): void
   noteChange(): void
   // Calls `listener` after each change of the open state, for example to
@@ -90,6 +92,7 @@ export function createSourcePane(root: HTMLElement): SourcePane {
   root.appendChild(region)
 
   const listeners = new Set<() => void>()
+  let readCopy: (() => string) | null = null
   let statusTimer: ReturnType<typeof setTimeout> | undefined
 
   let lineNumbers = false
@@ -141,10 +144,12 @@ export function createSourcePane(root: HTMLElement): SourcePane {
   // `copyText` tries the desktop clipboard bridge first, then
   // `navigator.clipboard`, then `execCommand`.
   copyButton.addEventListener("click", () => {
-    const markdown = controller.readNow()
-    if (markdown === null) return
+    const shown = controller.readNow()
+    if (shown === null) return
+    const markdown = readCopy ? readCopy() : shown
     void copyText(markdown).then((copied) => {
-      if (copied) showStatus("Copied", false)
+      // Unit 27C: the copy differs from the pane only in the document links.
+      if (copied) showStatus(markdown === shown ? "Copied" : "Copied. Links to documents became plain titles.", false)
       else showStatus("Copy failed. Select the text and copy it with the keyboard.", true)
     })
   })
@@ -156,8 +161,14 @@ export function createSourcePane(root: HTMLElement): SourcePane {
     toggle: () => applyOpen(!controller.isOpen()),
     setOpen: applyOpen,
     setSuppressed: (suppressed) => controller.setSuppressed(suppressed),
-    attach: (read) => controller.attach(read),
-    detach: () => controller.detach(),
+    attach: (read, copy) => {
+      readCopy = copy ?? null
+      controller.attach(read)
+    },
+    detach: () => {
+      readCopy = null
+      controller.detach()
+    },
     noteChange: () => controller.noteChange(),
     subscribe(listener: () => void): () => void {
       listeners.add(listener)

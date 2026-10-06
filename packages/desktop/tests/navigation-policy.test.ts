@@ -67,6 +67,21 @@ describe("isSafeExternalUrl", () => {
 
 // Unit 26B-fix, F10: the Files channels answer only the top frame of the
 // main window, and only while it shows the app page.
+// Unit 27C, W3: a document link (`x-editor://doc/<id>`) opens its document
+// inside the page. If a click ever reached the window as a navigation or a
+// window open, the window must stay on the app page, and the operating
+// system must not get the custom scheme.
+describe("a document link never leaves the page", () => {
+  const appPage: AppPageLocation = { kind: "file", indexHtmlPath: path.join(path.sep, "app", "editor", "index.html") }
+  const link = "x-editor://doc/6f1c2b3a-1111-4222-8333-944445555666"
+
+  it("is neither an allowed navigation nor a safe external address", () => {
+    expect(isAllowedNavigationTarget(link, appPage)).toBe(false)
+    expect(isAllowedNavigationTarget(link, { kind: "dev-server", origin: "http://localhost:5173" })).toBe(false)
+    expect(isSafeExternalUrl(link)).toBe(false)
+  })
+})
+
 describe("isTrustedIpcSender", () => {
   const indexHtmlPath = path.join(path.sep, "Applications", "x-editor.app", "Contents", "Resources", "editor", "index.html")
   const appPage: AppPageLocation = { kind: "file", indexHtmlPath }

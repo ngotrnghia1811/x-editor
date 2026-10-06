@@ -1,5 +1,5 @@
 import { commandsCtx, editorViewCtx } from "@milkdown/kit/core"
-import { insertImageCommand } from "@milkdown/kit/preset/commonmark"
+import { insertImageCommand, linkSchema } from "@milkdown/kit/preset/commonmark"
 import { TextSelection } from "@milkdown/kit/prose/state"
 import { insert, replaceAll } from "@milkdown/kit/utils"
 import * as Y from "yjs"
@@ -17,10 +17,12 @@ import type { FileInsertion } from "../files/drive-links"
 import type { DocumentIndexClient } from "../documents/document-index"
 import { createEditor } from "../editor/create-editor"
 import { IMAGE_REFUSED_MESSAGE } from "../editor/image-refusal"
-import { extractPlainText } from "../search/plain-text"
+import { documentLinkAtCursor, openLinkPicker, type DocumentLinkHost } from "../links/document-links-plugin"
+import { firstLinkTo } from "../links/link-logic"
+import { extractPlainText, extractPlainTextWithLinks, type PlainTextWithLinks } from "../search/plain-text"
 import { revealWhenReady } from "../search/reveal-match"
 import { PASTE_PLAIN_TEXT_SHORTCUT } from "../editor/shortcuts"
-import { createFileTransferControls, readExportMarkdown, type ImportedDocumentSeed } from "../file-transfer/file-transfer-controls"
+import { createFileTransferControls, readExportMarkdown, readSourceMarkdown, type ImportedDocumentSeed } from "../file-transfer/file-transfer-controls"
 import { findMatches } from "../find-replace/find-logic"
 import { replaceBodyWithVersion } from "../history/version-body"
 import { createFindReplacePanel } from "../find-replace/find-replace-panel"
@@ -84,6 +86,10 @@ export interface DocumentSessionOptions {
   // the connection panel, the same as the document index. `main.ts` passes
   // the client of the Files table (`files/files-index.ts`).
   mirroredClients?: SyncClient[]
+  // Unit 27C, W3: the facts of the page for the document links, and a call
+  // after each change of this document, for the "Linked from" panel.
+  documentLinks?: DocumentLinkHost
+  onContentChange?: () => void
 }
 
 export interface DocumentSession {
@@ -132,6 +138,13 @@ export interface DocumentSession {
   // synced edit (`history/version-body.ts`). Throws when the session is gone
   // or the state does not parse, before the document changes.
   restoreVersion(state: Uint8Array): void
+  // Unit 27C, W3: the plain text and the links of this document now, for
+  // the backlink index (`links/backlink-index.ts`).
+  linkContent(): PlainTextWithLinks
+  // Unit 27C: selects the first link to one of `ids`, scrolls to it, and
+  // focuses the editor. The "Linked from" panel calls this after it opened
+  // the linking document.
+  revealDocumentLink(ids: readonly string[]): void
   destroy(): Promise<void>
 }
 
@@ -243,6 +256,7 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
     root: editorRoot,
     defaultValue: "",
     onImageRefused: () => options.onNotice(IMAGE_REFUSED_MESSAGE),
+    ...(options.documentLinks ? { documentLinks: options.documentLinks } : {}),
     blockHandleOffset: () =>
       blockHandleOffset({ numbersOn: options.lineNumbers.isOn(), margin: options.leftMargin.get(), labelWidth: gutterForHandle?.labelWidth() ?? 0 }),
   })
@@ -344,7 +358,12 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
   // theme or the other frontmatter keys in `meta`, which live in the same
   // `Y.Doc`.
   const { sourcePane } = options
-  sourcePane.attach(() => readExportMarkdown(crepe.editor.ctx, themeState, meta))
+  // Unit 27C: the pane shows the stored form, and its Copy button copies the
+  // export form, in which a document link is its text only.
+  sourcePane.attach(
+    () => readSourceMarkdown(crepe.editor.ctx, themeState, meta),
+    () => readExportMarkdown(crepe.editor.ctx, themeState, meta),
+  )
 
   // Round 22 (Unit 22C), a Unit 22B leftover: the same skip in Milkdown's
   // `updated` listener left the word count, the outline, the find panel,
@@ -380,6 +399,7 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
   const onDocUpdate = (_update: Uint8Array, origin: unknown): void => {
     sourcePane.noteChange()
     blockGutter.scheduleUpdate()
+    options.onContentChange?.()
     if (isForeignDocChange(origin)) refreshAfterForeignChange()
   }
   syncClient.doc.on("update", onDocUpdate)
@@ -521,6 +541,25 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
       onBodyChanged()
     },
 
+    linkContent(): PlainTextWithLinks {
+      return extractPlainTextWithLinks(syncClient.doc)
+    },
+
+    revealDocumentLink(ids: readonly string[]): void {
+      const view = () => crepe.editor.ctx.get(editorViewCtx)
+      const linkType = linkSchema.type(crepe.editor.ctx)
+      revealWhenReady({
+        find: () => firstLinkTo(view().state.doc, linkType, ids),
+        select: (link) => {
+          const current = view()
+          current.dispatch(current.state.tr.setSelection(TextSelection.create(current.state.doc, link.from, link.to)).scrollIntoView())
+          current.focus()
+        },
+        nextFrame: (callback) => requestAnimationFrame(callback),
+        isGone: () => destroyed,
+      })
+    },
+
     paletteCommands(): PaletteItem[] {
       if (destroyed) return []
       // Unit 27A: Connect with no hub address opens Hub connection, where
@@ -529,6 +568,7 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
       // exists.
       const hubUrl = connectionClient.getHubUrl()
       const state = connectionClient.connectionState.getState()
+      const linkAtCursor = documentLinkAtCursor(crepe.editor.ctx, crepe.editor.ctx.get(editorViewCtx).state)
       const sessionCommands = buildCommands(SESSION_COMMANDS, {
         "panel:find-replace": () => findReplacePanel.open(),
         "panel:export": () => fileTransferControls.exportDocument(),
@@ -536,6 +576,12 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
         "editor:paste-plain-text": () => void runPastePlainText(),
         "session:connect": state === "synced" ? null : () => (hubUrl === null ? options.openConnectionSettings() : connectionClient.connect()),
         "session:disconnect": hubUrl === null || state === "offline" ? null : () => connectionClient.disconnect(),
+        // Unit 27C, W3: the "[[" picker at the cursor, and the link at the
+        // cursor.
+        "links:insert": () => {
+          if (!openLinkPicker(crepe.editor.ctx.get(editorViewCtx))) options.onNotice("A link to a document goes in the text of a paragraph, a heading, or a list. Put the cursor there, outside code and outside a link.")
+        },
+        "links:open-at-cursor": linkAtCursor === null || !options.documentLinks ? null : () => options.documentLinks?.openLink(linkAtCursor),
       })
       // Unit 27A: one row for each heading of the outline.
       const headings = options.outlinePanel.entries().map((entry, index) =>

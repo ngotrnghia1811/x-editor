@@ -31,6 +31,7 @@ import "./trash/trash.css"
 import "./history/history.css"
 import "./settings/settings.css"
 import "./files/files.css"
+import "./links/links.css"
 
 import { clearLocalRoomData, replicateRoom } from "@x-editor/sync"
 import { APP_VERSION } from "./about/about"
@@ -54,6 +55,10 @@ import { createFocusMode } from "./focus-mode/focus-mode"
 import { createHistoryPanel } from "./history/history-panel"
 import { createLeftMarginSetting } from "./line-numbers/left-margin"
 import { createLineNumbersToggle } from "./line-numbers/line-numbers"
+import { createBacklinkIndex, documentBacklinksOf, linkedFromRows } from "./links/backlink-index"
+import { createBacklinksPanel } from "./links/backlinks-panel"
+import { MISSING_DOCUMENT_MESSAGE } from "./links/document-link"
+import type { DocumentLinkHost } from "./links/document-links-plugin"
 import { createOfflineStatus } from "./offline/offline-status"
 import { createReplicationQueue } from "./offline/replication-queue"
 import type { FrontmatterExtras } from "./markdown/frontmatter"
@@ -63,7 +68,7 @@ import type { PaletteItem } from "./palette/palette-commands"
 import { buildCommands, familyCommand, APP_COMMANDS } from "./palette/command-catalog"
 import { COMMANDS_ONLY_PREFIX, formatShortcut, isMacPlatform, matchesShortcut, unifiedPaletteRows, type DocumentRows } from "./palette/palette-logic"
 import { searchDocuments, toSearchText, type SearchText } from "./search/document-search"
-import { extractPlainText } from "./search/plain-text"
+import { extractPlainTextWithLinks } from "./search/plain-text"
 import { createAboutSection } from "./settings/about-section"
 import { createFileStorageSection, FILE_STORAGE_SECTION_ID } from "./settings/file-storage-section"
 import { getHostMenuBridge } from "./settings/host-menu-bridge"
@@ -161,6 +166,12 @@ async function main(): Promise<void> {
   // time, from the local copies.
   const searchTexts = new Map<string, SearchText>()
 
+  // Unit 27C, W3: the links between the documents on this machine, for the
+  // "Linked from" panel. The same replication jobs fill it, from the
+  // offline copy of each document, and the open document gives its own
+  // links after each change (`links/backlink-index.ts`).
+  const backlinks = createBacklinkIndex()
+
   // Unit 24C, S1: the offline copy of every document in the index
   // (`offline/replication-queue.ts`). WHY the state of the index connection
   // decides the pull: the index client reaches "synced" only while the hub
@@ -178,11 +189,15 @@ async function main(): Promise<void> {
     isOpen: (id) => sessionRooms.has(id),
     replicate: async (id, signal) => {
       const hubUrl = indexConnection.getState() === "synced" ? documentIndex.syncClient.getHubUrl() : null
-      const result = await replicateRoom({ room: id, hubUrl, read: extractPlainText, signal })
+      // Unit 27C: one read of the `Y.Doc` gives the text and its links.
+      const result = await replicateRoom({ room: id, hubUrl, read: extractPlainTextWithLinks, signal })
       if (result.pullError) console.warn(`[x-editor] the offline copy of "${id}" did not reach the hub: ${result.pullError}`)
-      return { availableOffline: result.availableOffline, text: result.value }
+      return { availableOffline: result.availableOffline, text: result.value.text, links: result.value.links }
     },
-    onResult: (id, result) => searchTexts.set(id, toSearchText(result.text)),
+    onResult: (id, result) => {
+      searchTexts.set(id, toSearchText(result.text))
+      backlinks.setSource(id, documentBacklinksOf({ text: result.text, links: [...(result.links ?? [])] }))
+    },
     onChange: refreshOfflineStatus,
     onError: (id, error) => console.error(`[x-editor] the offline copy of "${id}" failed: ${describeError(error)}`),
   })
@@ -212,6 +227,70 @@ async function main(): Promise<void> {
     document.title = windowTitleFor(summary?.title ?? null)
   }
   documentIndex.subscribe(refreshWindowTitle)
+
+  // Unit 27C, W3: what the editor of each session needs from the page for
+  // the document links (`links/document-links-plugin.ts`). A link opens its
+  // document through the same path as a sidebar click. A link to a document
+  // that is not in the list shows a message and changes nothing.
+  const documentLinkHost: DocumentLinkHost = {
+    listDocuments: () => documentIndex.list(),
+    openId: () => currentSession?.room ?? null,
+    resolve: (id) => documentIndex.resolveDocumentId(id),
+    openLink: (id) => {
+      const target = documentIndex.resolveDocumentId(id)
+      if (target === null) appAlert.show(MISSING_DOCUMENT_MESSAGE)
+      else void openAndFocus(target)
+    },
+    subscribe: (listener) => documentIndex.subscribe(listener),
+  }
+
+  // Unit 27C: the open document gives its links to the backlink index after
+  // each change, at most once every `OPEN_LINKS_DEBOUNCE_MS`. WHY a wait: a
+  // read walks the whole document, and a key press must not pay for it.
+  const OPEN_LINKS_DEBOUNCE_MS = 300
+  let openLinksTimer: ReturnType<typeof setTimeout> | null = null
+  function readOpenDocumentLinks(): void {
+    if (openLinksTimer !== null) clearTimeout(openLinksTimer)
+    openLinksTimer = null
+    const session = currentSession
+    if (session) backlinks.setSource(session.room, documentBacklinksOf(session.linkContent()))
+  }
+  function scheduleOpenDocumentLinks(): void {
+    if (openLinksTimer !== null) clearTimeout(openLinksTimer)
+    openLinksTimer = setTimeout(readOpenDocumentLinks, OPEN_LINKS_DEBOUNCE_MS)
+  }
+
+  // Unit 27C: the "Linked from" panel, below the document text, inside the
+  // document column. Created once for the whole page, like the outline.
+  const backlinksPanel = createBacklinksPanel({
+    onOpen: (id) => {
+      const openRoom = currentSession?.room
+      void openAndRevealLink(id, openRoom ? documentIndex.documentAliases(openRoom) : [])
+    },
+  })
+  editorRoot.after(backlinksPanel.element)
+  let backlinksPanelTimer: ReturnType<typeof setTimeout> | null = null
+  function refreshBacklinksPanel(): void {
+    backlinksPanelTimer = null
+    const openRoom = currentSession?.room ?? null
+    if (openRoom === null) {
+      backlinksPanel.update([])
+      return
+    }
+    backlinksPanel.update(
+      linkedFromRows({
+        openId: openRoom,
+        sources: backlinks.sourcesLinkingTo(documentIndex.documentAliases(openRoom)),
+        documents: documentIndex.list(),
+      }),
+    )
+  }
+  // One repaint for a burst of changes, for example a replication pass.
+  function scheduleBacklinksPanel(): void {
+    if (backlinksPanelTimer === null) backlinksPanelTimer = setTimeout(refreshBacklinksPanel, 0)
+  }
+  backlinks.subscribe(scheduleBacklinksPanel)
+  documentIndex.subscribe(scheduleBacklinksPanel)
 
   // Every change to the mounted session runs through this one queue, one
   // task at a time. WHY (round 18 audit race): the old design let two
@@ -270,6 +349,8 @@ async function main(): Promise<void> {
         onNotice: (message) => appAlert.show(message),
         openConnectionSettings: () => settingsDialog.open(HUB_SECTION_ID),
         mirroredClients: [filesIndex.syncClient],
+        documentLinks: documentLinkHost,
+        onContentChange: scheduleOpenDocumentLinks,
       })
       currentSession = session
       hubSection.attach(session.connectionSettings)
@@ -291,6 +372,10 @@ async function main(): Promise<void> {
     sidebar.setCurrent(id)
     titleField.setDocument(id)
     refreshWindowTitle()
+    // Unit 27C: the links of the open document, and the panel of the
+    // documents that link to it.
+    readOpenDocumentLinks()
+    scheduleBacklinksPanel()
     if (pushHistory) history.pushState(null, "", urlWithRoom(id))
   }
 
@@ -469,6 +554,8 @@ async function main(): Promise<void> {
       // so the delete of its local copy does not wait for that job.
       replication.remove(id)
       searchTexts.delete(id)
+      // Unit 27C: a removed document links to nothing any more.
+      backlinks.removeSource(id)
       void removeLocalCopy(id)
     }
   })
@@ -733,6 +820,8 @@ async function main(): Promise<void> {
           : null,
       "app:rename-document": openRoom ? () => titleField.focusForRename() : null,
       "app:delete-document": openRoom ? () => void deleteDocument(openRoom, true) : null,
+      // Unit 27C: only while the panel shows a row.
+      "app:show-linked": backlinksPanel.isShown() ? () => backlinksPanel.focusFirst() : null,
     })
     // Unit 27A: Insert, Download, and Remove for each file of the Files
     // table that is in Drive. Insert needs an open document.
@@ -754,6 +843,13 @@ async function main(): Promise<void> {
   async function openAndReveal(id: string, query: string): Promise<void> {
     await openAndFocus(id)
     if (currentSession?.room === id) currentSession.revealText(query)
+  }
+
+  // Unit 27C: opens a document from the "Linked from" panel, and selects its
+  // first link to the document that was open.
+  async function openAndRevealLink(id: string, targets: readonly string[]): Promise<void> {
+    await openAndFocus(id)
+    if (currentSession?.room === id) currentSession.revealDocumentLink(targets)
   }
 
   // Unit 27A: the one list of `Mod-p`: the commands, then the documents
