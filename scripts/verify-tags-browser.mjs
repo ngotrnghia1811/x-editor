@@ -15,8 +15,8 @@
 // console error.
 // WebKit rows, iPad Pro 11 profile over https: the chips, a tap on a chip
 // and its Show button, the palette list after "#", the Open button of a link
-// (the touch way to open a link), Backspace in a quote, the source pane with
-// no "<br />", and no console error.
+// (the touch way to open a link), Backspace in a quote, the Markdown source
+// (Unit 28B) with no "<br />", and no console error.
 //
 // WHY `ignoreHTTPSErrors` in WebKit: the same reason as
 // `verify-ipad-browser.mjs`. Playwright WebKit on macOS trusts the system
@@ -80,6 +80,19 @@ function waitForOutput(child, pattern, timeoutMs) {
     }
     child.stdout.on("data", onData)
     child.stderr.on("data", onData)
+  })
+}
+
+
+// Unit 28B: the text of the editable Markdown source (CodeMirror). WHY the
+// internal `cmTile` link of CodeMirror 6.43 (`EditorView.findFromDOM` reads
+// the same link): the DOM of CodeMirror draws an empty line as a `<br>`, so
+// its text is not the Markdown.
+function readSourceText(page) {
+  return page.evaluate(() => {
+    const content = document.querySelector(".x-source .cm-content")
+    const view = content?.cmTile?.root?.view ?? content?.cmView?.rootView?.view ?? null
+    return view ? view.state.doc.toString() : ""
   })
 }
 
@@ -555,7 +568,7 @@ async function main() {
     const selectAll = await blockShape(page)
     add("Cmd+A then Delete in a document that holds only a quote leaves no quote", !selectAll.includes("q["), JSON.stringify(selectAll))
 
-    // 9. No "<br />" in the export, the source pane, and its Copy button.
+    // 9. No "<br />" in the export, the Markdown source, and its Copy button.
     await newDocument(page, "Tags Empty Lines", "one")
     for (let index = 0; index < 4; index += 1) await page.keyboard.press("Enter")
     await page.keyboard.type("two")
@@ -566,16 +579,17 @@ async function main() {
     await page.keyboard.press(`${MOD}+s`)
     const brFile = await brDownload
     const brExport = brFile ? await readFile(await brFile.path(), "utf-8") : ""
-    await openPalette(page, ">Toggle Markdown source")
+    // Unit 28B: the Markdown source of Side by side.
+    await openPalette(page, ">View: Side by side")
     await page.keyboard.press("Enter")
     const pane = await waitUntil(async () => {
-      const text = (await page.locator(".x-source-pane-text").textContent().catch(() => "")) ?? ""
+      const text = await readSourceText(page)
       return text.includes("three") ? text : null
     }, 5000)
-    await page.locator(".x-source-pane-copy").click()
+    await page.locator(".x-source-copy").click()
     await sleep(300)
     const copied = await page.evaluate(() => navigator.clipboard.readText()).catch((error) => `clipboard error ${error}`)
-    await openPalette(page, ">Toggle Markdown source")
+    await openPalette(page, ">View: Editor")
     await page.keyboard.press("Enter")
     // An old file with "<br />" lines still opens with empty paragraphs.
     const oldFile = path.join(work, "old-empty-lines.md")
@@ -589,9 +603,9 @@ async function main() {
     }, 5000)
     const want = "one\n\ntwo\n\nthree\n"
     add(
-      'Export, the source pane, and its Copy button write a plain empty line in place of "<br />", with one blank line for a run of empty lines; a file with "<br />" lines still opens with empty paragraphs',
+      'Export, the Markdown source, and its Copy button write a plain empty line in place of "<br />", with one blank line for a run of empty lines; a file with "<br />" lines still opens with empty paragraphs',
       brExport === want && pane === want && copied === want && JSON.stringify(imported?.slice(0, 4)) === JSON.stringify(["alpha", "", "", "beta"]),
-      `export ${JSON.stringify(brExport)}, pane ${JSON.stringify(pane)}, copy ${JSON.stringify(copied)}, import ${JSON.stringify(imported)}`,
+      `export ${JSON.stringify(brExport)}, source ${JSON.stringify(pane)}, copy ${JSON.stringify(copied)}, import ${JSON.stringify(imported)}`,
     )
     add("No console error in the two Chromium pages", consoleErrors.length === 0, consoleErrors.length === 0 ? "none" : JSON.stringify(consoleErrors))
     await contextA.close()
@@ -675,13 +689,15 @@ async function main() {
     await newDocument(ipadPage, "iPad Empty Lines", "one", { tap: true })
     for (let index = 0; index < 3; index += 1) await ipadPage.keyboard.press("Enter")
     await ipadPage.keyboard.type("two")
-    await openPalette(ipadPage, ">Toggle Markdown source", { tap: true })
+    await openPalette(ipadPage, ">View: Side by side", { tap: true })
     await ipadPage.keyboard.press("Enter")
     const ipadPane = await waitUntil(async () => {
-      const text = (await ipadPage.locator(".x-source-pane-text").textContent().catch(() => "")) ?? ""
+      const text = await readSourceText(ipadPage)
       return text.includes("two") ? text : null
     }, 5000)
-    add('WebKit iPad: the source pane shows a plain empty line in place of "<br />"', ipadPane === "one\n\ntwo\n", JSON.stringify(ipadPane))
+    await openPalette(ipadPage, ">View: Editor", { tap: true })
+    await ipadPage.keyboard.press("Enter")
+    add('WebKit iPad: the Markdown source shows a plain empty line in place of "<br />"', ipadPane === "one\n\ntwo\n", JSON.stringify(ipadPane))
 
     // The same rule as `verify-links-browser.mjs`: this listener has no
     // Files routes, so /files/status answers 404, and WebKit logs one

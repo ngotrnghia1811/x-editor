@@ -279,8 +279,8 @@ async function main() {
         if (back.paddingLeft !== "88px") record(`${label}: Normal again`, false, `padding ${back.paddingLeft}`)
 
         if (profile.tag === "chromium" && theme === "default") {
-          // The code block numbers and the source pane numbers still follow
-          // the one toggle.
+          // The code block numbers and the numbers of the Markdown source
+          // (Unit 28B, Side by side) still follow the one toggle.
           await page.locator(".x-toolbar").getByRole("button", { name: "Toggle line numbers" }).click()
           await page.locator("#editor-root .ProseMirror > p").last().click()
           await page.keyboard.press("End")
@@ -290,17 +290,16 @@ async function main() {
           await page.keyboard.type("code line one")
           await page.keyboard.press("Enter")
           await page.keyboard.type("code line two")
-          await page.keyboard.press(`${mod}+Shift+E`)
+          await page.getByRole("radio", { name: "Side by side" }).click()
           await page.waitForTimeout(500)
           const extra = await page.evaluate(() => ({
             codeNumbers: [...document.querySelectorAll(".milkdown-code-block .cm-lineNumbers .cm-gutterElement")].filter((element) => element.getBoundingClientRect().height > 0).map((element) => element.textContent),
-            sourceNumbered: document.querySelector(".x-source-pane-text")?.classList.contains("has-line-numbers") ?? false,
-            sourceLines: document.querySelectorAll(".x-source-pane-text .x-source-line").length,
+            sourceNumbers: [...document.querySelectorAll(".x-source .cm-lineNumbers .cm-gutterElement")].filter((element) => element.getBoundingClientRect().height > 0).map((element) => element.textContent),
           }))
-          await page.keyboard.press(`${mod}+Shift+E`)
+          await page.getByRole("radio", { name: "Editor" }).click()
           record(
-            `${label}: the code block numbers and the source pane numbers still show with the toggle on`,
-            extra.codeNumbers.includes("1") && extra.codeNumbers.includes("2") && extra.sourceNumbered && extra.sourceLines >= 5,
+            `${label}: the code block numbers and the numbers of the Markdown source still show with the toggle on`,
+            extra.codeNumbers.includes("1") && extra.codeNumbers.includes("2") && extra.sourceNumbers.includes("1") && extra.sourceNumbers.includes("5"),
             JSON.stringify(extra),
           )
 

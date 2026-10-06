@@ -2601,44 +2601,263 @@ async function runRenameFocusLossCheck(rows, page, electronApp) {
   )
 }
 
-// Round 22, read-only Markdown source pane. `Mod-Shift-e` opens it, it
-// shows the Markdown of the open document, and it follows a new edit after
-// its debounce. The toolbar button shows the state with `aria-pressed`, and
-// a click on it closes the pane.
-async function runSourcePaneCheck(rows, page) {
-  const label = "Markdown source pane: Mod-Shift-e opens it with the document Markdown, it follows an edit, the toolbar button closes it"
-  const button = page.locator('.x-toolbar-button[aria-label^="Toggle Markdown source"]')
-  await page.locator("#editor-root .milkdown [contenteditable='true'] > p").last().click()
-  await page.keyboard.press("End")
-  await page.keyboard.press(`${MOD_KEY}+Shift+e`)
-  const shown = await page
-    .locator("#source-pane-root .x-source-pane-text")
-    .waitFor({ state: "visible", timeout: 5000 })
-    .then(
-      () => true,
-      () => false,
-    )
-  const pressedOpen = await button.getAttribute("aria-pressed")
-  const region = await page.getByRole("region", { name: "Markdown source" }).count()
-  const before = (await page.locator(".x-source-pane-text").textContent()) ?? ""
-  // Markdown syntax that the checks before this one typed: the fenced code
-  // block of `runChecks` and the level-1 heading of `runOutlineCheck`.
-  const hasHeading = before.includes("```\nheconst answer = 42;\n```") && before.includes("\n# Outline Check Heading One\n")
-  await page.keyboard.type(" SourcePaneMarker")
-  const followed = await page
-    .waitForFunction(() => (document.querySelector(".x-source-pane-text")?.textContent ?? "").includes("SourcePaneMarker"), null, { timeout: 5000 })
-    .then(
-      () => true,
-      () => false,
-    )
-  await button.click()
-  const hidden = await page.locator("#source-pane-root").isHidden()
-  const pressedClosed = await button.getAttribute("aria-pressed")
+// Unit 28B: the facts of the editable Markdown source (CodeMirror). WHY the
+// internal `cmTile` link of CodeMirror 6.43 (`EditorView.findFromDOM` reads
+// the same link): the DOM of CodeMirror draws an empty line as a `<br>`, so
+// its text is not the Markdown. The lockfile pins the version.
+function readSourceFacts(page) {
+  return page.evaluate(() => {
+    const content = document.querySelector(".x-source .cm-content")
+    const view = content?.cmTile?.root?.view ?? content?.cmView?.rootView?.view ?? null
+    if (!view) return null
+    const head = view.state.selection.main.head
+    const line = view.state.doc.lineAt(head)
+    return { text: view.state.doc.toString(), headLine: line.text, headColumn: head - line.from, focused: view.hasFocus }
+  })
+}
+
+// Unit 28B: the view mode of the page and what shows.
+function readViewMode(page) {
+  return page.evaluate(() => {
+    const shown = (selector) => {
+      const element = document.querySelector(selector)
+      return element instanceof HTMLElement && getComputedStyle(element).display !== "none" && element.getBoundingClientRect().height > 0
+    }
+    const source = document.querySelector("#source-root")?.getBoundingClientRect()
+    const column = document.querySelector("#editor-column")?.getBoundingClientRect()
+    return {
+      mode: document.querySelector("#document-row")?.getAttribute("data-view-mode") ?? null,
+      checked: [...document.querySelectorAll(".x-view-switch [role=radio]")].filter((radio) => radio.getAttribute("aria-checked") === "true").map((radio) => radio.getAttribute("aria-label")),
+      source: shown("#source-root"),
+      editor: shown("#editor-root"),
+      sourceLeftOfEditor: source !== undefined && column !== undefined && source.width > 0 && source.right <= column.left + 1,
+    }
+  })
+}
+
+async function waitForViewMode(page, mode) {
+  let facts = null
+  await waitForAsync(async () => {
+    facts = await readViewMode(page)
+    return facts.mode === mode
+  }, 5000)
+  return facts
+}
+
+async function waitForSourceText(page, check, timeoutMs = 8000) {
+  let facts = null
+  await waitForAsync(async () => {
+    facts = await readSourceFacts(page)
+    return facts !== null && check(facts.text)
+  }, timeoutMs)
+  return facts
+}
+
+// Unit 28B: the three view modes and the editable Markdown source, in the
+// desktop app. The read-only source pane of round 22 is gone.
+async function runViewModeChecks(rows, page, hub) {
+  const room = await newTitledDocument(page, "Verify View Modes", "Alpha paragraph.")
+  await page.keyboard.press("Enter")
+  await page.keyboard.type("Beta paragraph.")
+  await page.keyboard.press("Enter")
+  await page.keyboard.type("Gamma paragraph.")
+  const want = "Alpha paragraph.\n\nBeta paragraph.\n\nGamma paragraph."
+
+  // 1. The toolbar switch.
+  const start = await readViewMode(page)
+  await page.getByRole("radio", { name: "Source" }).click()
+  const source = await waitForViewMode(page, "source")
+  const sourceText = await waitForSourceText(page, (text) => text.includes(want))
+  await page.getByRole("radio", { name: "Side by side" }).click()
+  const side = await waitForViewMode(page, "side")
+  await page.getByRole("radio", { name: "Editor" }).click()
+  const editorOnly = await waitForViewMode(page, "editor")
   addResult(
     rows,
-    label,
-    shown && pressedOpen === "true" && region === 1 && hasHeading && followed && hidden && pressedClosed === "false",
-    `pane shown=${shown}, aria-pressed open="${pressedOpen}", labelled regions=${region}, Markdown has the code fence and "# Outline Check Heading One"=${hasHeading} (pane start: ${JSON.stringify(before.slice(0, 400))}), pane shows the new edit=${followed}, hidden after the button click=${hidden}, aria-pressed closed="${pressedClosed}"`,
+    "View modes: the toolbar switch shows the editable source alone (Source), the source left of the editor (Side by side), and the editor alone (Editor)",
+    start.mode === "editor" &&
+      source?.source === true &&
+      source?.editor === false &&
+      JSON.stringify(source?.checked) === '["Source"]' &&
+      sourceText?.text.includes(want) === true &&
+      sourceText?.focused === true &&
+      side?.source === true &&
+      side?.editor === true &&
+      side?.sourceLeftOfEditor === true &&
+      editorOnly?.source === false &&
+      editorOnly?.editor === true,
+    `start=${JSON.stringify(start)}, source=${JSON.stringify(source)}, source text=${JSON.stringify(sourceText?.text ?? null)}, focus in the source=${sourceText?.focused}, side=${JSON.stringify(side)}, editor=${JSON.stringify(editorOnly)}`,
+  )
+
+  // 2. The palette commands.
+  await runPaletteCommand(page, ">View: Source")
+  const paletteSource = await waitForViewMode(page, "source")
+  await runPaletteCommand(page, ">View: Side by side")
+  const paletteSide = await waitForViewMode(page, "side")
+  await runPaletteCommand(page, ">View: Editor")
+  const paletteEditor = await waitForViewMode(page, "editor")
+  addResult(
+    rows,
+    'View modes: the palette commands "View: Source", "View: Side by side", and "View: Editor" switch the mode',
+    paletteSource?.mode === "source" && paletteSide?.mode === "side" && paletteEditor?.mode === "editor",
+    `after each command: ${paletteSource?.mode}, ${paletteSide?.mode}, ${paletteEditor?.mode}`,
+  )
+
+  // 3. The key cycles the modes.
+  await page.locator("#editor-root .milkdown [contenteditable='true']").first().click()
+  await page.keyboard.press(`${MOD_KEY}+Shift+e`)
+  const keySource = await waitForViewMode(page, "source")
+  const keyFocus = await readSourceFacts(page)
+  await page.keyboard.press(`${MOD_KEY}+Shift+e`)
+  const keySide = await waitForViewMode(page, "side")
+  await page.keyboard.press(`${MOD_KEY}+Shift+e`)
+  const keyEditor = await waitForViewMode(page, "editor")
+  addResult(
+    rows,
+    "View modes: Mod-Shift-e cycles Editor, Source, Side by side, and Editor again, and Source puts the focus in the source",
+    keySource?.mode === "source" && keyFocus?.focused === true && keySide?.mode === "side" && keyEditor?.mode === "editor",
+    `modes ${keySource?.mode}, ${keySide?.mode}, ${keyEditor?.mode}, focus in the source=${keyFocus?.focused}`,
+  )
+
+  // 4. Typing Markdown in Source changes the document after the pause.
+  await page.getByRole("radio", { name: "Source" }).click()
+  await waitForViewMode(page, "source")
+  await page.locator(".x-source .cm-content").click()
+  await page.keyboard.press(`${MOD_KEY}+End`)
+  await page.keyboard.press("Enter")
+  await page.keyboard.press("Enter")
+  await page.keyboard.type("## Desktop heading")
+  const typedAt = Date.now()
+  await new Promise((resolve) => setTimeout(resolve, 150))
+  const earlyHeading = await page.locator("#editor-root .ProseMirror h2").count()
+  let headingAfter = null
+  await waitForAsync(async () => {
+    if ((await page.locator("#editor-root .ProseMirror h2", { hasText: "Desktop heading" }).count()) === 0) return false
+    headingAfter = Date.now() - typedAt
+    return true
+  }, 8000)
+  addResult(
+    rows,
+    "View modes: Markdown typed in Source goes into the document after the pause (600 ms), not while the user types",
+    earlyHeading === 0 && headingAfter !== null && headingAfter >= 550,
+    `level-2 headings after 150 ms=${earlyHeading}, the heading in the document after ${headingAfter} ms`,
+  )
+
+  // 5. The standard form after the pause keeps the caret.
+  await page.keyboard.press("Enter")
+  await page.keyboard.press("Enter")
+  await page.keyboard.type("+   desktop item")
+  const rewritten = await waitForSourceText(page, (text) => text.includes("* desktop item") && !text.includes("+   desktop item"))
+  await page.keyboard.type(" more")
+  const continued = await waitForSourceText(page, (text) => text.includes("* desktop item more"))
+  const listed = await waitForAsync(async () => (await page.locator("#editor-root .ProseMirror li", { hasText: "desktop item more" }).count()) > 0, 8000)
+  addResult(
+    rows,
+    'View modes: after the pause, the source takes the standard form only where it differs ("+   desktop item" becomes "* desktop item"), and the caret stays at the end of the item',
+    rewritten?.headLine === "* desktop item" && rewritten?.headColumn === "* desktop item".length && continued?.text.includes("* desktop item more") === true && listed,
+    `caret line after the rewrite=${JSON.stringify(rewritten?.headLine)}, column=${rewritten?.headColumn}, after typing=${JSON.stringify(continued?.headLine)}, list item in the document=${listed}`,
+  )
+
+  // 6. An edit in the editor shows in the source, in Side by side.
+  await page.getByRole("radio", { name: "Side by side" }).click()
+  await waitForViewMode(page, "side")
+  await page.locator("#editor-root .ProseMirror p", { hasText: "Alpha paragraph." }).first().click()
+  await page.keyboard.press("End")
+  await page.keyboard.type(" EditorDesk")
+  const followed = await waitForSourceText(page, (text) => text.includes("Alpha paragraph. EditorDesk"))
+  addResult(
+    rows,
+    "View modes: in Side by side, an edit in the editor shows in the source",
+    followed?.text.includes("Alpha paragraph. EditorDesk") === true,
+    `source=${JSON.stringify(followed?.text ?? null)}`,
+  )
+
+  // 7. A remote edit while the user types in the source: both texts stay.
+  const synced = (await page.locator(".x-connection-label").textContent().catch(() => "")) === "Synced"
+  await page.locator(".x-source .cm-line", { hasText: "Beta paragraph." }).first().click()
+  await page.keyboard.press("End")
+  let remoteSent = false
+  const typing = (async () => {
+    for (const character of " typed in the source") {
+      await page.keyboard.type(character)
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+  })()
+  const remote = (async () => {
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    await editRoom(hub.hubUrl, room, (doc) => {
+      for (const block of doc.getXmlFragment("prosemirror").toArray()) {
+        const text = block.get?.(0)
+        if (block.toString().includes("Gamma paragraph.") && text && typeof text.insert === "function") {
+          text.insert(text.length, " from another machine")
+          remoteSent = true
+        }
+      }
+    })
+  })()
+  await Promise.all([typing, remote])
+  const midType = await readSourceFacts(page)
+  let documentText = ""
+  const both = await waitForAsync(async () => {
+    documentText = (await page.locator("#editor-root .ProseMirror").textContent()) ?? ""
+    return documentText.includes("Beta paragraph. typed in the source") && documentText.includes("Gamma paragraph. from another machine")
+  }, 10000)
+  let hubText = ""
+  const onHub = await waitForAsync(async () => {
+    await editRoom(hub.hubUrl, room, (doc) => {
+      hubText = doc.getXmlFragment("prosemirror").toString()
+    })
+    return hubText.includes("typed in the source") && hubText.includes("from another machine")
+  }, 10000)
+  const sourceBoth = await readSourceFacts(page)
+  addResult(
+    rows,
+    "View modes: a remote edit that arrives while the user types in the source keeps both texts, in the source, in the document, and on the hub",
+    synced && remoteSent && midType?.text.includes("from another machine") === true && both && onHub && sourceBoth?.text.includes("Beta paragraph. typed in the source") === true && sourceBoth?.text.includes("Gamma paragraph. from another machine") === true,
+    `synced=${synced}, remote edit sent=${remoteSent}, source during the typing=${JSON.stringify(midType?.text ?? null)}, document=${JSON.stringify(documentText.slice(0, 200))}, hub=${JSON.stringify(hubText.slice(0, 260))}`,
+  )
+
+  // 8. The read-only source pane is gone, and the palette coverage test of
+  // the editor package still passes.
+  await page.getByRole("radio", { name: "Editor" }).click()
+  await waitForViewMode(page, "editor")
+  await page.keyboard.press(`${MOD_KEY}+p`)
+  await page.locator(".x-palette-backdrop:not([hidden])").waitFor({ timeout: 5000 })
+  await page.locator(".x-palette-input").fill(">Toggle Markdown source")
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  const oldRows = await page.evaluate(() => [...document.querySelectorAll(".x-palette-option-label")].map((label) => label.textContent))
+  await page.keyboard.press("Escape")
+  const oldButton = await page.locator('.x-toolbar-button[aria-label^="Toggle Markdown source"]').count()
+  const oldPane = await page.locator("#source-pane-root, .x-source-pane").count()
+  const coverage = spawnSync("pnpm", ["--filter", "@x-editor/editor", "exec", "vitest", "run", "tests/palette-coverage.test.ts"], { cwd: REPO_ROOT, encoding: "utf-8" })
+  const coverageLine = `${coverage.stdout ?? ""}${coverage.stderr ?? ""}`.split("\n").find((line) => line.includes("Tests ")) ?? ""
+  addResult(
+    rows,
+    'View modes: the old "Toggle Markdown source" command, its M↓ button, and the read-only pane are gone, and the palette coverage test passes',
+    !oldRows.includes("Toggle Markdown source") && oldButton === 0 && oldPane === 0 && coverage.status === 0,
+    `palette rows for the old command=${JSON.stringify(oldRows)}, old buttons=${oldButton}, old pane elements=${oldPane}, coverage test exit=${coverage.status} (${coverageLine.trim()})`,
+  )
+}
+
+// Unit 28B: the mode is a setting of the machine. This runs before the
+// restart of the window size check.
+async function setViewModeBeforeRestart(page) {
+  await page.getByRole("radio", { name: "Side by side" }).click()
+  return waitForViewMode(page, "side")
+}
+
+// Unit 28B: after the restarts of the window size check, the app opens in
+// Side by side again.
+async function runViewModeAfterRestartCheck(rows, electronApp, before) {
+  const page = await electronApp.firstWindow()
+  await page.waitForSelector("#editor-root .milkdown", { state: "attached", timeout: WINDOW_READY_TIMEOUT_MS })
+  const after = await waitForViewMode(page, "side")
+  const source = await waitForSourceText(page, (text) => typeof text === "string")
+  addResult(
+    rows,
+    "View modes: Side by side stays after a restart of the app, with the source of the open document",
+    before?.mode === "side" && after?.mode === "side" && after?.source === true && after?.editor === true && source !== null,
+    `before the restart=${before?.mode}, after=${JSON.stringify(after)}, source text length=${source?.text.length ?? null}`,
   )
 }
 
@@ -3170,11 +3389,10 @@ async function runFilesChecks(rows, page, electronApp, context) {
       return img && img.complete && img.naturalWidth > 0 ? { src: img.getAttribute("src"), width: img.naturalWidth, height: img.naturalHeight } : null
     }, pixelId, { timeout: 10000 })
     .then((handle) => handle.jsonValue(), () => null)
-  await page.keyboard.press(`${MOD_KEY}+Shift+E`)
-  await page.locator(".x-source-pane-text").waitFor({ state: "visible", timeout: 5000 }).catch(() => {})
-  await page.waitForTimeout(400)
-  const exported = await page.locator(".x-source-pane-text").evaluate((element) => element.innerText).catch(() => "")
-  await page.keyboard.press(`${MOD_KEY}+Shift+E`)
+  // Unit 28B: the Markdown source of Side by side shows the stored form.
+  await page.getByRole("radio", { name: "Side by side" }).click()
+  const exported = (await waitForSourceText(page, (text) => text.includes("verify-pixel.png"), 5000))?.text ?? ""
+  await page.getByRole("radio", { name: "Editor" }).click()
   addResult(
     rows,
     "Files: Insert of the PNG shows the image inline through the x-editor-file scheme, and the Markdown keeps the Drive view addresses",
@@ -3827,12 +4045,12 @@ async function runSidebarResizeCheck(rows, page) {
   )
 }
 
-// Round 22, focus mode. `Mod-Shift-Enter` hides the sidebar, the toolbar
-// with its status rows, and the open Markdown source pane. The title field
-// stays. Escape in the document leaves focus mode and brings back the
-// chrome and the pane.
+// Round 22, focus mode. `Mod-Shift-Enter` hides the sidebar and the toolbar
+// with its status rows. The title field stays. Escape in the document
+// leaves focus mode and brings back the chrome. Unit 28B: the view mode
+// stays in focus mode, so Side by side keeps the source beside the editor.
 async function runFocusModeCheck(rows, page) {
-  const label = "Focus mode: Mod-Shift-Enter hides the chrome and the source pane, keeps the title, Escape exits"
+  const label = "Focus mode: Mod-Shift-Enter hides the chrome, keeps the title and the source of Side by side, Escape exits"
   const read = () =>
     page.evaluate(() => {
       const shown = (selector) => {
@@ -3843,24 +4061,26 @@ async function runFocusModeCheck(rows, page) {
         focusMode: document.body.classList.contains("x-focus-mode"),
         sidebar: shown("#sidebar-root"),
         toolbar: shown("#toolbar-root"),
-        sourcePane: shown("#source-pane-root"),
+        source: shown("#source-root"),
         title: shown(".x-title-input"),
       }
     })
-  await page.keyboard.press(`${MOD_KEY}+Shift+e`)
+  await page.getByRole("radio", { name: "Side by side" }).click()
+  await waitForViewMode(page, "side")
   await page.locator("#editor-root .milkdown [contenteditable='true']").first().click()
   const before = await read()
   await page.keyboard.press(`${MOD_KEY}+Shift+Enter`)
   const during = await read()
   await page.keyboard.press("Escape")
   const after = await read()
-  // Closes the pane again for the checks that follow.
-  await page.keyboard.press(`${MOD_KEY}+Shift+e`)
-  const hidden = (state) => !state.sidebar && !state.toolbar && !state.sourcePane
+  // Editor again for the checks that follow.
+  await page.getByRole("radio", { name: "Editor" }).click()
+  await waitForViewMode(page, "editor")
+  const hidden = (state) => !state.sidebar && !state.toolbar
   addResult(
     rows,
     label,
-    before.sourcePane && !before.focusMode && during.focusMode && hidden(during) && during.title && !after.focusMode && after.sidebar && after.toolbar && after.sourcePane && after.title,
+    before.source && !before.focusMode && during.focusMode && hidden(during) && during.source && during.title && !after.focusMode && after.sidebar && after.toolbar && after.source && after.title,
     `before=${JSON.stringify(before)}, in focus mode=${JSON.stringify(during)}, after Escape=${JSON.stringify(after)}`,
   )
 }
@@ -4612,7 +4832,7 @@ async function main() {
     await runInlineRenameCheck(rows, page)
     await runTitleFieldCheck(rows, page, electronApp)
     await runRenameFocusLossCheck(rows, page, electronApp)
-    await runSourcePaneCheck(rows, page)
+    await runViewModeChecks(rows, page, hub)
     await runConnectionPopoverCheck(rows, page)
     await runSettingsGearCheck(rows, page)
     await runSettingsKeyCheck(rows, page)
@@ -4649,11 +4869,14 @@ async function main() {
     await runTextReloadCheck(rows, page)
     await runPinnedStartCheck(rows, page)
     await runBlockHandleCheck(rows, page)
+    // Unit 28B: the view mode before the restarts below.
+    const viewModeBefore = await setViewModeBeforeRestart(page)
     // Unit 24A, D1: last, because it quits the app and starts it again.
     const aboutBefore = fakeDrive.state.requests.filter((request) => request.path === "/drive/v3/about").length
     electronApp = await runWindowBoundsCheck(rows, electronApp, launchApp, electronUserDataDir)
     // Unit 26B-fix, F2: the app that the window size check started again.
     await runLoginAfterRestartCheck(rows, { fakeDrive, userDataDir: electronUserDataDir, aboutBefore })
+    await runViewModeAfterRestartCheck(rows, electronApp, viewModeBefore)
 
     print(formatTable(rows))
     print("")

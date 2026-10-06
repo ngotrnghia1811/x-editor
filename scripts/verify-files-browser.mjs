@@ -74,6 +74,19 @@ function waitForOutput(child, pattern, timeoutMs) {
   })
 }
 
+
+// Unit 28B: the text of the editable Markdown source (CodeMirror). WHY the
+// internal `cmTile` link of CodeMirror 6.43 (`EditorView.findFromDOM` reads
+// the same link): the DOM of CodeMirror draws an empty line as a `<br>`, so
+// its text is not the Markdown.
+function readSourceText(page) {
+  return page.evaluate(() => {
+    const content = document.querySelector(".x-source .cm-content")
+    const view = content?.cmTile?.root?.view ?? content?.cmView?.rootView?.view ?? null
+    return view ? view.state.doc.toString() : ""
+  })
+}
+
 async function stop(child) {
   if (!child || child.exitCode !== null || child.signalCode !== null) return
   child.kill("SIGTERM")
@@ -263,12 +276,13 @@ async function main() {
       `back to the document=${backToDocument}, focus="${focusAfterInsert}", chip text=${JSON.stringify(chipText)}, chip style=${JSON.stringify(chipStyle)}, image shown=${imageShown}, image src starts=${JSON.stringify(decodeURIComponent(imageSrc).slice(0, 60))}`,
     )
 
-    // The export text (the source pane shows it) keeps the Drive links.
-    await page.keyboard.press(`${mod}+Shift+E`)
-    await settled(page.locator(".x-source-pane-text").waitFor({ state: "visible", timeout: 5000 }))
+    // The export text keeps the Drive links. Unit 28B: the Markdown source
+    // of Side by side shows it.
+    await page.getByRole("radio", { name: "Side by side" }).click()
+    await settled(page.locator(".x-source .cm-content").waitFor({ state: "visible", timeout: 5000 }))
     await page.waitForTimeout(500)
-    const exported = await page.locator(".x-source-pane-text").evaluate((element) => element.innerText).catch(() => "")
-    await page.keyboard.press(`${mod}+Shift+E`)
+    const exported = await readSourceText(page)
+    await page.getByRole("radio", { name: "Editor" }).click()
     record(
       "The Markdown export keeps the Drive view address of the chip and of the image",
       (exported ?? "").includes("[report \\[draft\\].pdf](https://drive.google.com/file/d/fakeDriveReport01/view)") &&

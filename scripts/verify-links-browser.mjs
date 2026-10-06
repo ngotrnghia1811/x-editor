@@ -8,7 +8,7 @@
 //   web app,
 // - `vite preview` of the editor on a loopback origin for Chromium.
 // Chromium rows: the "[[" picker with the keyboard, the stored link in the
-// page, the source pane, and the hub, a plain click that edits the link text
+// page, the Markdown source, and the hub, a plain click that edits the link text
 // and a Cmd+click that opens the document in the same page (Unit 28A), the "Linked from" panel with a snippet, a rename and a reload,
 // the hidden panel, the export text, the palette commands, a live update
 // from a second browser, the broken style and the message of a deleted
@@ -82,6 +82,19 @@ function waitForOutput(child, pattern, timeoutMs) {
     }
     child.stdout.on("data", onData)
     child.stderr.on("data", onData)
+  })
+}
+
+
+// Unit 28B: the text of the editable Markdown source (CodeMirror). WHY the
+// internal `cmTile` link of CodeMirror 6.43 (`EditorView.findFromDOM` reads
+// the same link): the DOM of CodeMirror draws an empty line as a `<br>`, so
+// its text is not the Markdown.
+function readSourceText(page) {
+  return page.evaluate(() => {
+    const content = document.querySelector(".x-source .cm-content")
+    const view = content?.cmTile?.root?.view ?? content?.cmView?.rootView?.view ?? null
+    return view ? view.state.doc.toString() : ""
   })
 }
 
@@ -333,16 +346,17 @@ async function main() {
     )
 
     // 2. Enter inserts the link: the title as the text, the id address, in
-    // the page, in the source pane, and on the hub.
+    // the page, in the Markdown source, and on the hub.
     // "Links Target Alpha Two" is newer, so it is the first row. ArrowDown
     // picks "Links Target Alpha".
     await page.keyboard.press("ArrowDown")
     await page.keyboard.press("Enter")
     await page.keyboard.type("after the link.")
     const anchors = await anchorFacts(page)
-    await runPalette(page, "Toggle Markdown source")
+    // Unit 28B: the Markdown source of Side by side.
+    await runPalette(page, "View: Side by side")
     const paneText = await waitUntil(async () => {
-      const text = (await page.locator(".x-source-pane-text").textContent()) ?? ""
+      const text = await readSourceText(page)
       return text.includes("x-editor://doc/") ? text : null
     }, 5000)
     const onHub = await waitUntil(async () => {
@@ -350,7 +364,7 @@ async function main() {
       return links.length > 0 ? links : null
     })
     add(
-      "Enter replaces [[ and the filter text with a link: the document title as its text and x-editor://doc/<id> as its address, in the page, in the source pane, and in the synced document on the hub",
+      "Enter replaces [[ and the filter text with a link: the document title as its text and x-editor://doc/<id> as its address, in the page, in the Markdown source, and in the synced document on the hub",
       anchors.length === 1 &&
         anchors[0].text === "Links Target Alpha" &&
         anchors[0].href === `${LINK_PREFIX}${target}` &&
@@ -360,22 +374,22 @@ async function main() {
       `anchors ${JSON.stringify(anchors)}, pane ${JSON.stringify((paneText ?? "").trim().split("\n").slice(-1))}, hub ${JSON.stringify(onHub)}`,
     )
 
-    // 3. The export text and the Copy button of the source pane: the title
+    // 3. The export text and the Copy button of the Markdown source: the title
     // as plain text.
     const downloadPromise = page.waitForEvent("download", { timeout: 5000 }).catch(() => null)
     await editor(page).click()
     await page.keyboard.press("Meta+s")
     const download = await downloadPromise
     const exported = download ? await readFile(await download.path(), "utf-8") : ""
-    await page.locator(".x-source-pane-copy").click()
-    const copyStatus = await waitUntil(async () => (await page.locator(".x-source-pane-status").textContent()) || null, 5000)
+    await page.locator(".x-source-copy").click()
+    const copyStatus = await waitUntil(async () => (await page.locator(".x-source-status").textContent()) || null, 5000)
     const copied = await page.evaluate(() => navigator.clipboard.readText()).catch((error) => `clipboard error ${error}`)
     add(
-      "Export Markdown and the Copy button of the source pane write the link as the title in plain text, while the pane shows the stored link",
+      "Export Markdown and the Copy button of the Markdown source write the link as the title in plain text, while the source shows the stored link",
       exported.includes("Before the link Links Target Alpha after the link.") && !exported.includes("x-editor:") && copied.includes("Before the link Links Target Alpha after the link.") && !copied.includes("x-editor:") && (copyStatus ?? "").includes("plain titles"),
       `export ${JSON.stringify(exported.trim())}, copy ${JSON.stringify(copied.trim())}, status ${JSON.stringify(copyStatus)}`,
     )
-    await runPalette(page, "Toggle Markdown source")
+    await runPalette(page, "View: Editor")
 
     // 4. Unit 28A: a plain click puts the caret in the link text and opens
     // nothing. Cmd+click opens the target in the same page.
