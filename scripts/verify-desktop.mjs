@@ -3953,6 +3953,250 @@ async function writeReport(lines) {
   return reportPath
 }
 
+// Unit 27D, W2: the custom groups, the templates, and the daily note in the
+// desktop app. The local date and the English weekday follow the rules of
+// `packages/editor/src/documents/daily-note.ts`.
+const GROUP_WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+const pad2 = (value) => String(value).padStart(2, "0")
+const localDateKey = (date) => `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`
+
+function readSidebarSections(page) {
+  return page.evaluate(() =>
+    [...document.querySelectorAll(".x-sidebar-section")].map((section) => ({
+      key: section.getAttribute("data-section-key") ?? "",
+      name: section.querySelector(".x-sidebar-section-name, .x-sidebar-section-title")?.textContent ?? "",
+      expanded: section.querySelector(".x-sidebar-section-toggle")?.getAttribute("aria-expanded") ?? null,
+      hidden: section.querySelector(".x-sidebar-section-list")?.hidden ?? null,
+      rows: [...section.querySelectorAll(".x-sidebar-item")].map((row) => row.getAttribute("data-document-id")),
+    })),
+  )
+}
+
+const groupSection = (sections, name) => sections.find((section) => section.name === name) ?? null
+const customGroupNames = (sections) => sections.filter((section) => section.key.startsWith("group:")).map((section) => section.name)
+
+function groupHeader(page, name) {
+  return page.locator(".x-sidebar-section", { has: page.locator(".x-sidebar-section-name", { hasText: name }) }).first()
+}
+
+function readEditorFormats(page) {
+  return page.evaluate(() => {
+    const root = document.querySelector("#editor-root .ProseMirror")
+    return {
+      h1: root?.querySelector("h1")?.textContent ?? null,
+      strong: [...(root?.querySelectorAll("strong") ?? [])].map((node) => node.textContent),
+      items: [...(root?.querySelectorAll("li") ?? [])].map((node) => node.textContent?.trim()),
+      code: [...(root?.querySelectorAll(".cm-content") ?? [])].map((node) => node.textContent),
+      text: (root?.textContent ?? "").replace(/\s+/g, " ").slice(0, 120),
+    }
+  })
+}
+
+async function runGroupsChecks(rows, page) {
+  const startRoom = await currentRoom(page)
+  const one = await newTitledDocument(page, "Verify Group One", "First.")
+  const two = await newTitledDocument(page, "Verify Group Two", "Second.")
+
+  // 1. Create a group with the sidebar button and its name field.
+  await page.locator(".x-sidebar-new-group").click()
+  const nameField = page.locator(".x-sidebar-section .x-sidebar-rename-input")
+  const fieldShown = await nameField.isVisible().catch(() => false)
+  await nameField.fill("Verify Work")
+  await nameField.press("Enter")
+  await page.locator(".x-sidebar-new-group").click()
+  await nameField.fill("Verify Home")
+  await nameField.press("Enter")
+  const created = customGroupNames(await readSidebarSections(page))
+  addResult(
+    rows,
+    'Groups: "New group" adds a group with a name field at once, and Enter saves the name',
+    fieldShown && created.includes("Verify Work") && created.includes("Verify Home"),
+    `field shown=${fieldShown}, groups=${JSON.stringify(created)}`,
+  )
+
+  // 2. Rename with the header button.
+  await groupHeader(page, "Verify Home").locator(".x-sidebar-section-header").hover()
+  await groupHeader(page, "Verify Home").locator(".x-sidebar-group-rename").click()
+  await page.keyboard.press(`${MOD_KEY}+a`)
+  await page.keyboard.type("Verify Personal")
+  await page.keyboard.press("Enter")
+  const renamed = customGroupNames(await readSidebarSections(page))
+  const focusAfterRename = await describeActiveElement(page)
+  addResult(
+    rows,
+    "Groups: Rename on a group header renames the group in place, and the focus goes back to Rename",
+    renamed.includes("Verify Personal") && !renamed.includes("Verify Home") && focusAfterRename.includes("x-sidebar-group-rename"),
+    `groups=${JSON.stringify(renamed)}, focus="${focusAfterRename}"`,
+  )
+
+  // 3. Reorder with the header buttons.
+  const orderBefore = customGroupNames(await readSidebarSections(page))
+  await groupHeader(page, "Verify Personal").locator(".x-sidebar-group-up").click()
+  const orderUp = customGroupNames(await readSidebarSections(page))
+  await groupHeader(page, "Verify Personal").locator(".x-sidebar-group-down").click()
+  const orderDown = customGroupNames(await readSidebarSections(page))
+  addResult(
+    rows,
+    "Groups: the up and down buttons of a group header reorder the groups",
+    JSON.stringify(orderBefore.slice(-2)) === JSON.stringify(["Verify Work", "Verify Personal"]) &&
+      JSON.stringify(orderUp.slice(-2)) === JSON.stringify(["Verify Personal", "Verify Work"]) &&
+      JSON.stringify(orderDown.slice(-2)) === JSON.stringify(["Verify Work", "Verify Personal"]),
+    `before=${JSON.stringify(orderBefore)}, after up=${JSON.stringify(orderUp)}, after down=${JSON.stringify(orderDown)}`,
+  )
+
+  // 4. Move with the row action and its picker.
+  await page.locator(`.x-sidebar-item[data-document-id="${one}"] .x-sidebar-item-move`).click()
+  await page.locator(".x-palette-backdrop:not([hidden])").waitFor({ timeout: 5000 })
+  const pickerLabels = await page.locator(".x-palette-option-label").allTextContents()
+  await page.locator(".x-palette-input").fill("Verify Work")
+  await page.keyboard.press("Enter")
+  const afterMove = await readSidebarSections(page)
+  const focusAfterMove = await describeActiveElement(page)
+  addResult(
+    rows,
+    'Groups: the row action "Move" opens a picker of the places, Enter on a group moves the document there, and the focus goes back to "Move"',
+    pickerLabels.includes("Ungrouped") && pickerLabels.includes("Verify Work") && pickerLabels.includes("Templates") && groupSection(afterMove, "Verify Work")?.rows.includes(one) === true && focusAfterMove.includes("x-sidebar-item-move"),
+    `picker=${JSON.stringify(pickerLabels)}, Verify Work rows=${JSON.stringify(groupSection(afterMove, "Verify Work")?.rows ?? null)}, focus="${focusAfterMove}"`,
+  )
+
+  // 5. Move with a drag.
+  await page.locator(`.x-sidebar-item[data-document-id="${two}"]`).dragTo(groupHeader(page, "Verify Personal").locator(".x-sidebar-section-header"))
+  const dragged = await waitForAsync(async () => groupSection(await readSidebarSections(page), "Verify Personal")?.rows.includes(two) === true, 5000)
+  addResult(rows, "Groups: a drag of a document row onto a group header moves the document into that group", dragged, `Verify Personal has the row=${dragged}`)
+
+  // 6. The collapse of this machine survives a reload.
+  await groupHeader(page, "Verify Work").locator(".x-sidebar-section-toggle").click()
+  const folded = groupSection(await readSidebarSections(page), "Verify Work")
+  await page.reload()
+  await page.locator("#editor-root .milkdown").first().waitFor({ timeout: WINDOW_READY_TIMEOUT_MS })
+  await waitForAsync(async () => groupSection(await readSidebarSections(page), "Verify Work") !== null, 5000)
+  const afterReload = groupSection(await readSidebarSections(page), "Verify Work")
+  await groupHeader(page, "Verify Work").locator(".x-sidebar-section-toggle").click()
+  const unfolded = groupSection(await readSidebarSections(page), "Verify Work")
+  addResult(
+    rows,
+    "Groups: a collapsed group stays collapsed after a reload (the collapse belongs to this machine), and a click opens it again",
+    folded?.expanded === "false" && folded.hidden === true && afterReload?.expanded === "false" && afterReload.hidden === true && unfolded?.expanded === "true",
+    `after click=${JSON.stringify(folded)}, after reload=${JSON.stringify(afterReload)}, after second click=${JSON.stringify(unfolded)}`,
+  )
+
+  // 7. Pin hides the row in its group, and Unpin returns it.
+  await page.getByRole("button", { name: "Pin Verify Group One", exact: true }).click()
+  const pinned = await readSidebarSections(page)
+  await page.getByRole("button", { name: "Unpin Verify Group One", exact: true }).click()
+  const unpinned = await readSidebarSections(page)
+  addResult(
+    rows,
+    "Groups: a pinned document shows in Pinned on top only and not in its group, and Unpin returns it to its group",
+    pinned[0]?.name === "Pinned" && pinned[0].rows.includes(one) && groupSection(pinned, "Verify Work")?.rows.includes(one) === false && groupSection(unpinned, "Pinned") === null && groupSection(unpinned, "Verify Work")?.rows.includes(one) === true,
+    `pinned=${JSON.stringify(pinned.map((section) => [section.name, section.rows.length]))}, unpinned=${JSON.stringify(unpinned.map((section) => [section.name, section.rows.length]))}`,
+  )
+
+  // 8. Mark as template.
+  const template = await newTitledDocument(page, "Verify Meeting", "")
+  const typeAndWait = async (text, check) => {
+    await page.keyboard.type(text, { delay: 15 })
+    await waitForAsync(async () => check(await readEditorFormats(page)), 5000)
+    await new Promise((resolve) => setTimeout(resolve, 150))
+  }
+  await typeAndWait("# Agenda {{date}}", (facts) => facts.h1 === "Agenda {{date}}")
+  await page.keyboard.press("Enter")
+  await typeAndWait("At **{{time}}** today", (facts) => facts.strong.includes("{{time}}") && facts.text.includes("today"))
+  await page.keyboard.press("Enter")
+  await typeAndWait("- ", (facts) => facts.items.length === 1)
+  await typeAndWait("For {{title}}", (facts) => facts.items[0] === "For {{title}}")
+  await page.keyboard.press("Enter")
+  await new Promise((resolve) => setTimeout(resolve, 150))
+  await page.keyboard.press("Enter")
+  await new Promise((resolve) => setTimeout(resolve, 150))
+  await typeAndWait("```js ", (facts) => facts.code.length === 1)
+  await typeAndWait("let d = '{{date}}'", (facts) => facts.code[0] === "let d = '{{date}}'")
+  await page.locator(`.x-sidebar-item[data-document-id="${template}"] .x-sidebar-item-template`).click()
+  const templates = groupSection(await readSidebarSections(page), "Templates")
+  addResult(rows, 'Templates: the row action "Template" puts the document in the built-in Templates section', templates?.rows.includes(template) === true, `Templates rows=${JSON.stringify(templates?.rows ?? null)}, template=${template}`)
+
+  // 9. New from template.
+  const today = new Date()
+  await runPaletteCommand(page, "New from template: Verify Meeting")
+  const copyRoom = await waitForAsync(async () => (await currentRoom(page)) !== template && (await page.locator(".x-title-input").inputValue()) === `Verify Meeting ${localDateKey(today)}`, SYNC_TIMEOUT_MS)
+  let copy = null
+  await waitForAsync(async () => {
+    copy = await readEditorFormats(page)
+    return copy.h1 !== null && copy.code.length > 0
+  }, 10000)
+  addResult(
+    rows,
+    'Templates: "New from template" makes "<title> <date>" with {{date}}, {{time}}, and {{title}} filled, and keeps the heading, the bold text, the list, and the code block',
+    copyRoom &&
+      copy?.h1 === `Agenda ${localDateKey(today)}` &&
+      /^\d{2}:\d{2}$/.test(copy.strong[0] ?? "") &&
+      copy.items[0] === `For Verify Meeting ${localDateKey(today)}` &&
+      copy.code[0] === `let d = '${localDateKey(today)}'`,
+    `title ok=${copyRoom}, formats=${JSON.stringify(copy)}`,
+  )
+
+  // 10. The daily note: the "Daily" template, then the key.
+  const daily = await newTitledDocument(page, "Daily", "Today is {{title}}")
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  await runPaletteCommand(page, ">Mark as template")
+  await waitForAsync(async () => groupSection(await readSidebarSections(page), "Templates")?.rows.includes(daily) === true, 5000)
+  const dailyTitle = `${localDateKey(today)} ${GROUP_WEEKDAYS[today.getDay()]}`
+  await page.locator("#editor-root .milkdown .ProseMirror").first().click()
+  await page.keyboard.press(`${MOD_KEY}+Shift+d`)
+  await waitForAsync(async () => (await page.locator(".x-title-input").inputValue()) === dailyTitle, SYNC_TIMEOUT_MS)
+  const dailyRoom = await currentRoom(page)
+  const titleRows = () => page.evaluate((title) => [...document.querySelectorAll(".x-sidebar-item-title")].filter((node) => node.textContent === title).length, dailyTitle)
+  addResult(
+    rows,
+    `Daily note: ${MOD_KEY}+Shift+D makes one note with the title "${dailyTitle}"`,
+    (await page.locator(".x-title-input").inputValue()) === dailyTitle && (await titleRows()) === 1 && dailyRoom !== daily,
+    `title="${await page.locator(".x-title-input").inputValue()}", rows with the title=${await titleRows()}, room=${dailyRoom}`,
+  )
+  let dailyText = ""
+  await waitForAsync(async () => {
+    dailyText = (await page.locator("#editor-root .milkdown .ProseMirror").first().textContent()) ?? ""
+    return dailyText.includes("Today is")
+  }, 10000)
+  addResult(rows, 'Daily note: the text of the template "Daily" starts the note, with {{title}} filled', dailyText.includes(`Today is ${dailyTitle}`), `text=${JSON.stringify(dailyText.slice(0, 80))}`)
+
+  // 11. The same note on a second call, from the palette, and after a reload.
+  await reopenRoom(page, one)
+  await runPaletteCommand(page, "Open today's note")
+  const secondCall = await waitForAsync(async () => (await currentRoom(page)) === dailyRoom, 5000)
+  await reopenRoom(page, two)
+  await page.reload()
+  await page.locator("#editor-root .milkdown").first().waitFor({ timeout: WINDOW_READY_TIMEOUT_MS })
+  await page.locator("#editor-root .milkdown .ProseMirror").first().click()
+  await page.keyboard.press(`${MOD_KEY}+Shift+d`)
+  const afterReloadCall = await waitForAsync(async () => (await currentRoom(page)) === dailyRoom, 5000)
+  addResult(
+    rows,
+    `Daily note: "Open today's note" in the palette and ${MOD_KEY}+Shift+D after a reload open the same note, and no second note exists`,
+    secondCall && afterReloadCall && (await titleRows()) === 1,
+    `palette=${secondCall}, after reload=${afterReloadCall}, rows with the title=${await titleRows()}`,
+  )
+
+  // 12. Delete a group: its documents go to Ungrouped, none is deleted.
+  const countBefore = await page.locator(".x-sidebar-item").count()
+  await groupHeader(page, "Verify Work").locator(".x-sidebar-section-header").hover()
+  await groupHeader(page, "Verify Work").locator(".x-sidebar-group-delete").click()
+  const afterDelete = await readSidebarSections(page)
+  const countAfter = await page.locator(".x-sidebar-item").count()
+  addResult(
+    rows,
+    "Groups: Delete on a group header removes the group, moves its documents to Ungrouped, and deletes no document",
+    !customGroupNames(afterDelete).includes("Verify Work") && groupSection(afterDelete, "Ungrouped")?.rows.includes(one) === true && countAfter === countBefore,
+    `groups=${JSON.stringify(customGroupNames(afterDelete))}, rows ${countBefore} -> ${countAfter}`,
+  )
+
+  // Leaves no group and no template for the checks that follow, which read
+  // a flat list.
+  for (const id of [template, daily]) await page.locator(`.x-sidebar-item[data-document-id="${id}"] .x-sidebar-item-template`).click().catch(() => {})
+  await groupHeader(page, "Verify Personal").locator(".x-sidebar-section-header").hover().catch(() => {})
+  await groupHeader(page, "Verify Personal").locator(".x-sidebar-group-delete").click().catch(() => {})
+  await reopenRoom(page, startRoom)
+}
+
 async function main() {
   const outputLines = []
   const print = (text = "") => {
@@ -4091,6 +4335,8 @@ async function main() {
     await runVersionHistoryChecks(rows, page, hub)
     // Unit 27C: the document links need the test hub for the trash restore.
     await runDocumentLinkChecks(rows, page, hub)
+    // Unit 27D: the groups, the templates, and the daily note.
+    await runGroupsChecks(rows, page)
     // Unit 24C, S1 and O1: need the test hub too.
     await runOfflineCopyChecks(rows, page, hub)
     // Unit 25A: stops the test hub and starts it again.
