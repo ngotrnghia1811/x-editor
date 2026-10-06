@@ -52,6 +52,18 @@ async function loggedInService(): Promise<DriveFilesService> {
   return service
 }
 
+// Unit 27D: a status event comes after a read on disk, with no wait
+// (`emitStatus` in the service). Resolves true when an event with `state`
+// came within `timeoutMs`.
+async function waitForStatus(state: DriveFilesStatus["state"], timeoutMs = 2000): Promise<boolean> {
+  const end = Date.now() + timeoutMs
+  while (Date.now() < end) {
+    if (statuses.some((status) => status.state === state)) return true
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+  return statuses.some((status) => status.state === state)
+}
+
 async function writeTemp(name: string, bytes: Uint8Array): Promise<string> {
   const filePath = path.join(dir, "source", name)
   await import("node:fs/promises").then((fs) => fs.mkdir(path.dirname(filePath), { recursive: true }))
@@ -179,8 +191,32 @@ describe("login and logout", () => {
     expect((await again.status()).state).toBe("logged-out")
   })
 
+  // Unit 27D fold-in: this test failed at random (`expected false to be
+  // true` on the status event). The cause: the service sends a status event
+  // with no wait (`emitStatus`), after a read of the cache size on disk. The
+  // `status()` call of the test reads the same size at the same time, and
+  // its read can end first. The event then comes after the check. The code
+  // is right: a status event is a notice, and the caller of `upload` gets
+  // the answer at once. The test now waits for the event. The cache here
+  // makes the read of the event slow on purpose, so the late event happens
+  // in each run and the wait is tested each time.
   it("shows Log in again after invalid_grant", async () => {
-    const service = await loggedInService()
+    let slowNextSizeRead = false
+    const cache = createFileCache(path.join(dir, "user-data", "drive-file-cache"))
+    const slowCache: typeof cache = {
+      ...cache,
+      sizeBytes: async () => {
+        if (slowNextSizeRead) {
+          slowNextSizeRead = false
+          await new Promise((resolve) => setTimeout(resolve, 100))
+        }
+        return cache.sizeBytes()
+      },
+    }
+    const service = makeService({ cache: slowCache })
+    await service.init()
+    expect((await service.login()).state).toBe("logged-in")
+    slowNextSizeRead = true
     server.expireAccessTokens()
     server.setInvalidGrant(true)
     const filePath = await writeTemp("a.txt", Buffer.from("hello"))
@@ -188,7 +224,7 @@ describe("login and logout", () => {
     expect(answer.ok).toBe(false)
     if (!answer.ok) expect(answer.kind).toBe("login-needed")
     expect((await service.status()).state).toBe("login-expired")
-    expect(statuses.some((status) => status.state === "login-expired")).toBe(true)
+    expect(await waitForStatus("login-expired")).toBe(true)
   })
 
   it("gets a new access token after a 401 and goes on", async () => {
