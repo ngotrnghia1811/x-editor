@@ -248,7 +248,14 @@ async function runChecks(rows, page, consoleErrors) {
   await page.keyboard.press("Backspace")
   await page.keyboard.press("Backspace")
   await page.keyboard.press("Backspace")
-  const typedText = ((await editable.textContent()) ?? "").trim()
+  // Unit 28B: one run of 28A read "hel" right after the third Backspace,
+  // before the editor painted it. The check waits for the expected text,
+  // with a short limit, and reads the text again at the end.
+  let typedText = ""
+  await waitForAsync(async () => {
+    typedText = ((await editable.textContent()) ?? "").trim()
+    return typedText === "he"
+  }, 2000)
   addResult(rows, "Typing and backspace work (tauri#14772 check)", typedText === "he", `text after 3 backspaces="${typedText}" (want "he")`)
 
   // 4. The native clipboard bridge is present and tier 1 succeeds.
