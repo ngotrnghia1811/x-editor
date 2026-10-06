@@ -36,5 +36,9 @@ export { validateRoomName } from "./room-name"
 // trash item id from the renderer with the hub's own rule before it asks
 // the hub to restore that item.
 export { isTrashId } from "./trash"
+// Exported for `packages/desktop` (Unit 27B): its main process checks a room
+// name and a version id from the renderer with the hub's own rules before it
+// asks the hub for a version.
+export { isVersionId, isVersionRoom } from "./versions"
 export { startAnnouncing, type Announcer, type AnnouncePayload } from "./discovery"
 export type { DriveTierCredentials } from "./drive/drive-tier-runtime"

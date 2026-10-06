@@ -11,7 +11,7 @@ import * as Y from "yjs"
 import { readDeletedRooms, recordDeletedRoom } from "./deleted-rooms"
 import { createDriveTierRuntime, type DriveTierCredentials, type DriveTierRuntime } from "./drive/drive-tier-runtime"
 import { describeError } from "./error-message"
-import { readAllowedOrigins } from "./hub-config"
+import { readAllowedOrigins, readVersionGapMs } from "./hub-config"
 import { isAllowedOrigin } from "./origin-policy"
 import { createRoomPersistence, deleteRoomFile, roomFilePath, type RoomPersistence } from "./persistence"
 import { validateRoomName } from "./room-name"
@@ -29,6 +29,22 @@ import {
   writeTrashItem,
   type TrashMetadata,
 } from "./trash"
+import {
+  hashState,
+  isVersionId,
+  isVersionRoom,
+  listVersions,
+  moveVersions,
+  newestVersion,
+  readVersion,
+  thinVersions,
+  VERSION_CAP_BYTES,
+  VERSION_GAP_MS,
+  VERSION_THIN_INTERVAL_MS,
+  writeVersion,
+  type VersionEntry,
+  type VersionReason,
+} from "./versions"
 
 // Wire framing matches `y-websocket`'s client exactly
 // (`node_modules/y-websocket/src/y-websocket.js`, `messageSync` /
@@ -64,6 +80,11 @@ interface Room {
   // Unit 25A: the room left `rooms`, after an unload or a delete. Its
   // `Y.Doc` is destroyed, or about to be.
   closed: boolean
+  // Unit 27B: the room changed since its last version, or since its load.
+  versionDirty: boolean
+  // Unit 27B: the timer of the next "edit" version, set by the first change
+  // after a version.
+  versionTimer: ReturnType<typeof setTimeout> | null
 }
 
 // Unit 25A: how long the hub keeps a room in memory after its last client
@@ -119,6 +140,14 @@ export interface HubOptions {
   // Unit 25A, test-only seam: the grace before the unload of a room with no
   // client. `index.ts` and the desktop app use `ROOM_UNLOAD_GRACE_MS`.
   roomUnloadGraceMs?: number
+  // Unit 27B, the version history (`versions.ts`). `versionGapMs` is the
+  // time from the first change after a version to the next version. When
+  // it is omitted, `startHub` reads `X_EDITOR_VERSION_GAP_MS`, so a check of
+  // the packaged app can use a short gap (`hub-config.ts`). The other two
+  // are test-only seams for the thinning timer and the disk cap.
+  versionGapMs?: number
+  versionThinIntervalMs?: number
+  versionCapBytes?: number
 }
 
 // Unit 26C-1: the TLS listener of the iPad web app (port 17018 in the
@@ -328,12 +357,40 @@ function isTrashPath(url: string | undefined): boolean {
   return pathname === "/trash" || pathname.startsWith("/trash/")
 }
 
+// Unit 27B: the version routes send document text too, so they follow the
+// same rule as the trash routes.
+function isVersionsPath(url: string | undefined): boolean {
+  const pathname = pathnameOf(url)
+  return pathname === "/versions" || pathname.startsWith("/versions/")
+}
+
+const VERSION_LIST_PATH = /^\/versions\/([^/]+)$/
+const VERSION_ITEM_PATH = /^\/versions\/([^/]+)\/([^/]+)$/
+
+// A path segment of a request, or null when its percent signs do not
+// decode.
+function decodeSegment(raw: string | undefined): string | null {
+  try {
+    return decodeURIComponent(raw ?? "")
+  } catch {
+    return null
+  }
+}
+
+// Unit 27B: the facts of a version that the list and the read send. The
+// hash stays on the hub.
+function versionSummary(entry: VersionEntry): { id: string; createdAt: number; reason: VersionReason; bytes: number; chars: number | null } {
+  return { id: entry.id, createdAt: entry.createdAt, reason: entry.reason, bytes: entry.bytes, chars: entry.chars }
+}
+
 export async function startHub(options: HubOptions): Promise<Hub> {
   const host = options.host ?? "0.0.0.0"
   const rooms = new Map<string, Room>()
   const allowedOrigins = options.allowedOrigins ?? readAllowedOrigins()
   const now = options.now ?? (() => Date.now())
   const unloadGraceMs = options.roomUnloadGraceMs ?? ROOM_UNLOAD_GRACE_MS
+  const versionGapMs = options.versionGapMs ?? readVersionGapMs(VERSION_GAP_MS)
+  const versionCapBytes = options.versionCapBytes ?? VERSION_CAP_BYTES
   let closing = false
 
   // Unit 25A: every room name that this hub deleted: the names in
@@ -399,11 +456,81 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     return run
   }
 
+  // Unit 27B: every write to the versions folder runs one at a time: a
+  // save, a move, and a thinning pass. WHY: a thinning pass that removes an
+  // empty room folder while a save writes into it makes the save fail. The
+  // order of the locks is always the room lock first and this lock second,
+  // and this lock never waits for a room lock, so the two cannot wait for
+  // each other.
+  let versionTasks: Promise<void> = Promise.resolve()
+  function withVersionLock<T>(task: () => Promise<T>): Promise<T> {
+    const run = versionTasks.then(task)
+    versionTasks = run.then(
+      () => undefined,
+      () => undefined,
+    )
+    return run
+  }
+
+  // Unit 27B: saves `state` as a version of `name`, unless the newest
+  // version holds the same state already. A "restore" save also skips only
+  // a "restore" version: a version of another reason can leave in the
+  // thinning, and the version before a restore must stay for a day.
+  async function saveVersionOfState(name: string, state: Uint8Array, reason: VersionReason): Promise<{ entry: VersionEntry; created: boolean }> {
+    return withVersionLock(async () => {
+      const newest = await newestVersion(options.dataDir, name)
+      if (newest && newest.hash === hashState(state) && (reason !== "restore" || newest.reason === "restore")) return { entry: newest, created: false }
+      return { entry: await writeVersion(options.dataDir, { room: name, state, createdAt: now(), reason }), created: true }
+    })
+  }
+
+  // Unit 27B: saves a version of a room in memory when it changed since its
+  // last version. The caller holds the room lock. Never throws: a failed
+  // save keeps the change flag, and the next change or the unload tries
+  // again.
+  async function saveRoomVersionLocked(room: Room, reason: VersionReason): Promise<void> {
+    if (room.versionTimer) clearTimeout(room.versionTimer)
+    room.versionTimer = null
+    if (!room.versionDirty || !isVersionRoom(room.name)) return
+    // WHY before the encode: a change during the write below sets the flag
+    // again, and the next save takes it.
+    room.versionDirty = false
+    const state = encodeNonEmptyState(room.doc)
+    if (state === null) return
+    try {
+      await saveVersionOfState(room.name, state, reason)
+    } catch (error) {
+      room.versionDirty = true
+      console.error(`[hub] could not save a version of room "${room.name}": ${describeError(error)}`)
+    }
+  }
+
+  // Unit 27B: a change of a room. The first change after a version starts
+  // the save gap. WHY the first change and not the last: a user who types
+  // for an hour then gets a version every 10 minutes, and not one version
+  // at the end. WHY `unref`: the timer alone must not keep the process
+  // alive.
+  function noteVersionChange(room: Room): void {
+    if (!isVersionRoom(room.name)) return
+    room.versionDirty = true
+    if (room.versionTimer || closing) return
+    room.versionTimer = setTimeout(() => {
+      room.versionTimer = null
+      void withRoomLock(room.name, async () => {
+        if (room.closed || rooms.get(room.name) !== room) return
+        await saveRoomVersionLocked(room, "edit")
+      })
+    }, versionGapMs)
+    room.versionTimer.unref()
+  }
+
   // Frees the memory of a room that left `rooms`.
   function discardRoom(room: Room): void {
     room.closed = true
     if (room.unloadTimer) clearTimeout(room.unloadTimer)
     room.unloadTimer = null
+    if (room.versionTimer) clearTimeout(room.versionTimer)
+    room.versionTimer = null
     room.persistence.dispose()
     // WHY `destroy`: an `Awareness` runs an interval timer of its own.
     room.awareness.destroy()
@@ -434,6 +561,11 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       } catch (error) {
         console.error(`[hub] could not write room "${room.name}" before its unload, so it stays in memory: ${describeError(error)}`)
       }
+      // Unit 27B: a room that changed since its last version gets one before
+      // it leaves memory. WHY inside the unload: no client is in the room,
+      // and a new client waits for the end of the unload, so the version
+      // holds the state that the room file holds.
+      if (saved) await saveRoomVersionLocked(room, "close")
       room.unloading = false
       if (!saved) {
         scheduleUnload(room)
@@ -484,7 +616,18 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       throw error
     }
 
-    const room: Room = { name, doc, awareness, connections: new Set(), persistence, unloadTimer: null, unloading: false, closed: false }
+    const room: Room = {
+      name,
+      doc,
+      awareness,
+      connections: new Set(),
+      persistence,
+      unloadTimer: null,
+      unloading: false,
+      closed: false,
+      versionDirty: false,
+      versionTimer: null,
+    }
     rooms.set(name, room)
 
     doc.on("update", (update: Uint8Array, origin: unknown) => {
@@ -493,6 +636,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       if (room.closed) return
       broadcastUpdate(room, update, origin)
       room.persistence.scheduleSave(room.doc)
+      noteVersionChange(room)
     })
 
     awareness.on(
@@ -648,6 +792,14 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     deletedRooms.add(roomName)
     await recordDeletedRoom(options.dataDir, roomName, now())
 
+    // Unit 27B: the versions of a deleted room stay under the old name,
+    // where no route serves them, and the thinning removes them in 90 days.
+    // A restore from the trash moves them to the new room. The undo of a
+    // delete moves them to the copy room here, so the history follows the
+    // document. A version never makes a room file, so it cannot bring the
+    // deleted room back.
+    if (copiedTo !== null) await moveRoomVersions(roomName, copiedTo)
+
     // Runs AFTER the local delete above, and its own errors never reach
     // this response. See `cleanupDriveForRoom`'s own WHY comment for the
     // full reasoning: the document is already gone locally by this line,
@@ -683,7 +835,9 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     } catch (error) {
       // A room file that Yjs cannot read still goes to the trash as it is,
       // so the delete never destroys bytes that a later tool can read.
-      console.error(`[hub] could not read room "${name}" for the trash, so its file goes to the trash as it is: ${describeError(error)}`)
+      // Unit 27B: a version save uses the same path, and keeps the file as
+      // it is too.
+      console.error(`[hub] could not read room "${name}", so the trash or the version takes its file as it is: ${describeError(error)}`)
       try {
         return new Uint8Array(await readFile(roomFilePath(options.dataDir, name)))
       } catch {
@@ -740,6 +894,8 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       }
       const newRoomName = randomUUID()
       await withRoomLock(newRoomName, async () => {
+        // Unit 27B: the history of the deleted room goes with the document.
+        await moveRoomVersions(item.entry.room, newRoomName)
         const room = await loadRoom(newRoomName)
         Y.applyUpdate(room.doc, item.state, "hub-trash-restore")
         // WHY a flush and not the debounced save: the item leaves the trash
@@ -776,6 +932,126 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       if (purged.length > 0) console.log(`[hub] purged ${purged.length} trash item(s) older than 30 days`)
     } catch (error) {
       console.error(`[hub] the trash purge failed: ${describeError(error)}`)
+    }
+  }
+
+  // Unit 27B: moves the versions of `from` to `to`. Never throws: the
+  // document works with no history.
+  async function moveRoomVersions(from: string, to: string): Promise<void> {
+    try {
+      await withVersionLock(() => moveVersions(options.dataDir, from, to))
+    } catch (error) {
+      console.error(`[hub] could not move the versions of room "${from}" to room "${to}": ${describeError(error)}`)
+    }
+  }
+
+  // Unit 27B: `GET /versions/<room>` lists the versions of a room, newest
+  // first.
+  async function handleListVersions(room: string, response: ServerResponse): Promise<void> {
+    const entries = await listVersions(options.dataDir, room)
+    sendJson(response, 200, {
+      gapMinutes: versionGapMs / 60_000,
+      items: entries.map(versionSummary),
+    })
+  }
+
+  // Unit 27B: `GET /versions/<room>/<id>` sends one version with its whole
+  // state in base64, for the preview and the restore of the editor.
+  async function handleReadVersion(room: string, id: string, response: ServerResponse): Promise<void> {
+    if (!isVersionId(id)) {
+      sendJson(response, 400, { error: "This is not a version id." })
+      return
+    }
+    const item = await readVersion(options.dataDir, room, id)
+    if (!item) {
+      sendJson(response, 404, { error: "The hub has no such version. The thinning removed it, or it never existed." })
+      return
+    }
+    sendJson(response, 200, { ...versionSummary(item.entry), state: Buffer.from(item.state).toString("base64") })
+  }
+
+  // Unit 27B: `POST /versions/<room>` saves the state of the room now as a
+  // version with the reason "restore". The editor calls it before a
+  // restore, so the user can undo the restore with this version. The state
+  // comes from the room in memory, or else from the disk through a
+  // throwaway `Y.Doc` (`loadRoomState`), so this route never keeps a room in
+  // memory. The room lock keeps it apart from an unload and a delete of the
+  // same room. The answer names the version that holds the state now, or
+  // `id: null` for a room with no data.
+  async function handleSaveVersion(room: string, response: ServerResponse): Promise<void> {
+    const result = await withRoomLock(room, async () => {
+      if (deletedRooms.has(room)) return "deleted" as const
+      const open = rooms.get(room)
+      if (open) {
+        if (open.versionTimer) clearTimeout(open.versionTimer)
+        open.versionTimer = null
+        open.versionDirty = false
+        const state = encodeNonEmptyState(open.doc)
+        if (state === null) return null
+        try {
+          return await saveVersionOfState(room, state, "restore")
+        } catch (error) {
+          open.versionDirty = true
+          throw error
+        }
+      }
+      const state = await loadRoomState(room)
+      return state === null ? null : saveVersionOfState(room, state, "restore")
+    })
+    if (result === "deleted") {
+      sendJson(response, 404, { error: "The room was deleted." })
+      return
+    }
+    if (result === null) {
+      sendJson(response, 200, { id: null, created: false })
+      return
+    }
+    sendJson(response, 200, { ...versionSummary(result.entry), created: result.created })
+  }
+
+  function handleVersionRequest(request: IncomingMessage, response: ServerResponse): boolean {
+    if (!isVersionsPath(request.url)) return false
+    const pathname = pathnameOf(request.url)
+    const item = VERSION_ITEM_PATH.exec(pathname)
+    const list = item ? null : VERSION_LIST_PATH.exec(pathname)
+    const match = item ?? list
+    if (!match) {
+      sendJson(response, 404, { error: "Not found." })
+      return true
+    }
+    const room = decodeSegment(match[1])
+    if (room === null || !isVersionRoom(room)) {
+      sendJson(response, 400, { error: "This room has no version history." })
+      return true
+    }
+    if (deletedRooms.has(room)) {
+      sendJson(response, 404, { error: "The room was deleted." })
+      return true
+    }
+    let task: Promise<void> | null = null
+    if (list && request.method === "GET") task = handleListVersions(room, response)
+    else if (list && request.method === "POST") task = handleSaveVersion(room, response)
+    else if (item && request.method === "GET") task = handleReadVersion(room, decodeSegment(item[2]) ?? "", response)
+    if (task === null) {
+      sendJson(response, 405, { error: "This method is not allowed here." })
+      return true
+    }
+    task.catch((error: unknown) => {
+      console.error(`[hub] a version request for room "${room}" failed: ${describeError(error)}`)
+      if (!response.headersSent) sendJson(response, 500, { error: "The hub could not read or write the versions." })
+    })
+    return true
+  }
+
+  // Unit 27B: one thinning pass of the versions. Never throws.
+  async function runVersionThinning(): Promise<void> {
+    try {
+      const result = await withVersionLock(() => thinVersions(options.dataDir, now(), { capBytes: versionCapBytes }))
+      if (result.removed.length > 0) {
+        console.log(`[hub] thinned ${result.removed.length} version(s). The versions take ${(result.totalBytes / (1024 * 1024)).toFixed(1)} MB now`)
+      }
+    } catch (error) {
+      console.error(`[hub] the version thinning failed: ${describeError(error)}`)
     }
   }
 
@@ -873,7 +1149,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     // web page could restore a trash item. The trash routes also refuse a
     // `GET` from a disallowed origin, because the list names documents.
     const refusedMethod = req.method === "DELETE" || req.method === "OPTIONS" || req.method === "POST"
-    if (!originAllowed && (refusedMethod || isTrashPath(req.url))) {
+    if (!originAllowed && (refusedMethod || isTrashPath(req.url) || isVersionsPath(req.url))) {
       logRefusedOrigin(`an HTTP ${req.method} request`, origin)
       res.writeHead(403, { "content-type": "text/plain" })
       res.end("Forbidden origin\n")
@@ -898,6 +1174,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       return
     }
     if (handleTrashRequest(req, res)) return
+    if (handleVersionRequest(req, res)) return
     if (handleSetupRequest(req, res)) return
     const web = policy.web
     if (web) {
@@ -1191,6 +1468,10 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   await runTrashPurge()
   const purgeTimer = setInterval(() => void runTrashPurge(), options.trashPurgeIntervalMs ?? TRASH_PURGE_INTERVAL_MS)
   purgeTimer.unref()
+  // Unit 27B: the version thinning follows the same rules as the purge.
+  await runVersionThinning()
+  const thinTimer = setInterval(() => void runVersionThinning(), options.versionThinIntervalMs ?? VERSION_THIN_INTERVAL_MS)
+  thinTimer.unref()
 
   // Unit 26C-1: the TLS listener of the web app, or null.
   let webApp: { server: HttpsServer; wss: WebSocketServer; listener: WebAppListener } | null = null
@@ -1271,12 +1552,16 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     },
     async close(): Promise<void> {
       clearInterval(purgeTimer)
+      clearInterval(thinTimer)
       // Unit 25A: no unload starts from now on. The flush below writes every
       // room that is still in memory, after the room tasks that run now.
       closing = true
       for (const room of rooms.values()) {
         if (room.unloadTimer) clearTimeout(room.unloadTimer)
         room.unloadTimer = null
+        // Unit 27B: the version save below replaces a waiting "edit" save.
+        if (room.versionTimer) clearTimeout(room.versionTimer)
+        room.versionTimer = null
       }
       // Unit 26C-1: the TLS listener stops first. It drops its sockets at
       // once, and the flush below still writes every room.
@@ -1296,7 +1581,13 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       await Promise.all([...roomTasks.values()])
       for (const room of rooms.values()) {
         await room.persistence.flush(room.doc)
+        // Unit 27B: an app quit ends an edit session too, so a room that
+        // changed since its last version gets one.
+        await saveRoomVersionLocked(room, "close")
       }
+      // Unit 27B: a thinning pass or a save from a route that runs now ends
+      // before the hub reports that it closed.
+      await versionTasks
 
       // Release handles. `socket.close()` performs a graceful WebSocket
       // handshake that waits for the peer to send its own close frame

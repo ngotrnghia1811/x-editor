@@ -20,6 +20,18 @@ export function readHubPort(env: NodeJS.ProcessEnv = process.env): number {
   return parsed
 }
 
+// Unit 27B: `X_EDITOR_VERSION_GAP_MS` sets the time from the first change
+// after a version to the next version (`versions.ts`). WHY a variable: a
+// check of the packaged app (`scripts/verify-desktop.mjs`) cannot wait 10
+// real minutes. A value that is not a whole number of at least 1 gives the
+// default.
+export function readVersionGapMs(defaultMs: number, env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env["X_EDITOR_VERSION_GAP_MS"]
+  if (!raw || !/^\d+$/.test(raw.trim())) return defaultMs
+  const parsed = Number.parseInt(raw, 10)
+  return parsed >= 1 ? parsed : defaultMs
+}
+
 // `X_EDITOR_ALLOWED_ORIGINS` is a comma-separated list of extra origins the
 // hub serves, for example `http://192.0.2.20:5173`. `origin-policy.ts`
 // compares each entry as an exact string. Empty entries are dropped, so a
