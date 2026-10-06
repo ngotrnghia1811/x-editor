@@ -74,6 +74,8 @@ export const APP_COMMANDS = {
   // Unit 28C: the Page setup of this machine (and its indent guides) back to
   // the defaults, the same as "Reset all" in Settings.
   "app:reset-page-setup": { label: "Reset page setup" },
+  // The label of now is "Show indent guides" or "Hide indent guides".
+  "app:toggle-indent-guides": { label: "Show or hide indent guides" },
 } as const satisfies Record<string, CommandSpec>
 
 export type AppCommandId = keyof typeof APP_COMMANDS

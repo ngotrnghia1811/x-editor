@@ -36,6 +36,7 @@ import "./tags/tags.css"
 import "./workspace/confirm-dialog.css"
 import "./folding/folding.css"
 import "./page-setup/page-setup.css"
+import "./indent-guides/indent-guides.css"
 
 import { clearLocalRoomData, replicateRoom, waitForConnectionState } from "@x-editor/sync"
 import { APP_VERSION } from "./about/about"
@@ -85,6 +86,8 @@ import { createOfflineSection } from "./settings/offline-section"
 import { createPageSetupSection } from "./settings/page-setup-section"
 import { createPageSetupSetting } from "./page-setup/page-setup"
 import { isDefaultPageSetup } from "./page-setup/page-setup-logic"
+import { createIndentGuidesSetting, setSharedIndentGuides } from "./indent-guides/indent-guides"
+import { createIndentGuidesRows } from "./indent-guides/indent-guides-rows"
 import { settingsPaletteCommands } from "./settings/settings-commands"
 import { createSettingsDialog } from "./settings/settings-dialog"
 import { createSettingsRegistry } from "./settings/settings-registry"
@@ -806,10 +809,15 @@ async function main(): Promise<void> {
   // (`x-editor.page-setup`), for every document. It applies to the page at
   // once, before the first document opens.
   const pageSetup = createPageSetupSetting()
+  // Unit 28C: the indent guides of this machine (`x-editor.indent-guides`),
+  // in the same section. The code blocks and the Markdown source read the
+  // shared setting.
+  const indentGuides = createIndentGuidesSetting()
+  setSharedIndentGuides(indentGuides)
   const settingsRegistry = createSettingsRegistry()
   settingsRegistry.register(hubSection.section)
   settingsRegistry.register(themeSection.section)
-  settingsRegistry.register(createPageSetupSection({ pageSetup }))
+  settingsRegistry.register(createPageSetupSection({ pageSetup, extraRows: [createIndentGuidesRows(indentGuides)] }))
   settingsRegistry.register(createOfflineSection(offlineStatus))
   settingsRegistry.register(
     createFileStorageSection({
@@ -939,7 +947,17 @@ async function main(): Promise<void> {
       "app:view-side-by-side": viewMode.get() === "side" ? null : () => viewMode.set("side"),
       "app:view-next": () => viewMode.cycle(),
       // Unit 28C: only while a field differs from its default.
-      "app:reset-page-setup": isDefaultPageSetup(pageSetup.get()) ? null : () => pageSetup.reset(),
+      "app:reset-page-setup":
+        isDefaultPageSetup(pageSetup.get()) && indentGuides.isDefault()
+          ? null
+          : () => {
+              pageSetup.reset()
+              indentGuides.reset()
+            },
+      "app:toggle-indent-guides": {
+        label: indentGuides.get().on ? "Hide indent guides" : "Show indent guides",
+        run: () => indentGuides.set({ ...indentGuides.get(), on: !indentGuides.get().on }),
+      },
     })
     // Unit 27D: one row for each group and each template.
     const groupCommands = groups.flatMap((group, index) => [

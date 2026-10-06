@@ -1,0 +1,57 @@
+/* Unit 28C: the indent guides (`indent-guides.ts`). `<html>` has the class
+   `x-indent-guides` while the guides are on, and `x-indent-guides-lists`
+   while the guides of the nested lists are on too. A guide is a 1 px line
+   in a soft mix of the text colour and the page colour, enough to see but
+   not to pull the eye: `scripts/verify-blocks-browser.mjs` measures its
+   contrast in all 14 themes. A guide is a pseudo element or a shadow, so it
+   does not move text, takes no click, and is not in the text of a copy or
+   an export. A print does not show it. */
+:root {
+  --x-indent-guide-color: color-mix(in srgb, var(--x-text-color, #1a1a1a) 24%, var(--x-bg-color, #ffffff));
+}
+
+/* A nested list: one guide down from the centre of the marker of its parent
+   item. Crepe draws the marker 24 px wide at the left of the item, and the
+   item text starts 10 px after it (`list-item.css`), so the centre of the
+   marker is 22 px left of the nested list. */
+html.x-indent-guides-lists #editor-root .ProseMirror .milkdown-list-item-block > .list-item > .children > .content-dom > :is(ul, ol) {
+  position: relative;
+}
+
+html.x-indent-guides-lists #editor-root .ProseMirror .milkdown-list-item-block > .list-item > .children > .content-dom > :is(ul, ol)::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 4px;
+  left: -22px;
+  border-left: 1px solid var(--x-indent-guide-color);
+  pointer-events: none;
+}
+
+/* A toggle block: one guide along its body, below the centre of its arrow. */
+html.x-indent-guides #editor-root .ProseMirror .x-toggle:not(.x-folded)::after {
+  content: "";
+  position: absolute;
+  top: calc(1.5em + 8px);
+  bottom: 4px;
+  left: 11px;
+  border-left: 1px solid var(--x-indent-guide-color);
+  pointer-events: none;
+}
+
+/* The Markdown source and the code blocks (CodeMirror): the left edge of
+   each character that starts an indent step. */
+.cm-x-indent-guide {
+  box-shadow: inset 1px 0 0 var(--x-indent-guide-color);
+}
+
+@media print {
+  html.x-indent-guides-lists #editor-root .ProseMirror .milkdown-list-item-block > .list-item > .children > .content-dom > :is(ul, ol)::before,
+  html.x-indent-guides #editor-root .ProseMirror .x-toggle::after {
+    display: none;
+  }
+
+  .cm-x-indent-guide {
+    box-shadow: none;
+  }
+}

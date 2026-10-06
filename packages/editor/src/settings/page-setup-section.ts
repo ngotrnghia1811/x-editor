@@ -37,7 +37,7 @@ export function createPageSetupSection(options: PageSetupSectionOptions): Settin
 
   const note = document.createElement("p")
   note.className = "x-settings-note"
-  note.textContent = "Page setup applies to this machine only, for every document, in the editor and in the Markdown source. The defaults give the look of the theme."
+  note.textContent = "Page setup and the indent guides apply to this machine only, for every document. The font size applies to the Markdown source too. The defaults of the six fields give the look of the theme."
   root.append(note)
 
   const paints: Array<() => void> = []

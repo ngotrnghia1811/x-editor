@@ -3,6 +3,7 @@ import { Prec } from "@codemirror/state"
 import { keymap } from "@codemirror/view"
 import type { CodeMirrorFeatureConfig } from "@milkdown/crepe/feature/code-mirror"
 import { runYjsRedo, runYjsUndo } from "../collab/yjs-undo-bridge"
+import { indentGuidesExtension } from "../indent-guides/indent-guides"
 
 // WHY: this is the undo-hazard fix the sync round requires. Crepe's own
 // CodeMirror node view
@@ -43,5 +44,6 @@ const yjsAwareUndoRedoKeymap = Prec.highest(
 // languages and typed code gets real syntax highlighting.
 export const codeMirrorFeatureConfig: CodeMirrorFeatureConfig = {
   languages,
-  extensions: [yjsAwareUndoRedoKeymap],
+  // Unit 28C: the indent guides of the page, at every step of spaces.
+  extensions: [yjsAwareUndoRedoKeymap, indentGuidesExtension()],
 }

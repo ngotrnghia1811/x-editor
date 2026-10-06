@@ -85,6 +85,8 @@ export const FEATURES: readonly FeatureEntry[] = [
   { feature: "Settings: Offline copy section", reach: { command: "app:settings-offline" } },
   { feature: "Settings: Page setup section (page width, side margins, font size, line spacing, paragraph spacing, letter spacing)", reach: { command: "app:settings-page-setup" } },
   { feature: "Settings: Page setup, Reset all", reach: { command: "app:reset-page-setup" } },
+  { feature: "Settings: Page setup, Indent guides On or Off", reach: { command: "app:toggle-indent-guides" } },
+  { feature: "Settings: Page setup, Guide step and Guides in nested lists", reach: { command: "app:settings-page-setup" } },
   { feature: "Settings: File storage (Log in, Log out, Clear cache)", reach: { command: "app:settings-file-storage" } },
   { feature: "Settings: Keyboard shortcuts section", reach: { command: "app:settings-shortcuts" } },
   { feature: "Settings: About section", reach: { command: "app:about" } },
