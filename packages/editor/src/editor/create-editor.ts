@@ -4,6 +4,7 @@ import { collab } from "@milkdown/plugin-collab"
 import { codeMirrorFeatureConfig } from "../code-block/code-mirror-config"
 import { findReplacePlugin } from "../find-replace/find-replace-plugin"
 import { highlightMarkPlugins } from "../markdown/highlight-mark"
+import { plainEmptyLineParagraphSchema } from "../markdown/plain-empty-lines"
 import { normalizeTrailingBreakPlugins } from "../markdown/normalize-trailing-break-plugin"
 import { taskListPlugins } from "../markdown/task-list"
 import { getHostFilesBridge } from "../files/host-files-bridge"
@@ -80,6 +81,9 @@ export function createEditor(options: CreateEditorOptions): Crepe {
   crepe.editor
     // Unit 27C, W3: the link mark keeps a document address in the page.
     .use(documentLinkSchema)
+    // Unit 28A: an empty paragraph gives a plain empty line in the
+    // Markdown, not "<br />".
+    .use(plainEmptyLineParagraphSchema)
     .use(highlightMarkPlugins)
     .use(normalizeTrailingBreakPlugins)
     .use(taskListPlugins)
