@@ -33,16 +33,19 @@ import "./settings/settings.css"
 import "./files/files.css"
 import "./links/links.css"
 
-import { clearLocalRoomData, replicateRoom } from "@x-editor/sync"
+import { clearLocalRoomData, replicateRoom, waitForConnectionState } from "@x-editor/sync"
 import { APP_VERSION } from "./about/about"
 import { getRoomParamFromUrl, isReservedRoomName, urlWithRoom } from "./collab/room"
 import { isDiagnosticsRequested } from "./diagnostics/diagnostics-flag"
 import { UNTITLED } from "./documents/derive-title"
-import { createDocumentIndexClient } from "./documents/document-index"
+import { dailyNoteTitle, findDailyTemplate, listTemplates, localDateKey, placeholderValues, titleFromTemplate } from "./documents/daily-note"
+import { createDocumentIndexClient, type CreateDocumentOptions, type DocumentSummary } from "./documents/document-index"
+import { documentStateFromTemplate } from "./documents/template-copy"
 import { formatRelativeTime } from "./documents/relative-time"
 import {
   OPEN_COMMAND_PALETTE_SHORTCUT,
   OPEN_SETTINGS_SHORTCUT,
+  OPEN_TODAY_NOTE_SHORTCUT,
   QUICK_OPEN_SHORTCUT,
   TOGGLE_FOCUS_MODE_SHORTCUT,
   TOGGLE_SOURCE_PANE_SHORTCUT,
@@ -81,6 +84,7 @@ import { shortcutRows } from "./settings/shortcut-list"
 import { createShortcutsSection } from "./settings/shortcuts-section"
 import { createThemeSection } from "./settings/theme-section"
 import { createSidebar } from "./sidebar/sidebar"
+import { currentTarget, sameTarget, TEMPLATES_SECTION_NAME, UNGROUPED_SECTION_NAME, type MoveTarget } from "./sidebar/sidebar-sections"
 import { createSidebarResizer } from "./sidebar/sidebar-resizer"
 import { createSourcePane } from "./source-pane/source-pane"
 import { sourcePaneLayout } from "./source-pane/source-pane-logic"
@@ -411,8 +415,10 @@ async function main(): Promise<void> {
   // new empty one when no other document exists. Only a queued task calls
   // this, and only while `removedId` is the mounted document.
   // Unit 24B: `nextDocumentIdAfter` holds the rule, so a unit test covers it.
+  // Unit 27D: the entry of the removed document, while the index still has
+  // it, gives its group to the rule.
   async function mountNextDocumentAfter(removedId: string): Promise<void> {
-    const nextId = nextDocumentIdAfter(removedId, documentIndex.list()) ?? documentIndex.createDocument()
+    const nextId = nextDocumentIdAfter(removedId, documentIndex.list(), documentIndex.snapshotDocument(removedId)) ?? documentIndex.createDocument()
     await mountDocument(nextId, true)
   }
 
@@ -659,6 +665,9 @@ async function main(): Promise<void> {
     // keyboard (the iPad web app).
     onOpenPalette: () => openPalette(false),
     paletteShortcutText: formatShortcut(QUICK_OPEN_SHORTCUT, isMac),
+    // Unit 27D, W2: the picker of the places, with the focus back on the
+    // "Move" button of the row when it closes.
+    onMoveDocument: (id) => openMovePicker(id, () => sidebar.focusRowAction(id, "move")),
   })
   // Unit 24C, S1: below the document list, above the outline.
   sidebarRoot.appendChild(offlineStatus.element)
@@ -797,6 +806,11 @@ async function main(): Promise<void> {
   function commandPaletteItems(): PaletteItem[] {
     const openRoom = currentSession?.room ?? null
     const openSummary = openRoom ? documentIndex.snapshotDocument(openRoom) : null
+    const groups = documentIndex.listGroups()
+    const groupIds = new Set(groups.map((group) => group.id))
+    const hasGroups = groups.length > 0
+    const templates = listTemplates(documentIndex.list())
+    const hasTemplates = templates.length > 0
     const appCommands = buildCommands(APP_COMMANDS, {
       "app:new-document": () => void openAndFocus(documentIndex.createDocument()),
       // Unit 26B: the Files table, the same as the "Files" row of the sidebar.
@@ -822,7 +836,36 @@ async function main(): Promise<void> {
       "app:delete-document": openRoom ? () => void deleteDocument(openRoom, true) : null,
       // Unit 27C: only while the panel shows a row.
       "app:show-linked": backlinksPanel.isShown() ? () => backlinksPanel.focusFirst() : null,
+      // Unit 27D, W2: the daily note, the templates, and the groups.
+      "app:open-today": () => void openTodayNote(),
+      "app:new-from-template": () => openTemplatePicker(),
+      "app:toggle-template":
+        openRoom && openSummary
+          ? {
+              label: openSummary.template === true ? "Unmark as template" : "Mark as template",
+              run: () => documentIndex.setDocumentTemplate(openRoom, openSummary.template !== true),
+            }
+          : null,
+      "app:new-group": () => openGroupNameStep({ title: "New group", placeholder: "Type the name of the new group", initial: "", verb: "Create the group", submit: (name) => documentIndex.createGroup(name) !== null }),
+      "app:move-to-group": openRoom && hasGroups ? () => openMovePicker(openRoom, focusAfterDialog) : null,
+      "app:move-out-of-group":
+        openRoom && openSummary && (openSummary.template === true || (openSummary.groupId !== undefined && groupIds.has(openSummary.groupId)))
+          ? () => sidebar.moveDocument(openRoom, { kind: "ungrouped" })
+          : null,
+      "app:collapse-groups": hasGroups || hasTemplates ? () => sidebar.collapseAllGroups() : null,
+      "app:expand-groups": hasGroups || hasTemplates ? () => sidebar.expandAllGroups() : null,
     })
+    // Unit 27D: one row for each group and each template.
+    const groupCommands = groups.flatMap((group, index) => [
+      ...(openRoom ? [familyCommand("groups:move", group.id, group.name, () => void sidebar.moveDocument(openRoom, { kind: "group", groupId: group.id }))] : []),
+      familyCommand("groups:rename", group.id, group.name, () =>
+        openGroupNameStep({ title: `Rename the group ${group.name}`, placeholder: "Type the new name of the group", initial: group.name, verb: "Rename the group to", submit: (name) => documentIndex.renameGroup(group.id, name) }),
+      ),
+      familyCommand("groups:delete", group.id, group.name, () => void documentIndex.deleteGroup(group.id)),
+      ...(index > 0 ? [familyCommand("groups:up", group.id, group.name, () => void documentIndex.moveGroup(group.id, index - 1))] : []),
+      ...(index < groups.length - 1 ? [familyCommand("groups:down", group.id, group.name, () => void documentIndex.moveGroup(group.id, index + 1))] : []),
+    ])
+    const templateCommands = templates.map((template) => familyCommand("templates:new", template.id, template.title, () => void newFromTemplate(template)))
     // Unit 27A: Insert, Download, and Remove for each file of the Files
     // table that is in Drive. Insert needs an open document.
     const fileCommands = filesWorkspace.rows().flatMap((row) => {
@@ -836,7 +879,7 @@ async function main(): Promise<void> {
     // Unit 26A: "Open settings", one command for each section, and "About
     // x-editor", which opens Settings at the About section.
     const settingsCommands = settingsPaletteCommands((sectionId) => settingsDialog.open(sectionId))
-    return [...(currentSession?.paletteCommands() ?? []), ...appCommands, ...settingsCommands, ...fileCommands]
+    return [...(currentSession?.paletteCommands() ?? []), ...appCommands, ...settingsCommands, ...groupCommands, ...templateCommands, ...fileCommands]
   }
 
   // Unit 24C, O1: opens a document for a text match, and selects the match.
@@ -896,6 +939,153 @@ async function main(): Promise<void> {
     })
   }
 
+  // Unit 27D, W2: the whole Yjs state of one document: from the open
+  // session, or from the local copy and the hub (`captureRoomState`).
+  async function readDocumentState(id: string): Promise<Uint8Array> {
+    if (currentSession?.room === id) return currentSession.encodeState()
+    return captureRoomState(id)
+  }
+
+  // Unit 27D: a new document with a copy of the content of `template`, in
+  // the order of the undo of a delete: the local copy gets the state first,
+  // so the new entry never opens an empty copy, and the index entry comes
+  // second. `adopt` runs just before the entry, and can give the id of a
+  // document that took its place in the meantime (a daily note that another
+  // window made).
+  async function createFromTemplate(template: DocumentSummary, title: string, options: CreateDocumentOptions, adopt: () => string | null = () => null): Promise<string> {
+    const state = documentStateFromTemplate(await readDocumentState(template.id), placeholderValues(new Date(), title))
+    const id = crypto.randomUUID()
+    await seedRoomState(id, state)
+    const other = adopt()
+    if (other !== null) {
+      void clearLocalRoomData(id).catch(() => undefined)
+      return other
+    }
+    documentIndex.createDocument(title, { ...options, id })
+    return id
+  }
+
+  // Never rejects: a failure shows in the alert.
+  async function newFromTemplate(template: DocumentSummary): Promise<void> {
+    try {
+      const id = await createFromTemplate(template, titleFromTemplate(template.title, new Date()), {})
+      await openAndFocus(id)
+    } catch (error) {
+      appAlert.show(`The new document from the template did not open. ${describeError(error)}`)
+      console.error(`[x-editor] failed to make a document from template "${template.id}": ${describeError(error)}`)
+    }
+  }
+
+  // Unit 27D: the second step of "New from template": the list of the
+  // templates, in sidebar order.
+  function openTemplatePicker(): void {
+    const items: PaletteItem[] = listTemplates(documentIndex.list()).map((template) => ({
+      id: `template:${template.id}`,
+      label: template.title,
+      detail: formatRelativeTime(template.updatedAt),
+      run: () => void newFromTemplate(template),
+    }))
+    palette.open({
+      title: "New from template",
+      inputLabel: "Search the templates",
+      placeholder: "Type the title of a template",
+      emptyText: "No template matches. Mark a document as a template first: Template on its row, or the command Mark as template.",
+      items,
+    })
+  }
+
+  // Unit 27D: how long "Open today's note" waits for the index of the hub
+  // when the connection is on its way. WHY: a machine that just started
+  // must see the daily note that another machine made, and not make a
+  // second one. With no hub, or a hub that does not answer, the wait ends
+  // at once or after this time.
+  const DAILY_NOTE_SYNC_WAIT_MS = 3000
+  let dailyNoteInFlight: Promise<void> | null = null
+
+  // Unit 27D: opens the daily note of today, and makes it first when it
+  // does not exist. The same day opens the same note: the note is the index
+  // entry with `dailyDate` of today (`findDailyNoteId`). A second press
+  // during the first one waits for the first one. Never rejects.
+  function openTodayNote(): Promise<void> {
+    if (dailyNoteInFlight) return dailyNoteInFlight
+    dailyNoteInFlight = (async () => {
+      try {
+        const state = indexConnection.getState()
+        if (documentIndex.syncClient.getHubUrl() !== null && (state === "connecting" || state === "connected")) {
+          await waitForConnectionState(indexConnection, "synced", DAILY_NOTE_SYNC_WAIT_MS)
+        }
+        const now = new Date()
+        const date = localDateKey(now)
+        let id = documentIndex.findDailyNote(date)
+        if (id === null) {
+          const title = dailyNoteTitle(now)
+          // The template "Daily" gives the start text. With no such template,
+          // the note starts empty, with its title above the text.
+          const template = findDailyTemplate(documentIndex.list())
+          id = template
+            ? await createFromTemplate(template, title, { dailyDate: date }, () => documentIndex.findDailyNote(date))
+            : documentIndex.createDocument(title, { dailyDate: date })
+        }
+        await openAndFocus(id)
+      } catch (error) {
+        appAlert.show(`Today's note did not open. ${describeError(error)}`)
+        console.error(`[x-editor] failed to open today's note: ${describeError(error)}`)
+      } finally {
+        dailyNoteInFlight = null
+      }
+    })()
+    return dailyNoteInFlight
+  }
+
+  // Unit 27D: the picker of the places for one document: Ungrouped, each
+  // custom group, and Templates. The place of now says "Here now".
+  // `onClose` puts the focus back where the picker started.
+  function openMovePicker(id: string, onClose: () => void): void {
+    const summary = documentIndex.snapshotDocument(id)
+    if (!summary) return
+    const groups = documentIndex.listGroups()
+    const here = currentTarget(summary, new Set(groups.map((group) => group.id)))
+    const row = (key: string, label: string, target: MoveTarget): PaletteItem => ({
+      id: `move:${key}`,
+      label,
+      ...(sameTarget(here, target) ? { detail: "Here now" } : {}),
+      run: () => {
+        sidebar.moveDocument(id, target)
+        onClose()
+      },
+    })
+    palette.open({
+      title: `Move ${summary.title}`,
+      inputLabel: "Search the groups",
+      placeholder: "Type the name of a group",
+      emptyText: "No group matches this text.",
+      items: [
+        row("ungrouped", UNGROUPED_SECTION_NAME, { kind: "ungrouped" }),
+        ...groups.map((group) => row(`group:${group.id}`, group.name, { kind: "group", groupId: group.id })),
+        row("templates", TEMPLATES_SECTION_NAME, { kind: "templates" }),
+      ],
+      onClose,
+    })
+  }
+
+  // Unit 27D: a step of the palette that asks for a group name. The one row
+  // names the action with the typed text, and Enter runs it.
+  function openGroupNameStep(step: { title: string; placeholder: string; initial: string; verb: string; submit: (name: string) => boolean }): void {
+    palette.open({
+      title: step.title,
+      inputLabel: step.title,
+      placeholder: step.placeholder,
+      emptyText: "Type a name, then press Enter.",
+      items: [],
+      search: (query) => {
+        const name = query.trim().replace(/\s+/g, " ")
+        if (name.length === 0) return []
+        return [{ id: "group-name:submit", label: `${step.verb} "${name}"`, run: () => void step.submit(name) }]
+      },
+      initialQuery: step.initial,
+    })
+  }
+
   // A plain `window` listener, the same pattern `Mod-f`, `Mod-s`, and
   // `Mod-o` use (`find-replace-panel.ts`, `file-transfer-controls.ts`).
   window.addEventListener("keydown", (event) => {
@@ -909,6 +1099,10 @@ async function main(): Promise<void> {
       // WHY: in a plain browser, `Mod-p` opens the print dialog.
       event.preventDefault()
       openPalette(false)
+    } else if (matchesShortcut(event, OPEN_TODAY_NOTE_SHORTCUT, isMac)) {
+      // Unit 27D, W2.
+      event.preventDefault()
+      void openTodayNote()
     } else if (matchesShortcut(event, OPEN_SETTINGS_SHORTCUT, isMac)) {
       // Unit 26A. In the desktop app, the app menu item "Settings…" can take
       // the key first. A second open of an open dialog changes nothing.

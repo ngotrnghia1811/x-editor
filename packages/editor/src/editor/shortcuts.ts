@@ -84,3 +84,14 @@ export const OPEN_SETTINGS_SHORTCUT = "Mod-,"
 // Option changes `event.key` on macOS. The free `Mod-Shift` letters (s, x)
 // name nothing about line numbers, and `Mod-Shift-y` is a macOS service
 // shortcut (Stickies).
+
+// Unit 27D, W2: "Open today's note" (`main.ts`, a window listener). The
+// letter names the daily note. A grep of `packages/editor/src` and of the
+// installed Milkdown, ProseMirror, CodeMirror, and y-prosemirror packages
+// found no binding for it in any spelling ("Mod-Shift-d", "Shift-Mod-d",
+// "Mod-D", "Ctrl-Shift-d", and the rest). CodeMirror binds `Mod-d` (select
+// the next match), with no Shift, and the exact match of `matchesShortcut`
+// keeps the two apart. The menu roles of Electron 44 (Edit, View, Window,
+// File) use no Shift+Cmd+D or Ctrl+Shift+D. Chrome uses the key to bookmark
+// all tabs, which does not apply in the desktop app or the iPad web app.
+export const OPEN_TODAY_NOTE_SHORTCUT = "Mod-Shift-d"

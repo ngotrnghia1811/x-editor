@@ -16,6 +16,10 @@ export interface PaletteOpenOptions {
   // Unit 27A: the text in the field when the palette opens, for example
   // ">" for commands only. The caret goes after it.
   initialQuery?: string
+  // Unit 27D, W2: runs in place of `CommandPaletteOptions.onClose` when this
+  // list closes, for example to put the focus back on the "Move" button of
+  // a sidebar row that opened the list.
+  onClose?: () => void
 }
 
 export interface CommandPaletteOptions {
@@ -94,6 +98,7 @@ export function createCommandPalette(options: CommandPaletteOptions): CommandPal
   // The option rows, without the group headings, in the order of `shown`.
   let optionRows: HTMLElement[] = []
   let activeIndex = -1
+  let closeHandler: () => void = options.onClose
 
   function paintActive(): void {
     optionRows.forEach((row, index) => {
@@ -191,7 +196,7 @@ export function createCommandPalette(options: CommandPaletteOptions): CommandPal
   function close(): void {
     if (!isOpen()) return
     backdrop.hidden = true
-    options.onClose()
+    closeHandler()
   }
 
   // WHY close first: the command runs against the editor, and `onClose`
@@ -258,6 +263,7 @@ export function createCommandPalette(options: CommandPaletteOptions): CommandPal
       empty.textContent = openOptions.emptyText
       allItems = openOptions.items
       search = openOptions.search
+      closeHandler = openOptions.onClose ?? options.onClose
       input.value = openOptions.initialQuery ?? ""
       renderRows()
       backdrop.hidden = false

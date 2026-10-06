@@ -1,6 +1,17 @@
 import type { DocumentIndexClient, DocumentSummary } from "../documents/document-index"
 import { formatRelativeTime } from "../documents/relative-time"
 import { createInlineEditSession, inlineEditBlurAction, inlineEditKeyAction, resolveRenameTitle } from "../editor/inline-edit-logic"
+import {
+  COLLAPSED_SECTIONS_STORAGE_KEY,
+  groupKey,
+  moveEffects,
+  parseCollapsedSections,
+  serializeCollapsedSections,
+  sidebarLayout,
+  TEMPLATES_KEY,
+  type MoveTarget,
+  type SidebarSection,
+} from "./sidebar-sections"
 
 const COLLAPSE_STORAGE_KEY = "x-editor.sidebar-collapsed"
 
@@ -23,6 +34,40 @@ function writeCollapsed(collapsed: boolean): void {
   } catch {
     // See `readCollapsed` above: a blocked storage API must not crash.
   }
+}
+
+// Unit 27D: the collapsed group sections of this machine
+// (`sidebar-sections.ts`). The same rule as above for a blocked storage.
+function readCollapsedSections(): Set<string> {
+  try {
+    return parseCollapsedSections(window.localStorage.getItem(COLLAPSED_SECTIONS_STORAGE_KEY))
+  } catch {
+    return new Set()
+  }
+}
+
+function writeCollapsedSections(value: string): void {
+  try {
+    window.localStorage.setItem(COLLAPSED_SECTIONS_STORAGE_KEY, value)
+  } catch {
+    // A blocked storage API must not crash.
+  }
+}
+
+// Unit 27D: the type of the drag data of a document row. A custom type, so
+// a drop of text or of a file from outside the page does nothing.
+const DOCUMENT_DRAG_TYPE = "application/x-x-editor-document"
+
+// The row buttons that `focusRowAction` can focus.
+export type SidebarRowAction = "pin" | "template" | "rename" | "move" | "delete" | "title"
+
+const ROW_ACTION_SELECTORS: Record<SidebarRowAction, string> = {
+  pin: ".x-sidebar-item-pin",
+  template: ".x-sidebar-item-template",
+  rename: ".x-sidebar-item-rename",
+  move: ".x-sidebar-item-move",
+  delete: ".x-sidebar-item-delete",
+  title: ".x-sidebar-item-title",
 }
 
 export interface SidebarDeleteRequest {
@@ -49,6 +94,9 @@ export interface SidebarOptions {
   onOpenPalette: () => void
   // The key of that list for this machine, for example "Cmd+P".
   paletteShortcutText: string
+  // Unit 27D, W2: the "Move" button of a row. `main.ts` opens the picker of
+  // the places, and puts the focus back on the button when it closes.
+  onMoveDocument: (id: string) => void
 }
 
 export interface Sidebar {
@@ -65,6 +113,13 @@ export interface Sidebar {
   setFilesView(active: boolean): void
   setFilesCount(count: number): void
   focusFilesRow(): void
+  // Unit 27D, W2: puts focus on one button of one row, after a render.
+  focusRowAction(id: string, action: SidebarRowAction): void
+  // Unit 27D: the collapse of the custom groups and of Templates.
+  collapseAllGroups(): void
+  expandAllGroups(): void
+  // Unit 27D: moves a document, with the rules of `moveEffects`.
+  moveDocument(id: string, target: MoveTarget): boolean
   destroy(): void
 }
 
@@ -117,10 +172,20 @@ export function createSidebar(options: SidebarOptions): Sidebar {
 
   header.append(collapseButton, newButton, trashButton, settingsButton)
 
-  const list = document.createElement("ul")
+  // Unit 27D, W2: the list holds one section for each group
+  // (`sidebar-sections.ts`), each with its own `ul`. With no group and no
+  // template, it holds one `ul` with no header, as before.
+  const list = document.createElement("div")
   list.className = "x-sidebar-list"
   list.id = "x-sidebar-document-list"
+  list.setAttribute("role", "group")
   list.setAttribute("aria-label", "Documents")
+
+  // Unit 27D: below the sections, the button that adds a group.
+  const newGroupButton = document.createElement("button")
+  newGroupButton.type = "button"
+  newGroupButton.className = "x-sidebar-new-group"
+  newGroupButton.textContent = "New group"
 
   // Round 19, A5: this button shows and hides the list, so it is a
   // disclosure button. `aria-expanded` tells a screen reader user whether
@@ -167,11 +232,14 @@ export function createSidebar(options: SidebarOptions): Sidebar {
   paletteRow.append(paletteIcon, paletteLabel, paletteKey)
   paletteRow.addEventListener("click", () => options.onOpenPalette())
 
-  root.append(header, paletteRow, filesRow, list)
+  root.append(header, paletteRow, filesRow, list, newGroupButton)
 
   let currentId: string | null = null
   // Round 20, C1 item 1: the row that shows the inline rename field now.
+  // Unit 27D: or the group, as "group:<id>".
   let renamingId: string | null = null
+  // Unit 27D: the section keys that are collapsed on this machine.
+  const collapsedSections = readCollapsedSections()
 
   function applyCollapsed(collapsed: boolean): void {
     root.classList.toggle("is-collapsed", collapsed)
@@ -189,36 +257,55 @@ export function createSidebar(options: SidebarOptions): Sidebar {
 
   collapseButton.addEventListener("click", toggleCollapsed)
 
+  // Unit 27D: a new document goes to the Ungrouped list. WHY not into the
+  // group of the open document: a new document then shows in one known
+  // place, also when that group is collapsed. "Move" puts it in a group.
   newButton.addEventListener("click", () => {
     const id = documentIndex.createDocument()
     onOpen(id)
   })
 
+  function rowElement(id: string): HTMLElement | null {
+    for (const row of Array.from(list.querySelectorAll<HTMLElement>(".x-sidebar-item"))) {
+      if (row.dataset["documentId"] === id) return row
+    }
+    return null
+  }
+
   // Puts focus on one button of one row, after a render built the row
   // again. Keyboard users stay where the action started.
   function focusRowButton(id: string, selector: string): void {
-    for (const row of Array.from(list.children)) {
-      if (row instanceof HTMLElement && row.dataset["documentId"] === id) {
-        row.querySelector<HTMLButtonElement>(selector)?.focus()
-        return
-      }
-    }
+    rowElement(id)?.querySelector<HTMLButtonElement>(selector)?.focus()
   }
 
   function focusRenameButton(id: string): void {
     focusRowButton(id, ".x-sidebar-item-rename")
   }
 
+  function sectionElement(key: string): HTMLElement | null {
+    for (const section of Array.from(list.querySelectorAll<HTMLElement>(".x-sidebar-section"))) {
+      if (section.dataset["sectionKey"] === key) return section
+    }
+    return null
+  }
+
   // Round 20, C1 item 1: the Electron renderer has no `window.prompt`, so
-  // the rename edits the title in place. An input takes the place of the
-  // title button. Enter or a blur saves the new title. Escape, or an empty
-  // title, keeps the old one. `resolveRenameTitle` holds the save rules.
-  function startRename(summary: DocumentSummary, titleButton: HTMLButtonElement): void {
+  // a rename edits the text in place. An input takes the place of one
+  // element. Enter or a blur saves the new text. Escape keeps the old one.
+  // Unit 27D: the rename of a document and of a group share this field.
+  function startInlineEdit(options: {
+    key: string
+    initial: string
+    label: string
+    replace: HTMLElement
+    onCommit: (draft: string) => void
+    focusAfter: () => void
+  }): void {
     const input = document.createElement("input")
     input.type = "text"
     input.className = "x-sidebar-rename-input"
-    input.value = summary.title
-    input.setAttribute("aria-label", `New title for ${summary.title}`)
+    input.value = options.initial
+    input.setAttribute("aria-label", options.label)
 
     let focusRowAfter = false
     // A press outside the field means that a blur after it is a click
@@ -231,17 +318,16 @@ export function createSidebar(options: SidebarOptions): Sidebar {
     const session = createInlineEditSession<string>({
       onCommit: (draft) => {
         document.removeEventListener("pointerdown", onPointerDown, true)
-        const title = resolveRenameTitle(summary.title, draft)
         renamingId = null
-        if (title !== null) documentIndex.renameDocument(summary.id, title)
+        options.onCommit(draft)
         render()
-        if (focusRowAfter) focusRenameButton(summary.id)
+        if (focusRowAfter) options.focusAfter()
       },
       onCancel: () => {
         document.removeEventListener("pointerdown", onPointerDown, true)
         renamingId = null
         render()
-        if (focusRowAfter) focusRenameButton(summary.id)
+        if (focusRowAfter) options.focusAfter()
       },
     })
 
@@ -275,18 +361,83 @@ export function createSidebar(options: SidebarOptions): Sidebar {
       }
     })
 
-    renamingId = summary.id
-    titleButton.replaceWith(input)
+    renamingId = options.key
+    options.replace.replaceWith(input)
     input.focus()
     input.select()
   }
 
-  function renderRow(summary: DocumentSummary): HTMLLIElement {
+  function startRename(summary: DocumentSummary, titleButton: HTMLButtonElement): void {
+    startInlineEdit({
+      key: summary.id,
+      initial: summary.title,
+      label: `New title for ${summary.title}`,
+      replace: titleButton,
+      onCommit: (draft) => {
+        const title = resolveRenameTitle(summary.title, draft)
+        if (title !== null) documentIndex.renameDocument(summary.id, title)
+      },
+      focusAfter: () => focusRenameButton(summary.id),
+    })
+  }
+
+  // Unit 27D: the moves of `moveEffects`, as index writes.
+  function moveDocument(id: string, target: MoveTarget): boolean {
+    const summary = documentIndex.snapshotDocument(id)
+    if (!summary) return false
+    if (target.kind === "group" && !documentIndex.groups.has(target.groupId)) return false
+    const effects = moveEffects(summary, target)
+    let changed = false
+    documentIndex.syncClient.doc.transact(() => {
+      if (effects.groupId !== undefined) changed = documentIndex.setDocumentGroup(id, effects.groupId) || changed
+      if (effects.template !== undefined) changed = documentIndex.setDocumentTemplate(id, effects.template) || changed
+    })
+    return changed
+  }
+
+  // Unit 27D: a pinned row names its group before the time, because the
+  // row does not show in its group.
+  function rowDetail(summary: DocumentSummary, groupNames: ReadonlyMap<string, string>): string {
+    const time = formatRelativeTime(summary.updatedAt)
+    if (!summary.pinned) return time
+    if (summary.template === true) return `Template \u00b7 ${time}`
+    const group = summary.groupId ? groupNames.get(summary.groupId) : undefined
+    return group ? `${group} \u00b7 ${time}` : time
+  }
+
+  function rowButton(className: string, text: string, label: string, onClick: (event: MouseEvent) => void): HTMLButtonElement {
+    const button = document.createElement("button")
+    button.type = "button"
+    button.className = `x-sidebar-item-action ${className}`
+    button.textContent = text
+    button.setAttribute("aria-label", label)
+    button.addEventListener("click", (event) => {
+      event.stopPropagation()
+      onClick(event)
+    })
+    return button
+  }
+
+  function renderRow(summary: DocumentSummary, groupNames: ReadonlyMap<string, string>, hasGroups: boolean): HTMLLIElement {
     const item = document.createElement("li")
     item.className = "x-sidebar-item"
     item.dataset["documentId"] = summary.id
     if (summary.id === currentId) item.classList.add("is-current")
     if (summary.pinned) item.classList.add("is-pinned")
+    if (summary.template === true) item.classList.add("is-template")
+
+    // Unit 27D: a row can be dragged onto a group section.
+    item.draggable = true
+    item.addEventListener("dragstart", (event) => {
+      if (renamingId !== null || !event.dataTransfer) {
+        event.preventDefault()
+        return
+      }
+      event.dataTransfer.setData(DOCUMENT_DRAG_TYPE, summary.id)
+      event.dataTransfer.effectAllowed = "move"
+      item.classList.add("is-dragging")
+    })
+    item.addEventListener("dragend", () => item.classList.remove("is-dragging"))
 
     const titleButton = document.createElement("button")
     titleButton.type = "button"
@@ -297,50 +448,216 @@ export function createSidebar(options: SidebarOptions): Sidebar {
 
     const time = document.createElement("span")
     time.className = "x-sidebar-item-time"
-    time.textContent = formatRelativeTime(summary.updatedAt)
+    time.textContent = rowDetail(summary, groupNames)
 
     // Unit 24A, O2: a pinned document stays at the top of the list. The
     // index change renders the list again, and the focus stays on this
     // button of the same row, which now reads the other action.
-    const pinButton = document.createElement("button")
-    pinButton.type = "button"
-    pinButton.className = "x-sidebar-item-action x-sidebar-item-pin"
-    pinButton.textContent = summary.pinned ? "Unpin" : "Pin"
-    pinButton.setAttribute("aria-label", `${summary.pinned ? "Unpin" : "Pin"} ${summary.title}`)
-    pinButton.addEventListener("click", (event) => {
-      event.stopPropagation()
+    const pinButton = rowButton("x-sidebar-item-pin", summary.pinned ? "Unpin" : "Pin", `${summary.pinned ? "Unpin" : "Pin"} ${summary.title}`, () => {
       if (renamingId !== null) return
       documentIndex.setDocumentPinned(summary.id, !summary.pinned)
       focusRowButton(summary.id, ".x-sidebar-item-pin")
     })
 
-    const renameButton = document.createElement("button")
-    renameButton.type = "button"
-    renameButton.className = "x-sidebar-item-action x-sidebar-item-rename"
-    renameButton.textContent = "Rename"
-    renameButton.setAttribute("aria-label", `Rename ${summary.title}`)
-    renameButton.addEventListener("click", (event) => {
-      event.stopPropagation()
+    // Unit 27D, W2: the template mark, set and cleared like the pin. The
+    // short text "Unmark" fits the row, and the accessible name says what
+    // it unmarks.
+    const isTemplate = summary.template === true
+    const templateButton = rowButton(
+      "x-sidebar-item-template",
+      isTemplate ? "Unmark" : "Template",
+      `${isTemplate ? "Unmark as template" : "Mark as template"}: ${summary.title}`,
+      () => {
+        if (renamingId !== null) return
+        documentIndex.setDocumentTemplate(summary.id, !isTemplate)
+        focusRowButton(summary.id, ".x-sidebar-item-template")
+      },
+    )
+    templateButton.title = isTemplate ? "Unmark as template" : "Mark as template"
+
+    const renameButton = rowButton("x-sidebar-item-rename", "Rename", `Rename ${summary.title}`, () => {
       // Section 2.3: "Use inline editing or a prompt. Keep it simple."
       if (renamingId !== null) return
       startRename(summary, titleButton)
     })
 
-    const deleteButton = document.createElement("button")
-    deleteButton.type = "button"
-    deleteButton.className = "x-sidebar-item-action x-sidebar-item-delete"
-    deleteButton.textContent = "Delete"
-    deleteButton.setAttribute("aria-label", `Delete ${summary.title}`)
-    deleteButton.addEventListener("click", (event) => {
-      event.stopPropagation()
-      // Round 22: the delete runs at once, with no confirmation. A toast
-      // offers Undo instead (`main.ts`). WHY `detail === 0`: a click that
-      // the keyboard made (Enter or Space) has no click count.
+    // Round 22: the delete runs at once, with no confirmation. A toast
+    // offers Undo instead (`main.ts`). WHY `detail === 0`: a click that the
+    // keyboard made (Enter or Space) has no click count.
+    const deleteButton = rowButton("x-sidebar-item-delete", "Delete", `Delete ${summary.title}`, (event) => {
       onDelete(summary.id, { byKeyboard: event.detail === 0 })
     })
 
-    item.append(titleButton, time, pinButton, renameButton, deleteButton)
+    // Unit 27D: the time goes on the line of the title, and the actions get
+    // the second line, so five actions fit the default sidebar width.
+    const actions = document.createElement("div")
+    actions.className = "x-sidebar-item-actions"
+    actions.append(pinButton, templateButton, renameButton)
+    // Unit 27D: "Move" shows once a custom group exists. It opens the picker
+    // of the places (`main.ts`), which works with a finger on the iPad.
+    if (hasGroups) {
+      const moveButton = rowButton("x-sidebar-item-move", "Move", `Move ${summary.title} to a group`, () => {
+        if (renamingId !== null) return
+        options.onMoveDocument(summary.id)
+      })
+      moveButton.setAttribute("aria-haspopup", "dialog")
+      actions.append(moveButton)
+    }
+    actions.append(deleteButton)
+    item.append(titleButton, time, actions)
     return item
+  }
+
+  // Unit 27D: a drop of a document row on a section moves the document
+  // there. The Pinned section takes no drop, because a move never changes
+  // the pin.
+  function targetOfSection(section: SidebarSection): MoveTarget | null {
+    if (section.kind === "group" && section.groupId) return { kind: "group", groupId: section.groupId }
+    if (section.kind === "templates") return { kind: "templates" }
+    if (section.kind === "ungrouped") return { kind: "ungrouped" }
+    return null
+  }
+
+  function bindDrop(element: HTMLElement, target: MoveTarget): void {
+    const accepts = (event: DragEvent): boolean => event.dataTransfer?.types.includes(DOCUMENT_DRAG_TYPE) === true
+    element.addEventListener("dragover", (event) => {
+      if (!accepts(event)) return
+      event.preventDefault()
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "move"
+      element.classList.add("is-drop-target")
+    })
+    element.addEventListener("dragleave", (event) => {
+      if (event.relatedTarget instanceof Node && element.contains(event.relatedTarget)) return
+      element.classList.remove("is-drop-target")
+    })
+    element.addEventListener("drop", (event) => {
+      element.classList.remove("is-drop-target")
+      if (!accepts(event)) return
+      event.preventDefault()
+      const id = event.dataTransfer?.getData(DOCUMENT_DRAG_TYPE) ?? ""
+      if (id.length > 0) moveDocument(id, target)
+    })
+  }
+
+  function setSectionCollapsed(key: string, value: boolean): void {
+    if (value) collapsedSections.add(key)
+    else collapsedSections.delete(key)
+    const keys = new Set([TEMPLATES_KEY, ...documentIndex.listGroups().map((group) => groupKey(group.id))])
+    writeCollapsedSections(serializeCollapsedSections(collapsedSections, keys))
+  }
+
+  function headerButton(className: string, text: string, label: string, onClick: () => void): HTMLButtonElement {
+    const button = document.createElement("button")
+    button.type = "button"
+    button.className = `x-sidebar-group-action ${className}`
+    button.textContent = text
+    button.setAttribute("aria-label", label)
+    button.title = label
+    button.addEventListener("click", (event) => {
+      event.stopPropagation()
+      if (renamingId !== null) return
+      onClick()
+    })
+    return button
+  }
+
+  function focusSectionButton(key: string, selector: string): void {
+    sectionElement(key)?.querySelector<HTMLElement>(selector)?.focus()
+  }
+
+  // Unit 27D: the rename of a group, in place of its toggle button.
+  function startGroupRename(groupId: string, name: string, toggle: HTMLElement): void {
+    startInlineEdit({
+      key: groupKey(groupId),
+      initial: name,
+      label: `New name for the group ${name}`,
+      replace: toggle,
+      onCommit: (draft) => {
+        documentIndex.renameGroup(groupId, draft)
+      },
+      focusAfter: () => focusSectionButton(groupKey(groupId), ".x-sidebar-group-rename"),
+    })
+  }
+
+  function renderSectionHeader(section: SidebarSection, listId: string, isCollapsed: boolean, groupCount: number): HTMLElement {
+    const head = document.createElement("div")
+    head.className = "x-sidebar-section-header"
+    const count = document.createElement("span")
+    count.className = "x-sidebar-section-count"
+    count.textContent = String(section.rows.length)
+    count.setAttribute("aria-hidden", "true")
+
+    const collapsible = section.kind === "group" || section.kind === "templates"
+    if (!collapsible) {
+      const title = document.createElement("span")
+      title.className = "x-sidebar-section-title"
+      title.setAttribute("role", "heading")
+      title.setAttribute("aria-level", "2")
+      title.textContent = section.name
+      head.append(title, count)
+      return head
+    }
+
+    // A disclosure button, like the collapse button of the sidebar.
+    const toggle = document.createElement("button")
+    toggle.type = "button"
+    toggle.className = "x-sidebar-section-toggle"
+    toggle.setAttribute("aria-expanded", String(!isCollapsed))
+    toggle.setAttribute("aria-controls", listId)
+    toggle.setAttribute("aria-label", `${section.name}, ${section.rows.length} ${section.rows.length === 1 ? "document" : "documents"}`)
+    const chevron = document.createElement("span")
+    chevron.className = "x-sidebar-section-chevron"
+    chevron.setAttribute("aria-hidden", "true")
+    chevron.textContent = isCollapsed ? "\u25b8" : "\u25be"
+    const name = document.createElement("span")
+    name.className = "x-sidebar-section-name"
+    name.textContent = section.name
+    toggle.append(chevron, name, count)
+    toggle.addEventListener("click", () => {
+      if (renamingId !== null) return
+      setSectionCollapsed(section.key, !isCollapsed)
+      render()
+      focusSectionButton(section.key, ".x-sidebar-section-toggle")
+    })
+    head.append(toggle)
+
+    if (section.kind === "group" && section.groupId !== undefined) {
+      const groupId = section.groupId
+      const index = section.groupIndex ?? 0
+      // Short signs, with the action in the accessible name and the tooltip,
+      // so the name of the group keeps its room.
+      const rename = headerButton("x-sidebar-group-rename", "\u270e\ufe0e", `Rename the group ${section.name}`, () => startGroupRename(groupId, section.name, toggle))
+      // The focus stays on the same button. At the first or the last place
+      // that button is off, so the focus goes to the other one.
+      const moveAndFocus = (toIndex: number, same: string, other: string): void => {
+        documentIndex.moveGroup(groupId, toIndex)
+        const button = sectionElement(section.key)?.querySelector<HTMLButtonElement>(same)
+        if (button && !button.disabled) button.focus()
+        else focusSectionButton(section.key, other)
+      }
+      const up = headerButton("x-sidebar-group-up", "\u2191", `Move the group ${section.name} up`, () =>
+        moveAndFocus(index - 1, ".x-sidebar-group-up", ".x-sidebar-group-down"),
+      )
+      const down = headerButton("x-sidebar-group-down", "\u2193", `Move the group ${section.name} down`, () =>
+        moveAndFocus(index + 1, ".x-sidebar-group-down", ".x-sidebar-group-up"),
+      )
+      up.disabled = index === 0
+      down.disabled = index >= groupCount - 1
+      // A group delete keeps every document: they go to Ungrouped.
+      const remove = headerButton("x-sidebar-group-delete", "\u2715", `Delete the group ${section.name}. Its documents move to Ungrouped.`, () => {
+        documentIndex.deleteGroup(groupId)
+        setSectionCollapsed(section.key, false)
+        // The focus goes to the next group, or to "New group".
+        const next = documentIndex.listGroups()[Math.min(index, documentIndex.listGroups().length - 1)]
+        if (next) focusSectionButton(groupKey(next.id), ".x-sidebar-section-toggle")
+        else newGroupButton.focus()
+      })
+      const actions = document.createElement("span")
+      actions.className = "x-sidebar-group-actions"
+      actions.append(rename, up, down, remove)
+      head.append(actions)
+    }
+    return head
   }
 
   function render(): void {
@@ -349,8 +666,56 @@ export function createSidebar(options: SidebarOptions): Sidebar {
     // update from another machine, or the 5-second title update, can
     // arrive in the middle of a rename. The rename renders once it ends.
     if (renamingId !== null) return
-    const rows = documentIndex.list().map(renderRow)
-    list.replaceChildren(...rows)
+    const groups = documentIndex.listGroups()
+    const groupNames = new Map(groups.map((group) => [group.id, group.name]))
+    const hasGroups = groups.length > 0
+    const layout = sidebarLayout(documentIndex.list(), groups)
+    if (!layout.showHeaders) {
+      const ul = document.createElement("ul")
+      ul.className = "x-sidebar-section-list"
+      ul.setAttribute("aria-label", "Documents")
+      ul.append(...layout.sections.flatMap((section) => section.rows.map((row) => renderRow(row, groupNames, hasGroups))))
+      list.classList.remove("has-sections")
+      list.replaceChildren(ul)
+      return
+    }
+    list.classList.add("has-sections")
+    const elements = layout.sections.map((section, index) => {
+      const element = document.createElement("section")
+      element.className = `x-sidebar-section is-${section.kind}`
+      element.dataset["sectionKey"] = section.key
+      const listId = `x-sidebar-section-${index}`
+      const isCollapsed = (section.kind === "group" || section.kind === "templates") && collapsedSections.has(section.key)
+      if (isCollapsed) element.classList.add("is-folded")
+      if (isCollapsed && section.rows.some((row) => row.id === currentId)) element.classList.add("has-current")
+      const ul = document.createElement("ul")
+      ul.className = "x-sidebar-section-list"
+      ul.id = listId
+      ul.setAttribute("aria-label", section.name)
+      ul.hidden = isCollapsed
+      ul.append(...section.rows.map((row) => renderRow(row, groupNames, hasGroups)))
+      element.append(renderSectionHeader(section, listId, isCollapsed, groups.length), ul)
+      const target = targetOfSection(section)
+      if (target) bindDrop(element, target)
+      return element
+    })
+    list.replaceChildren(...elements)
+  }
+
+  // Unit 27D: a new group gets a name field at once.
+  newGroupButton.addEventListener("click", () => {
+    if (renamingId !== null) return
+    const id = documentIndex.createGroup("New group")
+    if (id === null) return
+    render()
+    const toggle = sectionElement(groupKey(id))?.querySelector<HTMLElement>(".x-sidebar-section-toggle")
+    if (toggle) startGroupRename(id, "New group", toggle)
+  })
+
+  function setAllGroupsCollapsed(value: boolean): void {
+    for (const group of documentIndex.listGroups()) setSectionCollapsed(groupKey(group.id), value)
+    setSectionCollapsed(TEMPLATES_KEY, value)
+    render()
   }
 
   const unsubscribe = documentIndex.subscribe(render)
@@ -368,12 +733,7 @@ export function createSidebar(options: SidebarOptions): Sidebar {
 
     focusDocument(id: string): void {
       render()
-      for (const row of Array.from(list.children)) {
-        if (row instanceof HTMLElement && row.dataset["documentId"] === id) {
-          row.querySelector<HTMLButtonElement>(".x-sidebar-item-title")?.focus()
-          return
-        }
-      }
+      focusRowButton(id, ".x-sidebar-item-title")
     },
 
     setFilesView(active: boolean): void {
@@ -390,6 +750,20 @@ export function createSidebar(options: SidebarOptions): Sidebar {
     focusFilesRow(): void {
       filesRow.focus()
     },
+
+    focusRowAction(id: string, action: SidebarRowAction): void {
+      render()
+      const row = rowElement(id)
+      const button = row?.querySelector<HTMLButtonElement>(ROW_ACTION_SELECTORS[action])
+      // A row in a collapsed group has no visible button. The focus then
+      // goes to the toggle of its section.
+      if (button && row?.closest("ul")?.hidden !== true) button.focus()
+      else row?.closest(".x-sidebar-section")?.querySelector<HTMLElement>(".x-sidebar-section-toggle")?.focus()
+    },
+
+    collapseAllGroups: () => setAllGroupsCollapsed(true),
+    expandAllGroups: () => setAllGroupsCollapsed(false),
+    moveDocument,
 
     destroy(): void {
       unsubscribe()

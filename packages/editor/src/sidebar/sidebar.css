@@ -85,10 +85,175 @@
 }
 
 .x-sidebar-list {
-  list-style: none;
   margin: 0;
   padding: 0;
   overflow-y: auto;
+}
+
+/* Unit 27D, W2: each section of the list (`sidebar-sections.ts`) has its
+   own list of rows. With no group and no template, one list and no
+   header, as before. */
+.x-sidebar-section-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.x-sidebar-section-list[hidden] {
+  display: none;
+}
+
+.x-sidebar-section {
+  border-bottom: 1px solid var(--x-border-color, #d0d0d0);
+}
+
+.x-sidebar-section-header {
+  display: flex;
+  align-items: center;
+  gap: 0.15rem;
+  min-height: 1.7rem;
+  padding: 0.15rem 0.3rem 0.15rem 0.5rem;
+  color: var(--x-chrome-muted-color, #666666);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.x-sidebar-section-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.x-sidebar-section-toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 0.3rem;
+  min-width: 0;
+  padding: 0.1rem 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.x-sidebar-section-chevron {
+  flex: none;
+  width: 0.7rem;
+}
+
+.x-sidebar-section-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.x-sidebar-section-count {
+  flex: none;
+  margin-left: 0.25rem;
+  font-weight: 400;
+}
+
+.x-sidebar-section-title + .x-sidebar-section-count,
+.x-sidebar-section-toggle .x-sidebar-section-count {
+  margin-left: auto;
+  padding-right: 0.2rem;
+}
+
+/* A collapsed group that holds the open document says so with the accent
+   colour, because its row does not show. */
+.x-sidebar-section.has-current .x-sidebar-section-toggle {
+  color: var(--x-accent-color, #1e6fd9);
+}
+
+.x-sidebar-section .x-sidebar-rename-input {
+  flex: 1;
+}
+
+.x-sidebar-group-action {
+  flex: none;
+  min-width: 1.3rem;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+  padding: 0.05rem 0.2rem;
+  color: inherit;
+  font-size: 0.75rem;
+  font-weight: 400;
+}
+
+.x-sidebar-group-action:hover:not(:disabled) {
+  background: var(--x-chrome-hover-color, rgba(0, 0, 0, 0.06));
+}
+
+.x-sidebar-group-action:disabled {
+  cursor: default;
+  opacity: 0.35;
+}
+
+.x-sidebar-group-delete:hover:not(:disabled) {
+  color: var(--x-danger-color, #b3261e);
+}
+
+.x-sidebar-group-actions {
+  display: flex;
+  flex: none;
+  gap: 0.1rem;
+}
+
+/* With a mouse, the group actions show over the right end of the header
+   while the pointer or the focus is on the header, and take no room from
+   the name of the group the rest of the time. WHY opacity and not
+   `display: none`: a button with no box cannot take the focus, and the
+   focus goes back to Rename after a rename. A touch screen (the iPad) has
+   no hover, so it always shows them in the row. */
+@media (hover: hover) {
+  .x-sidebar-section-header {
+    position: relative;
+  }
+
+  .x-sidebar-group-actions {
+    position: absolute;
+    top: 50%;
+    right: 0.3rem;
+    transform: translateY(-50%);
+    background: var(--x-surface-color, #ffffff);
+  }
+
+  .x-sidebar-section-header:not(:hover):not(:focus-within) .x-sidebar-group-actions {
+    opacity: 0;
+  }
+}
+
+/* A drag of a row over a section that takes it. */
+.x-sidebar-section.is-drop-target {
+  background: var(--x-chrome-selected-color, rgba(30, 111, 217, 0.12));
+  box-shadow: inset 0 0 0 2px var(--x-accent-color, #1e6fd9);
+}
+
+.x-sidebar-item.is-dragging {
+  opacity: 0.5;
+}
+
+/* Unit 27D: the button that adds a group, below the sections. */
+.x-sidebar-new-group {
+  flex: none;
+  margin: 0.4rem 0.5rem;
+  align-self: flex-start;
+  height: 1.6rem;
+  padding: 0 0.5rem;
+  border: 1px dashed var(--x-border-color, #d0d0d0);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--x-chrome-muted-color, #666666);
+  cursor: pointer;
+  font-size: 0.75rem;
+}
+
+.x-sidebar-new-group:hover {
+  background: var(--x-chrome-hover-color, rgba(0, 0, 0, 0.06));
 }
 
 /* v1.0: the title takes the whole first line of a row, and the time and
@@ -114,8 +279,10 @@
   box-shadow: inset 3px 0 0 var(--x-accent-color, #1e6fd9);
 }
 
+/* Unit 27D: the title and the time share the first line, and the actions
+   take the second line (`.x-sidebar-item-actions`). */
 .x-sidebar-item-title {
-  flex: 1 0 100%;
+  flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -132,7 +299,8 @@
 /* Round 20, C1 item 1: the inline rename field (`sidebar.ts`). It takes
    the place of the row title while a rename is in progress. */
 .x-sidebar-rename-input {
-  flex: 1 0 100%;
+  /* Unit 27D: on the first line, beside the time. */
+  flex: 1 1 0;
   box-sizing: border-box;
   min-width: 0;
   height: 1.5rem;
@@ -160,9 +328,20 @@
 
 .x-sidebar-item-time {
   flex: none;
-  margin-right: auto;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--x-chrome-muted-color, #666666);
   font-size: 0.7rem;
+}
+
+.x-sidebar-item-actions {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  gap: 0.1rem;
+  margin-left: -0.2rem;
 }
 
 .x-sidebar-item-action {
@@ -171,7 +350,8 @@
   border-radius: 4px;
   background: transparent;
   cursor: pointer;
-  padding: 0.1rem 0.3rem;
+  /* Unit 27D: less room on each side, for the Template and Move buttons. */
+  padding: 0.1rem 0.2rem;
   font-size: 0.7rem;
   color: var(--x-chrome-muted-color, #666666);
 }
@@ -195,6 +375,7 @@
 .x-sidebar.is-collapsed .x-sidebar-trash-button,
 .x-sidebar.is-collapsed .x-sidebar-settings-button,
 .x-sidebar.is-collapsed .x-sidebar-list,
+.x-sidebar.is-collapsed .x-sidebar-new-group,
 .x-sidebar.is-collapsed .x-sidebar-offline {
   display: none;
 }

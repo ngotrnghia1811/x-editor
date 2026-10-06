@@ -2,6 +2,7 @@ import {
   EXPORT_MARKDOWN_SHORTCUT,
   IMPORT_MARKDOWN_SHORTCUT,
   OPEN_FIND_REPLACE_SHORTCUT,
+  OPEN_TODAY_NOTE_SHORTCUT,
   OPEN_SETTINGS_SHORTCUT,
   PASTE_PLAIN_TEXT_SHORTCUT,
   TOGGLE_FOCUS_MODE_SHORTCUT,
@@ -46,6 +47,17 @@ export const APP_COMMANDS = {
   // Unit 27C, W3: the focus goes to the first row of the "Linked from"
   // panel below the document.
   "app:show-linked": { label: "Show linked documents" },
+  // Unit 27D, W2: the daily note, the templates, and the custom groups.
+  "app:open-today": { label: "Open today's note", shortcut: OPEN_TODAY_NOTE_SHORTCUT },
+  "app:new-from-template": { label: "New from template" },
+  // The label of now is "Mark as template" or "Unmark as template".
+  "app:toggle-template": { label: "Mark or unmark as template" },
+  "app:new-group": { label: "New group" },
+  // Opens the picker of the places for the open document.
+  "app:move-to-group": { label: "Move to group..." },
+  "app:move-out-of-group": { label: "Move out of group" },
+  "app:collapse-groups": { label: "Collapse all groups" },
+  "app:expand-groups": { label: "Expand all groups" },
 } as const satisfies Record<string, CommandSpec>
 
 export type AppCommandId = keyof typeof APP_COMMANDS
@@ -89,6 +101,15 @@ export const COMMAND_FAMILIES = {
   "files:insert": { label: "Insert file" },
   "files:download": { label: "Download file" },
   "files:remove": { label: "Remove file" },
+  // Unit 27D, W2: one row for each custom group. "Move to group" moves the
+  // open document. "Rename group" asks for the new name in a second step.
+  "groups:move": { label: "Move to group" },
+  "groups:rename": { label: "Rename group" },
+  "groups:delete": { label: "Delete group" },
+  "groups:up": { label: "Move group up" },
+  "groups:down": { label: "Move group down" },
+  // One row for each template, the same as the list of "New from template".
+  "templates:new": { label: "New from template" },
 } as const satisfies Record<string, CommandSpec>
 
 export type CommandFamilyId = keyof typeof COMMAND_FAMILIES
