@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Open a Markdown file from Finder, Export as PDF, and Spelling (unit 28D)
+
+- New (user choice D3 "open .md from Finder"): the desktop app opens a `.md` or `.markdown` file from Finder (macOS) or from the file manager (Ubuntu), with **Open With**. The file becomes a new document with the file name as its title, and a notice says that changes stay in x-editor and do not change the file. The same unchanged file opens the same document again. x-editor is an **Alternate** app for Markdown files on macOS, so the default app does not change.
+- The app now runs once for each user data folder. A second start gives its files to the running app, which comes to the front, and quits.
+- On Ubuntu, `pnpm install-fleet` writes `MimeType=text/markdown;` and `%F` into the desktop entry, and updates the MIME cache of its folder.
+- New (user choice D4 "PDF export", and "iPad print sheet" for the iPad): **Export as PDF** in the palette, and **File**, **Export as PDF…** in the desktop app. The desktop app saves a PDF with a Save dialog. A browser and the iPad web app open the print sheet. Only the title and the document print. Folds and closed toggle blocks print open, Page setup applies, and every theme prints dark text on white. Letter or A4 follows the region of the system, with margins of 2 cm.
+- New (user choice D2 "spellcheck menu"): a right-click menu in the desktop app, with up to 5 spelling suggestions and **Add to dictionary** on a misspelled word, **Open link** and **Copy link address** on a link, and **Cut**, **Copy**, **Paste**, **Paste as plain text**, and **Select all**. Code blocks, inline code, and the Markdown source show no red lines. The Settings section **Spelling** turns the spellcheck on or off for each machine, and on Ubuntu picks the language. New palette commands: **Export as PDF**, **Turn spellcheck on or off**, and **Settings: Spelling**.
+- Fix: the launch check of `pnpm install-fleet` failed once under a heavy load with two Electron preload errors from the initial empty document of the window. The probe now turns on its console listeners only after the first load, and the launch rows name the preload bridges of the real page.
+- 17 screenshots that still showed the toolbar from before unit 28B now show the view switch. New screenshot: `print-preview.png`.
+- New checks: `node scripts/verify-print-browser.mjs` (13 rows, Chromium and the WebKit iPad profile), and 12 rows more in `pnpm verify-desktop` (149 rows).
+
 ### Folds, toggle blocks, indent guides, and Page setup (unit 28C)
 
 - New (user request: "Foldable block (like notion)", user choice "Add a Toggle block too"): folds. An arrow left of a heading folds the blocks below it, up to the next heading of the same or a higher level. A list item with sub-items folds its sub-items. A marker after the first line shows the number of hidden blocks or items. On the iPad, the arrows always show.

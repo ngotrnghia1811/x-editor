@@ -36,8 +36,9 @@ Version 1.0.0. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
   - Tags: type `#tag` in the text. Each tag shows as a chip, `Mod+P` then `#` lists the tags, and `Mod+click` on a tag lists the documents with it.
   - One list for everything on `Mod+P`: every command, the documents by title, and the text matches of every document. When a title matches, the documents come first. Type `>` first for commands only, or press `Mod+Shift+P`. Each command shows its key.
   - The **Search and commands** row at the top of the document list opens the same list, for a touch screen.
-  - One Settings dialog for the hub connection, the theme, Page setup, the offline copy, File storage, the keyboard shortcuts, and About. Open it with the gear (⚙) at the top of the document list, or with `Mod+,`.
+  - One Settings dialog for the hub connection, the theme, Page setup, the offline copy, File storage, Spelling (in the desktop app), the keyboard shortcuts, and About. Open it with the gear (⚙) at the top of the document list, or with `Mod+,`.
   - Import and export of `.md` files.
+  - **Export as PDF**: the desktop app saves a PDF file of the document. A browser and the iPad web app open the print sheet, where you can save a PDF.
 - Sync and hub
   - Real-time sync between your machines through a hub on your local network.
   - Live cursors of the other machines.
@@ -55,6 +56,8 @@ Version 1.0.0. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
   - A desktop app for macOS and Ubuntu (Electron), with the native clipboard.
   - Hub discovery on the local network.
   - The app remembers the size and the position of its window.
+  - Open a Markdown file from Finder (macOS) or from the file manager (Ubuntu): the file becomes a new document.
+  - Spelling: red lines below misspelled words, and a right-click menu with suggestions, **Add to dictionary**, and the edit commands.
 
 ## Install
 
@@ -394,6 +397,45 @@ document. `Mod+P`, then **Open page setup**, opens it.
 - **Guide step** (4 spaces by default) applies to the Markdown source and to code blocks: a guide at every step of spaces at the start of a line. A tab counts as 4 spaces. In the editor, the guides follow the levels of the list, so the step does not change them.
 - The guides do not move the text and do not show in a print. The palette command **Show indent guides** or **Hide indent guides** turns them on or off.
 
+## Open a Markdown file from Finder
+
+The desktop app opens `.md` and `.markdown` files from the system.
+
+- macOS: right-click a Markdown file in Finder, then **Open With**, then **x-editor**. x-editor does not take over the default app for Markdown files. To make x-editor the default, use **Get Info**, then **Open with**, then **Change All**.
+- Ubuntu: right-click a Markdown file in the file manager, then **Open With**, then **x-editor**. `pnpm install-fleet` writes the desktop entry with the Markdown type.
+- The file becomes a new document, with the file name as its title, and a notice says: "Opened <name> as a new document. Changes stay in x-editor and do not change the file."
+- The same file, with no change, opens the same document again, and makes no copy. A file that changed since becomes a new document.
+- x-editor reads the file once. It never writes to the file. Use **Export Markdown** to save a file.
+- The limits of **Import Markdown** apply: at most 2 MB, and UTF-8 text only.
+
+## Export as PDF
+
+`Mod+P`, then **Export as PDF**, prints the open document. In the desktop app,
+**File**, then **Export as PDF…**, does the same.
+
+![The print of a document: the title on top, the folded section open, and no app chrome](docs/images/print-preview.png)
+
+- The desktop app shows a Save dialog with `<title>.pdf`, then saves the PDF. The paper is Letter in the United States, Canada, and a few more regions, and A4 elsewhere, from the region of the system. The margins are 2 cm.
+- A browser and the iPad web app open the print sheet. On the iPad, **Print**, then the share button, then **Save to Files** saves a PDF.
+- Only the document prints: the title on top, then the text. The sidebar, the toolbar, the status row, the line numbers, and the Markdown source do not print.
+- Folded blocks and closed toggle blocks print open.
+- The font size, the line spacing, the paragraph spacing, and the letter spacing of **Page setup** apply. The page width and the side margins do not, because the paper has its own.
+- The text prints dark on white in every theme, and links print blue and underlined.
+- In Source mode, the PDF shows the formatted document, not the Markdown.
+- `Mod+P` opens the palette, not the print dialog.
+
+## Spelling
+
+The desktop app checks the spelling of the document as you type.
+
+- A misspelled word gets a red line. Right-click it for up to 5 suggestions and **Add to dictionary**.
+- The right-click menu also holds **Cut**, **Copy**, **Paste**, **Paste as plain text**, and **Select all**. On a link, it holds **Open link** and **Copy link address**.
+- Code blocks, inline code, and the Markdown source show no red lines.
+- **Settings**, then **Spelling**, turns the spellcheck on or off for this machine. The palette command **Turn spellcheck off** (or **on**) does the same.
+- macOS uses its own spellchecker, with the languages of **System Settings**, **Keyboard**, **Text Input**.
+- On Ubuntu, Settings also has **Language**. The app downloads the dictionary of a language from Google the first time, and keeps it on the machine.
+- The iPad web app keeps the spellcheck of iPadOS.
+
 ## Keyboard shortcuts
 
 `Mod` is Cmd on macOS and Ctrl on Ubuntu.
@@ -447,6 +489,9 @@ heading, `- ` for a list, `> ` for a quote, or `**text**` for bold.
 - A fold finds its block again by the text of the block and its place among the blocks with the same text. A fold of a heading that another machine renamed opens.
 - The title of a toggle block is plain text, with no bold, link, or other format.
 - An older build of the app does not know the toggle block. Update every machine and reload the iPad web app before you use toggle blocks.
+- A Markdown file that opens on a new machine with no document also leaves the empty `Untitled` document of the first start.
+- On Ubuntu, the spellcheck needs one download of the dictionary from Google. With no network at the first use, the red lines show after the next start with a network.
+- The print sheet of a browser can add its own header and footer. Turn them off in the print sheet.
 
 ## More documentation
 

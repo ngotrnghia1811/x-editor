@@ -512,6 +512,39 @@
   - An older build does not know the toggle block. Every machine and the iPad web app need the new build before the user makes toggle blocks.
   - The Markdown source shows every line. It has no folds.
 
+## Decision 18: An opened Markdown file as a new document through the import path, PDF from one print stylesheet, and the Chromium spellchecker with a menu of the main process
+
+- **Status:** Accepted, 2026-10-06 (Unit 28D). The user chose D3 "open .md from Finder", D4 "PDF export" with "iPad print sheet" for the iPad, and D2 "spellcheck menu".
+- **Decision:**
+  - The desktop app registers `.md` and `.markdown` as an Editor with the rank Alternate on macOS, and as `text/markdown` with `%F` in the desktop entry on Ubuntu. One app runs for each user data folder (`requestSingleInstanceLock`).
+  - The main process reads a file only from a path that the system gave (`open-file`, the command line, `second-instance`), with the rules of the Import button, and sends the name, the text, a hash of the content, and a hash key of the path to the page. The page imports the text as a new synced document, and keeps the key, the content hash, and the document id in `localStorage`. The same unchanged file opens the same document.
+  - One print stylesheet decides what prints. The desktop app writes `printToPDF` output after a Save dialog. A browser and the iPad web app call `window.print()`. The PDF shows the rich document in every view mode.
+  - The paper is Letter in the regions of the CLDR that use it, and A4 elsewhere, from the system locale.
+  - The spellchecker of Chromium stays on (Electron's default). The main process builds the right-click menu from the `context-menu` params. Inline code, code blocks, and the Markdown source have `spellcheck="false"`. The setting On or Off, and the language on Linux, stay in the user data folder.
+  - On Linux, the app allows the dictionary download of Electron from Google.
+- **Reasons:**
+  - The import path already holds the size limit, the UTF-8 rule, the front matter, and the sync of a new document, so an opened file and an imported file behave the same.
+  - A new document, and not an edit of the file, keeps the synced copy the source of truth on every machine. A write to the file needs a watcher, a conflict rule, and a path on each machine.
+  - The page never gets a path, so a compromised page cannot ask the main process for another file, and the synced index holds no path of a machine.
+  - Rank Alternate puts x-editor in **Open With** without a change of the default app that the user chose.
+  - Chromium keys the single-instance lock on the user data folder, so the test runs with a temporary profile keep working next to the real app.
+  - One stylesheet gives the same page on the desktop, in a browser, and on the iPad, and the browser check measures it with print media emulation.
+  - Electron cannot read the `.aff` and `.dic` files of the system. The `.bdic` file of the download is the only dictionary that Electron reads on Linux.
+- **Rejected alternatives:**
+  - Open the file in place and write changes back: the user asked to open the file, and a write needs a watcher and a conflict rule on three machines.
+  - Rank Default or Owner on macOS: it can take over the default app for Markdown files.
+  - The path in the synced index: another machine gets a path of this machine.
+  - A PDF library in the page: a new dependency, and the print stylesheet of Chromium already gives the layout.
+  - The Markdown source in the PDF of Source mode: a PDF is for a reader, and the source is for an editor.
+  - A dictionary server of our own for Linux, or no spellcheck on Linux: more work, or a missing feature on one machine.
+  - Hunspell in JavaScript in the page: a new dependency, and red lines that Chromium does not draw.
+- **Consequences:**
+  - A file that changed becomes a new document. An old copy stays in the list until the user deletes it.
+  - A Markdown file that opens at the first start of a new profile also leaves the empty `Untitled` document of that start.
+  - On Linux, the first use of a language makes one request to a Google address for its dictionary.
+  - The print shows dark text on white in every theme, and code with no token colour.
+  - The launch probe of `install-fleet` and `verify-appimage` listens only after the first load, so the Electron errors of the initial empty document do not count.
+
 ## Markdown fidelity contract
 
 - `remark-stringify` promises compatibility with the Markdown format. It does not promise byte-for-byte stability. Read every "Yes" in this table as "yes, subject to the idempotency test required in Decision 5."

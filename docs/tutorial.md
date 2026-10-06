@@ -587,6 +587,51 @@ the document, in the export, and on your other machines.
 - **Guide step** sets the guides of the Markdown source and of code blocks: one guide at every 2, 3, 4, or 8 spaces at the start of a line.
 - `Mod+P`, then **Reset page setup**, gives back every default, the indent guides too.
 
+## 28. Open a Markdown file from Finder or the file manager
+
+The desktop app opens a Markdown file that you pick in the system.
+
+1. Make a file `Trip.md` with a heading and a few lines, in any text editor.
+2. On macOS, right-click the file in Finder, then **Open With**, then **x-editor**. On Ubuntu, right-click the file in the file manager, then **Open With**, then **x-editor**.
+3. x-editor comes to the front. A new document `Trip` shows the text of the file. The notice says "Opened Trip.md as a new document. Changes stay in x-editor and do not change the file."
+4. Open `Trip.md` the same way again. x-editor opens the same document, and makes no copy.
+5. Change the file in the text editor, and open it again. x-editor makes a new document, because the file changed.
+
+- x-editor never writes to the file. To save the document as a file, use **Export Markdown**.
+- The file must end in `.md` or `.markdown`, hold UTF-8 text, and be 2 MB or less. Another file shows a message and makes no document.
+- x-editor stays the second choice for Markdown files on macOS. The default app does not change.
+- The document syncs to your other machines like any document. The path of the file stays on this machine only.
+
+## 29. Export as PDF
+
+1. Open a document. Fold one heading.
+2. Press `Mod+P`, and run **Export as PDF**. In the desktop app you can also use **File**, then **Export as PDF…**.
+3. The desktop app shows a Save dialog with the name `<title>.pdf`. Click **Save**. The notice names the file, the number of pages, and the paper.
+4. Open the PDF. The title is on top, and the folded section shows. The sidebar, the toolbar, and the line numbers are not in the PDF.
+5. On the iPad, the same command opens the print sheet of iPadOS. Tap the share button, then **Save to Files**, to save a PDF.
+
+![The print of a document: the title on top, the folded section open, and no app chrome](images/print-preview.png)
+
+- The paper is Letter or A4, from the region of the system. The margins are 2 cm.
+- **Page setup** changes the font size and the spacing of the PDF too.
+- In Source mode, the PDF shows the formatted document.
+- `Mod+P` opens the palette, never the print dialog.
+
+## 30. Spelling
+
+The desktop app shows a red line below a misspelled word.
+
+1. Type `Thiss is wrongg.` in a document. Red lines show below `Thiss` and `wrongg`.
+2. Right-click `wrongg`. The menu shows suggestions, then **Add to dictionary**, then **Cut**, **Copy**, **Paste**, **Paste as plain text**, and **Select all**.
+3. Click the first suggestion. The word changes.
+4. Type `` `wrongg` `` (inline code). No red line shows. A code block shows none either.
+5. Press `Mod+P`, and run **Turn spellcheck off**. The red lines go away. Run **Turn spellcheck on** to get them back.
+
+- **Settings**, then **Spelling**, holds the same switch. On Ubuntu, it also holds **Language**.
+- On Ubuntu, the app downloads the dictionary of a language from Google the first time. On macOS, the spellchecker of the system works with no download.
+- A right-click outside a misspelled word shows the edit commands only. A right-click on a link adds **Open link** and **Copy link address**.
+- The iPad web app keeps the spellcheck of iPadOS.
+
 ## Reference
 
 ### Title field
