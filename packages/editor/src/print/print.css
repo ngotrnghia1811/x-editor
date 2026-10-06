@@ -76,7 +76,8 @@
   #editor-root .milkdown-link-edit,
   #editor-root .ProseMirror .tools,
   #editor-root .ProseMirror .cm-gutters,
-  #editor-root .ProseMirror button {
+  #editor-root .ProseMirror button,
+  #editor-root .prosemirror-virtual-cursor {
     display: none !important;
   }
 
