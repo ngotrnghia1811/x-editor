@@ -16,6 +16,17 @@ export const VIEW_MODE_LABELS: Readonly<Record<ViewMode, string>> = {
   side: "Side by side",
 }
 
+// The glyph of each part of the switch. WHY glyphs and not the words: the
+// toolbar must stay one row in a window 1200 pixels wide (the Electron
+// default), and three words take about 210 pixels, while the room left at
+// the end of the row is about 85 pixels. Each part keeps its word as its
+// accessible name and in its tooltip.
+export const VIEW_MODE_GLYPHS: Readonly<Record<ViewMode, string>> = {
+  editor: "\u00B6",
+  source: "M\u2193",
+  side: "\u25EB",
+}
+
 // The mode is one value for each machine and each browser, for all the
 // documents, the same as the line numbers and the left margin.
 export const VIEW_MODE_STORAGE_KEY = "x-editor.view-mode"

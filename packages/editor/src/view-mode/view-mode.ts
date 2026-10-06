@@ -1,8 +1,11 @@
+import { CYCLE_VIEW_MODE_SHORTCUT } from "../editor/shortcuts"
+import { formatShortcut, isMacPlatform } from "../palette/palette-logic"
 import { handleRovingKeydown } from "../toolbar/roving-keys"
 import {
   OLD_SOURCE_PANE_STORAGE_KEY,
   parseStoredViewMode,
   nextViewMode,
+  VIEW_MODE_GLYPHS,
   VIEW_MODE_LABELS,
   VIEW_MODE_STORAGE_KEY,
   VIEW_MODES,
@@ -63,7 +66,9 @@ export function createViewMode(root: HTMLElement): ViewModeController {
     button.className = "x-view-switch-option"
     button.dataset["mode"] = value
     button.setAttribute("role", "radio")
-    button.textContent = VIEW_MODE_LABELS[value]
+    button.textContent = VIEW_MODE_GLYPHS[value]
+    button.setAttribute("aria-label", VIEW_MODE_LABELS[value])
+    button.title = `${VIEW_MODE_LABELS[value]} (next mode: ${formatShortcut(CYCLE_VIEW_MODE_SHORTCUT, isMacPlatform(navigator.platform))})`
     button.addEventListener("click", (event) => {
       // A pointer click puts the focus into the text of the new mode. A
       // key press on the switch keeps the focus on the switch.

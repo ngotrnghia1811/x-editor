@@ -157,30 +157,41 @@
   outline-offset: -2px;
 }
 
-/* The three-part switch at the right end of the toolbar. */
+/* The three-part switch at the right end of the toolbar. Each part has the
+   height of a toolbar button (2rem) and draws its own border, so its top
+   edge lines up with the buttons of the row. WHY a fixed width of 24px for
+   each part: the switch must fit the room at the end of the one toolbar row
+   in a window 1200 pixels wide. */
 .x-view-switch {
   display: inline-flex;
   margin-left: auto;
-  border: 1px solid var(--x-border-color, #d0d0d0);
-  border-radius: 6px;
-  overflow: hidden;
 }
 
 .x-view-switch-option {
-  height: 1.9rem;
-  padding: 0 0.6rem;
-  border: none;
-  border-left: 1px solid var(--x-border-color, #d0d0d0);
+  width: 24px;
+  height: 2rem;
+  padding: 0;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 0;
   background: transparent;
   color: var(--x-chrome-text-color, #1a1a1a);
   font: inherit;
   font-size: 0.8rem;
+  line-height: 1;
   cursor: pointer;
   white-space: nowrap;
 }
 
-.x-view-switch-option:first-child {
+.x-view-switch-option + .x-view-switch-option {
   border-left: none;
+}
+
+.x-view-switch-option:first-child {
+  border-radius: 6px 0 0 6px;
+}
+
+.x-view-switch-option:last-child {
+  border-radius: 0 6px 6px 0;
 }
 
 .x-view-switch-option:hover {
