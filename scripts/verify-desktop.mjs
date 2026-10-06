@@ -2839,6 +2839,224 @@ async function runViewModeChecks(rows, page, hub) {
   )
 }
 
+// Unit 28C: the text of each top-level block that shows, in order. A toggle
+// block reads "toggle:<title>".
+function readVisibleBlocks(page) {
+  return page.evaluate(() =>
+    [...document.querySelectorAll("#editor-root .ProseMirror > :not(.prosemirror-virtual-cursor)")]
+      .filter((element) => element.getBoundingClientRect().height > 0)
+      .map((element) => (element.matches(".x-toggle") ? `toggle:${element.querySelector(".x-toggle-title")?.textContent ?? ""}` : element.textContent.trim().replace(/\s+/g, " ").slice(0, 40))),
+  )
+}
+
+// Unit 28C: a click on the arrow of a block, left of its first line.
+async function clickFoldArrow(page, locator) {
+  const point = await locator.evaluate((element) => {
+    const owner = element.matches(".x-toggle") ? element.querySelector(".x-toggle-title") : element
+    const box = owner.getBoundingClientRect()
+    return { x: box.left - 12, y: box.top + Math.min(box.height, 32) / 2, inside: box.left + 20 }
+  })
+  await page.mouse.move(point.inside, point.y)
+  await page.mouse.click(point.x, point.y)
+  await new Promise((resolve) => setTimeout(resolve, 300))
+}
+
+// Unit 28C: the computed look of the first paragraph of the open document.
+function readParagraphLook(page) {
+  return page.evaluate(() => {
+    const paragraph = document.querySelector("#editor-root .ProseMirror > p")
+    const style = paragraph ? getComputedStyle(paragraph) : null
+    const root = getComputedStyle(document.querySelector("#editor-root"))
+    return { fontSize: style?.fontSize ?? null, lineHeight: style?.lineHeight ?? null, paddingTop: style?.paddingTop ?? null, letterSpacing: style?.letterSpacing ?? null, maxWidth: root.maxWidth, paddingLeft: root.paddingLeft }
+  })
+}
+
+// Unit 28C: the folds, the toggle block, the indent guides, and Page setup,
+// in the desktop app with the test hub.
+async function runBlocksChecks(rows, page, hub) {
+  const startRoom = await currentRoom(page)
+  // 1. A fold by a click, with the line numbers on.
+  const room = await newTitledDocument(page, "Verify Folds", "")
+  await page.keyboard.type("# Alpha section")
+  await page.keyboard.press("Enter")
+  await page.keyboard.type("alpha one")
+  await page.keyboard.press("Enter")
+  await page.keyboard.type("alpha two")
+  await page.keyboard.press("Enter")
+  await page.keyboard.type("# Gamma section")
+  await page.keyboard.press("Enter")
+  await page.keyboard.type("gamma one with needle")
+  await new Promise((resolve) => setTimeout(resolve, 400))
+  await page.getByRole("button", { name: "Toggle line numbers" }).click()
+  await new Promise((resolve) => setTimeout(resolve, 400))
+  const readNumbers = () =>
+    page.evaluate(() => [...document.querySelectorAll(".x-block-number")].map((row) => (row.hidden ? `(${row.textContent})` : `${row.textContent}@${Math.round(Number.parseFloat(row.style.top))}`)))
+  const numbersBefore = await readNumbers()
+  const blocksBefore = await readVisibleBlocks(page)
+  await clickFoldArrow(page, page.locator("#editor-root .ProseMirror > h1", { hasText: "Alpha section" }))
+  const blocksFolded = await readVisibleBlocks(page)
+  const numbersFolded = await readNumbers()
+  const gammaBefore = numbersBefore.find((row) => row.startsWith("4@"))
+  const gammaAfter = numbersFolded.find((row) => row.startsWith("4@"))
+  addResult(
+    rows,
+    "Folds: a click on the arrow of a heading hides its section and shows a marker, and the line numbers hide the rows of the hidden blocks and keep the numbers of the blocks after them",
+    JSON.stringify(blocksFolded) === JSON.stringify(["Alpha section", "Gamma section", "gamma one with needle"]) &&
+      numbersFolded[1] === "(2)" &&
+      numbersFolded[2] === "(3)" &&
+      gammaBefore !== undefined &&
+      gammaAfter !== undefined &&
+      Number(gammaAfter.split("@")[1]) < Number(gammaBefore.split("@")[1]) &&
+      (await page.locator("#editor-root .ProseMirror > h1").first().getAttribute("data-x-fold-marker")) === "2 blocks",
+    `blocks before=${JSON.stringify(blocksBefore)}, folded=${JSON.stringify(blocksFolded)}, numbers before=${JSON.stringify(numbersBefore)}, folded=${JSON.stringify(numbersFolded)}`,
+  )
+
+  // 2. The fold stays after a reload, and never reaches the hub.
+  await page.reload()
+  await page.locator("#editor-root .milkdown").first().waitFor({ timeout: WINDOW_READY_TIMEOUT_MS })
+  let reloaded = []
+  await waitForAsync(async () => {
+    reloaded = await readVisibleBlocks(page)
+    return reloaded.includes("Gamma section") && !reloaded.includes("alpha one")
+  }, 8000)
+  let hubText = ""
+  await waitForAsync(async () => {
+    await editRoom(hub.hubUrl, room, (doc) => {
+      hubText = doc.getXmlFragment("prosemirror").toString()
+    })
+    return hubText.includes("gamma one with needle")
+  }, 10000)
+  addResult(
+    rows,
+    "Folds: the fold stays after a reload of the window, and the hub copy of the document (the second client) holds every block and no fold",
+    JSON.stringify(reloaded) === JSON.stringify(blocksFolded) && hubText.includes("alpha one") && hubText.includes("alpha two") && !/fold/i.test(hubText),
+    `after the reload=${JSON.stringify(reloaded)}, hub fragment=${JSON.stringify(hubText.slice(0, 300))}`,
+  )
+
+  // 3. A find match inside the fold opens it.
+  await page.locator("#editor-root .ProseMirror > h1", { hasText: "Gamma section" }).click()
+  await clickFoldArrow(page, page.locator("#editor-root .ProseMirror > h1", { hasText: "Gamma section" }))
+  const bothFolded = await readVisibleBlocks(page)
+  await page.keyboard.press(`${MOD_KEY}+f`)
+  await page.locator(".x-find-replace-input").first().fill("needle")
+  await page.keyboard.press("Enter")
+  await new Promise((resolve) => setTimeout(resolve, 400))
+  const afterFind = await readVisibleBlocks(page)
+  await page.keyboard.press("Escape")
+  addResult(
+    rows,
+    "Folds: a find match inside a folded section opens that fold, and the other fold stays",
+    JSON.stringify(bothFolded) === JSON.stringify(["Alpha section", "Gamma section"]) && JSON.stringify(afterFind) === JSON.stringify(["Alpha section", "Gamma section", "gamma one with needle"]),
+    `both folded=${JSON.stringify(bothFolded)}, after the find=${JSON.stringify(afterFind)}`,
+  )
+  await page.getByRole("button", { name: "Toggle line numbers" }).click()
+
+  // 4. The toggle block: Insert toggle block, the sync to the hub, Export,
+  // and the import of the export.
+  const toggleRoom = await newTitledDocument(page, "Verify Toggle", "Before")
+  await page.keyboard.press("Enter")
+  await runPaletteCommand(page, ">Insert toggle block")
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  await page.keyboard.type("Toggle title")
+  await page.keyboard.press("Enter")
+  await page.keyboard.type("Toggle body")
+  let toggleHub = ""
+  await waitForAsync(async () => {
+    await editRoom(hub.hubUrl, toggleRoom, (doc) => {
+      toggleHub = doc.getXmlFragment("prosemirror").toString()
+    })
+    return toggleHub.includes("<toggle_block><toggle_title>Toggle title</toggle_title><paragraph>Toggle body</paragraph></toggle_block>")
+  }, 10000)
+  const toggleExport = await captureExport(page)
+  const beforeImport = await currentRoom(page)
+  await page.locator(".x-file-transfer-input").setInputFiles({ name: "Verify Toggle Import.md", mimeType: "text/markdown", buffer: Buffer.from(toggleExport) })
+  await waitForRoomChange(page, beforeImport)
+  await new Promise((resolve) => setTimeout(resolve, 800))
+  const imported = await readVisibleBlocks(page)
+  addResult(
+    rows,
+    "Toggle block: Insert toggle block makes a toggle, its title and body reach the hub (the second client), Export writes <details><summary>, and the import of that file gives a toggle again",
+    toggleHub.includes("<toggle_title>Toggle title</toggle_title>") &&
+      toggleExport === "Before\n\n<details>\n<summary>Toggle title</summary>\n\nToggle body\n\n</details>\n" &&
+      JSON.stringify(imported.filter((text, index) => text !== "" || index < imported.length - 1)) === JSON.stringify(["Before", "toggle:Toggle title"]),
+    `hub fragment=${JSON.stringify(toggleHub.slice(0, 300))}, export=${JSON.stringify(toggleExport)}, imported blocks=${JSON.stringify(imported)}`,
+  )
+
+  // 5. The indent guides in a nested list, and the Off option.
+  await newTitledDocument(page, "Verify Guides", "")
+  await page.keyboard.type("- level one")
+  await page.keyboard.press("Enter")
+  await page.keyboard.press("Tab")
+  await page.keyboard.type("level two")
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  const readGuide = () =>
+    page.evaluate(() => {
+      const list = document.querySelector("#editor-root .ProseMirror .content-dom > :is(ul, ol)")
+      const marker = list?.closest(".milkdown-list-item-block")?.querySelector(":scope > .list-item > .label-wrapper")?.getBoundingClientRect()
+      const style = list ? getComputedStyle(list, "::before") : null
+      return { shown: style !== null && style.content !== "none", x: list && style ? list.getBoundingClientRect().left + Number.parseFloat(style.left) + 0.5 : null, marker: marker ? marker.left + marker.width / 2 : null }
+    })
+  const guideOn = await readGuide()
+  await runPaletteCommand(page, ">Hide indent guides")
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  const guideOff = await readGuide()
+  await runPaletteCommand(page, ">Show indent guides")
+  addResult(
+    rows,
+    "Indent guides: a nested list shows a guide below the marker of its parent item, and Hide indent guides removes it",
+    guideOn.shown && guideOn.x !== null && guideOn.marker !== null && Math.abs(guideOn.x - guideOn.marker) <= 1 && !guideOff.shown,
+    `on=${JSON.stringify(guideOn)}, off=${JSON.stringify(guideOff)}`,
+  )
+
+  // 6. Page setup: the font size and the line spacing change the computed
+  // style, and Reset all gives the start back.
+  const lookStart = await readParagraphLook(page)
+  await runPaletteCommand(page, ">Open page setup")
+  await page.locator(".x-settings-panel[data-section='page-setup']").waitFor({ state: "visible", timeout: 5000 })
+  const slider = async (field, presses) => {
+    await page.locator(`#x-page-setup-${field}`).focus()
+    for (let index = 0; index < presses; index += 1) await page.keyboard.press("ArrowRight")
+  }
+  await slider("fontSize", 3)
+  await slider("lineSpacing", 8)
+  const lookChanged = await readParagraphLook(page)
+  await page.locator(".x-page-setup-reset-all").click()
+  const lookReset = await readParagraphLook(page)
+  await closeSettings(page)
+  addResult(
+    rows,
+    "Page setup: the font size and the line spacing change the computed style of the text, and Reset all gives back the computed style of the start",
+    lookChanged.fontSize === `${Number.parseFloat(lookStart.fontSize ?? "16") + 3}px` && lookChanged.lineHeight !== lookStart.lineHeight && JSON.stringify(lookReset) === JSON.stringify(lookStart),
+    `start=${JSON.stringify(lookStart)}, changed=${JSON.stringify(lookChanged)}, after Reset all=${JSON.stringify(lookReset)}`,
+  )
+  await reopenRoom(page, startRoom)
+}
+
+// Unit 28C: Page setup is a setting of the machine. This runs before the
+// restart of the window size check, and the check after the restart reads it.
+async function setPageSetupBeforeRestart(page) {
+  await runPaletteCommand(page, ">Open page setup")
+  await page.locator(".x-settings-panel[data-section='page-setup']").waitFor({ state: "visible", timeout: 5000 })
+  await page.locator("#x-page-setup-fontSize").focus()
+  for (let index = 0; index < 2; index += 1) await page.keyboard.press("ArrowRight")
+  await closeSettings(page)
+  return page.evaluate(() => localStorage.getItem("x-editor.page-setup"))
+}
+
+async function runPageSetupAfterRestartCheck(rows, electronApp, before) {
+  const page = await electronApp.firstWindow()
+  await page.waitForSelector("#editor-root .milkdown", { state: "attached", timeout: WINDOW_READY_TIMEOUT_MS })
+  const after = await page.evaluate(() => ({ stored: localStorage.getItem("x-editor.page-setup"), property: document.documentElement.style.getPropertyValue("--x-font-size") }))
+  const fontSize = await page.evaluate(() => getComputedStyle(document.querySelector("#editor-root .milkdown")).fontSize)
+  addResult(
+    rows,
+    "Page setup: the font size stays after a restart of the app",
+    before !== null && after.stored === before && after.property !== "" && fontSize === after.property,
+    `stored before the restart=${before}, after=${JSON.stringify(after)}, font size of the text=${fontSize}`,
+  )
+  await page.evaluate(() => localStorage.removeItem("x-editor.page-setup"))
+}
+
 // Unit 28B: the mode is a setting of the machine. This runs before the
 // restart of the window size check.
 async function setViewModeBeforeRestart(page) {
@@ -3977,23 +4195,54 @@ async function runRetryNowCheck(rows, page, hub) {
       }
     })
   const layoutSamples = []
-  let layoutReady = false
-  const layoutStart = Date.now()
-  while (Date.now() - layoutStart < 5000) {
-    const first = await readRetryLayout()
-    await new Promise((resolve) => setTimeout(resolve, 200))
-    const second = await readRetryLayout()
-    layoutSamples.push(second)
-    if (first.clear && second.clear && JSON.stringify(first.button) === JSON.stringify(second.button)) {
-      layoutReady = true
-      break
+  // One try of the click: the wait for a clear button, then the click.
+  // Unit 28C, the 28C run on this Mac: the layout was clear (the list of
+  // found hubs sat 9 px below the button), and the click still failed. An
+  // automatic attempt reached the restarted hub first and hid the button, so
+  // the list moved up under the place of the click. That is a race of the
+  // check, not a layout bug. The check then stops the hub again and tries
+  // once more, at most twice. Any other failure of the click fails the row.
+  const tryClick = async () => {
+    const start = Date.now()
+    let ready = false
+    while (Date.now() - start < 5000) {
+      const first = await readRetryLayout()
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      const second = await readRetryLayout()
+      layoutSamples.push(second)
+      if (first.clear && second.clear && JSON.stringify(first.button) === JSON.stringify(second.button)) {
+        ready = true
+        break
+      }
+    }
+    if (!ready) return { clicked: false, reason: "the button was not the top element at its centre for 5 seconds", raced: false }
+    try {
+      await retryButton.click({ timeout: 3000 })
+      return { clicked: true, reason: "", raced: false }
+    } catch (error) {
+      const text = String(error)
+      const why = text.split("\n").filter((line) => /intercepts|visible|hidden|detached|stable/.test(line)).slice(0, 2).join(" / ")
+      const hiddenNow = await page.locator(".x-connection-retry").isHidden()
+      const labelNow = (await page.locator(".x-connection-label").textContent()) ?? ""
+      return { clicked: false, reason: `${text.split("\n")[0]} ${why}`.trim(), raced: hiddenNow && labelNow === "Synced" }
     }
   }
+  const tries = [await tryClick()]
+  for (let round = 0; round < 2 && !tries.at(-1).clicked && tries.at(-1).raced; round += 1) {
+    failedAttempts = 0
+    await stopHubProcess(hub.child)
+    page.on("websocket", onWebSocket)
+    await page.waitForFunction(() => document.querySelector(".x-connection-retry") instanceof HTMLElement && !document.querySelector(".x-connection-retry").hidden, null, { timeout: SYNC_TIMEOUT_MS }).catch(() => {})
+    await waitForCondition(() => failedAttempts >= RETRY_ATTEMPTS_BEFORE_RESTART, 3 * SYNC_TIMEOUT_MS)
+    page.off("websocket", onWebSocket)
+    await openConnectionSettings(page)
+    await restartTestHub(hub)
+    tries.push(await tryClick())
+  }
+  const layoutReady = layoutSamples.some((sample) => sample.clear)
   const lastLayout = layoutSamples.at(-1) ?? null
   const coveredBySelect = layoutSamples.some((sample) => sample.overlap)
-  let clickError = ""
-  if (layoutReady) await retryButton.click({ timeout: 5000 }).catch((error) => (clickError = String(error).split("\n")[0]))
-  else clickError = "the button was not the top element at its centre for 5 seconds"
+  const clickError = tries.at(-1).clicked ? "" : tries.at(-1).reason
   const syncedAfter = await waitForConnectionLabel(page, "Synced", SYNC_TIMEOUT_MS)
   const retryHiddenAfter = await page.locator(".x-connection-retry").isHidden()
   // Unit 26A: the hidden "Retry now" button gives the focus to Connect, in
@@ -4016,7 +4265,7 @@ async function runRetryNowCheck(rows, page, hub) {
       syncedAfter &&
       retryHiddenAfter &&
       focusAfterRetry.includes("x-connection-button"),
-    `synced before=${syncedBefore}, "Retry now" shown after the hub stopped=${retryShown}, label="${stateLabel}", explanation="${detail}", failed automatic attempts before the restart=${failedAttempts} (want ${RETRY_ATTEMPTS_BEFORE_RESTART}), label before the click="${labelBeforeClick}", button clear for the click=${layoutReady} after ${layoutSamples.length} reads, list box over the button=${coveredBySelect}, last layout=${JSON.stringify(lastLayout)}, click error="${clickError}", synced after restart and click=${syncedAfter}, "Retry now" hidden again=${retryHiddenAfter}, focus after="${focusAfterRetry}"`,
+    `synced before=${syncedBefore}, "Retry now" shown after the hub stopped=${retryShown}, label="${stateLabel}", explanation="${detail}", failed automatic attempts before the restart=${failedAttempts} (want ${RETRY_ATTEMPTS_BEFORE_RESTART}), label before the click="${labelBeforeClick}", button clear for the click=${layoutReady} after ${layoutSamples.length} reads, list box over the button=${coveredBySelect}, last layout=${JSON.stringify(lastLayout)}, tries of the click=${JSON.stringify(tries)}, click error="${clickError}", synced after restart and click=${syncedAfter}, "Retry now" hidden again=${retryHiddenAfter}, focus after="${focusAfterRetry}"`,
   )
 }
 
@@ -4903,6 +5152,9 @@ async function main() {
     await runTitleFieldCheck(rows, page, electronApp)
     await runRenameFocusLossCheck(rows, page, electronApp)
     await runViewModeChecks(rows, page, hub)
+    // Unit 28C: the folds, the toggle block, the indent guides, and Page
+    // setup. The toggle and the fold rows read the test hub.
+    await runBlocksChecks(rows, page, hub)
     await runConnectionPopoverCheck(rows, page)
     await runSettingsGearCheck(rows, page)
     await runSettingsKeyCheck(rows, page)
@@ -4941,12 +5193,15 @@ async function main() {
     await runBlockHandleCheck(rows, page)
     // Unit 28B: the view mode before the restarts below.
     const viewModeBefore = await setViewModeBeforeRestart(page)
+    // Unit 28C: Page setup before the restarts below.
+    const pageSetupBefore = await setPageSetupBeforeRestart(page)
     // Unit 24A, D1: last, because it quits the app and starts it again.
     const aboutBefore = fakeDrive.state.requests.filter((request) => request.path === "/drive/v3/about").length
     electronApp = await runWindowBoundsCheck(rows, electronApp, launchApp, electronUserDataDir)
     // Unit 26B-fix, F2: the app that the window size check started again.
     await runLoginAfterRestartCheck(rows, { fakeDrive, userDataDir: electronUserDataDir, aboutBefore })
     await runViewModeAfterRestartCheck(rows, electronApp, viewModeBefore)
+    await runPageSetupAfterRestartCheck(rows, electronApp, pageSetupBefore)
 
     print(formatTable(rows))
     print("")

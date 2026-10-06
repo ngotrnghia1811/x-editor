@@ -1,0 +1,844 @@
+#!/usr/bin/env node
+// Unit 28C: a real browser check of the folds, the toggle block, the indent
+// guides, and Page setup, in the plain web build and in the iPad web app,
+// with no Electron. It builds the hub and the editor, and starts in this
+// process, on free ports, never 17017 or 17018:
+// - a test hub (`packages/hub/dist`) with Drive off, and its TLS listener
+//   with a test certificate from openssl (`lib/test-tls.mjs`) for the iPad
+//   web app,
+// - `vite preview` of the editor on a loopback origin for Chromium.
+// Chromium rows, two pages on the same hub: a fold by a click with the line
+// numbers, the marker, the export, the fold after a reload and not on the
+// second page, the key and the palette commands, the caret rule, the find
+// panel and Go to heading in a fold, a list item fold, the toggle block
+// (slash menu, Enter, Backspace, sync, export, import, the Source view), the
+// indent guides and their options, the colours in all 14 themes, Page
+// setup (values, reload, Reset all, toolbar one row at 1200 px, no
+// sideways scroll), print, and no console error.
+// WebKit rows, iPad Pro 11 profile over https: a fold and a toggle by tap,
+// the arrows on a touch screen, Page setup at the widest values with no
+// sideways scroll, the Source view round trip of a toggle, and no console
+// error.
+//
+// WHY `ignoreHTTPSErrors` in WebKit: the same reason as
+// `verify-ipad-browser.mjs`. Playwright WebKit on macOS trusts the system
+// trust store only, and the test CA stays out of it.
+//
+// Usage: node scripts/verify-blocks-browser.mjs [--skip-build] [--out <dir>]
+// Prints one line per check and a RESULT line. Exit code 1 on a failure.
+import { spawn, spawnSync } from "node:child_process"
+import { mkdir, mkdtemp, rm } from "node:fs/promises"
+import { createRequire } from "node:module"
+import net from "node:net"
+import os from "node:os"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
+import { chromium, devices, webkit } from "playwright"
+import { createTestTls } from "./lib/test-tls.mjs"
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const REPO_ROOT = path.resolve(__dirname, "..")
+const EDITOR_DIR = path.join(REPO_ROOT, "packages/editor")
+const HUB_DIR = path.join(REPO_ROOT, "packages/hub")
+const TIMEOUT_MS = 20000
+const REAL_PORTS = new Set([17017, 17018])
+const DEVICE = "iPad Pro 11"
+const MOD = process.platform === "darwin" ? "Meta" : "Control"
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const hubRequire = createRequire(path.join(HUB_DIR, "package.json"))
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer()
+    server.unref()
+    server.on("error", reject)
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address()
+      const port = typeof address === "object" && address !== null ? address.port : null
+      server.close(() => (port && !REAL_PORTS.has(port) ? resolve(port) : reject(new Error(`no usable free port (${port})`))))
+    })
+  })
+}
+
+function waitForOutput(child, pattern, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    let buffer = ""
+    const onData = (chunk) => {
+      buffer += chunk.toString()
+      if (pattern.test(buffer)) {
+        cleanup()
+        resolve(buffer)
+      }
+    }
+    const timer = setTimeout(() => {
+      cleanup()
+      reject(new Error(`Timed out waiting for ${pattern}. Output so far:\n${buffer}`))
+    }, timeoutMs)
+    function cleanup() {
+      clearTimeout(timer)
+      child.stdout.off("data", onData)
+      child.stderr.off("data", onData)
+    }
+    child.stdout.on("data", onData)
+    child.stderr.on("data", onData)
+  })
+}
+
+async function stop(child) {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return
+  child.kill("SIGTERM")
+  await Promise.race([new Promise((resolve) => child.once("exit", resolve)), sleep(5000)])
+  if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL")
+}
+
+async function waitUntil(check, timeoutMs = TIMEOUT_MS) {
+  const end = Date.now() + timeoutMs
+  while (Date.now() < end) {
+    const value = await check()
+    if (value) return value
+    await sleep(150)
+  }
+  return null
+}
+
+const roomOf = (page) => page.evaluate(() => new URL(location.href).searchParams.get("room"))
+
+function editor(page) {
+  return page.locator("#editor-root .milkdown .ProseMirror").first()
+}
+
+async function connectPage(page, hubUrl) {
+  await page.locator(".x-connection-toggle").click()
+  await page.locator(".x-connection-input").fill(hubUrl)
+  await page.getByRole("button", { name: "Connect", exact: true }).click()
+  const synced = await page
+    .waitForFunction(() => document.querySelector(".x-connection-label")?.textContent === "Synced", null, { timeout: TIMEOUT_MS })
+    .then(
+      () => true,
+      () => false,
+    )
+  await page.keyboard.press("Escape")
+  return synced
+}
+
+async function newDocument(page, title) {
+  const before = await roomOf(page)
+  await page.getByRole("button", { name: "New document", exact: true }).click()
+  await page.waitForFunction((previous) => new URL(location.href).searchParams.get("room") !== previous, before, { timeout: TIMEOUT_MS })
+  await page.locator("#editor-root .milkdown").first().waitFor({ state: "attached", timeout: TIMEOUT_MS })
+  await page.locator(".x-title-input").fill(title)
+  await page.locator(".x-title-input").press("Enter")
+  return roomOf(page)
+}
+
+// Imports Markdown as a new document through the Import file field, and
+// returns its room.
+async function importDocument(page, name, markdown) {
+  const before = await roomOf(page)
+  await page.locator(".x-file-transfer-input").setInputFiles({ name, mimeType: "text/markdown", buffer: Buffer.from(markdown) })
+  await page.waitForFunction((previous) => new URL(location.href).searchParams.get("room") !== previous, before, { timeout: TIMEOUT_MS })
+  await editor(page).waitFor({ timeout: TIMEOUT_MS })
+  await sleep(800)
+  return roomOf(page)
+}
+
+async function openRoom(page, room) {
+  await page.locator(`.x-sidebar-item[data-document-id="${room}"] .x-sidebar-item-title`).first().click()
+  await page.waitForFunction((want) => new URL(location.href).searchParams.get("room") === want, room, { timeout: TIMEOUT_MS })
+  await editor(page).waitFor({ timeout: TIMEOUT_MS })
+  await sleep(500)
+}
+
+// The text of each top-level block that shows, in order.
+function visibleBlocks(page) {
+  return page.evaluate(() =>
+    [...document.querySelectorAll("#editor-root .ProseMirror > :not(.prosemirror-virtual-cursor)")]
+      .filter((element) => element.getBoundingClientRect().height > 0)
+      .map((element) => (element.matches(".x-toggle") ? `toggle:${element.querySelector(".x-toggle-title")?.textContent ?? ""}` : element.textContent.trim().replace(/\s+/g, " ").slice(0, 30))),
+  )
+}
+
+// The rows of the line number gutter: "n@top" for a row that shows, "(n)"
+// for a hidden one.
+function numberRows(page) {
+  return page.evaluate(() =>
+    [...document.querySelectorAll(".x-block-number")].map((row) => (row.hidden ? `(${row.textContent})` : `${row.textContent}@${Math.round(Number.parseFloat(row.style.top))}`)),
+  )
+}
+
+// A press on the arrow of a block: left of its box, on its first line.
+async function pressArrow(page, locator, { tap = false } = {}) {
+  const box = await locator.boundingBox()
+  if (!box) return false
+  const owner = await locator.evaluate((element) => {
+    const title = element.matches(".x-toggle") ? element.querySelector(".x-toggle-title") : element
+    const rect = title.getBoundingClientRect()
+    return { x: rect.left - 12, y: rect.top + Math.min(rect.height, 32) / 2 }
+  })
+  if (tap) await page.touchscreen.tap(owner.x, owner.y)
+  else {
+    await page.mouse.move(box.x + 20, box.y + 4)
+    await page.mouse.click(owner.x, owner.y)
+  }
+  await sleep(300)
+  return true
+}
+
+function paletteRows(page) {
+  return page.evaluate(() => [...document.querySelectorAll(".x-palette-option")].map((row) => row.querySelector(".x-palette-option-label")?.textContent ?? ""))
+}
+
+async function runPalette(page, text) {
+  await page.keyboard.press(`${MOD}+Shift+p`)
+  await page.locator(".x-palette-backdrop:not([hidden])").waitFor({ timeout: 5000 })
+  await page.locator(".x-palette-input").fill(`>${text}`)
+  await sleep(200)
+  const rows = await paletteRows(page)
+  const index = rows.indexOf(text)
+  if (index < 0) {
+    await page.keyboard.press("Escape")
+    return { ran: false, rows }
+  }
+  await page.locator(".x-palette-option").nth(index).click()
+  await sleep(250)
+  return { ran: true, rows }
+}
+
+function sourceText(page) {
+  return page.evaluate(() => {
+    const content = document.querySelector(".x-source .cm-content")
+    const view = content?.cmTile?.root?.view ?? content?.cmView?.rootView?.view ?? null
+    return view ? view.state.doc.toString() : null
+  })
+}
+
+// The Export text of the open document, read from the Blob of the
+// download, with no save dialog (the same way as `verify-desktop.mjs`).
+async function captureExport(page) {
+  await page.evaluate(() => {
+    window.__xExport = null
+    window.__xOriginals = { createObjectURL: URL.createObjectURL, click: HTMLAnchorElement.prototype.click }
+    const original = URL.createObjectURL.bind(URL)
+    URL.createObjectURL = (blob) => {
+      void blob.text().then((text) => (window.__xExport = text))
+      return original(blob)
+    }
+    const click = HTMLAnchorElement.prototype.click
+    HTMLAnchorElement.prototype.click = function () {
+      if (this.hasAttribute("download")) return
+      click.call(this)
+    }
+  })
+  await page.keyboard.press(`${MOD}+s`)
+  const text = await waitUntil(() => page.evaluate(() => window.__xExport), 5000)
+  await page.evaluate(() => {
+    URL.createObjectURL = window.__xOriginals.createObjectURL
+    HTMLAnchorElement.prototype.click = window.__xOriginals.click
+  })
+  return text ?? ""
+}
+
+// The relative luminance and the contrast ratio of WCAG 2. A colour can be
+// "rgb(...)", "rgba(...)", or "color(srgb r g b)" (the form of a
+// `color-mix()`).
+function parseColor(text) {
+  const srgb = /color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)/.exec(text ?? "")
+  if (srgb) return [Number(srgb[1]) * 255, Number(srgb[2]) * 255, Number(srgb[3]) * 255]
+  const match = /rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)/.exec(text ?? "")
+  return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null
+}
+
+function luminance(rgb) {
+  const [r, g, b] = rgb.map((value) => {
+    const channel = value / 255
+    return channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+  })
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+function contrast(foreground, background) {
+  const a = parseColor(foreground)
+  const b = parseColor(background)
+  if (!a || !b) return 0
+  const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x)
+  return (light + 0.05) / (dark + 0.05)
+}
+
+// The facts of the indent guides of the open document: the place of each
+// list guide and of each marker, and the count of the guides of the code
+// blocks and of the source.
+function guideFacts(page) {
+  return page.evaluate(() => {
+    const guides = [...document.querySelectorAll("#editor-root .ProseMirror .content-dom > :is(ul, ol)")].map((list) => {
+      const style = getComputedStyle(list, "::before")
+      return { shown: style.content !== "none" && style.display !== "none", x: list.getBoundingClientRect().left + Number.parseFloat(style.left) + 0.5, color: style.borderLeftColor, pointer: style.pointerEvents }
+    })
+    const parents = [...document.querySelectorAll("#editor-root .ProseMirror .content-dom > :is(ul, ol)")].map((list) => {
+      const marker = list.closest(".milkdown-list-item-block")?.querySelector(":scope > .list-item > .label-wrapper")
+      const box = marker?.getBoundingClientRect()
+      return box ? box.left + box.width / 2 : null
+    })
+    return {
+      classes: document.documentElement.className,
+      guides,
+      parents,
+      code: document.querySelectorAll("#editor-root .cm-x-indent-guide").length,
+      source: document.querySelectorAll(".x-source .cm-x-indent-guide").length,
+      background: getComputedStyle(document.querySelector("#editor-root .milkdown")).backgroundColor,
+    }
+  })
+}
+
+// The computed look of the first paragraph and of the column.
+function pageLook(page) {
+  return page.evaluate(() => {
+    const paragraph = document.querySelector("#editor-root .ProseMirror > p")
+    const text = paragraph ? getComputedStyle(paragraph) : null
+    const root = getComputedStyle(document.querySelector("#editor-root"))
+    const title = getComputedStyle(document.querySelector("#title-root"))
+    return {
+      fontSize: text?.fontSize ?? null,
+      lineHeight: text?.lineHeight ?? null,
+      paddingTop: text?.paddingTop ?? null,
+      letterSpacing: text?.letterSpacing ?? null,
+      maxWidth: root.maxWidth,
+      paddingLeft: root.paddingLeft,
+      titleMaxWidth: title.maxWidth,
+      scrollWidth: document.documentElement.scrollWidth,
+      clientWidth: document.documentElement.clientWidth,
+      mainScrollWidth: document.querySelector("#main-root").scrollWidth,
+      mainClientWidth: document.querySelector("#main-root").clientWidth,
+      htmlStyle: document.documentElement.getAttribute("style") ?? "",
+    }
+  })
+}
+
+async function openPageSetup(page) {
+  const result = await runPalette(page, "Open page setup")
+  await page.locator(".x-settings-panel[data-section='page-setup']").waitFor({ state: "visible", timeout: 5000 })
+  return result.ran
+}
+
+async function closeSettings(page) {
+  if (await page.locator(".x-settings-backdrop").isVisible()) await page.locator(".x-settings-close").click()
+}
+
+// Moves one slider of Page setup by `presses` key presses, the way a user
+// does with the keyboard.
+async function nudge(page, field, key, presses) {
+  const slider = page.locator(`#x-page-setup-${field}`)
+  await slider.focus()
+  for (let index = 0; index < presses; index += 1) await page.keyboard.press(key)
+}
+
+const rows = []
+
+const FOLD_MD = `# Alpha\n\nalpha one\n\nalpha two\n\n## Beta\n\nbeta one with needle\n\n- item a\n    - sub a1\n    - sub a2\n- item b\n\n# Gamma\n\ngamma one\n\n## Delta\n\ndelta one\n`
+
+async function main() {
+  const add = (check, passed, evidence) => {
+    rows.push({ check, passed })
+    console.log(`${passed ? "PASS" : "FAIL"} | ${check} | ${evidence}`)
+  }
+  if (process.env.X_EDITOR_DRIVE === "1") throw new Error("X_EDITOR_DRIVE=1 is set. This check runs with Drive off only.")
+  process.env.X_EDITOR_DRIVE = "0"
+  if (!process.argv.includes("--skip-build")) {
+    for (const filter of ["@x-editor/hub", "@x-editor/editor"]) {
+      const build = spawnSync("pnpm", ["--filter", filter, "build"], { cwd: REPO_ROOT, stdio: "inherit" })
+      if (build.status !== 0) throw new Error(`the build of ${filter} failed`)
+    }
+  }
+  const outIndex = process.argv.indexOf("--out")
+  const outDir = outIndex >= 0 && process.argv[outIndex + 1] ? path.resolve(process.argv[outIndex + 1]) : await mkdtemp(path.join(os.tmpdir(), "x-editor-blocks-shots-"))
+  await mkdir(outDir, { recursive: true })
+
+  const { startHub } = hubRequire("./dist/lib.js")
+  const work = await mkdtemp(path.join(os.tmpdir(), "x-editor-verify-blocks-"))
+  const tls = createTestTls({ names: ["localhost", "127.0.0.1"] })
+  let hub = null
+  let preview = null
+  const browsers = []
+  try {
+    const hubPort = await freePort()
+    const webPort = await freePort()
+    const previewPort = await freePort()
+    hub = await startHub({ host: "127.0.0.1", port: hubPort, dataDir: path.join(work, "hub-data"), drive: null, allowedOrigins: [] })
+    const webOrigin = `https://localhost:${webPort}`
+    await hub.startWebApp({ port: webPort, host: "127.0.0.1", key: tls.keyPem, cert: tls.certPem, staticDir: path.join(EDITOR_DIR, "dist"), origins: [webOrigin] })
+    const hubUrl = `ws://127.0.0.1:${hubPort}`
+    preview = spawn(path.join(EDITOR_DIR, "node_modules/.bin/vite"), ["preview", "--host", "localhost", "--port", String(previewPort), "--strictPort"], { cwd: EDITOR_DIR, env: process.env, stdio: ["ignore", "pipe", "pipe"] })
+    await waitForOutput(preview, new RegExp(`localhost:${previewPort}`), TIMEOUT_MS)
+    const appOrigin = `http://localhost:${previewPort}`
+    console.log(`Test hub ${hubUrl} and ${webOrigin} (X_EDITOR_DRIVE=0), data in ${work}. Preview ${appOrigin}/. Screenshots in ${outDir}`)
+
+    const chromiumBrowser = await chromium.launch()
+    browsers.push(chromiumBrowser)
+    const contextA = await chromiumBrowser.newContext({ viewport: { width: 1280, height: 900 } })
+    const contextB = await chromiumBrowser.newContext({ viewport: { width: 1280, height: 900 } })
+    const page = await contextA.newPage()
+    const pageB = await contextB.newPage()
+    const consoleErrors = []
+    for (const [name, target] of [
+      ["A", page],
+      ["B", pageB],
+    ]) {
+      target.on("console", (message) => {
+        if (message.type() === "error") consoleErrors.push(`${name}: ${message.text()}`)
+      })
+      target.on("pageerror", (error) => consoleErrors.push(`${name}: ${String(error)}`))
+    }
+    await page.goto(`${appOrigin}/`)
+    await editor(page).waitFor({ timeout: TIMEOUT_MS })
+    // The line numbers show for the fold rows.
+    await page.evaluate(() => localStorage.setItem("x-editor.line-numbers", "1"))
+    await page.reload()
+    await editor(page).waitFor({ timeout: TIMEOUT_MS })
+    const syncedA = await connectPage(page, hubUrl)
+    await pageB.goto(`${appOrigin}/`)
+    await editor(pageB).waitFor({ timeout: TIMEOUT_MS })
+    const syncedB = await connectPage(pageB, hubUrl)
+
+    // 1. A fold by a click on the arrow of a heading.
+    const foldRoom = await importDocument(page, "Fold check.md", FOLD_MD)
+    const numbersBefore = await numberRows(page)
+    const startBlocks = await visibleBlocks(page)
+    const alpha = page.locator("#editor-root .ProseMirror > h1", { hasText: "Alpha" })
+    await pressArrow(page, alpha)
+    const foldedBlocks = await visibleBlocks(page)
+    const numbersAfter = await numberRows(page)
+    const marker = await alpha.getAttribute("data-x-fold-marker")
+    const stored = await page.evaluate((room) => localStorage.getItem(`x-editor.folds.${room}`), foldRoom)
+    await page.screenshot({ path: path.join(outDir, "blocks-fold-chromium.png") })
+    // Gamma is block 7.
+    const gammaBefore = numbersBefore.find((row) => row.startsWith("7@"))
+    const gammaAfter = numbersAfter.find((row) => row.startsWith("7@"))
+    add(
+      "A click on the arrow of a heading hides the blocks up to the next heading of the same level, shows a marker, and keeps the numbers of the blocks after it, with the rows of the hidden blocks hidden",
+      syncedA &&
+        syncedB &&
+        JSON.stringify(foldedBlocks) === JSON.stringify(["Alpha", "Gamma", "gamma one", "Delta", "delta one"]) &&
+        marker === "5 blocks" &&
+        numbersAfter.slice(1, 6).every((row) => row.startsWith("(")) &&
+        gammaAfter !== undefined &&
+        gammaBefore !== undefined &&
+        Number(gammaAfter.split("@")[1]) < Number(gammaBefore.split("@")[1]) &&
+        stored === '["h:Alpha#0"]',
+      `synced ${syncedA}/${syncedB}, before ${JSON.stringify(startBlocks)}, after ${JSON.stringify(foldedBlocks)}, marker ${JSON.stringify(marker)}, numbers before ${JSON.stringify(numbersBefore)}, after ${JSON.stringify(numbersAfter)}, stored ${stored}`,
+    )
+
+    // 2. The fold is a view state: the export holds every block, the second
+    // page shows every block, and a reload keeps the fold.
+    await editor(page).locator("p", { hasText: "delta one" }).click()
+    const exported = await captureExport(page)
+    await openRoom(pageB, foldRoom)
+    const otherBlocks = await waitUntil(async () => {
+      const blocks = await visibleBlocks(pageB)
+      return blocks.includes("beta one with needle") ? blocks : null
+    }, 8000)
+    await page.reload()
+    await editor(page).waitFor({ timeout: TIMEOUT_MS })
+    const reloaded = await waitUntil(async () => {
+      const blocks = await visibleBlocks(page)
+      return blocks.includes("Gamma") && !blocks.includes("alpha one") ? blocks : null
+    }, 8000)
+    add(
+      "The fold is a view state of this machine: the export holds the folded blocks, a second client shows every block, and the fold stays after a reload",
+      exported === FOLD_MD.replace("- item a\n    - sub a1\n    - sub a2\n- item b", "* item a\n  * sub a1\n  * sub a2\n* item b") && otherBlocks !== null && reloaded !== null,
+      `export ${JSON.stringify(exported)}, second page ${JSON.stringify(otherBlocks)}, after the reload ${JSON.stringify(reloaded)}`,
+    )
+
+    // 3. The caret skips the hidden blocks, and Enter at the end of a folded
+    // heading opens it.
+    await editor(page).locator("h1", { hasText: "Alpha" }).click()
+    await page.keyboard.press("End")
+    await page.keyboard.press("ArrowDown")
+    await sleep(200)
+    const caretBlock = await page.evaluate(() => window.getSelection()?.anchorNode?.parentElement?.closest("#editor-root .ProseMirror > *")?.textContent ?? null)
+    add(
+      "ArrowDown from the end of a folded heading puts the caret on the next block that shows, never in a hidden block",
+      caretBlock === "Gamma",
+      `caret block after ArrowDown ${JSON.stringify(caretBlock)}, blocks ${JSON.stringify(await visibleBlocks(page))}`,
+    )
+
+    // 4. The find panel and Go to heading open the folds that hide the match.
+    await page.keyboard.press(`${MOD}+f`)
+    await page.locator(".x-find-replace-input").first().fill("needle")
+    await page.keyboard.press("Enter")
+    await sleep(400)
+    const afterFind = await visibleBlocks(page)
+    await page.keyboard.press("Escape")
+    await runPalette(page, "Fold all headings")
+    const allFolded = await visibleBlocks(page)
+    await page.locator(".x-outline-item-button", { hasText: "Delta" }).click()
+    await sleep(400)
+    const afterJump = await visibleBlocks(page)
+    add(
+      "A find match inside a fold opens the fold; Fold all headings folds each heading; Go to heading of a hidden heading opens the folds that hide it, and the heading keeps its own fold",
+      afterFind.includes("beta one with needle") && JSON.stringify(allFolded) === JSON.stringify(["Alpha", "Gamma"]) && JSON.stringify(afterJump) === JSON.stringify(["Alpha", "Gamma", "gamma one", "Delta"]),
+      `after find ${JSON.stringify(afterFind)}, after Fold all headings ${JSON.stringify(allFolded)}, after Go to heading Delta ${JSON.stringify(afterJump)}`,
+    )
+
+    // 5. The key and the palette commands.
+    await runPalette(page, "Unfold all")
+    const unfolded = await visibleBlocks(page)
+    await editor(page).locator("p", { hasText: "gamma one" }).click()
+    await page.keyboard.press(`${MOD}+Alt+Enter`)
+    await sleep(300)
+    const byKey = await visibleBlocks(page)
+    const caretAfterKey = await page.evaluate(() => window.getSelection()?.anchorNode?.parentElement?.closest("#editor-root .ProseMirror > *")?.textContent ?? null)
+    await runPalette(page, "Fold or unfold the block at the cursor")
+    const byPalette = await visibleBlocks(page)
+    add(
+      "Unfold all shows every block; the key Mod-Alt-Enter in a section folds its heading and puts the caret on it; the palette command unfolds it again",
+      unfolded.length === startBlocks.length && JSON.stringify(byKey) === JSON.stringify(["Alpha", "alpha one", "alpha two", "Beta", "beta one with needle", "item a sub a1 sub a2 item b", "Gamma"]) && caretAfterKey === "Gamma" && byPalette.length === startBlocks.length,
+      `unfold all ${unfolded.length}/${startBlocks.length}, by key ${JSON.stringify(byKey)}, caret ${JSON.stringify(caretAfterKey)}, by palette ${byPalette.length}`,
+    )
+
+    // 6. A list item with sub-items.
+    const itemA = page.locator("#editor-root .milkdown-list-item-block.x-foldable").first()
+    await pressArrow(page, itemA)
+    const subShown = await page.evaluate(() => [...document.querySelectorAll("#editor-root .ProseMirror li")].filter((item) => item.getBoundingClientRect().height > 0).map((item) => item.querySelector("p")?.textContent))
+    const itemMarker = await page.locator("#editor-root .milkdown-list-item-block.x-folded > .list-item p").first().getAttribute("data-x-fold-marker")
+    await pressArrow(page, itemA)
+    add(
+      "A click on the arrow of a list item with sub-items hides its sub-items and shows the marker \"2 items\"",
+      JSON.stringify(subShown) === JSON.stringify(["item a", "item b"]) && itemMarker === "2 items",
+      `items that show ${JSON.stringify(subShown)}, marker ${JSON.stringify(itemMarker)}`,
+    )
+
+    // 7. The toggle block: the slash menu, the title, Enter, the body, the
+    // sync to the second page, and a close that stays on this page.
+    const toggleRoom = await newDocument(page, "Toggle check")
+    await page.keyboard.type("Before the toggle")
+    await page.keyboard.press("Enter")
+    await page.keyboard.type("/toggle")
+    await sleep(400)
+    const slashItems = await page.evaluate(() => [...document.querySelectorAll(".milkdown-slash-menu li")].map((item) => item.textContent?.trim()))
+    await page.keyboard.press("Enter")
+    await sleep(300)
+    await page.keyboard.type("Toggle title")
+    await page.keyboard.press("Enter")
+    await page.keyboard.type("Hidden body text")
+    await sleep(500)
+    const toggleShape = await page.evaluate(() => {
+      const toggle = document.querySelector("#editor-root .x-toggle")
+      return toggle ? { title: toggle.querySelector(".x-toggle-title")?.textContent, body: [...toggle.children].slice(1).map((child) => child.textContent) } : null
+    })
+    await openRoom(pageB, toggleRoom)
+    const synced = await waitUntil(() =>
+      pageB.evaluate(() => {
+        const toggle = document.querySelector("#editor-root .x-toggle")
+        return toggle && toggle.textContent?.includes("Hidden body text") ? { title: toggle.querySelector(".x-toggle-title")?.textContent } : null
+      }),
+    10000)
+    await pressArrow(page, page.locator("#editor-root .x-toggle").first())
+    const closedHere = await page.evaluate(() => {
+      const body = document.querySelector("#editor-root .x-toggle > p")
+      return body ? body.getBoundingClientRect().height === 0 : null
+    })
+    const openThere = await pageB.evaluate(() => {
+      const body = document.querySelector("#editor-root .x-toggle > p")
+      return body ? body.getBoundingClientRect().height > 0 : null
+    })
+    await page.screenshot({ path: path.join(outDir, "blocks-toggle-chromium.png") })
+    add(
+      "The slash menu has Toggle; Enter in the title goes into the body; the toggle syncs to a second client; a click on its arrow closes it here and not there",
+      slashItems.includes("Toggle") && toggleShape?.title === "Toggle title" && JSON.stringify(toggleShape?.body) === '["Hidden body text"]' && synced?.title === "Toggle title" && closedHere === true && openThere === true,
+      `slash ${JSON.stringify(slashItems)}, shape ${JSON.stringify(toggleShape)}, second page ${JSON.stringify(synced)}, closed here ${closedHere}, open there ${openThere}`,
+    )
+
+    // 8. Export, Copy, import, and the Source view of a toggle.
+    const toggleExport = await captureExport(page)
+    const importedRoom = await importDocument(page, "Toggle import.md", toggleExport)
+    const importedShape = await page.evaluate(() => {
+      const toggle = document.querySelector("#editor-root .x-toggle")
+      return toggle ? `${toggle.querySelector(".x-toggle-title")?.textContent}|${[...toggle.children].slice(1).map((child) => child.textContent).join("|")}` : null
+    })
+    await page.getByRole("radio", { name: "Source" }).click()
+    const source = await waitUntil(async () => {
+      const text = await sourceText(page)
+      return text?.includes("<details>") ? text : null
+    }, 8000)
+    await page.locator(".x-source .cm-line", { hasText: "Hidden body text" }).first().click()
+    await page.keyboard.press("End")
+    await page.keyboard.type(" plus source")
+    await sleep(1500)
+    const status = (await page.locator(".x-source-status").textContent().catch(() => "")) ?? ""
+    await page.getByRole("radio", { name: "Editor" }).click()
+    await sleep(300)
+    const afterSource = await page.evaluate(() => {
+      const toggle = document.querySelector("#editor-root .x-toggle")
+      return toggle ? `${toggle.querySelector(".x-toggle-title")?.textContent}|${[...toggle.children].slice(1).map((child) => child.textContent).join("|")}` : null
+    })
+    const rawHtml = await page.evaluate(() => document.querySelector("#editor-root .ProseMirror")?.textContent?.includes("<details>") ?? false)
+    add(
+      "A toggle exports as <details>, <summary>, the body, </details>; the import of that file gives a toggle; an edit of its body in the Source view keeps the toggle, with no note and no raw HTML",
+      toggleExport === "Before the toggle\n\n<details>\n<summary>Toggle title</summary>\n\nHidden body text\n\n</details>\n" &&
+        importedRoom !== toggleRoom &&
+        importedShape === "Toggle title|Hidden body text" &&
+        source === toggleExport &&
+        afterSource === "Toggle title|Hidden body text plus source" &&
+        status === "" &&
+        !rawHtml,
+      `export ${JSON.stringify(toggleExport)}, imported ${JSON.stringify(importedShape)}, source ${JSON.stringify(source)}, after the source edit ${JSON.stringify(afterSource)}, note ${JSON.stringify(status)}, raw HTML ${rawHtml}`,
+    )
+
+    // 9. Backspace at the start of an empty title keeps the body.
+    await newDocument(page, "Toggle backspace")
+    await page.keyboard.type(">> ")
+    await page.keyboard.press("Enter")
+    await page.keyboard.type("kept body")
+    // A short pause, the way a person pauses: an ArrowUp at once after
+    // the last key ran before the editor read the typed text.
+    await sleep(400)
+    await page.keyboard.press("ArrowUp")
+    await page.keyboard.press("Home")
+    const beforeBackspace = await page.evaluate(() => document.querySelectorAll("#editor-root .x-toggle").length)
+    await page.keyboard.press("Backspace")
+    await sleep(300)
+    const afterBackspace = await page.evaluate(() => ({ toggles: document.querySelectorAll("#editor-root .x-toggle").length, blocks: [...document.querySelectorAll("#editor-root .ProseMirror > p")].map((p) => p.textContent) }))
+    add(
+      "The typed rule \">> \" makes a toggle; Backspace at the start of its empty title takes the toggle away and keeps the body as a paragraph",
+      beforeBackspace === 1 && afterBackspace.toggles === 0 && afterBackspace.blocks.includes("kept body"),
+      `toggles before ${beforeBackspace}, after ${JSON.stringify(afterBackspace)}`,
+    )
+
+    // 10. The indent guides and their options.
+    await importDocument(page, "Guides.md", "- level one\n    - level two\n        - level three\n    - level two b\n- level one b\n\n```js\nif (x) {\n    run()\n}\n```\n")
+    const guidesOn = await guideFacts(page)
+    const aligned = guidesOn.guides.every((guide, index) => guide.shown && guidesOn.parents[index] !== null && Math.abs(guide.x - guidesOn.parents[index]) <= 1)
+    await page.screenshot({ path: path.join(outDir, "blocks-guides-chromium.png") })
+    await openPageSetup(page)
+    await page.locator(".x-guides-lists-row input").uncheck()
+    const listsOff = await guideFacts(page)
+    await page.locator(".x-guides-lists-row input").check()
+    await page.locator(".x-guides-on-row input").uncheck()
+    const allOff = await guideFacts(page)
+    const storedGuides = await page.evaluate(() => localStorage.getItem("x-editor.indent-guides"))
+    await page.locator(".x-guides-on-row input").check()
+    await page.locator("#x-indent-guide-step").selectOption("2")
+    await closeSettings(page)
+    await page.getByRole("radio", { name: "Source" }).click()
+    await sleep(800)
+    const sourceGuides = await guideFacts(page)
+    await page.getByRole("radio", { name: "Editor" }).click()
+    await openPageSetup(page)
+    await page.locator("#x-indent-guide-step").selectOption("4")
+    await closeSettings(page)
+    const textWithGuides = await editor(page).textContent()
+    add(
+      "The indent guides show in a nested list, each one within 1 px of the centre of the marker of its parent item, and in a code block; they take no pointer and add no text; Guides in nested lists Off removes the list guides only; Show indent guides Off removes all; a step of 2 spaces draws the guides of the source",
+      guidesOn.guides.length === 2 &&
+        aligned &&
+        guidesOn.guides.every((guide) => guide.pointer === "none") &&
+        guidesOn.code >= 1 &&
+        listsOff.guides.every((guide) => !guide.shown) &&
+        listsOff.code === guidesOn.code &&
+        allOff.guides.every((guide) => !guide.shown) &&
+        allOff.code === 0 &&
+        storedGuides === '{"on":false,"step":4,"lists":true}' &&
+        sourceGuides.source > guidesOn.code &&
+        !textWithGuides?.includes("│"),
+      `on ${JSON.stringify(guidesOn)}, lists off ${JSON.stringify(listsOff.guides)} code ${listsOff.code}, all off ${JSON.stringify(allOff.guides)} code ${allOff.code}, stored ${storedGuides}, source guides at a step of 2 ${sourceGuides.source}`,
+    )
+
+    // 11. The colours of the guides and of the fold arrows in all 14 themes.
+    await importDocument(page, "Colours.md", "# Colour heading\n\ntext\n\n- one\n    - two\n")
+    const themeSelect = page.locator('.x-toolbar-select[aria-label="Document theme"]')
+    const themes = await themeSelect.evaluate((select) => [...select.options].map((option) => option.value))
+    const colourRows = []
+    for (const theme of themes) {
+      await themeSelect.selectOption(theme)
+      await sleep(250)
+      const colours = await page.evaluate(() => {
+        const list = document.querySelector("#editor-root .ProseMirror .content-dom > ul")
+        const heading = document.querySelector("#editor-root .ProseMirror h1")
+        return {
+          guide: list ? getComputedStyle(list, "::before").borderLeftColor : null,
+          arrow: heading ? getComputedStyle(heading, "::before").backgroundColor : null,
+          background: getComputedStyle(document.querySelector("#editor-root .milkdown")).backgroundColor,
+        }
+      })
+      colourRows.push({ theme, guide: Number(contrast(colours.guide, colours.background).toFixed(2)), arrow: Number(contrast(colours.arrow, colours.background).toFixed(2)) })
+    }
+    await themeSelect.selectOption("default")
+    const guideValues = colourRows.map((row) => row.guide)
+    const arrowValues = colourRows.map((row) => row.arrow)
+    console.log(`MEASURE contrast of the guides ${Math.min(...guideValues)} to ${Math.max(...guideValues)}, of the fold arrows ${Math.min(...arrowValues)} to ${Math.max(...arrowValues)}`)
+    add(
+      "In each of the 14 themes, the guides show at a soft contrast (1.2:1 to 2.5:1 on the page) and the fold arrows at least at 3:1, the WCAG rule for the parts of a control",
+      themes.length === 14 && colourRows.every((row) => row.guide >= 1.2 && row.guide <= 2.5 && row.arrow >= 3),
+      JSON.stringify(colourRows),
+    )
+
+    // 12. Page setup: the values change the page, a reload keeps them, Reset
+    // all gives the start look back, and the toolbar keeps one row.
+    const lookStart = await pageLook(page)
+    await openPageSetup(page)
+    await nudge(page, "fontSize", "ArrowRight", 4)
+    await nudge(page, "lineSpacing", "ArrowRight", 10)
+    await nudge(page, "paragraphSpacing", "ArrowRight", 6)
+    await nudge(page, "letterSpacing", "ArrowRight", 2)
+    await nudge(page, "pageWidth", "ArrowLeft", 5)
+    await nudge(page, "sideMargin", "ArrowRight", 4)
+    const values = await page.evaluate(() => [...document.querySelectorAll(".x-page-setup-row")].map((row) => `${row.querySelector("label")?.textContent}=${row.querySelector("output")?.textContent ?? row.querySelector("select")?.value}`))
+    await page.screenshot({ path: path.join(outDir, "blocks-page-setup-chromium.png") })
+    await closeSettings(page)
+    const lookChanged = await pageLook(page)
+    await page.reload()
+    await editor(page).waitFor({ timeout: TIMEOUT_MS })
+    await sleep(500)
+    const lookReloaded = await pageLook(page)
+    await page.setViewportSize({ width: 1200, height: 900 })
+    await sleep(300)
+    const toolbarTops = await page.evaluate(() => new Set([...document.querySelectorAll(".x-toolbar button, .x-toolbar select")].filter((control) => control.getBoundingClientRect().width > 0).map((control) => Math.round(control.getBoundingClientRect().top))).size)
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await openPageSetup(page)
+    await page.locator(".x-page-setup-reset-all").click()
+    await closeSettings(page)
+    await sleep(300)
+    const lookReset = await pageLook(page)
+    const sameAsStart = ["fontSize", "lineHeight", "paddingTop", "letterSpacing", "maxWidth", "paddingLeft", "titleMaxWidth"].every((key) => lookReset[key] === lookStart[key])
+    add(
+      "Page setup changes the font size, the line spacing, the paragraph spacing, the letter spacing, the page width, and the side margins; a reload keeps them; the toolbar keeps one row at 1200 px; Reset all gives back the computed look of the start",
+      lookChanged.fontSize !== lookStart.fontSize &&
+        lookChanged.lineHeight !== lookStart.lineHeight &&
+        lookChanged.paddingTop !== lookStart.paddingTop &&
+        lookChanged.letterSpacing !== lookStart.letterSpacing &&
+        lookChanged.maxWidth === "740px" &&
+        lookChanged.paddingLeft === "32px" &&
+        JSON.stringify({ ...lookReloaded, htmlStyle: "" }) === JSON.stringify({ ...lookChanged, htmlStyle: "" }) &&
+        toolbarTops === 1 &&
+        sameAsStart &&
+        !lookReset.htmlStyle.includes("--x-font-size"),
+      `values ${JSON.stringify(values)}, start ${JSON.stringify(lookStart)}, changed ${JSON.stringify(lookChanged)}, after the reload ${JSON.stringify(lookReloaded)}, toolbar rows at 1200 px ${toolbarTops}, after Reset all ${JSON.stringify(lookReset)}`,
+    )
+
+    // 13. The widest values in a narrow window: no sideways scroll.
+    await page.evaluate(() => localStorage.setItem("x-editor.page-setup", JSON.stringify({ fullWidth: true, sideMargin: 96, fontSize: 24, lineSpacing: 2.4, paragraphSpacing: 24, letterSpacing: 0.2 })))
+    await page.setViewportSize({ width: 700, height: 900 })
+    await page.reload()
+    await editor(page).waitFor({ timeout: TIMEOUT_MS })
+    await sleep(500)
+    const narrow = await pageLook(page)
+    await page.evaluate(() => localStorage.removeItem("x-editor.page-setup"))
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await page.reload()
+    await editor(page).waitFor({ timeout: TIMEOUT_MS })
+    add(
+      "The widest Page setup in a window 700 px wide makes no sideways scroll",
+      narrow.scrollWidth <= narrow.clientWidth && narrow.mainScrollWidth <= narrow.mainClientWidth,
+      JSON.stringify(narrow),
+    )
+
+    // 14. Print shows every block and no arrow or guide.
+    await openRoom(page, foldRoom)
+    await runPalette(page, "Fold all headings")
+    await page.emulateMedia({ media: "print" })
+    const printBlocks = await visibleBlocks(page)
+    const printArrow = await page.evaluate(() => getComputedStyle(document.querySelector("#editor-root .ProseMirror h1"), "::before").display)
+    await page.emulateMedia({ media: "screen" })
+    await runPalette(page, "Unfold all")
+    add(
+      "A print shows the folded blocks, and no fold arrow",
+      printBlocks.length === startBlocks.length && printArrow === "none",
+      `blocks in print ${printBlocks.length}/${startBlocks.length}, arrow display ${printArrow}`,
+    )
+
+    add("No console error in the two Chromium pages", consoleErrors.length === 0, JSON.stringify(consoleErrors))
+    await contextA.close()
+    await contextB.close()
+
+    // 15. The iPad web app over https in WebKit.
+    const webkitBrowser = await webkit.launch()
+    browsers.push(webkitBrowser)
+    const ipad = await webkitBrowser.newContext({ ...devices[DEVICE], ignoreHTTPSErrors: true })
+    const ipadPage = await ipad.newPage()
+    const ipadErrors = []
+    ipadPage.on("console", (message) => {
+      if (message.type() === "error") ipadErrors.push(message.text())
+    })
+    ipadPage.on("pageerror", (error) => ipadErrors.push(String(error)))
+    const ipadFailed = []
+    ipadPage.on("response", (response) => {
+      if (response.status() >= 400) ipadFailed.push(`${response.status()} ${new URL(response.url()).pathname}`)
+    })
+    await ipadPage.goto(`${webOrigin}/?room=${foldRoom}`, { timeout: TIMEOUT_MS })
+    await ipadPage.waitForSelector(".milkdown .ProseMirror h1", { timeout: TIMEOUT_MS })
+    await ipadPage.waitForFunction(() => document.querySelector(".x-connection-label")?.textContent === "Synced", undefined, { timeout: TIMEOUT_MS })
+    await sleep(500)
+    const touchArrow = await ipadPage.evaluate(() => getComputedStyle(document.querySelector("#editor-root .ProseMirror h1.x-foldable"), "::before").opacity)
+    const ipadStart = await visibleBlocks(ipadPage)
+    await pressArrow(ipadPage, ipadPage.locator("#editor-root .ProseMirror > h1", { hasText: "Gamma" }), { tap: true })
+    const ipadFolded = await visibleBlocks(ipadPage)
+    await ipadPage.screenshot({ path: path.join(outDir, "blocks-fold-ipad.png") })
+    add(
+      `WebKit, "${DEVICE}" over https: the fold arrows show with no pointer on a touch screen, and a tap on the arrow of a heading folds it`,
+      touchArrow === "1" && JSON.stringify(ipadFolded) === JSON.stringify(ipadStart.slice(0, ipadStart.indexOf("Gamma") + 1)),
+      `arrow opacity ${touchArrow}, before ${JSON.stringify(ipadStart)}, after the tap ${JSON.stringify(ipadFolded)}`,
+    )
+
+    await ipadPage.goto(`${webOrigin}/?room=${toggleRoom}`, { timeout: TIMEOUT_MS })
+    await ipadPage.waitForSelector("#editor-root .x-toggle", { timeout: TIMEOUT_MS })
+    await sleep(500)
+    await pressArrow(ipadPage, ipadPage.locator("#editor-root .x-toggle").first(), { tap: true })
+    const ipadClosed = await ipadPage.evaluate(() => document.querySelector("#editor-root .x-toggle")?.classList.contains("x-folded") ?? null)
+    await ipadPage.getByRole("radio", { name: "Source" }).tap()
+    const ipadSource = await waitUntil(async () => {
+      const text = await sourceText(ipadPage)
+      return text?.includes("<summary>Toggle title</summary>") ? text : null
+    }, 8000)
+    await ipadPage.getByRole("radio", { name: "Editor" }).tap()
+    add(
+      "WebKit iPad: a tap on the arrow of a toggle closes it, and the Source view shows the toggle as <details> with its <summary>",
+      ipadClosed === true && ipadSource !== null,
+      `closed ${ipadClosed}, source ${JSON.stringify(ipadSource)}`,
+    )
+
+    await ipadPage.evaluate(() => localStorage.setItem("x-editor.page-setup", JSON.stringify({ fullWidth: true, sideMargin: 96, fontSize: 24, lineSpacing: 2.4, paragraphSpacing: 24, letterSpacing: 0.2 })))
+    await ipadPage.reload()
+    await ipadPage.waitForSelector(".milkdown .ProseMirror", { timeout: TIMEOUT_MS })
+    await sleep(600)
+    const ipadLook = await pageLook(ipadPage)
+    await ipadPage.screenshot({ path: path.join(outDir, "blocks-page-setup-ipad.png") })
+    await ipadPage.evaluate(() => localStorage.removeItem("x-editor.page-setup"))
+    add(
+      "WebKit iPad in portrait: the widest Page setup applies (24 px text) and makes no sideways scroll",
+      ipadLook.fontSize === "24px" && ipadLook.scrollWidth <= ipadLook.clientWidth && ipadLook.mainScrollWidth <= ipadLook.mainClientWidth,
+      JSON.stringify(ipadLook),
+    )
+    // The same rule as `verify-view-modes-browser.mjs`: this listener has no
+    // Files routes, so /files/status answers 404, and WebKit logs one
+    // console error for each.
+    const filesStatus = ipadFailed.filter((entry) => entry === "404 /files/status").length
+    const otherFailed = ipadFailed.filter((entry) => entry !== "404 /files/status")
+    const otherErrors = ipadErrors.filter((text) => !text.includes("status of 404")).length + Math.max(0, ipadErrors.filter((text) => text.includes("status of 404")).length - filesStatus)
+    add(
+      "No console error and no failed request in the iPad page, except the 404 of /files/status of a listener with no Files routes",
+      otherFailed.length === 0 && otherErrors === 0,
+      JSON.stringify({ errors: ipadErrors, failed: ipadFailed }),
+    )
+    await ipad.close()
+  } finally {
+    for (const browser of browsers) await browser.close().catch(() => {})
+    await stop(preview)
+    await hub?.close().catch(() => {})
+    tls.remove()
+    await rm(work, { recursive: true, force: true })
+  }
+  const passed = rows.filter((row) => row.passed).length
+  const failed = rows.length - passed
+  console.log(`RESULT: ${passed} passed, ${failed} failed`)
+  return failed === 0 ? 0 : 1
+}
+
+main().then(
+  (code) => process.exit(code),
+  (error) => {
+    console.error(`FATAL: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`)
+    const passed = rows.filter((row) => row.passed).length
+    console.log(`RESULT: ${passed} passed, ${rows.length - passed + 1} failed`)
+    process.exit(1)
+  },
+)
