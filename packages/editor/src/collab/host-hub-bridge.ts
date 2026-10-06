@@ -57,6 +57,14 @@ export interface HostHubBridge {
   // `workspace/hub-trash.ts` checks the value.
   listTrash?: (hubUrl: string) => Promise<unknown>
   restoreTrash?: (hubUrl: string, id: string) => Promise<unknown>
+  // Unit 27B, S4: `GET /versions/<room>`, `GET /versions/<room>/<id>`, and
+  // `POST /versions/<room>` from the desktop main process
+  // (`packages/desktop/src/main/hub-versions.ts`). Each resolves to
+  // `{ status, body }`, or null when the request did not run.
+  // `workspace/hub-versions.ts` checks the value.
+  listVersions?: (hubUrl: string, room: string) => Promise<unknown>
+  readVersion?: (hubUrl: string, room: string, id: string) => Promise<unknown>
+  saveVersion?: (hubUrl: string, room: string) => Promise<unknown>
 }
 
 declare global {

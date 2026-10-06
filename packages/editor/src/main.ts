@@ -28,6 +28,7 @@ import "./source-pane/source-pane.css"
 import "./theme-picker/theme-picker.css"
 import "./line-numbers/line-numbers.css"
 import "./trash/trash.css"
+import "./history/history.css"
 import "./settings/settings.css"
 import "./files/files.css"
 
@@ -50,6 +51,7 @@ import { createFilesIndexClient } from "./files/files-index"
 import { createFilesWorkspace } from "./files/files-workspace"
 import { getHostFilesBridge } from "./files/host-files-bridge"
 import { createFocusMode } from "./focus-mode/focus-mode"
+import { createHistoryPanel } from "./history/history-panel"
 import { createLeftMarginSetting } from "./line-numbers/left-margin"
 import { createLineNumbersToggle } from "./line-numbers/line-numbers"
 import { createOfflineStatus } from "./offline/offline-status"
@@ -93,6 +95,7 @@ import { createHubDeleteQueue, HUB_DELETE_RETRY_MS, summaryOfQueuedDelete } from
 import { deleteRoomOnHub, roomDeleteMetadata } from "./workspace/hub-http"
 import { nextDocumentIdAfter, startDocumentId } from "./workspace/start-document"
 import { listTrashOnHub, restoreTrashOnHub, type TrashListItem } from "./workspace/hub-trash"
+import { listVersionsOnHub, readVersionOnHub, saveVersionOnHub, type VersionContent } from "./workspace/hub-versions"
 import { captureRoomState, SEED_HUB_WAIT_MS, seedRoomState } from "./workspace/room-state"
 import { openDocumentSession, type DocumentSession } from "./workspace/document-session"
 import { createSwitchQueue } from "./workspace/switch-queue"
@@ -511,6 +514,43 @@ async function main(): Promise<void> {
   })
   document.body.appendChild(trashPanel.element)
 
+  // Unit 27B, S4: a restore of a version of the open document. The order is
+  // the one that the user chose: the hub first saves the document now as a
+  // version, so the restore can be undone with it. Then the body of the
+  // version replaces the body of the open document as one synced edit, and
+  // every machine gets it through Yjs. Nothing changes when the hub does not
+  // save. Resolves null after a restore that worked, or the message of a
+  // failure for the dialog.
+  async function restoreVersion(room: string, version: VersionContent): Promise<string | null> {
+    const session = currentSession
+    if (session?.room !== room) return "Another document is open now. Nothing changed. Open the version history of this document again."
+    if (!session.isSynced()) return "Nothing changed. Connect to the hub first, so the hub can save the document as a version before the restore."
+    const saved = await saveVersionOnHub(documentIndex.syncClient.getHubUrl(), room)
+    if (!saved.ok) return `Nothing changed, because the hub did not save the document as a version first. ${saved.message}`
+    if (currentSession !== session) return "Another document opened during the restore. Nothing changed."
+    try {
+      session.restoreVersion(version.state)
+    } catch (error) {
+      console.error(`[x-editor] failed to restore a version of "${room}": ${describeError(error)}`)
+      return `The restore failed, and nothing changed. ${describeError(error)}`
+    }
+    return null
+  }
+
+  const historyPanel = createHistoryPanel({
+    document: () => {
+      const room = currentSession?.room
+      if (!room) return null
+      return { room, title: documentIndex.snapshotDocument(room)?.title ?? UNTITLED }
+    },
+    load: (room) => listVersionsOnHub(documentIndex.syncClient.getHubUrl(), room),
+    read: (room, id) => readVersionOnHub(documentIndex.syncClient.getHubUrl(), room, id),
+    currentText: () => currentSession?.searchText() ?? null,
+    restore: (room, version) => restoreVersion(room, version),
+    onClose: focusAfterDialog,
+  })
+  document.body.appendChild(historyPanel.element)
+
   const isMac = isMacPlatform(navigator.platform)
 
   const sidebar = createSidebar({
@@ -676,6 +716,8 @@ async function main(): Promise<void> {
       "app:open-files": () => filesWorkspace.open(),
       "app:upload-files": () => filesWorkspace.chooseUploadFiles(),
       "app:open-trash": () => trashPanel.open(),
+      // Unit 27B, S4: the History dialog of the open document.
+      "app:version-history": openRoom ? () => historyPanel.open() : null,
       "app:toggle-sidebar": () => sidebar.toggleCollapsed(),
       "app:toggle-outline": () => outlinePanel.toggleCollapsed(),
       "app:toggle-focus-mode": { label: focusMode.isActive() ? "Leave focus mode" : "Enter focus mode", run: () => focusMode.toggle() },
@@ -715,7 +757,8 @@ async function main(): Promise<void> {
   }
 
   // Unit 27A: the one list of `Mod-p`: the commands, then the documents
-  // with a title match, then the text matches (`unifiedPaletteRows`). A
+  // with a title match, then the text matches (`unifiedPaletteRows`). Unit
+  // 27B: the documents come first when a title matches the typed text. A
   // leading ">" keeps the commands only. `Mod-Shift-p` opens it with ">"
   // typed. Unit 24C, O1: the search reads the titles and the text of every
   // document (`search/document-search.ts`). The text of a closed document

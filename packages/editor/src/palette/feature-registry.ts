@@ -90,6 +90,8 @@ export const FEATURES: readonly FeatureEntry[] = [
   { feature: "Desktop app menu: Settings…", reach: { command: "app:open-settings" } },
   // Trash.
   { feature: "Trash dialog: Restore", reach: { command: "app:open-trash" } },
+  // Version history (Unit 27B).
+  { feature: "History dialog: the versions of the open document, the preview, and Restore", reach: { command: "app:version-history" } },
   // Files.
   { feature: "Files table: Upload files", reach: { command: "app:upload-files" } },
   { feature: "Files table: Back to the document", reach: { documents: true } },

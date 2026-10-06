@@ -72,13 +72,15 @@ function hubError(body: unknown): string | null {
   return typeof error === "string" && error.length > 0 ? error : null
 }
 
-function failedAnswer(answer: HubAnswer | null, action: string): string {
+// Unit 27B: the version history (`./hub-versions.ts`) shares the next three
+// helpers.
+export function failedAnswer(answer: HubAnswer | null, action: string): string {
   if (answer === null) return NO_ANSWER_MESSAGE
   if (answer.status === 403) return REFUSED_MESSAGE
   return `The hub could not ${action} (status ${answer.status}). ${hubError(answer.body) ?? ""}`.trim()
 }
 
-function decodeBase64(text: unknown): Uint8Array | null {
+export function decodeBase64(text: unknown): Uint8Array | null {
   if (typeof text !== "string") return null
   try {
     const binary = atob(text)
@@ -158,7 +160,7 @@ async function fetchAnswer(url: string, method: "GET" | "POST"): Promise<HubAnsw
 
 // The bridge answers with an object from another process. A value of any
 // other shape counts as no answer.
-function asAnswer(value: unknown): HubAnswer | null {
+export function asAnswer(value: unknown): HubAnswer | null {
   if (typeof value !== "object" || value === null) return null
   const status = (value as Record<string, unknown>)["status"]
   return typeof status === "number" ? { status, body: (value as Record<string, unknown>)["body"] } : null

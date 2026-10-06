@@ -22,6 +22,7 @@ import { revealWhenReady } from "../search/reveal-match"
 import { PASTE_PLAIN_TEXT_SHORTCUT } from "../editor/shortcuts"
 import { createFileTransferControls, readExportMarkdown, type ImportedDocumentSeed } from "../file-transfer/file-transfer-controls"
 import { findMatches } from "../find-replace/find-logic"
+import { replaceBodyWithVersion } from "../history/version-body"
 import { createFindReplacePanel } from "../find-replace/find-replace-panel"
 import { createBlockGutter, type BlockGutter } from "../line-numbers/block-gutter"
 import type { LeftMarginSetting } from "../line-numbers/left-margin"
@@ -123,6 +124,14 @@ export interface DocumentSession {
   // inside the paragraph, or an inline image. Returns false when the
   // session is gone.
   insertFile(insertion: FileInsertion): boolean
+  // Unit 27B, S4: true while this document is in sync with the hub. A
+  // restore of a version needs it, so the version that the hub saves before
+  // the restore holds the last edits of this machine.
+  isSynced(): boolean
+  // Unit 27B, S4: puts the body of a hub version into this document as one
+  // synced edit (`history/version-body.ts`). Throws when the session is gone
+  // or the state does not parse, before the document changes.
+  restoreVersion(state: Uint8Array): void
   destroy(): Promise<void>
 }
 
@@ -497,6 +506,19 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
         crepe.editor.ctx.get(commandsCtx).call(insertImageCommand.key, { src: insertion.src, alt: insertion.alt })
       }
       return true
+    },
+
+    isSynced(): boolean {
+      return !destroyed && syncClient.connectionState.getState() === "synced"
+    },
+
+    restoreVersion(state: Uint8Array): void {
+      if (destroyed) throw new Error("The document closed.")
+      replaceBodyWithVersion(syncClient.doc, state)
+      // The title of a document with no typed title follows its first
+      // heading. Milkdown's `updated` listener skips a change from outside,
+      // so the restore asks for the new title here.
+      onBodyChanged()
     },
 
     paletteCommands(): PaletteItem[] {

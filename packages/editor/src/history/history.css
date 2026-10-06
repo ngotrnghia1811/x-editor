@@ -1,0 +1,205 @@
+/* Unit 27B, S4: the History dialog (`history-panel.ts`). The chrome colours
+   and the backdrop are the same as the Trash dialog, so it matches every
+   theme. The marks of the preview use one fixed green and one fixed red as
+   a light tint behind the text, and the text keeps the chrome text colour.
+   WHY fixed colours and not the success and danger colours of the theme:
+   a tint of a light theme colour over a dark blue surface (Solarized dark,
+   Nord) turns grey, so "green" and "red" stop being green and red. At 32%,
+   the tint stays green or red over all 14 surfaces, and the text keeps a
+   contrast of at least 4.5 (`scripts/verify-versions-browser.mjs` measures
+   both). The underline and the line through give a second cue that does
+   not need colour. */
+.x-history-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 8vh;
+  background: rgba(0, 0, 0, 0.3);
+}
+
+.x-history-backdrop[hidden] {
+  display: none;
+}
+
+.x-history {
+  display: flex;
+  flex-direction: column;
+  width: min(60rem, calc(100vw - 2rem));
+  height: min(40rem, 84vh);
+  overflow: hidden;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 8px;
+  background: var(--x-surface-color, #ffffff);
+  color: var(--x-chrome-text-color, #1a1a1a);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.25);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  font-size: 0.85rem;
+}
+
+.x-history-header,
+.x-history-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.6rem 0.75rem 0.2rem;
+}
+
+.x-history-footer {
+  justify-content: flex-end;
+  padding: 0.5rem 0.75rem;
+  border-top: 1px solid var(--x-border-color, #d0d0d0);
+}
+
+.x-history-title {
+  overflow: hidden;
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.x-history-note,
+.x-history-legend,
+.x-history-status,
+.x-history-summary {
+  margin: 0.2rem 0.75rem;
+  color: var(--x-chrome-muted-color, #666666);
+  font-size: 0.75rem;
+}
+
+.x-history-note:empty,
+.x-history-status:empty,
+.x-history-summary:empty {
+  display: none;
+}
+
+.x-history-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  margin-top: 0.3rem;
+  border-top: 1px solid var(--x-border-color, #d0d0d0);
+}
+
+.x-history-list {
+  flex: 0 0 15rem;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  border-right: 1px solid var(--x-border-color, #d0d0d0);
+}
+
+.x-history-item {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  gap: 0.1rem;
+  padding: 0.4rem 0.75rem;
+  border: none;
+  border-bottom: 1px solid var(--x-chrome-hover-color, rgba(0, 0, 0, 0.06));
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+
+.x-history-item:hover {
+  background: var(--x-chrome-hover-color, rgba(0, 0, 0, 0.06));
+}
+
+.x-history-item[aria-pressed="true"] {
+  background: var(--x-chrome-selected-color, rgba(0, 0, 0, 0.12));
+}
+
+.x-history-item-detail {
+  color: var(--x-chrome-muted-color, #666666);
+  font-size: 0.7rem;
+}
+
+.x-history-preview-column {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.x-history-preview {
+  flex: 1;
+  min-height: 0;
+  margin: 0.3rem 0 0;
+  padding: 0.5rem 0.75rem 1rem;
+  overflow-y: auto;
+  font-family: var(--x-font-family-code, ui-monospace, Menlo, monospace);
+  font-size: 0.8rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.x-history-added,
+.x-history-removed {
+  border-radius: 2px;
+  color: inherit;
+}
+
+.x-history-added {
+  background: rgba(34, 160, 70, 0.32);
+  text-decoration: underline;
+}
+
+.x-history-removed {
+  background: rgba(220, 40, 40, 0.32);
+  text-decoration: line-through;
+}
+
+.x-history-legend .x-history-added,
+.x-history-legend .x-history-removed {
+  padding: 0 0.2rem;
+  color: var(--x-chrome-text-color, #1a1a1a);
+}
+
+.x-history-close,
+.x-history-restore {
+  flex: none;
+  height: 1.7rem;
+  padding: 0 0.6rem;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.75rem;
+}
+
+.x-history-close:hover,
+.x-history-restore:hover:not([disabled]) {
+  background: var(--x-chrome-hover-color, rgba(0, 0, 0, 0.06));
+}
+
+.x-history-restore[disabled] {
+  cursor: default;
+  opacity: 0.6;
+}
+
+/* A narrow window, for example the iPad upright: the list above the
+   preview. */
+@media (max-width: 40rem) {
+  .x-history-body {
+    flex-direction: column;
+  }
+
+  .x-history-list {
+    flex: 0 0 auto;
+    max-height: 30%;
+    border-right: none;
+    border-bottom: 1px solid var(--x-border-color, #d0d0d0);
+  }
+}

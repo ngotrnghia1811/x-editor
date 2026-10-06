@@ -34,6 +34,7 @@ export const APP_COMMANDS = {
   "app:open-files": { label: "Open the Files table" },
   "app:upload-files": { label: "Upload files to File storage" },
   "app:open-trash": { label: "Open the Trash" },
+  "app:version-history": { label: "Show version history" },
   "app:toggle-sidebar": { label: "Collapse or expand the sidebar" },
   "app:toggle-outline": { label: "Collapse or expand the outline" },
   "app:toggle-focus-mode": { label: "Enter or leave focus mode", shortcut: TOGGLE_FOCUS_MODE_SHORTCUT },
