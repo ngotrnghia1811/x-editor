@@ -79,6 +79,5 @@ export function guideColumns(line: string, step: number, tabColumns: number = TA
     index += 1
   }
   if (index >= line.length) return []
-  // The guide at the column where the text starts belongs to the text.
-  return offsets.filter((offset) => offset < index)
+  return offsets
 }
