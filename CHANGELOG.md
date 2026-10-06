@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Tags, Cmd+click links, group delete and drag, and two fixes (unit 28A)
+
+- New: tags. Type `#tag` in the text, the same form as in Obsidian. A tag starts with `#` and a letter, and can hold letters of every language, digits, `-`, `_`, and `/` (nested tags such as `#project/x`). `#Work` and `#work` are one tag. A `#` in code, in a link, in a web address, or after a letter makes no tag.
+- Each tag shows as a chip. `Mod+click` on a chip, or **Show** next to a tag at the cursor, lists the documents with the tag. `Mod+P` with `#` first lists every tag with its number of documents. Typing `#` and a letter offers the known tags. New palette commands: **Show tags** and **Show documents with a tag**. The tags come from the offline copy of every document on this machine.
+- **Export Markdown** keeps a tag as `#tag`, also at the start of a line.
+- Changed (user choice): a link opens with Cmd+click on macOS and the iPad, and with Ctrl+click on Ubuntu. A plain click puts the cursor in the link text, so you can edit it. With the cursor in a link, an **Open** button shows next to it, for the iPad. The tooltip of a link says `Cmd+click to open`. The same rule holds for a document link, a web link, and a file chip.
+- Changed (user choice): ✕ on a group header and **Delete group: <name>** ask first, in a dialog that names the group and the number of documents that move to **Ungrouped**. **Cancel** has the focus, and Escape keeps the group.
+- New (user choice): drag a group header above or below another group header to reorder the groups. A line shows where the group goes. A reorder now writes the order of the moved group only, so two machines that reorder at the same time keep both moves and end with one order.
+- Fix: "Cant delete the `>` block". Backspace at the start of a quote line now lifts the line out of the quote. Before, Backspace did nothing in a quote at the top of a document, and joined a quote line into the line before it elsewhere.
+- Fix: Export, the source pane, its **Copy** button, and a copy out of the editor wrote `<br />` for each empty line. They now write a plain empty line, and two or more empty lines in a row become one blank line. A file with `<br />` lines still imports with its empty lines.
+- New checks: `node scripts/verify-tags-browser.mjs` (17 rows, Chromium and the WebKit iPad profile), 10 rows more in `pnpm verify-desktop` (122 rows), and 2 rows more in `node scripts/verify-groups-browser.mjs` (17 rows).
+
 ### Groups, templates, and the daily note (unit 27D)
 
 - New: custom groups in the document list, like folders. **New group** below the list adds one. A group header collapses and opens the group, and has buttons to rename (✎), move (↑ ↓), and delete (✕) the group. The groups sync to every machine and the iPad.

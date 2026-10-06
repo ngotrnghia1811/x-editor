@@ -45,7 +45,7 @@ You can also type Markdown. The editor turns it into the format as you type:
 | `## ` at the start of a line | A heading. Use one to six `#` signs. |
 | `- ` at the start of a line | A bullet list. Press Enter two times to end the list. |
 | `1. ` at the start of a line | An ordered list. |
-| `> ` at the start of a line | A quote. |
+| `> ` at the start of a line | A quote. Backspace at the start of a quote line takes the line out of the quote. |
 | `**text**` | Bold text. |
 | `*text*` | Italic text. |
 | `` `text` `` | Inline code. |
@@ -64,6 +64,10 @@ To add a link:
 3. Type the web address, then press Enter or click **Add link**.
 
 ![The link form under the selected words](images/link-form.png)
+
+To open a web link, hold `Mod` and click it. A plain click puts the cursor in
+the link text. With the cursor in a link, the **Open** button next to the
+link opens it too.
 
 To add an image, click the image button in the toolbar, or press
 `Mod+Alt+M`. The **Insert image** form asks for a web address of the image.
@@ -199,6 +203,11 @@ Import accepts `.md` and `.markdown` files up to 2 MB. An import always makes
 a new document. It never overwrites the open document. The exported file has
 a `theme:` line at the top only when the theme is not **Default**.
 
+An empty line of the document exports as a plain empty line. Two or more
+empty lines in a row export as one blank line, the way standard Markdown
+keeps them. A file from an older x-editor with `<br />` lines still imports
+with its empty lines.
+
 ## 14. Set up a second machine and sync
 
 One machine runs the hub. The other machines connect to it on the local
@@ -302,8 +311,10 @@ Then upload and use files:
 
 ![The Files table with the files of three machines and one upload](images/files.png)
 
-A file shows in the document as a link chip. A click on the chip opens the
-Drive page of the file in your browser. An image file shows as an image.
+A file shows in the document as a link chip. `Mod+click` on the chip, or
+**Open** next to the chip at the cursor, opens the Drive page of the file in
+your browser. A plain click puts the cursor in the chip text. An image file
+shows as an image.
 
 ![A file chip in a document](images/file-chip.png)
 
@@ -419,17 +430,19 @@ in a browser, and on the iPad with a keyboard.
 2. Type `[[`. A list of your other documents opens below the cursor.
 3. Type a part of the title, for example `meet`. The list shows only the titles with that text.
 4. Press ArrowDown or ArrowUp to choose a document, and press Enter. The title of the document replaces `[[` and the typed text, as a link.
-5. Click the link. The linked document opens in the same window.
+5. Hold `Mod` (Cmd on macOS and the iPad, Ctrl on Ubuntu) and click the link. The linked document opens in the same window. A plain click puts the cursor in the link text, so you can edit it.
 6. Scroll to the end of the linked document. The **Linked from** panel shows the first document, with the text around the link.
 7. Click the row in the panel. The first document opens, with the link selected.
 
 ![A link to another document, and the Linked from panel below the document](images/links.png)
 
 - Escape closes the list, and the typed text stays.
+- With the cursor in a link, an **Open** button shows next to the link. On the iPad, tap the link, then tap **Open**.
 - With the keyboard, press `Mod+P` and choose **Insert link to a document**, **Open the linked document at the cursor**, or **Show linked documents**.
 - The link goes to the document, not to its title. A rename of the document keeps the link. The link text stays as you inserted it.
 - A trash restore and the undo of a delete give the document a new address. The old links still open it.
-- A link to a deleted document shows with a line through. A click on it shows a message, and nothing changes.
+- A link to a deleted document shows with a line through. `Mod+click` or **Open** shows a message, and nothing changes.
+- A web link and a file chip follow the same rule: `Mod+click` or **Open** opens it.
 - The panel hides when no document links to the open one.
 - **Export Markdown** writes a link as its title only.
 
@@ -443,14 +456,18 @@ group at most.
 3. Click **Move** under a document, type `Rec`, and press Enter. The document moves into **Recipes**.
 4. Drag another document onto the header **Recipes**. It moves there too.
 5. Click the name **Recipes** in its header. The group collapses. Click it again to open it.
-6. Point at the header. Click ✎ to rename the group, ↑ or ↓ to move it, or ✕ to delete it.
+6. Drag the header **Recipes** above another group header. A line shows where the group goes. Release the mouse button, and the group moves there.
+7. Point at the header. Click ✎ to rename the group, ↑ or ↓ to move it, or ✕ to delete it.
+8. After ✕, a dialog names the group and the number of documents that move to **Ungrouped**. Press Escape or click **Cancel** to keep the group. Click **Delete group** to delete it.
 
 ![The document list with a pinned document, three groups, and Ungrouped](images/groups.png)
 
 - A deleted group puts its documents in **Ungrouped**. No document is deleted.
+- **Pinned**, **Templates**, and **Ungrouped** keep their places. A drag moves only the custom groups.
+- The palette command **Delete group: <name>** opens the same dialog.
 - A pinned document shows in **Pinned** only. **Unpin** puts it back in its group.
 - The groups sync to every machine and the iPad. The collapse of a group belongs to this machine.
-- On the iPad, tap **Move**, then tap a group. The buttons of a group header always show there.
+- On the iPad, tap **Move**, then tap a group. The buttons of a group header always show there. Use ↑ and ↓ to reorder the groups.
 - With the keyboard, press Tab to reach a group header and its buttons, and press Enter. `Mod+P` has **New group**, **Move to group: <name>**, **Move out of group**, and the other group commands.
 
 ## 23. Use templates and the daily note
@@ -480,6 +497,26 @@ To keep a daily note:
 - **Unmark** under a template clears the mark, and the document goes back to its group.
 - Without a template named `Daily`, the daily note starts empty.
 - A daily note goes to **Ungrouped**. Move it to a group like any other document.
+
+## 24. Tags
+
+A tag is a word with `#` in front of it, in the text. It marks documents
+that belong together, across groups.
+
+1. In a document, type `#dinner` in the text. The tag shows as a chip.
+2. In another document, type `#di`. A list of the known tags opens below the cursor, with the number of documents of each tag. Press Enter to put `#dinner ` in.
+3. Hold `Mod` and click the chip. A list of the documents with `#dinner` opens.
+4. Choose a document, and press Enter. It opens, with the tag selected.
+5. Press `Mod+P`, and type `#`. The list shows every tag with its number of documents.
+
+![The palette lists the tags after "#", with the number of documents for each tag](images/tags.png)
+
+- A tag starts with `#` and a letter. Letters, digits, `-`, `_`, and `/` can follow, for example `#project/x`.
+- `#Work` and `#work` are one tag.
+- A `#` in code, in a link, in a web address, or after a letter makes no tag.
+- On the iPad, tap a tag, then tap **Show** next to it.
+- The commands **Show tags** and **Show documents with a tag** are in `Mod+P`.
+- **Export Markdown** keeps each tag as `#tag` text.
 
 ## Reference
 

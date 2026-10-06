@@ -380,6 +380,7 @@
   - Stored form (user choice, 2026-10-05): a normal Markdown link, `[Title](x-editor://doc/<id>)`. The text is the title at the time of the insert. The link goes to the id, so a rename never breaks it. The user types `[[` to pick the document.
   - Draw: the link mark of Milkdown keeps its parser and its serializer. A narrow extension of its `toDOM` (`packages/editor/src/links/link-schema.ts`) keeps the address of a document link only, for an id of 1 to 128 letters, digits, `-`, and `_`. Every other address still goes through `sanitizeLinkHref`.
   - Open: a click on a document link, or the palette command, opens the target through the same path as the document list. The desktop window refuses the address for a navigation and for the system browser (Decision 7).
+  - Amended 2026-10-06 (Unit 28A, user choice "Open links with Cmd+click only"): Cmd+click (Ctrl+click on Linux and on a non-Mac browser) opens a link. A plain click or a tap places the caret, so the link text stays editable. An **Open** button next to a link at the caret is the way on a touch screen. Drive file chips and web links follow the same rule, so one rule covers every link in the text.
   - Alias rule: a trash restore and the undo of a delete give a document a NEW id (Decision 9 and the trash of unit 24B). The new index entry keeps the old ids in `formerIds`, at most 20. A link resolves to the id itself, else to the newest entry that lists the id in `formerIds`, else it shows as broken. The hub trash keeps `formerIds` with the item, and a restore answers with the old room name and the earlier ids.
   - Backlink index: in the memory of each window. The offline copy queue (Decision 8) reads the links of each document in the same pass as its search text. The open document gives its links 300 ms after each change. The "Linked from" panel below the document lists the sources for the id of the open document and its former ids. A source that is not in the list, and the open document itself, never show.
   - Export (user choice): Export Markdown and the Copy button of the source pane write a document link as its text only.
@@ -409,6 +410,7 @@
   - New from template: a copy of the Yjs body and the `meta` values of the template, not a Markdown round trip. The copy fills `{{date}}`, `{{time}}`, and `{{title}}` inside each run of text.
   - Daily note (user choice): the title `YYYY-MM-DD Weekday`, the local date, English weekday names. The note of a day is the entry with the field `dailyDate`, so a rename keeps it. When two machines made a note for the same day while apart, the oldest entry wins on every machine.
   - The collapse of a group stays on each machine, in `localStorage`.
+  - Amended 2026-10-06 (Unit 28A, user choices "Confirm before a group delete" and "Drag groups to reorder"): a dialog asks before a group delete. A drag of a group header reorders the groups. A reorder writes the order of the moved group only, a number between its new neighbours, and numbers every group again only when no number fits.
 - **Reasons:**
   - The index already syncs to every machine, offline first, through one connection. Groups as index fields need no new room, no new route, and no new sync path.
   - A group id on the entry, not a list of members on the group, keeps the rule "one group at most" true after any merge of Yjs. A document of a deleted group shows in **Ungrouped**, so no merge can lose a document.
@@ -427,6 +429,30 @@
   - A placeholder that a format splits stays in the copy.
   - The `[[` picker, the **Linked from** panel, and the search keep the flat order: pinned first, then newest first.
 
+## Decision 15: Tags as inline text, with chips as decorations and an in-memory tag index from the offline copy
+
+- **Status:** Accepted, 2026-10-06 (Unit 28A, O3). The user chose tags as the next feature and left the model to the implementer. Each choice below is easy to reverse.
+- **Decision:**
+  - Form: inline `#tag` in the text, the same form as Obsidian. `#` and a letter, then letters, digits, `-`, `_`, or `/` (nested tags such as `#project/x`). Unicode letters count. No tag in code, in inline code, in the text of a link, in a web address, after a letter or a digit, or as a heading mark (`# ` with a space).
+  - Case: `#Work` and `#work` are one tag (NFC and lower case). The label is the form that most documents use.
+  - Editor: each tag shows as a chip, an inline decoration. No new node and no new mark, so the Yjs document, the Markdown, and every older build keep plain text.
+  - Index: in the memory of each window, the same way as the backlink index (Decision 13). The offline copy queue (Decision 8) reads the tags of each closed document in the same pass as its text and its links. The open document gives its tags 300 ms after each change.
+  - Find: Cmd+click (Ctrl+click) on a chip or **Show** at a tag lists the documents with the tag. `Mod+P` with a leading `#` lists the tags with their document counts. Typing `#` and a letter offers the known tags.
+  - Markdown: a tag at the start of a line exports as `#tag`, with no backslash.
+- **Reasons:**
+  - Inline text keeps the Markdown portable. A file opens in Obsidian and in other tools with the same tags, and an import of such a file gives tags with no step.
+  - A decoration costs nothing in the stored document and changes no sync path. A node or a mark needs a parser rule, a serializer rule, and an upgrade path for older builds.
+  - The offline copy already reads every document. The tags come from the same read, with no second synced copy that can disagree with the text. Measured at 200 documents (1.36 million characters): about 21 to 23 ms for the tag pass of all 200 documents, about 1 ms more for the read of the code parts, and 52 to 93 KiB of heap.
+  - The remark serializer escapes a `#` at the start of a line because `# ` starts a heading. `#` and a letter is no heading in CommonMark, so the escape there is not needed, and it breaks the tag in other tools.
+- **Rejected alternatives:**
+  - Tags in the synced index or in front matter: a second copy that can disagree with the text, and front matter hides the tags from the reader.
+  - A tag node or mark: a schema change and a Markdown extension for a word of text.
+  - Case-sensitive tags: `#Work` and `#work` then split one topic.
+- **Consequences:**
+  - The tag list covers the documents that the offline copy of this machine read. A new machine shows the full list after its first pass.
+  - A word with `#` at the start of the `Mod+P` field now lists tags, not text matches.
+  - A `#` before a letter at a word start is always a tag in the editor. An imported file with `\#word` gives the text `#word`, which shows as a chip and exports as `#word` with no backslash.
+
 ## Markdown fidelity contract
 
 - `remark-stringify` promises compatibility with the Markdown format. It does not promise byte-for-byte stability. Read every "Yes" in this table as "yes, subject to the idempotency test required in Decision 5."
@@ -444,6 +470,8 @@
 | Ordered list | `1. item` | Yes | Base CommonMark syntax. |
 | Task list | `- [ ] item` | Yes | Covered by `remark-gfm`. |
 | Blockquote | `> text` | Yes | Base CommonMark syntax. |
+| Empty line | A blank line between blocks | Lossy | Unit 28A: an empty paragraph exports as a plain empty line, and a run of empty paragraphs as one blank line, in place of `<br />` (user choice). An import of the file gives one empty line there. An import of `<br />` lines still gives empty paragraphs. |
+| Tag | `#tag` | Yes | Plain text (Decision 15). A tag at the start of a line exports with no backslash. |
 | Table | Rows of cells. Each row starts and ends with a vertical bar character. A vertical bar sits between cells. | Yes | Covered by `remark-gfm`. |
 | Fenced code | A block that opens and closes with a line of 3 backtick characters, with an optional language tag after the opening line | Yes | Base CommonMark syntax. Also the CodeMirror 6 node view described in Decision 6. |
 | Image | `![alt](url)` | Yes | Base CommonMark syntax. |

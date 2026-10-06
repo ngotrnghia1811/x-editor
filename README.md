@@ -22,12 +22,13 @@ Version 1.0.0. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
   - Paste as plain text, and a Copy button on each code block.
 - Documents
   - A document list with pin, rename, and delete.
-  - Custom groups in the document list, like folders: create, rename, reorder, collapse, and delete a group. Move a document with a drag, with **Move**, or with `Mod+P`. The groups sync to every machine and the iPad.
+  - Custom groups in the document list, like folders: create, rename, reorder with a drag of the group header, collapse, and delete a group after a confirmation. Move a document with a drag, with **Move**, or with `Mod+P`. The groups sync to every machine and the iPad.
   - Templates: mark a document as a template, then make a new document from it. `{{date}}`, `{{time}}`, and `{{title}}` get their values, and every format stays.
   - A daily note for each day, titled for example `2026-10-05 Monday`, on `Mod+Shift+D` or **Open today's note**. A template named `Daily` gives its start text.
   - Undo for a delete, and a Trash that keeps a deleted document for 30 days.
   - A version history of each document on the hub, thinned like Time Machine, with a preview that marks the changes and a Restore that you can undo.
-  - Links between documents: type `[[` to pick a document. A link never breaks on a rename, and a **Linked from** panel below each document lists the documents that link to it.
+  - Links between documents: type `[[` to pick a document. A link never breaks on a rename, and a **Linked from** panel below each document lists the documents that link to it. `Mod+click` opens a link, and a plain click edits the link text.
+  - Tags: type `#tag` in the text. Each tag shows as a chip, `Mod+P` then `#` lists the tags, and `Mod+click` on a tag lists the documents with it.
   - One list for everything on `Mod+P`: every command, the documents by title, and the text matches of every document. When a title matches, the documents come first. Type `>` first for commands only, or press `Mod+Shift+P`. Each command shows its key.
   - The **Search and commands** row at the top of the document list opens the same list, for a touch screen.
   - One Settings dialog for the hub connection, the theme, the offline copy, File storage, the keyboard shortcuts, and About. Open it with the gear (⚙) at the top of the document list, or with `Mod+,`.
@@ -41,7 +42,7 @@ Version 1.0.0. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
   - One Files table for every file, opened from the pinned **Files** row at the top of the document list.
   - Drag files onto the table. The desktop app uploads each file to the folder `x-editor files` of your Google Drive, with a progress bar. The limit is 100 MB for each file.
   - Copy link, Insert in the open document, Open in browser, Download, and Remove (with Undo) on each row.
-  - A file shows as a link chip in a document. An image shows in the document.
+  - A file shows as a link chip in a document. An image shows in the document. `Mod+click` on a chip opens the file in Drive.
 - Storage
   - A local copy of every document on every machine, for work with no network.
   - Optional storage of the hub data in Google Drive (`appDataFolder`).
@@ -180,7 +181,7 @@ that uploaded it.
 - Only your own Google account can open a link. Another account sees a page that asks for access.
 - The Markdown of a document holds the Drive address of each file, for example `https://drive.google.com/file/d/<id>/view`. An exported `.md` file keeps working links.
 - **Remove** moves the file to the Drive trash, and **Undo** brings it back. Google empties the Drive trash after 30 days.
-- In a browser with no desktop app, the table and the chips show, and a link opens. Upload, Download, Remove, and the images need the desktop app.
+- In a browser with no desktop app, the table and the chips show, and `Mod+click` on a chip opens its link. Upload, Download, Remove, and the images need the desktop app.
 - Each installed app needs the Google OAuth client file. `pnpm install-fleet` copies it from the `.env` file of the Mac that runs the install. [docs/development.md](docs/development.md) has the steps.
 - An upload of another machine with no progress for more than 15 minutes shows as `Stalled on <machine>`, in the warning colour, with **Remove**.
 - `node scripts/check-drive-login.mjs` prints the login state of File storage on each machine: logged in or not, the account, the protection of the token, and the result of the token check at the last start. It prints no token.
@@ -270,11 +271,13 @@ rename, a trash restore, or the undo of a delete.
 - Type `[[` in the text. A list of your other documents opens at the cursor. Type a part of a title to filter the list.
 - Use ArrowDown and ArrowUp to move, and Enter to insert the link. Escape closes the list and keeps the typed text.
 - The link shows the title of the document at the time you inserted it. The Markdown is `[Title](x-editor://doc/<id>)`.
-- A click on the link opens the document in the same window. The palette command **Open the linked document at the cursor** does the same with the keyboard.
+- `Mod+click` on the link (Cmd+click on macOS and the iPad, Ctrl+click on Ubuntu) opens the document in the same window. A plain click puts the cursor in the link text, so you can edit it. The tooltip of a link says `Cmd+click to open`.
+- With the cursor in a link, an **Open** button shows next to the link. Tap it on the iPad, where no key is down. The palette command **Open the linked document at the cursor** does the same with the keyboard.
+- The same rule holds for a web link and for a file chip: `Mod+click` or **Open** opens it in the browser.
 - The command **Insert link to a document** types `[[` for you.
 - Below the text of each document, the **Linked from** panel lists each document with a link to it, with the text around the link. A click on a row opens that document and selects the link. The panel hides when no document links to the open one.
 - The command **Show linked documents** puts the focus on the first row of the panel.
-- A link to a deleted document shows with a line through. A click on it tells you that the document was deleted. Restore the document from the Trash, and the link works again.
+- A link to a deleted document shows with a line through. `Mod+click` or **Open** tells you that the document was deleted. Restore the document from the Trash, and the link works again.
 - **Export Markdown** and the **Copy** button of the source pane write a link as its title only, because the `x-editor://` address works only inside x-editor.
 
 ## Groups, templates, and the daily note
@@ -288,7 +291,8 @@ machine and the iPad.
 - The list shows, from the top: **Pinned**, each group in its order, **Templates**, and **Ungrouped**. With no group and no template, the list shows no headers, as before.
 - **New group** below the list adds a group, with a field for its name.
 - On a group header: click the name to collapse or open the group. Point at the header for the buttons ✎ (rename), ↑ and ↓ (move the group), and ✕ (delete the group). On the iPad the buttons always show.
-- Delete a group, and its documents go to **Ungrouped**. No document is deleted.
+- Drag a group header above or below another group header to reorder the groups. A line shows where the group goes. **Pinned**, **Templates**, and **Ungrouped** keep their places. The ↑ and ↓ buttons and the palette do the same with the keyboard and on the iPad.
+- ✕ asks first, in a dialog that names the group and the number of its documents. **Cancel** has the focus, and Escape keeps the group. **Delete group** removes the group, and its documents go to **Ungrouped**. No document is deleted.
 - **Move** under a document opens a list of the places: **Ungrouped**, each group, and **Templates**. You can also drag a document onto a group header.
 - A pinned document shows in **Pinned** only, with the name of its group. **Unpin** puts it back in its group.
 - The collapse of a group belongs to this machine. It stays after a restart.
@@ -302,6 +306,22 @@ machine and the iPad.
 - `Mod+Shift+D`, or **Open today's note** in `Mod+P`, opens the note of today. The first call of the day makes it. Each later call, on any machine, opens the same note, also after a rename.
 - A template with the title `Daily` gives the start text of a new daily note. With no such template, a daily note starts empty, with its title above the text.
 - The palette also has **New group**, **Move to group...**, **Move to group: <name>**, **Move out of group**, **Rename group: <name>**, **Delete group: <name>**, **Move group up: <name>**, **Move group down: <name>**, **Collapse all groups**, **Expand all groups**, and **Mark as template** or **Unmark as template**.
+
+## Tags
+
+A tag is a word with `#` in front of it, in the text of a document, the
+same form as in Obsidian. The Markdown keeps the tag as plain text.
+
+![The palette lists the tags after "#", with the number of documents for each tag](docs/images/tags.png)
+
+- A tag starts with `#` and a letter. Letters, digits, `-`, `_`, and `/` can follow. For example, `#work` and `#project/x` (a nested tag) are tags, and `#2026` is no tag. Letters of every language count.
+- No tag in code, in inline code, in the text of a link, in a web address (`https://x.org/#part`), or after a letter (`C#`). `# ` with a space at the start of a line is a heading.
+- `#Work` and `#work` are one tag.
+- Each tag shows as a chip in the text. `Mod+click` on a chip, or **Show** next to a tag at the cursor, lists the documents with the tag. Pick one to open it at the tag.
+- Type `#` and a letter, and a list of the known tags opens at the cursor, with the number of documents of each. ArrowDown and ArrowUp move, Enter or Tab puts the tag in, and Escape closes the list.
+- `Mod+P`, then `#`, lists every tag with its number of documents. Type more letters to filter. The commands **Show tags** and **Show documents with a tag** do the same.
+- The tags come from the offline copy of each document on this machine, so the list covers every document in the list. An edit on another machine shows after the offline copy reads it.
+- **Export Markdown** writes each tag as `#tag`.
 
 ## Keyboard shortcuts
 
@@ -322,6 +342,7 @@ machine and the iPad.
 | Bold, italic, inline code | Mod+B, Mod+I, Mod+E |
 | Strikethrough, highlight | Mod+Alt+X, Mod+Alt+H |
 | Link, image | Mod+K, Mod+Alt+M |
+| Open a link, list the documents with a tag | Mod+click |
 | Bullet, ordered, task list | Mod+Alt+8, Mod+Alt+7, Mod+Alt+9 |
 | Quote, code block | Mod+Shift+B, Mod+Alt+C |
 | Table, horizontal rule | Mod+Alt+T, Mod+Alt+R |
@@ -346,7 +367,9 @@ heading, `- ` for a list, `> ` for a quote, or `**text**` for bold.
 - The version history needs a connection to the hub. A restore changes the text of the document only. The title stays, unless the title comes from the first heading. The theme stays.
 - The **Linked from** panel lists the documents that this machine has in its offline copy. A document that the offline copy did not read yet shows after its first read.
 - A link keeps the title of the time you inserted it. A rename of the target does not change the link text.
-- On the iPad, use **Move** to put a document in a group. A drag of a row with a finger is not tested on a real iPad.
+- On the iPad, use **Move** to put a document in a group, and ↑ and ↓ to reorder the groups. A drag with a finger is not tested on a real iPad.
+- An empty line in the text exports as a plain empty line, and two or more empty lines in a row export as one blank line. An import of that file gives one empty line there.
+- `Mod+P` with `#` first lists tags. To search the text for a word with `#`, type the word with no `#`.
 - Two machines that make the daily note of the same day while they are apart keep two notes. The older note is the daily note on every machine, and the other one stays a normal document.
 - A placeholder that a format splits, for example `{{da` in bold and `te}}` plain, stays as it is in the new document.
 

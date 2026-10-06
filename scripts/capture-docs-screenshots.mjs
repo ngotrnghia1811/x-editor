@@ -592,6 +592,36 @@ async function main() {
     if (templateRow) await shot(page, "templates.png")
     await page.keyboard.press("Escape")
     record('A template in the Templates section, and "New from template" in the palette', templateRow, `palette row shown=${templateRow}`)
+
+    // 15. Unit 28A: tags. Two documents get tags, then the palette lists the
+    // tags after "#", with the chips of the open document behind it.
+    // The new line goes at the end of the document. WHY not End: End goes
+    // to the end of the visual line, and a long paragraph wraps.
+    const addTagLine = async (title, anchor, line) => {
+      await page.locator(".x-sidebar-item-title", { hasText: title }).first().click()
+      await page.locator("#editor-root .ProseMirror p", { hasText: anchor }).first().waitFor({ timeout: TIMEOUT_MS })
+      await page.locator("#editor-root .ProseMirror p", { hasText: anchor }).last().click()
+      await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End")
+      await page.keyboard.press("Enter")
+      await page.waitForTimeout(ENTER_PAUSE_MS)
+      await page.keyboard.type(line, { delay: KEY_DELAY_MS })
+      await page.waitForTimeout(300)
+    }
+    await addTagLine("Tomato soup", "Serve it warm.", "Tags: #recipe #dinner.")
+    await addTagLine("Weekly plan", "Typed while the hub was away.", "Tags: #planning #dinner.")
+    // WHY a pause with no key: a key press pauses the offline copy queue for
+    // 3 s, and the queue reads "Tomato soup" again for the tag index.
+    await page.waitForTimeout(4500)
+    await page.mouse.move(5, 5)
+    await page.keyboard.press("ControlOrMeta+p")
+    await page.locator(".x-palette-input").fill("#")
+    const tagRow = await waitTrue(
+      page.locator(".x-palette-option", { has: page.locator(".x-palette-option-label", { hasText: "#dinner" }) }).locator(".x-palette-option-detail", { hasText: "2 documents" }).first().waitFor({ timeout: TIMEOUT_MS }),
+    )
+    const chipCount = await page.locator("#editor-root .x-tag").count()
+    if (tagRow) await shot(page, "tags.png")
+    await page.keyboard.press("Escape")
+    record('Tags: chips in the text, and the palette lists the tags after "#" with their document counts', tagRow && chipCount === 2, `"#dinner" with 2 documents=${tagRow}, chips in Weekly plan=${chipCount}`)
     await third.close()
     await second.close()
     await first.close()
