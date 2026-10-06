@@ -22,6 +22,9 @@ Version 1.0.0. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
   - Paste as plain text, and a Copy button on each code block.
 - Documents
   - A document list with pin, rename, and delete.
+  - Custom groups in the document list, like folders: create, rename, reorder, collapse, and delete a group. Move a document with a drag, with **Move**, or with `Mod+P`. The groups sync to every machine and the iPad.
+  - Templates: mark a document as a template, then make a new document from it. `{{date}}`, `{{time}}`, and `{{title}}` get their values, and every format stays.
+  - A daily note for each day, titled for example `2026-10-05 Monday`, on `Mod+Shift+D` or **Open today's note**. A template named `Daily` gives its start text.
   - Undo for a delete, and a Trash that keeps a deleted document for 30 days.
   - A version history of each document on the hub, thinned like Time Machine, with a preview that marks the changes and a Restore that you can undo.
   - Links between documents: type `[[` to pick a document. A link never breaks on a rename, and a **Linked from** panel below each document lists the documents that link to it.
@@ -274,6 +277,32 @@ rename, a trash restore, or the undo of a delete.
 - A link to a deleted document shows with a line through. A click on it tells you that the document was deleted. Restore the document from the Trash, and the link works again.
 - **Export Markdown** and the **Copy** button of the source pane write a link as its title only, because the `x-editor://` address works only inside x-editor.
 
+## Groups, templates, and the daily note
+
+The document list can hold groups, like folders. Each document is in one
+group at most. The groups, the templates, and the daily notes sync to every
+machine and the iPad.
+
+![The document list with a pinned document, three groups, and Ungrouped](docs/images/groups.png)
+
+- The list shows, from the top: **Pinned**, each group in its order, **Templates**, and **Ungrouped**. With no group and no template, the list shows no headers, as before.
+- **New group** below the list adds a group, with a field for its name.
+- On a group header: click the name to collapse or open the group. Point at the header for the buttons ✎ (rename), ↑ and ↓ (move the group), and ✕ (delete the group). On the iPad the buttons always show.
+- Delete a group, and its documents go to **Ungrouped**. No document is deleted.
+- **Move** under a document opens a list of the places: **Ungrouped**, each group, and **Templates**. You can also drag a document onto a group header.
+- A pinned document shows in **Pinned** only, with the name of its group. **Unpin** puts it back in its group.
+- The collapse of a group belongs to this machine. It stays after a restart.
+- A new document goes to **Ungrouped**.
+
+![The palette with New from template, and a template in the Templates section](docs/images/templates.png)
+
+- **Template** under a document marks it as a template, and it moves to **Templates**. **Unmark** clears the mark, and the document goes back to its group.
+- `Mod+P`, then **New from template**, lists the templates. The new document gets a copy of the template with every format, and the title `<template title> <date>`. A template title with `{{date}}` or `{{time}}` gets these values in place of the date after it.
+- In the text of a template, `{{date}}` becomes the date (`2026-10-05`), `{{time}}` the time (`14:05`, 24 hours), and `{{title}}` the title of the new document. The values use the date and the time of this machine.
+- `Mod+Shift+D`, or **Open today's note** in `Mod+P`, opens the note of today. The first call of the day makes it. Each later call, on any machine, opens the same note, also after a rename.
+- A template with the title `Daily` gives the start text of a new daily note. With no such template, a daily note starts empty, with its title above the text.
+- The palette also has **New group**, **Move to group...**, **Move to group: <name>**, **Move out of group**, **Rename group: <name>**, **Delete group: <name>**, **Move group up: <name>**, **Move group down: <name>**, **Collapse all groups**, **Expand all groups**, and **Mark as template** or **Unmark as template**.
+
 ## Keyboard shortcuts
 
 `Mod` is Cmd on macOS and Ctrl on Ubuntu.
@@ -282,6 +311,7 @@ rename, a trash restore, or the undo of a delete.
 |---|---|
 | Search commands, documents, and text | Mod+P |
 | Search commands only (the same list with `>`) | Mod+Shift+P |
+| Open today's note | Mod+Shift+D |
 | Find and replace | Mod+F |
 | Export Markdown | Mod+S |
 | Import Markdown | Mod+O |
@@ -316,6 +346,9 @@ heading, `- ` for a list, `> ` for a quote, or `**text**` for bold.
 - The version history needs a connection to the hub. A restore changes the text of the document only. The title stays, unless the title comes from the first heading. The theme stays.
 - The **Linked from** panel lists the documents that this machine has in its offline copy. A document that the offline copy did not read yet shows after its first read.
 - A link keeps the title of the time you inserted it. A rename of the target does not change the link text.
+- On the iPad, use **Move** to put a document in a group. A drag of a row with a finger is not tested on a real iPad.
+- Two machines that make the daily note of the same day while they are apart keep two notes. The older note is the daily note on every machine, and the other one stays a normal document.
+- A placeholder that a format splits, for example `{{da` in bold and `te}}` plain, stays as it is in the new document.
 
 ## More documentation
 

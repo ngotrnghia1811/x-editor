@@ -82,7 +82,7 @@ that every native binary exists on disk.
 | `pnpm drive-login` | Asks Google for the Drive token of the hub. |
 | `pnpm drive-verify` | Writes, compacts, restores, and deletes real Drive chunks. |
 | `pnpm diagnostics` | Runs the webview diagnostics of ADR Decision 7. |
-| `pnpm verify-desktop` | Checks the Electron app on this machine (99 rows). |
+| `pnpm verify-desktop` | Checks the Electron app on this machine (112 rows). |
 | `pnpm verify-fleet` | Checks all three machines (46 rows). |
 | `pnpm verify-fleet-sigint` | Tests Ctrl+C of `verify-fleet` with fake machines. |
 | `pnpm verify-appimage` | Builds and checks the AppImage on the Ubuntu machine (29 rows). |
@@ -282,6 +282,29 @@ Unit 27C. ADR 0001, Decision 13, holds the reasons.
 - The "Linked from" panel (`links/backlinks-panel.ts`) shows the sources for the id of the open document and its former ids, in the order of the document list. It shows no row for the open document itself, and none for a source that is not in the list.
 - Export Markdown and the Copy button of the source pane write a document link as its text only (`withoutDocumentLinks` in `links/link-logic.ts`). The source pane shows the stored form.
 - Cost at 200 documents, measured by `tests/backlink-index.test.ts` on this Mac: the text alone takes about 1.9 ms for all 200 documents, the text and the links into the index take about 4.5 ms (median of 5 runs), with 1,000 links and about 177 KiB of snippets as JSON.
+
+### Groups, templates, and the daily note
+
+Unit 27D. ADR 0001, Decision 14, holds the reasons.
+
+- Index fields. The `__index` document holds a second map, `groups`, keyed by group id. Each value is a `Y.Map` with `name`, `order`, and `createdAt` (`documents/document-groups.ts`). Each entry of `documents` can hold three more fields (`documents/document-index.ts`):
+  - `groupId`: the id of its group. Absent for no group.
+  - `template`: `true` for a template. Absent for no template.
+  - `dailyDate`: the local date `YYYY-MM-DD` of a daily note. Absent for any other document.
+- Shapes (`documents/index-fields.ts`, the desktop main process, and the hub): a group id has 1 to 128 letters, digits, `-`, and `_`, and starts with a letter or a digit. A daily date matches `\d{4}-\d{2}-\d{2}`. A value of another shape reads as absent.
+- An older build reads only the fields that it knows, and never reads `groups`. It shows a flat list. The undo of a delete on an older build drops the three fields.
+- A document is in one group at most, because the entry names its group and the group holds no list. Two machines that move one document at the same time end with one group: the last write of Yjs wins.
+- An entry whose `groupId` names no group shows in **Ungrouped** (`effectiveGroupId`). This covers a move on one machine and a delete of the group on another machine at the same time.
+- A group delete removes the group and the `groupId` of each of its documents in one transaction. It never deletes a document.
+- Order: the smallest `order` first, then the id. A reorder writes a new `order` for each group whose number changes, in one transaction.
+- Sidebar sections (`sidebar/sidebar-sections.ts`): **Pinned** (every pinned document, and only there), each group, **Templates** (every template that is not pinned), and **Ungrouped**. Each section keeps the order of `listDocuments`. With no group and no template, the list has no headers.
+- Moves (`moveEffects`): into a group sets `groupId` and clears the template mark. To **Ungrouped** clears `groupId` and the template mark. Into **Templates** sets the mark and keeps `groupId`, so **Unmark** returns the document to its group. A move never changes the pin.
+- Collapse: per machine, in `localStorage` (`x-editor.collapsed-sections`, a JSON list of section keys such as `group:<id>` and `templates`). **Pinned** and **Ungrouped** do not collapse.
+- Start document (`workspace/start-document.ts`): the newest pinned document, else the newest document that is not a template, else the newest template. After a delete of the open document: the newest pinned document, then the newest other document of the same section, then the start rule.
+- The `[[` picker, the **Linked from** panel, the search of `Mod+P`, and the offline copy queue keep the flat order of `listDocuments` (pinned first, then newest first), not the sections.
+- Delete, trash, and restore: the delete body, the queue of hub deletes, and the JSON file of the hub trash item keep `groupId`, `template`, and `dailyDate`. A restore answers with them. A restore and the undo of a delete put the document back into its group when the group still exists, else into **Ungrouped**. The template mark and the daily date stay.
+- Daily note (`documents/daily-note.ts`, `main.ts`): the title is the local date and the English weekday, for example `2026-10-05 Monday`. The daily note of a date is the entry with that `dailyDate`. When two machines made one while apart, the oldest entry (smallest `createdAt`, then smallest id) is the daily note on every machine. With a hub address set and the index connection on its way, **Open today's note** waits up to 3 s for the index of the hub first. The key is `Mod-Shift-d` (`OPEN_TODAY_NOTE_SHORTCUT`).
+- Templates (`documents/template-copy.ts`): **New from template** copies the `Y.XmlFragment` of the template with `clone()`, the same way as a version restore, and the plain values of the `meta` map (the theme and the front matter). Then it fills `{{date}}`, `{{time}}`, and `{{title}}` inside each run of text, with the marks of that run. A placeholder that a mark splits stays. The state goes into the local copy of the new room first, and the index entry comes second, the same order as the undo of a delete. The template named `Daily` (no case, the oldest when more than one) gives the start text of a new daily note.
 
 ## Google Drive tier
 
@@ -620,7 +643,7 @@ pnpm test
 pnpm build
 ```
 
-The unit tests after unit 27C: 1090 tests on this Mac (sync 24, editor 573, hub 346, desktop 147). The hub test of the real mkcert runs only on a machine with `/opt/homebrew/bin/mkcert`, so the other machines skip 1.
+The unit tests after unit 27D: 1131 tests on this Mac (sync 24, editor 611, hub 348, desktop 148). The hub test of the real mkcert runs only on a machine with `/opt/homebrew/bin/mkcert`, so the other machines skip 1.
 
 ### Checks in a real browser
 
@@ -640,6 +663,7 @@ Each script does these steps:
 - `node scripts/verify-line-numbers-browser.mjs` checks the line numbers, the left margin, and the one list of the palette, with no hub, in Chromium at 1280 x 860 and in WebKit with the `iPad Pro 11 landscape` profile, in the themes `default` and `nord`. It measures the gap from each number to its text (8 px, within 3 px), the text and title edges, the colour of the cursor number, and the place of the block handle in Normal and Minimal. It also checks the code block and source pane numbers, `Mod+P` with its three groups, `>`, `Mod+Shift+P`, and the **Search and commands** row (31 rows). Unit 27B: Enter on a text match must select the word in a document with a list. It saves one screenshot of each layout. Pass `--out <dir>` to choose the folder.
 - `node scripts/verify-versions-browser.mjs` checks the version history (12 rows). It starts the hub of `packages/hub/dist` in the process of the script, with a save gap of 1.5 s and the TLS listener with a test certificate from openssl, and `vite preview` for Chromium. In Chromium it checks a version after an edit, the History dialog from `Mod+P`, the green and red marks with a contrast of at least 4.5 in all 14 themes, Restore with a second browser, the undo of a restore, Escape, and the messages with no hub and with a hub that does not answer. In WebKit with the `iPad Pro 11` profile over `https`, it checks the list, the preview, and Restore. Pass `--out <dir>` for the screenshots.
 - `node scripts/verify-links-browser.mjs` checks the links between documents (17 rows). It starts the hub of `packages/hub/dist` in the process of the script, with the TLS listener and a test certificate from openssl, and `vite preview` for Chromium. In Chromium it checks the `[[` picker with the keyboard, the stored link in the page, the source pane, and the hub, the export text, a click that opens the document in the same page, the "Linked from" panel, a rename and a reload, the hidden panel, the three palette commands, a live update from a second browser, the broken style and the message, and a link after a trash restore and after the undo of a delete. In WebKit with the `iPad Pro 11` profile over `https`, it checks the picker with a hardware keyboard, a tap on a link, the panel, and a broken link. Pass `--out <dir>` for the screenshots.
+- `node scripts/verify-groups-browser.mjs` checks the groups, the templates, and the daily note (15 rows). It starts the hub of `packages/hub/dist` in the process of the script, with the TLS listener and a test certificate from openssl, and `vite preview` for Chromium. In Chromium, with two pages on the same hub, it checks a new group with its name field, the sync of the groups, a move with **Move** and with a drag, a rename and a reorder with the keyboard, the collapse after a reload, a pin in a group, the template mark, **New from template** with its placeholders and formats, the daily note on `Mod+Shift+D` and from the palette of the second page, the `Daily` template text, the palette commands, and a group delete. In WebKit with the `iPad Pro 11` profile over `https`, it checks the group buttons with no hover, a move with a tap, the same daily note, and a template copy. Pass `--out <dir>` for the screenshots.
 - `node scripts/capture-docs-screenshots.mjs` makes the screenshots in `docs/images` again, with sample text only. Each image must be at most 1280 x 800 pixels and less than 200 KB, and all images together less than 3 MB. Pass `--out <dir>` to write them to another folder.
 
 Check that typed text survives a reload or a quit right after the last key,

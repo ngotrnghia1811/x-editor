@@ -399,6 +399,34 @@
   - A hub older than unit 27C sends no former ids at a restore, so a link to the old id then shows as broken.
   - Markdown text with the stored form, for example the text of the source pane that the user selects by hand, carries an address that only x-editor opens.
 
+## Decision 14: Groups, templates, and daily notes as fields of the synced index
+
+- **Status:** Accepted, 2026-10-06 (Unit 27D).
+- **Decision:**
+  - Groups (user choice, 2026-10-05): folder-like, one group for each document at most. A second map `groups` in the `__index` document holds the groups (name and order). Each index entry names its group in `groupId`. The groups sync like the titles, to every machine and the iPad.
+  - Pins (user choice): **Pinned** stays on top only. A pinned document shows there, not in its group. **Unpin** returns it to its group.
+  - Templates (user choice): a `template` flag on the index entry, set and cleared like the pin. **Templates** is a built-in section, not an entry of `groups`. A move into **Templates** sets the flag. A move into a group or **Ungrouped** clears it.
+  - New from template: a copy of the Yjs body and the `meta` values of the template, not a Markdown round trip. The copy fills `{{date}}`, `{{time}}`, and `{{title}}` inside each run of text.
+  - Daily note (user choice): the title `YYYY-MM-DD Weekday`, the local date, English weekday names. The note of a day is the entry with the field `dailyDate`, so a rename keeps it. When two machines made a note for the same day while apart, the oldest entry wins on every machine.
+  - The collapse of a group stays on each machine, in `localStorage`.
+- **Reasons:**
+  - The index already syncs to every machine, offline first, through one connection. Groups as index fields need no new room, no new route, and no new sync path.
+  - A group id on the entry, not a list of members on the group, keeps the rule "one group at most" true after any merge of Yjs. A document of a deleted group shows in **Ungrouped**, so no merge can lose a document.
+  - A copy of the Yjs content keeps every node and mark that the editor knows, also the ones that Markdown writes in a lossy way (the language of a code block, a document link, a task item state).
+  - A synced date field finds the same note on every machine. A title search breaks on a rename and on two notes with the same title.
+  - A collapse is a view of one screen. A collapse on the iPad must not hide a group on the desktop.
+- **Rejected alternatives:**
+  - A tree of nested folders: more rules for a move and a delete, and the user asked for one level.
+  - Tags in place of groups: tags are the later backlog item O3, and the user asked for folders now.
+  - A list of members on each group: two machines can then put one document into two groups.
+  - The Markdown of the template as the start text: a round trip can lose formats, and it runs the import path for an edit of one document.
+  - A daily note found by its title: a rename makes a second note.
+- **Consequences:**
+  - An older build shows a flat list and keeps working. Its undo of a delete drops the group, the template mark, and the daily date of that document.
+  - Two machines that make the daily note of one day while apart keep two notes. The older one opens. The other one stays a normal document with the same date.
+  - A placeholder that a format splits stays in the copy.
+  - The `[[` picker, the **Linked from** panel, and the search keep the flat order: pinned first, then newest first.
+
 ## Markdown fidelity contract
 
 - `remark-stringify` promises compatibility with the Markdown format. It does not promise byte-for-byte stability. Read every "Yes" in this table as "yes, subject to the idempotency test required in Decision 5."

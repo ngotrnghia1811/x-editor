@@ -549,6 +549,49 @@ async function main() {
     const storageShown = await waitTrue(filesPage.locator(".x-settings-file-storage[data-state='logged-in']").waitFor({ timeout: TIMEOUT_MS }))
     if (storageShown) await shot(filesPage.locator(".x-settings"), "file-storage.png")
     record("Settings, File storage, shows the login, the folder, the limit, and the cache", storageShown, `logged-in section shown=${storageShown}`)
+
+    // 14. Unit 27D: custom groups and templates, on the first page, last, so
+    // the images before this step show the list with no group.
+    await page.bringToFront()
+    await page.locator(".x-sidebar-item-title", { hasText: "Tomato soup" }).click()
+    await page.locator("#editor-root .milkdown").first().waitFor({ timeout: TIMEOUT_MS })
+    const addGroup = async (name) => {
+      await page.locator(".x-sidebar-new-group").click()
+      await page.locator(".x-sidebar-section .x-sidebar-rename-input").fill(name)
+      await page.locator(".x-sidebar-section .x-sidebar-rename-input").press("Enter")
+      await page.waitForTimeout(200)
+    }
+    const moveTo = async (title, group) => {
+      await page.locator(".x-sidebar-item", { hasText: title }).first().locator(".x-sidebar-item-move").click()
+      await page.locator(".x-palette-input").fill(group)
+      await page.keyboard.press("Enter")
+      await page.waitForTimeout(200)
+    }
+    await addGroup("Planning")
+    await addGroup("Recipes")
+    await addGroup("Reading")
+    await moveTo("Weekly plan", "Planning")
+    await moveTo("Tomato soup", "Recipes")
+    await moveTo("Books to read", "Reading")
+    const groupsShown = await page.evaluate(() => [...document.querySelectorAll(".x-sidebar-section-name")].map((node) => node.textContent))
+    await page.locator(".x-sidebar-section", { has: page.locator(".x-sidebar-section-name", { hasText: "Recipes" }) }).locator(".x-sidebar-section-header").hover()
+    const grouped = JSON.stringify(groupsShown) === JSON.stringify(["Planning", "Recipes", "Reading"])
+    if (grouped) await shot(page, "groups.png")
+    record("Three custom groups, with a document moved into each one, and the pinned document on top only", grouped, `groups ${JSON.stringify(groupsShown)}`)
+
+    await newDocument(page, "Meeting notes")
+    await typeLines(page, ["# Meeting {{date}}", "Notes for {{title}}, started at {{time}}.", "- Decisions"])
+    await page.keyboard.type("Next steps", { delay: KEY_DELAY_MS })
+    await page.locator(".x-sidebar-item", { hasText: "Meeting notes" }).first().locator(".x-sidebar-item-template").click()
+    // The word count and the save label settle.
+    await page.waitForTimeout(2000)
+    await page.mouse.move(5, 5)
+    await page.keyboard.press("ControlOrMeta+p")
+    await page.locator(".x-palette-input").fill("New from template")
+    const templateRow = await waitTrue(page.locator(".x-palette-option-label", { hasText: "New from template: Meeting notes" }).first().waitFor({ timeout: TIMEOUT_MS }))
+    if (templateRow) await shot(page, "templates.png")
+    await page.keyboard.press("Escape")
+    record('A template in the Templates section, and "New from template" in the palette', templateRow, `palette row shown=${templateRow}`)
     await third.close()
     await second.close()
     await first.close()

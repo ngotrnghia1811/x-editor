@@ -433,6 +433,54 @@ in a browser, and on the iPad with a keyboard.
 - The panel hides when no document links to the open one.
 - **Export Markdown** writes a link as its title only.
 
+## 22. Put documents in groups
+
+A group works like a folder in the document list. Each document is in one
+group at most.
+
+1. Click **New group** below the document list. A field for the name opens.
+2. Type `Recipes`, and press Enter.
+3. Click **Move** under a document, type `Rec`, and press Enter. The document moves into **Recipes**.
+4. Drag another document onto the header **Recipes**. It moves there too.
+5. Click the name **Recipes** in its header. The group collapses. Click it again to open it.
+6. Point at the header. Click ✎ to rename the group, ↑ or ↓ to move it, or ✕ to delete it.
+
+![The document list with a pinned document, three groups, and Ungrouped](images/groups.png)
+
+- A deleted group puts its documents in **Ungrouped**. No document is deleted.
+- A pinned document shows in **Pinned** only. **Unpin** puts it back in its group.
+- The groups sync to every machine and the iPad. The collapse of a group belongs to this machine.
+- On the iPad, tap **Move**, then tap a group. The buttons of a group header always show there.
+- With the keyboard, press Tab to reach a group header and its buttons, and press Enter. `Mod+P` has **New group**, **Move to group: <name>**, **Move out of group**, and the other group commands.
+
+## 23. Use templates and the daily note
+
+A template is a document that you copy into new documents.
+
+1. Make a document with the title `Meeting notes`, and type this text:
+
+   ```text
+   # Meeting {{date}}
+   Notes for {{title}}, started at {{time}}.
+   ```
+
+2. Click **Template** under the document in the list. It moves to **Templates**.
+3. Press `Mod+P`, type `New from template`, and press Enter.
+4. Choose **Meeting notes**, and press Enter. A new document opens with the title `Meeting notes 2026-10-05` (the date of today). The text reads `Meeting 2026-10-05` and `Notes for Meeting notes 2026-10-05, started at 14:05.`, with the formats of the template.
+
+![The palette with New from template, and a template in the Templates section](images/templates.png)
+
+To keep a daily note:
+
+1. Make a document with the title `Daily`, and type its start text, for example `Plan for {{date}}`.
+2. Mark it as a template.
+3. Press `Mod+Shift+D`, or run **Open today's note** from `Mod+P`. A note with the title of today opens, for example `2026-10-05 Monday`, with the text of **Daily**.
+4. Press `Mod+Shift+D` again later in the day, on this machine or another one. The same note opens.
+
+- **Unmark** under a template clears the mark, and the document goes back to its group.
+- Without a template named `Daily`, the daily note starts empty.
+- A daily note goes to **Ungrouped**. Move it to a group like any other document.
+
 ## Reference
 
 ### Title field
@@ -449,6 +497,8 @@ in a browser, and on the iPad with a keyboard.
 ### Document list
 
 - The list sorts the documents by the time of the last change, newest first. Pinned documents come first.
+- With a group or a template, the list shows sections: **Pinned**, each group, **Templates**, and **Ungrouped**. Each section sorts newest first.
+- At start, the newest pinned document opens. With no pin, the newest document that is not a template opens. After you delete the open document, the next one is the newest pinned document, then the newest document of the same group, then the newest document that is not a template.
 - A document with no typed title shows the text of its first heading.
 - The ☰ button at the top hides and shows the list.
 - Drag the right edge of the list to change its width, from 180 to 480 pixels. The editor column keeps at least 360 pixels.

@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Groups, templates, and the daily note (unit 27D)
+
+- New: custom groups in the document list, like folders. **New group** below the list adds one. A group header collapses and opens the group, and has buttons to rename (✎), move (↑ ↓), and delete (✕) the group. The groups sync to every machine and the iPad.
+- The list now shows **Pinned**, each group, **Templates**, and **Ungrouped**. A pinned document shows in **Pinned** only, with the name of its group. With no group and no template, the list has no headers.
+- Move a document with a drag onto a group header, with **Move** under the document (a list of the places, also on the iPad), or with `Mod+P`. A group delete moves its documents to **Ungrouped** and deletes no document. The collapse of a group belongs to each machine.
+- New: **Template** under a document marks it as a template. **New from template** in `Mod+P` copies the template with every format into a new document, and fills `{{date}}`, `{{time}}`, and `{{title}}`.
+- New: **Open today's note** and `Mod+Shift+D` open the daily note of today, for example `2026-10-05 Monday`. Each call of the day opens the same note, on every machine. A template named `Daily` gives its start text.
+- New palette commands: **Open today's note**, **New from template**, **New from template: <name>**, **Mark as template** and **Unmark as template**, **New group**, **Move to group...**, **Move to group: <name>**, **Move out of group**, **Rename group: <name>**, **Delete group: <name>**, **Move group up: <name>**, **Move group down: <name>**, **Collapse all groups**, and **Expand all groups**.
+- A row of the document list now shows the time on the line of the title, and its buttons on a second line.
+- The delete, the hub trash, and a restore keep the group, the template mark, and the daily date. A restored document goes back into its group when the group still exists.
+- At start, a document that is not a template opens before a template. After a delete of the open document, the next document comes from the same group when the list has no pin.
+- Fix: the desktop unit test "shows Log in again after invalid_grant" failed at random, because the status event of the Drive client comes after a read on disk. The test now waits for the event.
+- New checks: `node scripts/verify-groups-browser.mjs` (15 rows, Chromium and the WebKit iPad profile), and 13 rows in `pnpm verify-desktop` (112 rows).
+
 ### Links between documents (unit 27C)
 
 - New: type `[[` in the text to pick another document. A list opens at the cursor. Typing filters it by title, the arrow keys move, Enter inserts the link, and Escape closes the list and keeps the typed text. The list has no row for the open document.
