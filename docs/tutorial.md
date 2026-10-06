@@ -95,28 +95,33 @@ A pinned document opens first when the app starts.
 
 You can also edit the large title field above the text.
 
-## 7. Find a document with quick open
+## 7. Find a document or a command with Mod+P
 
-1. Press `Mod+P`.
-2. Type part of a title, or a word from the text of any document.
+1. Press `Mod+P`, or click **Search and commands** at the top of the document list.
+2. Type part of a command name, part of a title, or a word from the text of any document.
 3. Press the Up and Down arrow keys to choose, then press Enter.
 
 ![Quick open with a match in the text of another document](images/quick-open.png)
 
-Title matches come first. Text matches show a short piece of the text, with
-the match marked. Enter on a text match opens the document and selects the
-match. The search reads the local copies, so it also works with no hub.
+The list has three groups: **Commands**, then **Documents** (the title
+matches), then **Text matches**. A text match shows a short piece of the
+text, with the match marked. Enter on a text match opens the document and
+selects the match. The search reads the local copies, so it also works with
+no hub.
 
-## 8. Use the command palette
+## 8. Run a command
 
-1. Press `Mod+Shift+P`.
+1. Press `Mod+Shift+P`. The same list opens with `>` typed, so it shows commands only. You can also type `>` yourself after `Mod+P`.
 2. Type part of a command name.
-3. Press Enter to run the command. Press Escape to close the palette.
+3. Press Enter to run the command. Press Escape to close the list.
 
 ![The command palette](images/command-palette.png)
 
-The palette holds every toolbar command, one command for each theme, and the
-app commands: new document, pin, focus mode, and more.
+The list holds a command for every feature: every toolbar command, one
+command for each theme, each Settings section, the Trash, the Files table
+with Insert, Download, and Remove for each file, rename, delete, pin, focus
+mode, the left margin, and **Go to heading** for each heading of the open
+document. A command with a key shows the key on its row.
 
 Run **About x-editor** to open Settings at **About**, with the version and
 the state of the hub.
@@ -138,7 +143,7 @@ In the desktop app, the app menu also has **Settings…** (`Cmd+,` on macOS,
 ![Settings with the keyboard shortcuts](images/settings.png)
 
 - **Hub connection** holds the hub address, **Connect**, **Disconnect**, and **Act as hub** in the desktop app.
-- **Theme** sets the theme of the open document, the same as the toolbar list.
+- **Theme** sets the theme of the open document, the same as the toolbar list. It also holds **Left margin** of this machine (see "Left margin" in the reference).
 - **Offline copy** shows the same count as the line under the document list.
 - **File storage** holds the Google login of the Files table (step 17).
 - **Keyboard shortcuts** lists every key of the app.
@@ -258,7 +263,7 @@ message.
 The Files table keeps your files in the folder `x-editor files` of your
 Google Drive. Every machine sees the same table. A document can link to a
 file, and an image shows in the text. Upload, Download, Remove, and the
-images need the desktop app.
+images need the desktop app or the iPad web app of step 19.
 
 First, log in to Google one time on each machine:
 
@@ -375,7 +380,9 @@ Use it:
 - Away from home, the app starts with no hub. You can open and edit each document that the iPad copied.
 - Back on the Wi-Fi with the Mac on, the edits sync by themselves.
 - The Files table uploads through the Mac. The Mac must be logged in to Google in Settings, File storage.
-- Insert, Download, and the images work on the iPad. Remove works on the desktop app only.
+- Insert, Download, Remove, and the images work on the iPad. **Remove** moves the file to the Drive trash through the Mac, and **Undo** brings it back.
+- An image that the iPad showed once shows again away from home. The app keeps up to 200 MB of images, and drops the oldest first.
+- Tap **Search and commands** at the top of the document list to open the list of commands and documents. With a keyboard, `Cmd+P` also opens it. Not verified: iPadOS can keep `Cmd+P` for itself.
 - Any device on the Wi-Fi that trusts the certificate can open the web app and read your documents. The setup page and Settings name this risk.
 
 ## Reference
@@ -434,6 +441,16 @@ A theme that another machine chooses while the picker is open moves the
 
 - Click **#** in the toolbar, or run **Toggle line numbers**, to show or hide the numbers. They are off by default.
 - The document gets one number for each block. A whole list, a table, or a code block counts as one block.
+- Each number sits next to its block, about 8 pixels left of the text. The text does not move when the numbers turn on.
+- The number of the block with the cursor shows in the text colour. The other numbers are dimmer.
+- The block handle (the **+** and the drag dots) shows left of the numbers.
+
+### Left margin
+
+- Open Settings at **Theme**, and set **Left margin** to **Normal** or **Minimal**. The palette commands **Left margin: Normal** and **Left margin: Minimal** do the same.
+- **Normal** keeps the wide strip left of the text.
+- **Minimal** makes the strip only as wide as the line numbers, or a narrow strip with the numbers off. The block handle then shows over the numbers, with its two buttons one above the other, while the pointer is on a line.
+- The left margin applies to this machine only. The title keeps the left edge of the text in both.
 - The source pane gets one number for each Markdown line, and each code block gets one number for each code line.
 - A copy and an export never hold the numbers.
 

@@ -313,8 +313,11 @@
   - Offline model:
     - In web-app mode the editor uses its own origin as the hub (`wss://<host>:17018`), with no address to type (`packages/editor/src/web-app/web-app-mode.ts`).
     - A service worker keeps every file of the app shell. It answers the start page and each shell file from its cache first. A new build gives a new worker, which takes over at the next launch.
+    - Unit 27A, 2026-10-06: the service worker also keeps each image of the Files table (`/files/image/<id>`), cache first, up to 200 MB, and drops the oldest image first. A Drive id names one upload, and the app never changes the bytes of a file, so a cached image never goes stale. The byte limit keeps the storage of the web app small, because Safari can drop all the storage of a site, the offline copy of the documents included. The reason picture of the hub (`x-editor-placeholder`) never goes into the cache.
     - IndexedDB keeps the documents, and the offline copy of Decision 8 runs on the iPad too. With no hub, the app starts from the Home Screen icon and opens and edits each copied document. The edits sync when the hub is back.
   - Upload path: the iPad has no Google login. It sends each file to the hub on 17018, and the desktop main process uploads it with its own Drive client of Decision 10: the same folder `x-editor files`, the same limit of 100 MB, and the same row in the `__files` room, with the machine name `iPad`. Download and the inline images go through the same client and its cache (`packages/desktop/src/main/web-app/hub-file-routes.ts`).
+  - Unit 27A, 2026-10-06, Remove on the iPad: `POST /files/remove/<id>` and `POST /files/restore/<id>` of the hub move the Drive file to the Drive trash and back, through the same client. The Undo of the iPad restores the file from the Drive trash, the same as the desktop. WHY not a request held back until the toast ends: Safari can stop a Home Screen app at any time, and a held request then never runs.
+  - Unit 27A, 2026-10-06: `scripts/ipad-cert.mjs` refuses a CAROOT inside the repository, so the CA key cannot reach a commit. The CA stays in `~/Library/Application Support/mkcert` on this Mac (user choice).
 - **Reasons:**
   - The user asked for an iPad option that connects only on the home Wi-Fi, works offline away from home, and syncs later. A Home Screen web app does all of this with no Apple account.
   - The iPad cannot trust the TLS listener before it has the CA, so the first step uses plain HTTP on the port that already exists. The CA certificate is public, so plain HTTP exposes no secret.
@@ -332,7 +335,7 @@
   - Any device on the Wi-Fi that trusts the CA and reaches port 17018 can read every document and upload into the Drive of the user. A device that does not trust the CA can still reach the listener, with a certificate warning.
   - A person on the same Wi-Fi can swap the CA file during the setup on plain HTTP. Inference: the risk is small on a home network. The setup page and the tool print the SHA-256 fingerprint of the CA for a check by eye.
   - iPadOS keeps the storage of a Home Screen web app apart from Safari. Inference, Not verified on iPadOS 26: the first launch from the icon needs the hub, so the service worker and the offline copy fill that storage.
-  - Remove of a Drive file, and Log in and Log out of Google, stay on the desktop app. The web app says so.
+  - Log in and Log out of Google stay on the desktop app. The web app says so. Unit 27A: Remove of a Drive file works on the iPad through the hub.
   - The leaf ends after 823 days. Settings shows the end date. A new run of `scripts/ipad-cert.mjs` makes a new leaf with the same CA, so the iPad needs no new profile.
   - The real iPad path is Not verified by any check. `scripts/verify-ipad-browser.mjs` runs Playwright WebKit with an iPad profile, with `ignoreHTTPSErrors`, because Playwright WebKit trusts the macOS trust store only. Node proves the trust chain against the test CA in the same run.
 

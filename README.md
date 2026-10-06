@@ -17,14 +17,14 @@ Version 1.0.0. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
   - Markdown editor (Milkdown Crepe) with a toolbar and Markdown shortcuts.
   - Headings, lists, task lists, quotes, code blocks, tables, links, and web images.
   - 14 themes for each document, with a picker that shows a live preview.
-  - Find and replace, a word count, a document outline, and line numbers.
+  - Find and replace, a word count, a document outline, and line numbers next to the text, with a Normal or a Minimal left margin.
   - A read-only Markdown source pane, and focus mode.
   - Paste as plain text, and a Copy button on each code block.
 - Documents
   - A document list with pin, rename, and delete.
   - Undo for a delete, and a Trash that keeps a deleted document for 30 days.
-  - Quick open that searches the titles and the text of every document.
-  - A command palette with every toolbar command and the app commands.
+  - One list for everything on `Mod+P`: every command, then the documents by title, then the text matches of every document. Type `>` first for commands only, or press `Mod+Shift+P`. Each command shows its key.
+  - The **Search and commands** row at the top of the document list opens the same list, for a touch screen.
   - One Settings dialog for the hub connection, the theme, the offline copy, File storage, the keyboard shortcuts, and About. Open it with the gear (⚙) at the top of the document list, or with `Mod+,`.
   - Import and export of `.md` files.
 - Sync and hub
@@ -193,7 +193,8 @@ needed.
 - The web app runs over `https` and `wss` on port 17018. The desktops keep port 17017.
 - mkcert makes the certificate. The tool never runs `mkcert -install`, and the CA key stays on the Mac.
 - The web app starts from its Home Screen icon with no hub, and opens and edits each copied document. The edits sync when the iPad is back on the Wi-Fi with the hub on.
-- Uploads from the iPad go through the Mac, with the Google login of the Mac. Remove, Log in, and Log out stay on the desktop app.
+- Uploads from the iPad go through the Mac, with the Google login of the Mac. **Remove** on the iPad moves the file to the Drive trash through the Mac, with **Undo**. Log in and Log out stay on the desktop app.
+- An image that the iPad showed once shows again with no hub. The web app keeps up to 200 MB of images, and drops the oldest first.
 - No pairing: any device on the Wi-Fi that trusts the certificate can read your documents and upload into your Drive.
 - [docs/tutorial.md](docs/tutorial.md) step 19 lists every step on the iPad.
 
@@ -246,8 +247,8 @@ to the machine. A line under the document list shows the count, for example
 
 | Action | Keys |
 |---|---|
-| Command palette | Mod+Shift+P |
-| Quick open and search | Mod+P |
+| Search commands, documents, and text | Mod+P |
+| Search commands only (the same list with `>`) | Mod+Shift+P |
 | Find and replace | Mod+F |
 | Export Markdown | Mod+S |
 | Import Markdown | Mod+O |

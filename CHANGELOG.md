@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Line numbers, the left margin, and one list on Cmd+P (unit 27A)
+
+- Each line number now sits about 8 px left of the first letter of its block, in place of about 98 px. The text does not move when the numbers turn on. The block handle shows left of the numbers.
+- The numbers are larger (0.8rem, was 0.7rem). The number of the block with the cursor shows in the text colour, and the other numbers are dimmer, in every theme.
+- New: **Left margin: Normal or Minimal** in Settings, Theme, for this machine only. Minimal makes the strip left of the text only as wide as the numbers. The block handle then shows over the numbers, with its two buttons one above the other.
+- `Mod+P` opens one list: the commands, then the documents by title, then the text matches. A leading `>` keeps the commands only. `Mod+Shift+P` opens the same list with `>` typed. Each command shows its key.
+- New: the **Search and commands** row at the top of the document list opens the same list, for the iPad.
+- Every feature now has a command in the list, for example **Open the Trash**, **Rename this document**, **Delete this document**, one command for each Settings section, **Connect to the hub**, **Disconnect from the hub**, **Upload files to File storage**, **Insert file**, **Download file**, and **Remove file** for each file, **Go to heading** for each heading, and **Collapse or expand the outline**. A unit test fails when a feature or a key has no command.
+- iPad: **Remove** in the Files table now moves the file to the Drive trash through the hub machine, with **Undo**.
+- iPad: an image that the web app showed once shows again with no hub. The service worker keeps up to 200 MB of images, and drops the oldest first.
+- `node scripts/ipad-cert.mjs` refuses a mkcert CAROOT inside the repository. On macOS, with `XDG_DATA_HOME` inside the repository and no CAROOT, it uses `$HOME/Library/Application Support/mkcert`.
+- New checks: `node scripts/verify-line-numbers-browser.mjs` (31 rows), 5 rows in `pnpm verify-desktop` (86 rows), and 3 rows in `node scripts/verify-ipad-browser.mjs` (15 rows).
+
 ### iPad web app (unit 26C-1)
 
 - **Act as hub** can serve x-editor to an iPad on the same Wi-Fi, as a Home Screen web app. It needs no App Store app and no Apple developer account.

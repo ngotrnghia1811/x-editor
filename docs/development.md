@@ -13,7 +13,7 @@ the version 1.0.0. The root `package.json` has no version.
 
 | Package | What it holds |
 |---|---|
-| `packages/editor` | The web editor: Milkdown Crepe 7.22.1, the themes, the command palette, quick open with full-text search, the document list, the Trash dialog, the Settings dialog, and the offline count line. |
+| `packages/editor` | The web editor: Milkdown Crepe 7.22.1, the themes, the one list of `Mod+P` (commands, documents, and full-text search), the line numbers and the left margin, the document list, the Trash dialog, the Settings dialog, and the offline count line. |
 | `packages/sync` | The Yjs 13 client: y-websocket 3.1.0, y-indexeddb, the unload journal, and the pull-only `replicate-room`. |
 | `packages/hub` | The hub: `ws` plus y-protocols, port 17017 by default, the trash, the room unload, the deleted room guard, the queued deletes, and the Drive tier. |
 | `packages/desktop` | The Electron 44.4.3 shell: the native clipboard, UDP discovery, **Act as hub**, the app menu with **Settings…**, and the window bounds memory. |
@@ -82,7 +82,7 @@ that every native binary exists on disk.
 | `pnpm drive-login` | Asks Google for the Drive token of the hub. |
 | `pnpm drive-verify` | Writes, compacts, restores, and deletes real Drive chunks. |
 | `pnpm diagnostics` | Runs the webview diagnostics of ADR Decision 7. |
-| `pnpm verify-desktop` | Checks the Electron app on this machine (81 rows). |
+| `pnpm verify-desktop` | Checks the Electron app on this machine (86 rows). |
 | `pnpm verify-fleet` | Checks all three machines (46 rows). |
 | `pnpm verify-fleet-sigint` | Tests Ctrl+C of `verify-fleet` with fake machines. |
 | `pnpm verify-appimage` | Builds and checks the AppImage on the Ubuntu machine (29 rows). |
@@ -487,7 +487,7 @@ The gear at the top of the document list, `Mod+,`, the palette command
 - Each section is one module that returns a `SettingsSection`: an `id`, a `label`, a `render()` function, and an optional `onShow()` function.
 - `main.ts` registers the sections in the order of the list:
   - `hub`: the hub controls of the open document (`collab/connection-panel.ts`). Each document session builds them, and `main.ts` attaches them after each switch.
-  - `theme`: the synced theme of the open document, and the theme picker.
+  - `theme`: the synced theme of the open document, the theme picker, and **Left margin** of this machine (unit 27A, `line-numbers/left-margin.ts`, stored in `x-editor.left-margin`).
   - `offline`: the same count as the line under the document list.
   - `file-storage`: the Google login of the Files table, the folder, the limit, and the image cache.
   - `shortcuts`: the rows of `settings/shortcut-list.ts`.
@@ -495,6 +495,31 @@ The gear at the top of the document list, `Mod+,`, the palette command
 - To add a section, write one module and add one `settingsRegistry.register(...)` call in `main.ts`.
 - The dialog builds each section once and hides the sections that do not show. A section that changes with the open document needs a bind function, like `theme`.
 - `tests/shortcut-list.test.ts` fails when a `*_SHORTCUT` constant of `editor/shortcuts.ts`, or a toolbar button with a shortcut, has no row in the **Keyboard shortcuts** section.
+
+### The command palette
+
+Unit 27A. `Mod+P` opens one list (`packages/editor/src/palette/`): the
+commands, then the documents with a title match, then the text matches. A
+leading `>` keeps the commands only, and `Mod+Shift+P` opens the list with
+`>` typed. The **Search and commands** row at the top of the document list
+opens the same list.
+
+- `palette/command-catalog.ts` holds the id, the label, and the key of every command that is not a toolbar command. The toolbar commands come from `toolbar/toolbar-items.ts`.
+- `main.ts` and `workspace/document-session.ts` give a handler for each id of their part through `buildCommands`. A missing handler fails `pnpm typecheck`. A handler of `null` leaves a command out for now, for example **Delete this document** with no document open.
+- `palette/feature-registry.ts` lists each feature of the page and the command that reaches it. A control inside a dialog or a table names the command that opens that dialog or table.
+- `tests/palette-coverage.test.ts` fails when a feature names no command, when a command of the catalog has no feature, when two commands share a label, or when a `*_SHORTCUT` constant has no command with that key. The two keys that open the list need no command.
+- To add a feature, add its command to the catalog or the toolbar, its handler, and its entry in the registry.
+
+### Line numbers and the left margin
+
+Unit 27A. The numbers of the document (`line-numbers/block-gutter.ts`) sit
+in the left padding of `.ProseMirror`, 8 px left of the text
+(`NUMBER_TEXT_GAP_PX`). The block handle of Crepe moves left of the numbers
+through its `getOffset` (`blockHandleOffset` in `line-numbers-logic.ts`).
+
+- Normal keeps the 88 px (5.5rem) padding, with the numbers on or off, so the text does not move. The handle then reaches into the 16 px side padding of the column. With 1000 blocks or more, it reaches about 5 px past it (a calculation, with no measurement).
+- Minimal makes the padding as wide as the numbers (`--x-text-inset` and `--x-gutter-digits` in `line-numbers.css`), or 1.5rem with the numbers off. The two buttons of the handle stack, and the handle shows over the numbers.
+- The number of the cursor block has the class `is-current` and the text colour. The other numbers use a 65% mix of the text colour and the background, because some themes give the muted colour the same value as the text colour.
 
 The desktop app sets its own app menu (`packages/desktop/src/main/app-menu.ts`).
 
@@ -509,14 +534,14 @@ ADR 0001, Decision 11, holds the reasons. The parts:
 
 - `packages/hub/src/web-app/`:
   - `static-files.ts`: the path rules, the file list of the app shell, the build id, the tags that the hub adds to `index.html`, and the manifest.
-  - `service-worker.ts`: the text of `sw.js`, with the build id and the file list.
+  - `service-worker.ts`: the text of `sw.js`, with the build id and the file list. Unit 27A: it keeps each image of `/files/image/<id>` in the cache `x-editor-images`, cache first, up to 200 MB, and drops the oldest image first. It never caches an answer with `x-editor-placeholder`, a download, the status, an upload, a remove, or a restore.
   - `web-app-files.ts`: serves the shell on the TLS listener, with a Content-Security-Policy on the page.
   - `setup-page.ts`: `/ipad-setup` and `/ipad-setup/x-editor-ca.crt` on both listeners.
   - `web-app-origins.ts`: the names of the certificate, and one origin for each name.
 - `startWebApp` and `stopWebApp` of `packages/hub/src/server.ts`: the TLS listener with its own WebSocket server. It shares the rooms and the routes of the plain listener.
 - `packages/desktop/src/main/web-app/`:
   - `web-app-tls.ts`: reads and checks `cert.pem`, `key.pem`, and `ca.pem` in `<userData>/ipad-tls/`. The key file must have no access for other users.
-  - `hub-file-routes.ts`: `/files/status`, `/files/upload`, `/files/download/<id>`, and `/files/image/<id>`, with the Drive client of the desktop app.
+  - `hub-file-routes.ts`: `/files/status`, `/files/upload`, `/files/download/<id>`, and `/files/image/<id>`, with the Drive client of the desktop app. Unit 27A: `POST /files/remove/<id>` and `POST /files/restore/<id>` move a file to the Drive trash and back, for Remove and its Undo on the iPad. The origin rule of the hub applies to them, like every POST. The picture that names why an image did not load has the header `x-editor-placeholder: 1`.
 - `InProcessHubController` (`packages/desktop/src/main/in-process-hub.ts`) starts the TLS listener after the hub, and puts its state into the hub state of Settings.
 - `packages/editor/src/web-app/`:
   - `web-app-mode.ts`: reads the marker tag, stores the hub address of the page, puts the Files bridge of the hub on `window`, and registers the service worker.
@@ -530,7 +555,9 @@ node scripts/ipad-cert.mjs --user-data-dir "$HOME/Library/Application Support/@x
 ```
 
 - `--dest <folder>` writes the three files into that folder instead. `--caroot <folder>` uses another mkcert CA folder. A test always passes both, with temporary folders.
-- The tool refuses a folder inside the repository.
+- The tool refuses a destination folder inside the repository.
+- Unit 27A: the tool refuses a mkcert CAROOT inside the repository, from `--caroot`, the `CAROOT` variable, or `mkcert -CAROOT`, before mkcert can write a CA there. The message names the safe folder and the command to run.
+- Unit 27A: on macOS, when `XDG_DATA_HOME` points inside the repository and no CAROOT is set, the tool passes `CAROOT="$HOME/Library/Application Support/mkcert"`, the CAROOT of a normal Terminal. WHY: opencode sets `XDG_DATA_HOME` to `.opencode-workspace/data`, and mkcert once made its CA there.
 - The tool prints the end date, the number of days (823 with mkcert 1.4.4), and the SHA-256 fingerprint of the CA. It never prints a key.
 - Then turn **Act as hub** off and on.
 
@@ -558,7 +585,7 @@ pnpm test
 pnpm build
 ```
 
-The unit tests after unit 26C-1: 971 tests on this Mac (sync 24, editor 502, hub 305, desktop 140). The hub test of the real mkcert runs only on a machine with `/opt/homebrew/bin/mkcert`, so the other machines run 970 and skip 1.
+The unit tests after unit 27A: 999 tests on this Mac (sync 24, editor 521, hub 313, desktop 141). The hub test of the real mkcert runs only on a machine with `/opt/homebrew/bin/mkcert`, so the other machines run 998 and skip 1.
 
 ### Checks in a real browser
 
@@ -573,8 +600,9 @@ Each script does these steps:
 - `node scripts/verify-trash-browser.mjs` checks the Trash dialog. It also proves that **Undo** leaves no copy in the trash. It also proves that a delete while the page is disconnected keeps a document that another client changed later.
 - `node scripts/verify-files-browser.mjs` checks the Files table in the browser build. It writes rows to the hub as another machine, and checks the table, Insert, the chips, the Markdown export, Copy link, Open in browser, and the messages that name the desktop app. Unit 26B-fix: it also writes two uploading rows of other machines, and makes sure that the row with no progress for 20 minutes shows as stalled and the fresh row does not. A Playwright route answers every request to `drive.google.com`, so no request leaves the machine.
 - `node scripts/verify-offline-browser.mjs` checks the offline copy and the full-text search of quick open. It also measures a first copy of 200 documents of mixed size and the time of one search.
-- `node scripts/verify-ipad-browser.mjs` checks the iPad web app in Playwright WebKit with the `iPad Pro 11` profile. It does not use `vite preview`. It makes a certificate with the real mkcert and a temporary CAROOT, starts the hub of `packages/hub/dist` with the TLS listener on free ports, and the Files routes of `packages/desktop/dist` with the fake Drive server. It checks the trust chain in Node, the page over `https`, the manifest and the service worker, sync over `wss`, an upload through the hub, Download, Insert with the image, the 100 MB check, a reload with the hub stopped, and the offline copy of a document of another machine (12 rows). Run `pnpm exec playwright install webkit` one time first.
+- `node scripts/verify-ipad-browser.mjs` checks the iPad web app in Playwright WebKit with the `iPad Pro 11` profile. It does not use `vite preview`. It makes a certificate with the real mkcert and a temporary CAROOT, starts the hub of `packages/hub/dist` with the TLS listener on free ports, and the Files routes of `packages/desktop/dist` with the fake Drive server. It checks the trust chain in Node, the page over `https`, the manifest and the service worker, sync over `wss`, an upload through the hub, Download, Insert with the image, the 100 MB check, a reload with the hub stopped, and the offline copy of a document of another machine. Unit 27A adds the palette from the sidebar row with a tap, Remove and Undo through the hub, and the image after a reload with the hub stopped (15 rows). Run `pnpm exec playwright install webkit` one time first.
   - WebKit runs with `ignoreHTTPSErrors`, because Playwright WebKit trusts only the macOS trust store, and the test CA stays out of it. A row proves that WebKit refuses the page without the flag, and a row proves the chain in Node with the test CA.
+- `node scripts/verify-line-numbers-browser.mjs` checks the line numbers, the left margin, and the one list of the palette, with no hub, in Chromium at 1280 x 860 and in WebKit with the `iPad Pro 11 landscape` profile, in the themes `default` and `nord`. It measures the gap from each number to its text (8 px, within 3 px), the text and title edges, the colour of the cursor number, and the place of the block handle in Normal and Minimal. It also checks the code block and source pane numbers, `Mod+P` with its three groups, `>`, `Mod+Shift+P`, and the **Search and commands** row (31 rows). It saves one screenshot of each layout. Pass `--out <dir>` to choose the folder.
 - `node scripts/capture-docs-screenshots.mjs` makes the screenshots in `docs/images` again, with sample text only. Each image must be at most 1280 x 800 pixels and less than 200 KB, and all images together less than 3 MB. Pass `--out <dir>` to write them to another folder.
 
 Check that typed text survives a reload or a quit right after the last key,
