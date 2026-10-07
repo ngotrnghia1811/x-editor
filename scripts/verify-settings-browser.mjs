@@ -271,7 +271,7 @@ async function main() {
     const aboutLines = await page.locator(".x-settings-about p").allTextContents()
     record(
       "The palette command About x-editor opens Settings at About, with the version and the hub state",
-      aboutShown && aboutSection === "about" && aboutLines[0] === "x-editor 1.0.0" && aboutLines[1] === `Hub: ${hubUrl}, synced`,
+      aboutShown && aboutSection === "about" && aboutLines[0] === "x-editor 1.1.0" && aboutLines[1] === `Hub: ${hubUrl}, synced`,
       `shown=${aboutShown}, section="${aboutSection}", lines=${JSON.stringify(aboutLines)}`,
     )
     await page.keyboard.press("Escape")

@@ -9,7 +9,7 @@ records the architecture decisions.
 ## Workspace
 
 x-editor is a pnpm workspace with TypeScript and Vite 8. Every package has
-the version 1.0.0. The root `package.json` has no version.
+the version 1.1.0. The root `package.json` has no version.
 
 | Package | What it holds |
 |---|---|
@@ -734,7 +734,7 @@ pnpm test
 pnpm build
 ```
 
-The unit tests after unit 28D: 1316 tests on this Mac (sync 24, editor 763, hub 349, desktop 180). The hub test of the real mkcert runs only on a machine with `/opt/homebrew/bin/mkcert`, so the other machines skip 1.
+The unit tests after unit 29A: 1337 tests on this Mac (sync 24, editor 776, hub 357, desktop 180). The hub test of the real mkcert runs only on a machine with `/opt/homebrew/bin/mkcert`, so the other machines skip 1.
 
 ### Checks in a real browser
 

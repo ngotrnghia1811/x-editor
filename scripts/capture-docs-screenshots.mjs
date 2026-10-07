@@ -308,11 +308,11 @@ async function main() {
     await shot(page, "command-palette.png")
     await page.locator(".x-palette-input").fill("About")
     await page.keyboard.press("Enter")
-    const aboutShown = await waitTrue(page.locator(".x-settings-about-version", { hasText: "x-editor 1.0.0" }).waitFor({ timeout: TIMEOUT_MS }))
+    const aboutShown = await waitTrue(page.locator(".x-settings-about-version", { hasText: "x-editor 1.1.0" }).waitFor({ timeout: TIMEOUT_MS }))
     const aboutLines = await page.locator(".x-settings-about p").allTextContents()
     if (aboutShown) await shot(page.locator(".x-settings"), "about.png")
     await page.keyboard.press("Escape")
-    record("About x-editor shows the version 1.0.0 and the hub state", aboutShown && aboutLines.some((line) => line.startsWith(`Hub: ${hubUrl}, synced`)), JSON.stringify(aboutLines))
+    record("About x-editor shows the version 1.1.0 and the hub state", aboutShown && aboutLines.some((line) => line.startsWith(`Hub: ${hubUrl}, synced`)), JSON.stringify(aboutLines))
 
     // Unit 26A: the gear in the sidebar header opens Settings. The picture
     // shows the whole window with the list of sections and the keyboard

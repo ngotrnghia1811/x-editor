@@ -3254,7 +3254,7 @@ async function runSettingsAboutCheck(rows, page, hubUrl) {
   addResult(
     rows,
     label,
-    shown && section === "about" && lines[0] === "x-editor 1.0.0" && lines[1] === `Hub: ${hubUrl}, synced`,
+    shown && section === "about" && lines[0] === "x-editor 1.1.0" && lines[1] === `Hub: ${hubUrl}, synced`,
     `shown=${shown}, section="${section}", lines=${JSON.stringify(lines)} (want the hub "${hubUrl}")`,
   )
 }

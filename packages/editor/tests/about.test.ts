@@ -7,7 +7,7 @@ describe("About x-editor (v1.0)", () => {
   it("reads the version of packages/editor/package.json", () => {
     const packageJson = JSON.parse(readFileSync(path.join(__dirname, "..", "package.json"), "utf-8")) as { version: string }
     expect(APP_VERSION).toBe(packageJson.version)
-    expect(APP_VERSION).toBe("1.0.0")
+    expect(APP_VERSION).toBe("1.1.0")
   })
 
   it("names the version, the hub address, and the connection state", () => {
