@@ -157,6 +157,10 @@ export function installPlan({ unameS, dest }) {
         fileExpr: remotePathExpr(`${share}/applications`, `/${DESKTOP_FILE_NAME}`),
         iconFolderExpr: remotePathExpr(`${share}/icons/hicolor/512x512/apps`),
         iconExpr: remotePathExpr(`${share}/icons/hicolor/512x512/apps`, `/${ICON_FILE_NAME}`),
+        // Unit 29A: only an install into the folders of the user can change
+        // the default app of the user, so only that install puts it back.
+        // With --dest, the default is read and never written.
+        restoreDefault: !dest,
       },
     }
   }
@@ -188,11 +192,88 @@ export function buildDesktopEntryScript({ appImageExpr, iconExpr, fileExpr }) {
     "  echo 'Categories=Office;'",
     "  echo 'Keywords=markdown;editor;notes;'",
     // Unit 28D, D3: the file manager offers x-editor for a Markdown file.
-    // The entry does not make x-editor the default app.
+    // Unit 29A: the entry and the MIME cache can make x-editor the default
+    // app, so `buildInstallScript` puts the old default back.
     "  echo 'MimeType=text/markdown;'",
     "  echo 'StartupWMClass=x-editor'",
     '} > "$ENTRY_FILE.installing" || exit 64',
   ].join("\n")
+}
+
+// Unit 29A: the MIME type of the default app guard.
+export const MARKDOWN_MIME_TYPE = "text/markdown"
+export const MIME_DEFAULT_CHECK = "Default app for .md files kept"
+
+// Unit 29A: reads the default app for Markdown files before the install
+// writes the desktop entry. Empty output means that no app is the default.
+// The user chose "Restore GNOME Text Editor": x-editor stays in the Open
+// With list and never becomes the default app.
+export function buildMimeDefaultBeforeScript() {
+  return [
+    "if command -v xdg-mime >/dev/null 2>&1; then",
+    `  MIME_BEFORE="$(xdg-mime query default ${MARKDOWN_MIME_TYPE} 2>/dev/null | head -n 1)"`,
+    '  echo "MIME_DEFAULT_BEFORE=$MIME_BEFORE"',
+    "else",
+    '  MIME_BEFORE=""',
+    '  echo "MIME_DEFAULT_TOOL=missing"',
+    "fi",
+  ].join("\n")
+}
+
+// Unit 29A: reads the default again after `update-desktop-database`. When
+// another app was the default and x-editor is the default now, it puts the
+// old default back with `xdg-mime default`. An empty default before stays
+// empty: the install writes no default that the user never chose. With
+// `restore` false (--dest), it only reads.
+export function buildMimeDefaultAfterScript({ restore }) {
+  const lines = [
+    "if command -v xdg-mime >/dev/null 2>&1; then",
+    `  MIME_AFTER="$(xdg-mime query default ${MARKDOWN_MIME_TYPE} 2>/dev/null | head -n 1)"`,
+    '  echo "MIME_DEFAULT_AFTER=$MIME_AFTER"',
+  ]
+  if (restore) {
+    lines.push(
+      `  if [ -n "$MIME_BEFORE" ] && [ "$MIME_BEFORE" != "${DESKTOP_FILE_NAME}" ] && [ "$MIME_AFTER" = "${DESKTOP_FILE_NAME}" ]; then`,
+      `    if xdg-mime default "$MIME_BEFORE" ${MARKDOWN_MIME_TYPE} >/dev/null 2>&1; then echo "MIME_DEFAULT_RESTORED=$MIME_BEFORE"; else echo "MIME_DEFAULT_RESTORED=failed"; fi`,
+      `    echo "MIME_DEFAULT_FINAL=$(xdg-mime query default ${MARKDOWN_MIME_TYPE} 2>/dev/null | head -n 1)"`,
+      "  fi",
+    )
+  } else {
+    lines.push('  echo "MIME_DEFAULT_READ_ONLY=yes"')
+  }
+  lines.push("fi")
+  return lines.join("\n")
+}
+
+/**
+ * Unit 29A: the row of the default app for Markdown files on Ubuntu. A PASS
+ * when x-editor is not the default after the install, or when it was the
+ * default before. A WARN when no app was the default before and x-editor is
+ * the default now (the install writes no default). A SKIP with no
+ * `xdg-mime`.
+ */
+export function evaluateMimeDefault(values) {
+  const check = MIME_DEFAULT_CHECK
+  if (values["MIME_DEFAULT_TOOL"] === "missing") {
+    return { check, status: "SKIP", evidence: "xdg-mime is not installed on this machine, so the install did not read the default app for .md files. The package xdg-utils has it." }
+  }
+  if (values["MIME_DEFAULT_BEFORE"] === undefined || values["MIME_DEFAULT_AFTER"] === undefined) {
+    return { check, status: "FAIL", evidence: `no ${values["MIME_DEFAULT_BEFORE"] === undefined ? "MIME_DEFAULT_BEFORE" : "MIME_DEFAULT_AFTER"} line from the install script` }
+  }
+  const before = values["MIME_DEFAULT_BEFORE"]
+  const after = values["MIME_DEFAULT_AFTER"]
+  const restored = values["MIME_DEFAULT_RESTORED"]
+  const final = values["MIME_DEFAULT_FINAL"] ?? after
+  const name = (value) => (value === "" ? "(none)" : value)
+  const readOnly = values["MIME_DEFAULT_READ_ONLY"] === "yes" ? " With --dest, the install only reads the default and never writes it." : ""
+  const restoreText = restored === undefined ? "" : restored === "failed" ? `, xdg-mime default ${name(before)} ${MARKDOWN_MIME_TYPE} failed` : `, put back with xdg-mime default ${restored} ${MARKDOWN_MIME_TYPE}, now ${name(final)}`
+  const facts = `default for ${MARKDOWN_MIME_TYPE} before ${name(before)}, after the install ${name(after)}${restoreText}.${readOnly}`
+  if (restored === "failed") return { check, status: "FAIL", evidence: facts }
+  if (final !== DESKTOP_FILE_NAME || before === DESKTOP_FILE_NAME) return { check, status: "PASS", evidence: facts }
+  if (before === "") {
+    return { check, status: "WARN", evidence: `WARN: ${facts} No app was the default before, so the install wrote no default, and x-editor shows as the default app now. Pick another app with Open With, Always use for this file type, if you want one.` }
+  }
+  return { check, status: "FAIL", evidence: facts }
 }
 
 // ---------------------------------------------------------------------------
@@ -450,6 +531,8 @@ export function buildInstallScript({ plan, builtPath, iconSource }) {
       'if [ -x "$TARGET" ]; then echo "INSTALLED_EXECUTABLE=yes"; else echo "INSTALLED_EXECUTABLE=no"; fi',
       'echo "INSTALLED_SHA256=$(sha256sum "$TARGET" | cut -d " " -f 1)"',
       `mkdir -p ${entry.folderExpr} ${entry.iconFolderExpr} || exit 65`,
+      // Unit 29A: the default app before the new entry, for the guard below.
+      buildMimeDefaultBeforeScript(),
       `cp ${quoteForShell(iconSource)} ${entry.iconExpr} || exit 66`,
       buildDesktopEntryScript({ appImageExpr: plan.targetExpr, iconExpr: entry.iconExpr, fileExpr: entry.fileExpr }),
       'if [ -e "$ENTRY_FILE" ] && ! cmp -s "$ENTRY_FILE" "$ENTRY_FILE.installing"; then',
@@ -460,8 +543,11 @@ export function buildInstallScript({ plan, builtPath, iconSource }) {
       'sed "s/^/DESKTOP_LINE=/" "$ENTRY_FILE"',
       // Unit 28D, D3: the cache of the MIME types of the folder of the entry,
       // so "Open With" lists x-editor at once. No sudo: only the folder of
-      // the user (or of --dest). The MIME defaults of the user do not change.
+      // the user (or of --dest). The guard after it keeps the default app.
       `if command -v update-desktop-database >/dev/null 2>&1 && [ -d ${entry.folderExpr} ]; then if update-desktop-database ${entry.folderExpr} >/dev/null 2>&1; then echo "DESKTOP_DATABASE=updated"; else echo "DESKTOP_DATABASE=failed"; fi; else echo "DESKTOP_DATABASE=not run, update-desktop-database is not installed"; fi`,
+      // Unit 29A: the new entry and the MIME cache can make x-editor the
+      // default app for Markdown files. The guard puts the old default back.
+      buildMimeDefaultAfterScript({ restore: entry.restoreDefault === true }),
       'if command -v desktop-file-validate >/dev/null 2>&1; then if OUT="$(desktop-file-validate "$ENTRY_FILE" 2>&1)"; then echo "DESKTOP_VALID=yes"; else echo "DESKTOP_VALID=no"; printf "%s\\n" "$OUT" | sed "s/^/DESKTOP_PROBLEM=/"; fi; else echo "DESKTOP_VALID=not checked, desktop-file-validate is not installed"; fi',
       'echo "ICON_FILE=$ICON_PATH"',
       'echo "ICON_SHA256=$(sha256sum "$ICON_PATH" | cut -d " " -f 1)"',

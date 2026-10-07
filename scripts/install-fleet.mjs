@@ -19,7 +19,10 @@
 //    unpacked `x-editor.app`, Ubuntu builds the AppImage. A build that fails
 //    with ENOTFOUND, EAI_AGAIN, or ETIMEDOUT runs one more time after 10 s.
 // 5. Install, one machine at a time: one backup of the replaced app, the
-//    new app, and on Ubuntu a desktop entry with the icon.
+//    new app, and on Ubuntu a desktop entry with the icon. Unit 29A: on
+//    Ubuntu, the install reads the default app for Markdown files before and
+//    after the entry (`xdg-mime query default text/markdown`), and puts the
+//    old default back when x-editor took it. With `--dest`, it only reads.
 // 5b. Unit 26B, right after each install: the Google OAuth client of File
 //    storage goes from the `.env` file of this Mac into
 //    `google-oauth-client.json` in the user data folder of the app, with
@@ -87,6 +90,8 @@ import {
   decideRunningAction,
   evaluateBackup,
   evaluateDesktopEntryInstall,
+  evaluateMimeDefault,
+  MIME_DEFAULT_CHECK,
   evaluateInstall,
   evaluateLaunchCheck,
   INSTALL_PHASE_DEPENDENCIES,
@@ -438,7 +443,7 @@ async function installApp(run, host, iconSha256) {
     "x-editor still does not run, or quits for --restart",
     "One backup of the replaced app",
     "Installed app matches the build, with the same app id and product name",
-    ...(plan?.platform === "linux" ? ["Desktop entry and icon written, the entry starts the installed AppImage and offers it for Markdown files"] : []),
+    ...(plan?.platform === "linux" ? ["Desktop entry and icon written, the entry starts the installed AppImage and offers it for Markdown files", MIME_DEFAULT_CHECK] : []),
     OAUTH_CLIENT_CHECK,
   ]
   if (skipIfBlocked(run, host, "install", checks)) {
@@ -478,7 +483,10 @@ async function installApp(run, host, iconSha256) {
   if (result.code !== 0) {
     addRow(run, host, "install", checks[1], values["BACKUP_MADE"] ? "PASS" : "FAIL", values["BACKUP_MADE"] ? evaluateBackup(values).evidence : processEvidence(result), [result])
     addRow(run, host, "install", checks[2], "FAIL", `${values["RESTORED_PREVIOUS"] === "yes" ? "the earlier app was put back. " : ""}${processEvidence(result)}`, [result])
-    if (plan.platform === "linux") addRow(run, host, "install", checks[3], "SKIP", "skipped: the install failed", [result])
+    if (plan.platform === "linux") {
+      addRow(run, host, "install", checks[3], "SKIP", "skipped: the install failed", [result])
+      addRow(run, host, "install", MIME_DEFAULT_CHECK, "SKIP", "skipped: the install failed", [result])
+    }
     addRow(run, host, "install", OAUTH_CLIENT_CHECK, "SKIP", "skipped: the install failed", [result])
     for (const check of launchCheckNames(plan.platform)) addRow(run, host, "launch", check, "SKIP", "skipped: the install failed")
     return
@@ -491,6 +499,9 @@ async function installApp(run, host, iconSha256) {
   if (plan.platform === "linux") {
     const entry = evaluateDesktopEntryInstall(result.stdout, values, { expectedIconSha256: iconSha256 })
     addRow(run, host, "install", entry.check, entry.status, entry.evidence, [result])
+    // Unit 29A: the default app for Markdown files stays as it was.
+    const mimeDefault = evaluateMimeDefault(values)
+    addRow(run, host, "install", mimeDefault.check, mimeDefault.status, mimeDefault.evidence, [result])
     const note = sandboxNote(values, host)
     if (note) {
       run.notes.push(note)

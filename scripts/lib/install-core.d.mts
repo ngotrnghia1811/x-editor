@@ -34,6 +34,9 @@ export interface DesktopEntryPlan {
   fileExpr: string
   iconFolderExpr: string
   iconExpr: string
+  // Unit 29A: true with no --dest, so the install can put the default app
+  // for Markdown files back.
+  restoreDefault: boolean
 }
 export interface InstallPlan {
   platform: "mac" | "linux"
@@ -85,6 +88,12 @@ export interface InstallRow {
 export declare function evaluateInstall(values: Record<string, string>, build: BuildFacts, plan: InstallPlan): InstallRow
 export declare function evaluateBackup(values: Record<string, string>): InstallRow
 export declare function evaluateDesktopEntryInstall(stdout: string, values: Record<string, string>, options: { expectedIconSha256: string | null }): InstallRow
+// Unit 29A: the default app for Markdown files on Ubuntu.
+export declare const MARKDOWN_MIME_TYPE: string
+export declare const MIME_DEFAULT_CHECK: string
+export declare function buildMimeDefaultBeforeScript(): string
+export declare function buildMimeDefaultAfterScript(options: { restore: boolean }): string
+export declare function evaluateMimeDefault(values: Record<string, string>): InstallRow
 export declare function sandboxNote(values: Record<string, string>, host: string): string | null
 export declare function appRunSandboxFallback(options: { entryOk: boolean; values: Record<string, string> }): string | null
 export declare function buildQuitScript(options: { pids: number[] }): string

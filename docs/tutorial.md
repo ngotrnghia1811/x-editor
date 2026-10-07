@@ -600,7 +600,7 @@ The desktop app opens a Markdown file that you pick in the system.
 
 - x-editor never writes to the file. To save the document as a file, use **Export Markdown**.
 - The file must end in `.md` or `.markdown`, hold UTF-8 text, and be 2 MB or less. Another file shows a message and makes no document.
-- x-editor stays the second choice for Markdown files on macOS. The default app does not change.
+- x-editor stays the second choice for Markdown files on macOS and on Ubuntu. The default app does not change.
 - The document syncs to your other machines like any document. The path of the file stays on this machine only.
 
 ## 29. Export as PDF

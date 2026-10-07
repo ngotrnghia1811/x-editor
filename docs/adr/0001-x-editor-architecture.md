@@ -536,6 +536,7 @@
 - **Rejected alternatives:**
   - Open the file in place and write changes back: the user asked to open the file, and a write needs a watcher and a conflict rule on three machines.
   - Rank Default or Owner on macOS: it can take over the default app for Markdown files.
+  - A desktop entry on Ubuntu with no guard (Unit 28D as built): the MIME cache of the folder of the user comes first, so x-editor took over the default app on `my-linux`. Unit 29A adds the guard of `pnpm install-fleet`, which puts the old default back with `xdg-mime default`.
   - The path in the synced index: another machine gets a path of this machine.
   - A PDF library in the page: a new dependency, and the print stylesheet of Chromium already gives the layout.
   - The Markdown source in the PDF of Source mode: a PDF is for a reader, and the source is for an editor.

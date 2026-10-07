@@ -402,7 +402,7 @@ document. `Mod+P`, then **Open page setup**, opens it.
 The desktop app opens `.md` and `.markdown` files from the system.
 
 - macOS: right-click a Markdown file in Finder, then **Open With**, then **x-editor**. x-editor does not take over the default app for Markdown files. To make x-editor the default, use **Get Info**, then **Open with**, then **Change All**.
-- Ubuntu: right-click a Markdown file in the file manager, then **Open With**, then **x-editor**. `pnpm install-fleet` writes the desktop entry with the Markdown type.
+- Ubuntu: right-click a Markdown file in the file manager, then **Open With**, then **x-editor**. `pnpm install-fleet` writes the desktop entry with the Markdown type, and keeps the default app for Markdown files that you chose.
 - The file becomes a new document, with the file name as its title, and a notice says: "Opened <name> as a new document. Changes stay in x-editor and do not change the file."
 - The same file, with no change, opens the same document again, and makes no copy. A file that changed since becomes a new document.
 - x-editor reads the file once. It never writes to the file. Use **Export Markdown** to save a file.

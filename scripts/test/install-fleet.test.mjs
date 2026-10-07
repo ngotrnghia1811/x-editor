@@ -50,6 +50,14 @@
 //     log folder of the machine, and the quit row names it. Fix A: the
 //     stack sample of macOS is in quit-sample.txt next to it, and the row
 //     names the 30 s limit on the clock.
+// Unit 29A, the default app for .md files on Ubuntu:
+// - Run 1 also proves that a --dest install only reads the default.
+// 15. An install with no --dest, and another app stays the default: PASS.
+// 16. An install with no --dest, and x-editor took the default: the script
+//     puts the old default back, and the row passes and names it.
+// 17. No app was the default before, and x-editor is the default after: a
+//     WARN row, and no default is written.
+// 18. The machine has no xdg-mime: a SKIP row with the reason.
 import assert from "node:assert/strict"
 import { spawn, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
@@ -71,6 +79,8 @@ const ICON_SHA256 = createHash("sha256").update(readFileSync(path.join(REPO_ROOT
 // reads the real `.env` file of this Mac.
 const FAKE_CLIENT_ID = "fake-harness-id.apps.googleusercontent.com"
 const FAKE_CLIENT_SECRET = "fake-harness-secret-0123456789"
+// Unit 29A: the row of the default app for .md files on Ubuntu.
+const MIME_DEFAULT_CHECK = "Default app for .md files kept"
 
 // One program for both names. It reads its own name to know which it is.
 // It refuses any host that does not start with `fake-`.
@@ -122,6 +132,22 @@ const quitFile = root + "/quit-done"
 const appRuns = process.env.FAKE_RUNNING === "1" && !existsSync(quitFile)
 const out = (lines) => console.log(lines.join("\n"))
 
+if (kind === "install") {
+  // Unit 29A: what the install script asks of the default app guard.
+  log({ event: "install-script", host, readsDefault: script.includes("xdg-mime query default text/markdown"), writesDefault: script.includes('xdg-mime default "$MIME_BEFORE" text/markdown') })
+}
+
+// Unit 29A: the lines of the default app guard, for each FAKE_MIME mode.
+function mimeLines(mode, writes) {
+  const gnome = "org.gnome.TextEditor.desktop"
+  if (mode === "no-xdg-mime") return ["MIME_DEFAULT_TOOL=missing"]
+  const readOnly = writes ? [] : ["MIME_DEFAULT_READ_ONLY=yes"]
+  if (mode === "taken" && writes) return ["MIME_DEFAULT_BEFORE=" + gnome, "MIME_DEFAULT_AFTER=x-editor.desktop", "MIME_DEFAULT_RESTORED=" + gnome, "MIME_DEFAULT_FINAL=" + gnome]
+  if (mode === "taken") return ["MIME_DEFAULT_BEFORE=" + gnome, "MIME_DEFAULT_AFTER=x-editor.desktop", ...readOnly]
+  if (mode === "none") return ["MIME_DEFAULT_BEFORE=", "MIME_DEFAULT_AFTER=x-editor.desktop", ...readOnly]
+  return ["MIME_DEFAULT_BEFORE=" + gnome, "MIME_DEFAULT_AFTER=" + gnome, ...readOnly]
+}
+
 if (kind === "preflight") {
   out(["UNAME_S=Linux", "UNAME_M=x86_64", "OS_VERSION=Ubuntu 24.04.5 LTS", "NODE_VERSION=v24.21.0", "PNPM_VERSION=12.5.1", "INSTALL_TMP=" + tmp])
 } else if (kind === "running-probe") {
@@ -166,6 +192,7 @@ if (kind === "preflight") {
     "DESKTOP_LINE=Icon=" + icon,
     "DESKTOP_LINE=StartupWMClass=x-editor",
     "DESKTOP_VALID=yes",
+    ...mimeLines(process.env.FAKE_MIME, script.includes('xdg-mime default "$MIME_BEFORE" text/markdown')),
     "ICON_FILE=" + icon,
     "ICON_SHA256=" + process.env.FAKE_ICON_SHA256,
     "USERNS_WORKS=no",
@@ -263,7 +290,7 @@ async function waitFor(condition, what) {
 
 // One run of install-fleet with the fake programs. `interruptAt` names the
 // kind of step at whose start the harness sends SIGINT, or null.
-async function runInstall(label, { extraArgs = [], running = false, runningAppImage = "", buildMs = 50, interruptAt = null, launch = "ok", build = "ok", envFile = "client" }) {
+async function runInstall(label, { extraArgs = [], running = false, runningAppImage = "", buildMs = 50, interruptAt = null, launch = "ok", build = "ok", envFile = "client", mime = "kept", dest = true }) {
   const result = { dir: null, output: "", exit: null, calls: [], summary: null }
   result.dir = mkdtempSync(path.join(os.tmpdir(), `x-editor-install-fleet-${label}-`))
   const binDir = path.join(result.dir, "bin")
@@ -296,6 +323,7 @@ async function runInstall(label, { extraArgs = [], running = false, runningAppIm
     FAKE_LAUNCH: launch,
     FAKE_ENV_CLIENT: envFile === "client" ? "yes" : "no",
     FAKE_BUILD: build,
+    FAKE_MIME: mime,
     // v1.0: the wait before the build retry, short for the harness.
     X_EDITOR_INSTALL_RETRY_DELAY_MS: "50",
     X_EDITOR_INSTALL_ENV_FILE: fakeEnv,
@@ -304,7 +332,8 @@ async function runInstall(label, { extraArgs = [], running = false, runningAppIm
     const found = spawnSync("sh", ["-c", `command -v ${name}`], { env, encoding: "utf-8" }).stdout.trim()
     assert.equal(found, path.join(binDir, name), `${name} must resolve to the fake program`)
   }
-  const child = spawn(process.execPath, [INSTALL_SCRIPT, "--host", HOST, "--dest", "/tmp/fake-dest", "--out", outDir, ...extraArgs], {
+  // Unit 29A: a run with no --dest still reaches only the fake host.
+  const child = spawn(process.execPath, [INSTALL_SCRIPT, "--host", HOST, ...(dest ? ["--dest", "/tmp/fake-dest"] : []), "--out", outDir, ...extraArgs], {
     cwd: REPO_ROOT,
     env,
     detached: true,
@@ -408,6 +437,13 @@ describeRun("a normal install", {}, ({ state, rows, kinds }) => {
     assert.match(launch[4].evidence, /renderers 1, with seccomp mode 2 and a namespace of their own 1/)
     assert.match(launch[2].evidence, /^0 TCP sockets of the app on port 17017/)
     assert.match(launch[3].evidence, /^client file copied at \/tmp\/fake-dest\/x-editor-user-data\/google-oauth-client\.json, app log: "\[desktop\] File storage uses the Google OAuth client from the user-data-file\.", login status file: client source=user-data-file, user data folder name=@x-editor\/desktop/)
+  })
+  test("with --dest, reads the default app for .md files and never writes it (Unit 29A)", () => {
+    const call = state().calls.find((entry) => entry.event === "install-script")
+    assert.deepEqual([call?.readsDefault, call?.writesDefault], [true, false])
+    const row = rows().find((candidate) => candidate.check === MIME_DEFAULT_CHECK)
+    assert.equal(row?.status, "PASS", JSON.stringify(row))
+    assert.equal(row?.evidence, "default for text/markdown before org.gnome.TextEditor.desktop, after the install org.gnome.TextEditor.desktop. With --dest, the install only reads the default and never writes it.")
   })
   test("keeps no copy of the app log and no stack sample after a quit in less than 5 s", () => {
     assert.equal(existsSync(path.join(state().logDir, HOST, "app.log")), false)
@@ -605,5 +641,45 @@ describeRun("the build fails with an error that is not a network error", { build
     assert.equal(build?.status, "FAIL")
     assert.doesNotMatch(build?.evidence ?? "", /retry/)
     assert.match(build?.evidence ?? "", /error TS1005/)
+  })
+})
+
+// Unit 29A: the default app for .md files on Ubuntu.
+describeRun("an install with no --dest, and another app stays the default", { dest: false }, ({ state, rows }) => {
+  test("sends the guard that can write the default, and passes the row with the default before and after", () => {
+    assert.deepEqual(state().exit, { code: 0, signal: null }, state().output)
+    const call = state().calls.find((entry) => entry.event === "install-script")
+    assert.deepEqual([call?.readsDefault, call?.writesDefault], [true, true])
+    const row = rows().find((candidate) => candidate.check === MIME_DEFAULT_CHECK)
+    assert.equal(row?.status, "PASS", JSON.stringify(row))
+    assert.equal(row?.evidence, "default for text/markdown before org.gnome.TextEditor.desktop, after the install org.gnome.TextEditor.desktop.")
+  })
+})
+
+describeRun("an install with no --dest, and x-editor took the default", { dest: false, mime: "taken" }, ({ state, rows }) => {
+  test("puts the old default back, and the row passes and names it", () => {
+    assert.deepEqual(state().exit, { code: 0, signal: null }, state().output)
+    const row = rows().find((candidate) => candidate.check === MIME_DEFAULT_CHECK)
+    assert.equal(row?.status, "PASS", JSON.stringify(row))
+    assert.equal(row?.evidence, "default for text/markdown before org.gnome.TextEditor.desktop, after the install x-editor.desktop, put back with xdg-mime default org.gnome.TextEditor.desktop text/markdown, now org.gnome.TextEditor.desktop.")
+  })
+})
+
+describeRun("no app was the default before the install", { dest: false, mime: "none" }, ({ state, rows }) => {
+  test("writes no default, marks the row WARN, and exits 0", () => {
+    assert.deepEqual(state().exit, { code: 0, signal: null }, state().output)
+    const row = rows().find((candidate) => candidate.check === MIME_DEFAULT_CHECK)
+    assert.equal(row?.status, "WARN", JSON.stringify(row))
+    assert.match(row?.evidence ?? "", /^WARN: default for text\/markdown before \(none\), after the install x-editor\.desktop\. No app was the default before, so the install wrote no default/)
+    assert.match(state().output, /RESULT: \d+ passed, 0 failed, 0 skipped, 1 warning\n/)
+  })
+})
+
+describeRun("the machine has no xdg-mime", { mime: "no-xdg-mime" }, ({ state, rows }) => {
+  test("marks the row SKIP with the reason, and exits 0", () => {
+    assert.deepEqual(state().exit, { code: 0, signal: null }, state().output)
+    const row = rows().find((candidate) => candidate.check === MIME_DEFAULT_CHECK)
+    assert.equal(row?.status, "SKIP", JSON.stringify(row))
+    assert.match(row?.evidence ?? "", /^xdg-mime is not installed on this machine/)
   })
 })

@@ -52,6 +52,10 @@ import {
   oauthClientFromEnvText,
   blockingRunning,
   parseRunningAppImages,
+  buildMimeDefaultAfterScript,
+  buildMimeDefaultBeforeScript,
+  evaluateMimeDefault,
+  MIME_DEFAULT_CHECK,
 } from "../../../scripts/lib/install-core.mjs"
 
 describe("parseInstallArgs (Unit 24A, D5)", () => {
@@ -811,3 +815,145 @@ describe("the certificate folder of the iPad web app (Unit 26C-1)", () => {
     }
   })
 })
+
+// Unit 29A: the user chose "Restore GNOME Text Editor". The install keeps
+// the default app for Markdown files on Ubuntu.
+describe("the default app for .md files (Unit 29A)", () => {
+  const GNOME = "org.gnome.TextEditor.desktop"
+  let dir: string
+  let bin: string
+  let state: string
+
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(os.tmpdir(), "x-editor-mime-default-test-"))
+    bin = path.join(dir, "bin")
+    mkdirSync(bin)
+    state = path.join(dir, "default")
+    // A fake `xdg-mime` that keeps the default in one file, so the test
+    // never reads or writes the MIME defaults of this machine.
+    writeFileSync(
+      path.join(bin, "xdg-mime"),
+      [
+        "#!/bin/sh",
+        'if [ "$1" = query ] && [ "$2" = default ] && [ "$3" = text/markdown ]; then [ -f "$FAKE_STATE" ] && cat "$FAKE_STATE"; exit 0; fi',
+        'if [ "$1" = default ] && [ "$3" = text/markdown ]; then printf "%s\\n" "$2" > "$FAKE_STATE"; echo "$2" >> "$FAKE_STATE.writes"; exit 0; fi',
+        "exit 2",
+      ].join("\n"),
+    )
+    chmodSync(path.join(bin, "xdg-mime"), 0o755)
+  })
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  // Runs the guard around a stand-in for the new entry and the MIME cache:
+  // `after` is the default that the cache gives after the entry, or null
+  // for no change. Returns the KEY=value lines, the default at the end, and
+  // the writes of `xdg-mime default`.
+  function guard(before: string | null, after: string | null, { restore = true, withTool = true } = {}) {
+    if (before !== null) writeFileSync(state, `${before}\n`)
+    const take = after === null ? ":" : `printf '%s\\n' ${JSON.stringify(after)} > "$FAKE_STATE"`
+    const script = ["set -u", buildMimeDefaultBeforeScript(), take, buildMimeDefaultAfterScript({ restore })].join("\n")
+    // With no tool, PATH holds only `head`, so `command -v xdg-mime` fails
+    // on Ubuntu too, where /usr/bin/xdg-mime exists.
+    let pathValue = `${bin}:${process.env["PATH"] ?? ""}`
+    if (!withTool) {
+      const only = path.join(dir, "only-head")
+      mkdirSync(only)
+      const head = execFileSync("sh", ["-c", "command -v head"], { encoding: "utf-8" }).trim()
+      writeFileSync(path.join(only, "head"), `#!/bin/sh\nexec ${head} "$@"\n`)
+      chmodSync(path.join(only, "head"), 0o755)
+      pathValue = only
+    }
+    const result = spawnSync("/bin/bash", ["-s"], { input: script, encoding: "utf-8", env: { PATH: pathValue, FAKE_STATE: state } })
+    const values = Object.fromEntries(
+      result.stdout
+        .split("\n")
+        .filter((line) => /^[A-Z_]+=/.test(line))
+        .map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]),
+    )
+    const end = existsSync(state) ? readFileSync(state, "utf-8").trim() : ""
+    const writes = existsSync(`${state}.writes`) ? readFileSync(`${state}.writes`, "utf-8").trim().split("\n") : []
+    return { code: result.status, values, end, writes }
+  }
+
+  it("puts the old default back when x-editor took it, and the row passes", () => {
+    const run = guard(GNOME, "x-editor.desktop")
+    expect(run.code).toBe(0)
+    expect(run.values).toEqual({ MIME_DEFAULT_BEFORE: GNOME, MIME_DEFAULT_AFTER: "x-editor.desktop", MIME_DEFAULT_RESTORED: GNOME, MIME_DEFAULT_FINAL: GNOME })
+    expect(run.end).toBe(GNOME)
+    expect(run.writes).toEqual([GNOME])
+    expect(evaluateMimeDefault(run.values)).toEqual({
+      check: MIME_DEFAULT_CHECK,
+      status: "PASS",
+      evidence: `default for text/markdown before ${GNOME}, after the install x-editor.desktop, put back with xdg-mime default ${GNOME} text/markdown, now ${GNOME}.`,
+    })
+  })
+
+  it("writes nothing when the default stays another app", () => {
+    const run = guard(GNOME, null)
+    expect(run.values).toEqual({ MIME_DEFAULT_BEFORE: GNOME, MIME_DEFAULT_AFTER: GNOME })
+    expect(run.writes).toEqual([])
+    expect(evaluateMimeDefault(run.values).status).toBe("PASS")
+  })
+
+  it("writes no default when no app was the default before, and the row is a WARN", () => {
+    const run = guard(null, "x-editor.desktop")
+    expect(run.values).toEqual({ MIME_DEFAULT_BEFORE: "", MIME_DEFAULT_AFTER: "x-editor.desktop" })
+    expect(run.writes).toEqual([])
+    const row = evaluateMimeDefault(run.values)
+    expect(row.status).toBe("WARN")
+    expect(row.evidence).toMatch(/^WARN: default for text\/markdown before \(none\), after the install x-editor\.desktop\. No app was the default before, so the install wrote no default/)
+  })
+
+  it("keeps x-editor when the user chose it before", () => {
+    const run = guard("x-editor.desktop", null)
+    expect(run.writes).toEqual([])
+    expect(evaluateMimeDefault(run.values).status).toBe("PASS")
+  })
+
+  it("only reads with --dest, even when the default changed", () => {
+    const run = guard(GNOME, "x-editor.desktop", { restore: false })
+    expect(run.values).toEqual({ MIME_DEFAULT_BEFORE: GNOME, MIME_DEFAULT_AFTER: "x-editor.desktop", MIME_DEFAULT_READ_ONLY: "yes" })
+    expect(run.writes).toEqual([])
+    expect(evaluateMimeDefault(run.values).status).toBe("FAIL")
+  })
+
+  it("skips the row with the reason when the machine has no xdg-mime", () => {
+    const run = guard(GNOME, null, { withTool: false })
+    expect(run.code).toBe(0)
+    expect(run.values).toEqual({ MIME_DEFAULT_TOOL: "missing" })
+    const row = evaluateMimeDefault(run.values)
+    expect(row.status).toBe("SKIP")
+    expect(row.evidence).toContain("xdg-mime is not installed on this machine")
+  })
+
+  it("fails the row when the restore fails, or when a line is missing", () => {
+    expect(evaluateMimeDefault({ MIME_DEFAULT_BEFORE: GNOME, MIME_DEFAULT_AFTER: "x-editor.desktop", MIME_DEFAULT_RESTORED: "failed" }).status).toBe("FAIL")
+    expect(evaluateMimeDefault({ MIME_DEFAULT_BEFORE: GNOME }).evidence).toBe("no MIME_DEFAULT_AFTER line from the install script")
+    expect(evaluateMimeDefault({}).status).toBe("FAIL")
+  })
+
+  it("reads the default before the new entry and checks it after the MIME cache, and writes it only with no --dest", () => {
+    const user = installPlan({ unameS: "Linux", dest: null })
+    const test = installPlan({ unameS: "Linux", dest: "/tmp/t" })
+    if (!user || !test) throw new Error("no plan")
+    expect(user.desktopEntry?.restoreDefault).toBe(true)
+    expect(test.desktopEntry?.restoreDefault).toBe(false)
+    const script = buildInstallScript({ plan: user, builtPath: "/tmp/b/x.AppImage", iconSource: "/tmp/b/icon.png" })
+    const beforeAt = script.indexOf("MIME_DEFAULT_BEFORE=")
+    const entryAt = script.indexOf('> "$ENTRY_FILE.installing"')
+    const cacheAt = script.indexOf("update-desktop-database ")
+    const afterAt = script.indexOf("MIME_DEFAULT_AFTER=")
+    expect(beforeAt).toBeGreaterThan(0)
+    expect(beforeAt).toBeLessThan(entryAt)
+    expect(cacheAt).toBeLessThan(afterAt)
+    expect(script).toContain('xdg-mime default "$MIME_BEFORE" text/markdown')
+    const testScript = buildInstallScript({ plan: test, builtPath: "/tmp/b/x.AppImage", iconSource: "/tmp/b/icon.png" })
+    expect(testScript).toContain("xdg-mime query default text/markdown")
+    expect(testScript).not.toContain("xdg-mime default ")
+    execFileSync("bash", ["-n"], { input: script })
+  })
+})
+

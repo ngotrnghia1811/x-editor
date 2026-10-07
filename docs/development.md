@@ -88,7 +88,7 @@ that every native binary exists on disk.
 | `pnpm verify-appimage` | Builds and checks the AppImage on the Ubuntu machine (29 rows). |
 | `pnpm build-appimage` | Builds the AppImage on the Ubuntu machine itself. |
 | `pnpm install-fleet` | Builds and installs the packaged app on all three machines. |
-| `pnpm install-fleet-harness` | Tests `install-fleet` with fake machines (50 tests). |
+| `pnpm install-fleet-harness` | Tests `install-fleet` with fake machines (63 tests). |
 | `node scripts/ipad-cert.mjs` | Makes the TLS certificate of the iPad web app with mkcert. |
 | `node scripts/check-drive-login.mjs` | Prints the File storage login state of the installed app on each machine, read-only, with no token. |
 
@@ -385,7 +385,7 @@ Unit 28C. ADR 0001, Decision 17, holds the reasons.
 
 Unit 28D. ADR 0001, Decision 18, holds the reasons.
 
-- File association (`packages/desktop/package.json`, `build.fileAssociations`): `.md` and `.markdown`, role `Editor`, rank `Alternate`, MIME type `text/markdown`. macOS gets `CFBundleDocumentTypes` in `Info.plist` with `LSHandlerRank = Alternate`, so x-editor shows in **Open With** and does not take over the default app. On Ubuntu, `pnpm install-fleet` writes the desktop entry with `MimeType=text/markdown;` and `Exec="<AppImage>" %F`, and runs `update-desktop-database` on the folder of the entry when the command exists (no `sudo`). The MIME defaults of the user do not change.
+- File association (`packages/desktop/package.json`, `build.fileAssociations`): `.md` and `.markdown`, role `Editor`, rank `Alternate`, MIME type `text/markdown`. macOS gets `CFBundleDocumentTypes` in `Info.plist` with `LSHandlerRank = Alternate`, so x-editor shows in **Open With** and does not take over the default app. On Ubuntu, `pnpm install-fleet` writes the desktop entry with `MimeType=text/markdown;` and `Exec="<AppImage>" %F`, and runs `update-desktop-database` on the folder of the entry when the command exists (no `sudo`). Unit 29A: the new entry and the MIME cache made x-editor the default app for Markdown files on `my-linux`, so the install now keeps the default app of the user (see [Install the app on all three machines](#install-the-app-on-all-three-machines)).
 - Single-instance lock (`main/index.ts`): `app.requestSingleInstanceLock()` before `ready`. A second start quits at once, and the first app gets its command line in `second-instance`, shows its window, and opens the files. Chromium keys the lock on the user data folder, so a start with another `--user-data-dir` runs next to the real app: `pnpm verify-desktop` and the launch check of `pnpm install-fleet` both ran next to the running real app on this Mac.
 - Paths (`main/opened-file.ts`, `main/open-file-electron.ts`): the `open-file` event of macOS (registered before `ready`), the command line of the first start, and the command line of `second-instance`. `filePathsFromArgv` skips `argv[0]`, every flag, and every argument with no extension (the app folder `.` of `electron .`), and turns a `file://` address into its path. `readOpenedFile` reads only a path that the system gave: an absolute path, a `.md` or `.markdown` name, a file (not a folder), at most 2 MB, and valid UTF-8 (`TextDecoder` with `fatal: true`). It never throws, and it answers the file or a message.
 - IPC: `open-file:ready` (the page asks, only from the top frame of the main window on the app page, `main/trusted-ipc.ts`) and `open-file:opened` (the main process sends each file). The queue (`OpenedFileQueue`) keeps the files until the page asks, and again after a reload. The page gets the name, the text, the SHA-256 of the bytes, and a key of the path (SHA-256 of a prefix and the real path). The path never reaches the page.
@@ -915,11 +915,12 @@ pnpm install-fleet
   - macOS (this Mac and `my-mini`): `/Applications/x-editor.app`.
   - Ubuntu (`my-linux`): `~/Applications/x-editor.AppImage`.
     - The desktop entry goes to `~/.local/share/applications/x-editor.desktop`, with `MimeType=text/markdown;` and `Exec="<AppImage>" %F`. The install then runs `update-desktop-database` on that folder, when the command exists.
+    - The default app for Markdown files stays as it was (Unit 29A, user choice "Restore GNOME Text Editor"). The install reads `xdg-mime query default text/markdown` before it writes the entry, and again after `update-desktop-database`. If another app was the default and `x-editor.desktop` is the default after, the install runs `xdg-mime default <old app> text/markdown`. If no app was the default before, the install writes no default.
     - The icon goes to `~/.local/share/icons/hicolor/512x512/apps/x-editor.png`.
 - Options:
   - `--host <name>` installs on one machine only: `local` for this Mac, `my-mini`, or `my-linux`.
   - `--dest <folder>` installs into another folder on every machine. Use it for a test.
-    - On Ubuntu, the desktop entry and the icon then go into `<folder>/share`.
+    - On Ubuntu, the desktop entry and the icon then go into `<folder>/share`. The install only reads the default app for Markdown files and never writes it.
   - `--restart` quits a running x-editor, installs, and starts it again.
   - `--out <dir>` moves the logs.
 - Phases, in order:
@@ -937,6 +938,7 @@ pnpm install-fleet
      - An app that is already at the target becomes one backup: `x-editor.app.previous` or `x-editor.AppImage.previous`. The install replaces an older backup.
      - macOS copies the app with `ditto`.
      - A table row makes sure that the installed app matches the build, with the same app id and product name. On macOS, the row names the version of the installed bundle.
+     - On Ubuntu, the row **Default app for .md files kept** names the default for `text/markdown` before and after the install, and the app that the install put back. It is a PASS when the default after is not `x-editor.desktop`, or when it was `x-editor.desktop` before. It is a WARN when no app was the default before and `x-editor.desktop` is the default after. It is a SKIP with the reason when the machine has no `xdg-mime`.
   6. Google OAuth client file, right after each install: `google-oauth-client.json` with mode 600 in the user data folder of the app (see [File storage](#the-google-oauth-client-of-the-desktop-app)).
      - The values come from `X_EDITOR_GOOGLE_CLIENT_ID` and `X_EDITOR_GOOGLE_CLIENT_SECRET` in the `.env` file of this Mac.
      - They go to each machine on stdin. The logs show `stdin: not logged`.
@@ -996,6 +998,7 @@ The test runs these cases:
 - Unit 26B: the Google OAuth client file goes to the fake machine on stdin, with the exact JSON of a fake `.env` file, and no log holds the values. A `.env` file with no client gives a SKIP row.
 - Unit 26B: the real app runs from an AppImage outside the `--dest` folder. The test install goes on and quits nothing.
 - Unit 26B-fix: the launch row of the OAuth client file passes in a normal install, is SKIP with no client in `.env`, and fails when the app finds no client file.
+- Unit 29A: the row **Default app for .md files kept**. An install with `--dest` reads the default and never writes it. An install with no `--dest` gives a PASS when another app stays the default, and a PASS that names the put-back app when x-editor took the default. No default before gives a WARN, and a machine with no `xdg-mime` gives a SKIP. The unit tests in `packages/hub/tests/install-core.test.ts` run the guard in `bash` with a fake `xdg-mime`.
 
 ## Machine setup
 
