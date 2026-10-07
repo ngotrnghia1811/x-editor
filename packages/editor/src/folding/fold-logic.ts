@@ -14,6 +14,13 @@ import type { Node as ProseNode } from "@milkdown/kit/prose/model"
 //   example) hides every block after its first one.
 // - A toggle block (`toggle_block`, Unit 28C) hides its body, that is,
 //   every block after its title.
+//
+// Unit 29A: a toggle block is closed unless this machine stores it as open
+// (the user chose "New toggle starts closed"). A heading or an item is open
+// unless this machine stores it as folded. So the set of keys of one
+// document holds the folded headings and items ("h:", "l:") and the open
+// toggles ("o:"). Each key names the state that differs from the default,
+// and a new toggle adds no key.
 
 export type FoldKind = "heading" | "item" | "toggle"
 
@@ -62,7 +69,29 @@ export function keyText(text: string): string {
   return text.replace(/\s+/g, " ").trim().slice(0, KEY_TEXT_LIMIT)
 }
 
-const KIND_PREFIX: Record<FoldKind, string> = { heading: "h", item: "l", toggle: "t" }
+// WHY "o" and not the "t" of Unit 28C: a "t:" key of a store from Unit 28C
+// names a closed toggle, and an "o:" key names an open one.
+// `parseStoredFolds` reads the old keys apart, for the migration.
+const KIND_PREFIX: Record<FoldKind, string> = { heading: "h", item: "l", toggle: "o" }
+const LEGACY_TOGGLE_PREFIX = "t:"
+
+// True when `key` names a toggle block.
+export function isToggleKey(key: string): boolean {
+  return key.startsWith(`${KIND_PREFIX.toggle}:`)
+}
+
+// True when the block hides its body or its section now. `keys` is the set
+// of keys of the document (see above).
+export function isClosed(target: FoldTarget, keys: ReadonlySet<string>): boolean {
+  return target.kind === "toggle" ? !keys.has(target.key) : keys.has(target.key)
+}
+
+// The keys after the block opens: a toggle gains its key, a heading or an
+// item loses it.
+export function openTarget(keys: Set<string>, key: string): void {
+  if (isToggleKey(key)) keys.add(key)
+  else keys.delete(key)
+}
 
 // The key of a block: its kind, its text, and its place among the blocks
 // of the same kind with the same text, counted from 0 from the start of
@@ -188,11 +217,12 @@ export function foldTargets(doc: ProseNode): FoldTarget[] {
   return targets
 }
 
-// The ranges that the folds in `folded` hide, sorted and merged.
+// The ranges that the closed blocks hide, sorted and merged. `folded` is
+// the set of keys of the document (see the top of this file).
 export function hiddenRanges(targets: readonly FoldTarget[], folded: ReadonlySet<string>): Range[] {
   const ranges: Range[] = []
   for (const target of targets) {
-    if (folded.has(target.key)) ranges.push(...target.hidden)
+    if (isClosed(target, folded)) ranges.push(...target.hidden)
   }
   ranges.sort((left, right) => left.from - right.from || right.to - left.to)
   const merged: Range[] = []
@@ -232,12 +262,12 @@ export function targetAt(targets: readonly FoldTarget[], pos: number): FoldTarge
   return best
 }
 
-// The folds to take away so that `pos` shows: every folded target that
-// hides it, the outer ones too.
+// The blocks to open so that `pos` shows: every closed target that hides
+// it, the outer ones too. `openTarget` opens each key.
 export function foldsHiding(targets: readonly FoldTarget[], folded: ReadonlySet<string>, pos: number): string[] {
   const keys: string[] = []
   for (const target of targets) {
-    if (!folded.has(target.key)) continue
+    if (!isClosed(target, folded)) continue
     if (target.hidden.some((range) => pos >= range.from && pos < range.to)) keys.push(target.key)
   }
   return keys
@@ -248,16 +278,17 @@ export function foldsHiding(targets: readonly FoldTarget[], folded: ReadonlySet<
 export function outermostFoldHiding(targets: readonly FoldTarget[], folded: ReadonlySet<string>, pos: number): FoldTarget | null {
   let best: FoldTarget | null = null
   for (const target of targets) {
-    if (!folded.has(target.key)) continue
+    if (!isClosed(target, folded)) continue
     if (!target.hidden.some((range) => pos > range.from && pos < range.to)) continue
     if (best === null || target.pos < best.pos) best = target
   }
   return best
 }
 
-// The folded keys after an edit. `mapPos` maps a position of the old
-// document to the new one, or gives null when the edit deleted the block.
-// A folded block that the edit kept takes its new key (the user edited its
+// The keys after an edit. `mapPos` maps a position of the old document to
+// the new one, or gives null when the edit deleted the block. A block with
+// a key (a folded heading or item, an open toggle) that the edit kept
+// takes its new key (the user edited its
 // text, or added a block with the same text above it), when the block at
 // its new place has the same kind. A key whose block the edit replaced
 // stays in the set: a document that loads after the editor starts
@@ -293,8 +324,8 @@ export function headingKeys(targets: readonly FoldTarget[]): string[] {
   return targets.filter((target) => target.kind === "heading").map((target) => target.key)
 }
 
-// The fold store of one document on this machine: the keys of the folded
-// blocks, in `localStorage` under `x-editor.folds.<document id>`.
+// The fold store of one document on this machine: the set of keys (see the
+// top of this file), in `localStorage` under `x-editor.folds.<document id>`.
 export const FOLD_STORAGE_PREFIX = "x-editor.folds."
 
 // The most keys that one document keeps. WHY a limit: a key of a block that
@@ -302,19 +333,60 @@ export const FOLD_STORAGE_PREFIX = "x-editor.folds."
 // The oldest keys go first.
 export const MAX_STORED_FOLDS = 500
 
-export function parseStoredFolds(raw: string | null): string[] {
-  if (raw === null) return []
+// Unit 29A: the stored text is `{"v":2,"keys":[...]}`. Unit 28C stored a
+// plain list, in which a toggle was open unless a "t:" key named it closed.
+export const FOLD_STORE_VERSION = 2
+
+export interface StoredFolds {
+  readonly keys: readonly string[]
+  // The "t:" keys of a list from Unit 28C (closed toggles), or null for a
+  // store of this version. `legacyOpenToggles` turns them into "o:" keys.
+  readonly legacyClosedToggles: readonly string[] | null
+}
+
+const EMPTY_STORE: StoredFolds = { keys: [], legacyClosedToggles: null }
+
+function cleanKeys(value: readonly unknown[]): string[] {
+  return value.filter((entry): entry is string => typeof entry === "string" && entry.length > 0 && entry.length <= 400).slice(-MAX_STORED_FOLDS)
+}
+
+export function parseStoredFolds(raw: string | null): StoredFolds {
+  if (raw === null) return EMPTY_STORE
   try {
     const value: unknown = JSON.parse(raw)
-    if (!Array.isArray(value)) return []
-    return value.filter((entry): entry is string => typeof entry === "string" && entry.length > 0 && entry.length <= 400).slice(-MAX_STORED_FOLDS)
+    if (Array.isArray(value)) {
+      const keys = cleanKeys(value)
+      return { keys: keys.filter((key) => !key.startsWith(LEGACY_TOGGLE_PREFIX)), legacyClosedToggles: keys.filter((key) => key.startsWith(LEGACY_TOGGLE_PREFIX)) }
+    }
+    if (typeof value === "object" && value !== null && (value as { v?: unknown }).v === FOLD_STORE_VERSION && Array.isArray((value as { keys?: unknown }).keys)) {
+      return { keys: cleanKeys((value as { keys: unknown[] }).keys), legacyClosedToggles: null }
+    }
+    return EMPTY_STORE
   } catch {
-    return []
+    return EMPTY_STORE
   }
 }
 
-// The stored text, or null when no block is folded (the key goes away).
+// The stored text, or null when no key is left (the key of the store goes
+// away).
 export function serializeFolds(keys: Iterable<string>): string | null {
   const list = [...keys].slice(-MAX_STORED_FOLDS)
-  return list.length === 0 ? null : JSON.stringify(list)
+  return list.length === 0 ? null : JSON.stringify({ v: FOLD_STORE_VERSION, keys: list })
+}
+
+// The migration of a store from Unit 28C: each toggle of the document that
+// no "t:" key named closed was open, so it gets its "o:" key and stays open.
+// A toggle that a "t:" key named stays closed with no key.
+export function legacyOpenToggles(targets: readonly FoldTarget[], legacyClosed: ReadonlySet<string>): string[] {
+  return targets
+    .filter((target) => target.kind === "toggle" && !legacyClosed.has(`${LEGACY_TOGGLE_PREFIX}${target.key.slice(KIND_PREFIX.toggle.length + 1)}`))
+    .map((target) => target.key)
+}
+
+// True when the document holds more than the one empty paragraph that the
+// editor shows before the Yjs document binds. The migration waits for this,
+// because it needs the toggles of the document.
+export function hasContent(doc: ProseNode): boolean {
+  const first = doc.firstChild
+  return doc.childCount > 1 || (first !== null && (first.type.name !== "paragraph" || first.content.size > 0))
 }

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Toggle blocks start closed (unit 29A)
+
+- Change (user choice "New toggle starts closed"): a new toggle block starts closed, with the cursor in its title. Enter in the title opens it and puts the cursor in the body. A toggle block from an import, a paste, or another machine starts closed too.
+- The fold store of each document moves to a new format, which holds the open toggles. A toggle that was open before the update stays open, and a closed one stays closed.
+- 1 row more in `node scripts/verify-blocks-browser.mjs` (20 rows), and 2 rows more in `pnpm verify-desktop` (151 rows).
+
 ### Open a Markdown file from Finder, Export as PDF, and Spelling (unit 28D)
 
 - New (user choice D3 "open .md from Finder"): the desktop app opens a `.md` or `.markdown` file from Finder (macOS) or from the file manager (Ubuntu), with **Open With**. The file becomes a new document with the file name as its title, and a notice says that changes stay in x-editor and do not change the file. The same unchanged file opens the same document again. x-editor is an **Alternate** app for Markdown files on macOS, so the default app does not change.

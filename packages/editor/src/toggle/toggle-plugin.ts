@@ -1,10 +1,8 @@
 import { editorViewCtx } from "@milkdown/kit/core"
 import type { Ctx, MilkdownPlugin } from "@milkdown/kit/ctx"
 import { InputRule } from "@milkdown/kit/prose/inputrules"
-import { TextSelection } from "@milkdown/kit/prose/state"
 import { $inputRule, $useKeymap } from "@milkdown/kit/utils"
-import { TOGGLE_BLOCK_NAME } from "../folding/fold-logic"
-import { insertToggle, newToggle, toggleTitleBackspace, toggleTitleEnter } from "./toggle-commands"
+import { insertToggle, toggleTitleBackspace, toggleTitleEnter, typedToggle } from "./toggle-commands"
 import { toggleSchemaPlugins } from "./toggle-schema"
 
 // Unit 28C: the keys and the typed rule of the toggle block.
@@ -31,26 +29,7 @@ export const toggleKeymap = $useKeymap("xEditorToggleKeymap", {
 // becomes the title.
 export const TOGGLE_INPUT_PATTERN = /^>>\s$/
 
-export const toggleInputRule = $inputRule(
-  () =>
-    new InputRule(TOGGLE_INPUT_PATTERN, (state, _match, start, end) => {
-      const $start = state.doc.resolve(start)
-      const paragraph = $start.parent
-      if (paragraph.type.name !== "paragraph" || $start.parentOffset !== 0) return null
-      const parentDepth = $start.depth - 1
-      const index = $start.index(parentDepth)
-      const container = $start.node(parentDepth)
-      const toggleType = state.schema.nodes[TOGGLE_BLOCK_NAME]
-      if (!toggleType || !container.canReplaceWith(index, index + 1, toggleType)) return null
-      const rest = paragraph.textBetween(end - start, paragraph.content.size)
-      const toggle = newToggle(state, rest)
-      if (!toggle) return null
-      const at = $start.before()
-      const tr = state.tr.replaceWith(at, at + paragraph.nodeSize, toggle)
-      tr.setSelection(TextSelection.create(tr.doc, at + 2))
-      return tr
-    }),
-)
+export const toggleInputRule = $inputRule(() => new InputRule(TOGGLE_INPUT_PATTERN, (state, _match, start, end) => typedToggle(state, start, end)))
 
 // The slash menu item and the palette command call this.
 export function insertToggleBlock(ctx: Ctx): boolean {

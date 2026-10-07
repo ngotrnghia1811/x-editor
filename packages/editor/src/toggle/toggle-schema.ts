@@ -10,7 +10,9 @@ import { TOGGLE_BLOCK_SPEC, TOGGLE_TITLE_SPEC } from "./toggle-spec"
 // blocks. The user asked for it with the folds ("Add a Toggle block too").
 // The open state is a view state of this machine, like a fold
 // (`folding/fold-plugin.ts`), so the node has no attribute for it, and the
-// Yjs document and the Markdown never hold it.
+// Yjs document and the Markdown never hold it. Unit 29A: a toggle is closed
+// unless this machine stored it as open, so a new toggle, a pasted or
+// imported `<details>`, and a toggle from another machine start closed.
 //
 export const toggleTitleSchema = $nodeSchema(TOGGLE_TITLE_NAME, () => ({
   ...TOGGLE_TITLE_SPEC,

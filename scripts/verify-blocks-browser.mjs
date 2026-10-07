@@ -11,11 +11,14 @@
 // numbers, the marker, the export, the fold after a reload and not on the
 // second page, the key and the palette commands, the caret rule, the find
 // panel and Go to heading in a fold, a list item fold, the toggle block
-// (slash menu, Enter, Backspace, sync, export, import, the Source view), the
+// (slash menu, a new toggle starts closed with the caret in its title, Enter,
+// Backspace, sync, export, import, the Source view, the migration of a fold
+// store from Unit 28C), the
 // indent guides and their options, the colours in all 14 themes, Page
 // setup (values, reload, Reset all, toolbar one row at 1200 px, no
 // sideways scroll), print, and no console error.
-// WebKit rows, iPad Pro 11 profile over https: a fold and a toggle by tap,
+// WebKit rows, iPad Pro 11 profile over https: a fold and a toggle by tap
+// (a toggle from another client starts closed),
 // the arrows on a touch screen, Page setup at the widest values with no
 // sideways scroll, the Source view round trip of a toggle, and no console
 // error.
@@ -183,6 +186,19 @@ async function pressArrow(page, locator, { tap = false } = {}) {
   }
   await sleep(300)
   return true
+}
+
+// Unit 29A: the state of the first toggle block ("open" or "closed", from
+// the decoration of the fold plugin) and the place of the caret ("title",
+// "body", or "outside").
+function toggleFacts(page) {
+  return page.evaluate(() => {
+    const toggle = document.querySelector("#editor-root .x-toggle")
+    const anchor = window.getSelection()?.anchorNode ?? null
+    const element = anchor ? (anchor.nodeType === Node.ELEMENT_NODE ? anchor : anchor.parentElement) : null
+    const caret = element?.closest(".x-toggle-title") ? "title" : element?.closest(".x-toggle") ? "body" : "outside"
+    return { state: toggle?.getAttribute("data-x-fold") ?? null, caret }
+  })
 }
 
 function paletteRows(page) {
@@ -423,7 +439,7 @@ async function main() {
         gammaAfter !== undefined &&
         gammaBefore !== undefined &&
         Number(gammaAfter.split("@")[1]) < Number(gammaBefore.split("@")[1]) &&
-        stored === '["h:Alpha#0"]',
+        stored === '{"v":2,"keys":["h:Alpha#0"]}',
       `synced ${syncedA}/${syncedB}, before ${JSON.stringify(startBlocks)}, after ${JSON.stringify(foldedBlocks)}, marker ${JSON.stringify(marker)}, numbers before ${JSON.stringify(numbersBefore)}, after ${JSON.stringify(numbersAfter)}, stored ${stored}`,
     )
 
@@ -507,8 +523,10 @@ async function main() {
       `items that show ${JSON.stringify(subShown)}, marker ${JSON.stringify(itemMarker)}`,
     )
 
-    // 7. The toggle block: the slash menu, the title, Enter, the body, the
-    // sync to the second page, and a close that stays on this page.
+    // 7. The toggle block: the slash menu, a new toggle starts closed with
+    // the caret in its title, Enter opens it and goes into the body, the sync
+    // to the second page (closed there), and an open and a close that stay on
+    // their own page.
     const toggleRoom = await newDocument(page, "Toggle check")
     await page.keyboard.type("Before the toggle")
     await page.keyboard.press("Enter")
@@ -517,8 +535,11 @@ async function main() {
     const slashItems = await page.evaluate(() => [...document.querySelectorAll(".milkdown-slash-menu li")].map((item) => item.textContent?.trim()))
     await page.keyboard.press("Enter")
     await sleep(300)
+    const toggleNew = await toggleFacts(page)
     await page.keyboard.type("Toggle title")
     await page.keyboard.press("Enter")
+    await sleep(200)
+    const toggleEntered = await toggleFacts(page)
     await page.keyboard.type("Hidden body text")
     await sleep(500)
     const toggleShape = await page.evaluate(() => {
@@ -532,20 +553,53 @@ async function main() {
         return toggle && toggle.textContent?.includes("Hidden body text") ? { title: toggle.querySelector(".x-toggle-title")?.textContent } : null
       }),
     10000)
+    const bodyHeight = (target) =>
+      target.evaluate(() => {
+        const body = document.querySelector("#editor-root .x-toggle > p")
+        return body ? body.getBoundingClientRect().height : null
+      })
+    const closedThereFirst = (await bodyHeight(pageB)) === 0
     await pressArrow(page, page.locator("#editor-root .x-toggle").first())
-    const closedHere = await page.evaluate(() => {
-      const body = document.querySelector("#editor-root .x-toggle > p")
-      return body ? body.getBoundingClientRect().height === 0 : null
-    })
-    const openThere = await pageB.evaluate(() => {
-      const body = document.querySelector("#editor-root .x-toggle > p")
-      return body ? body.getBoundingClientRect().height > 0 : null
-    })
+    await pressArrow(pageB, pageB.locator("#editor-root .x-toggle").first())
+    const closedHere = (await bodyHeight(page)) === 0
+    const openThere = ((await bodyHeight(pageB)) ?? 0) > 0
     await page.screenshot({ path: path.join(outDir, "blocks-toggle-chromium.png") })
     add(
-      "The slash menu has Toggle. Enter in the title goes into the body. The toggle syncs to a second client. A click on its arrow closes it here and not there",
-      slashItems.includes("Toggle") && toggleShape?.title === "Toggle title" && JSON.stringify(toggleShape?.body) === '["Hidden body text"]' && synced?.title === "Toggle title" && closedHere === true && openThere === true,
-      `slash ${JSON.stringify(slashItems)}, shape ${JSON.stringify(toggleShape)}, second page ${JSON.stringify(synced)}, closed here ${closedHere}, open there ${openThere}`,
+      "The slash menu has Toggle. A new toggle starts closed with the caret in its title. Enter in the title opens it and goes into the body. The toggle syncs to a second client and starts closed there. A click on its arrow here closes it here, and a click there opens it there",
+      slashItems.includes("Toggle") &&
+        toggleNew.state === "closed" &&
+        toggleNew.caret === "title" &&
+        toggleEntered.state === "open" &&
+        toggleEntered.caret === "body" &&
+        toggleShape?.title === "Toggle title" &&
+        JSON.stringify(toggleShape?.body) === '["Hidden body text"]' &&
+        synced?.title === "Toggle title" &&
+        closedThereFirst &&
+        closedHere &&
+        openThere,
+      `slash ${JSON.stringify(slashItems)}, new ${JSON.stringify(toggleNew)}, after Enter ${JSON.stringify(toggleEntered)}, shape ${JSON.stringify(toggleShape)}, second page ${JSON.stringify(synced)}, closed there first ${closedThereFirst}, closed here ${closedHere}, open there ${openThere}`,
+    )
+
+    // 7b. Unit 29A: the migration of a fold store from Unit 28C (a plain
+    // list, in which a toggle with no "t:" key was open). The second page
+    // keeps its toggle open after a reload with an old list, and closed with
+    // an old list that names it.
+    const migrateWith = async (list) => {
+      await pageB.evaluate(({ room, value }) => localStorage.setItem(`x-editor.folds.${room}`, value), { room: toggleRoom, value: list })
+      await pageB.reload()
+      await pageB.locator("#editor-root .x-toggle").first().waitFor({ timeout: TIMEOUT_MS })
+      await sleep(600)
+      return { facts: await toggleFacts(pageB), stored: await pageB.evaluate((room) => localStorage.getItem(`x-editor.folds.${room}`), toggleRoom) }
+    }
+    const oldOpen = await migrateWith('["h:Other#0"]')
+    const oldClosed = await migrateWith('["t:Toggle title#0"]')
+    add(
+      "A fold store from Unit 28C keeps the state of each toggle: a toggle that the old list did not name stays open, a toggle that it named stays closed, and the store moves to the new format",
+      oldOpen.facts.state === "open" &&
+        oldOpen.stored === '{"v":2,"keys":["h:Other#0","o:Toggle title#0"]}' &&
+        oldClosed.facts.state === "closed" &&
+        (oldClosed.stored === null || oldClosed.stored === '{"v":2,"keys":[]}'),
+      `old list with no t: key ${JSON.stringify(oldOpen)}, old list with the t: key ${JSON.stringify(oldClosed)}`,
     )
 
     // 8. Export, Copy, import, and the Source view of a toggle.
@@ -555,6 +609,7 @@ async function main() {
       const toggle = document.querySelector("#editor-root .x-toggle")
       return toggle ? `${toggle.querySelector(".x-toggle-title")?.textContent}|${[...toggle.children].slice(1).map((child) => child.textContent).join("|")}` : null
     })
+    const importedState = (await toggleFacts(page)).state
     await page.getByRole("radio", { name: "Source" }).click()
     const source = await waitUntil(async () => {
       const text = await sourceText(page)
@@ -573,21 +628,26 @@ async function main() {
     })
     const rawHtml = await page.evaluate(() => document.querySelector("#editor-root .ProseMirror")?.textContent?.includes("<details>") ?? false)
     add(
-      "A toggle exports as <details>, <summary>, the body, </details>. The import of that file gives a toggle. An edit of its body in the Source view keeps the toggle, with no note and no raw HTML",
+      "A toggle exports as <details>, <summary>, the body, </details>. The import of that file gives a toggle that starts closed. An edit of its body in the Source view keeps the toggle, with no note and no raw HTML",
       toggleExport === "Before the toggle\n\n<details>\n<summary>Toggle title</summary>\n\nHidden body text\n\n</details>\n" &&
         importedRoom !== toggleRoom &&
         importedShape === "Toggle title|Hidden body text" &&
+        importedState === "closed" &&
         source === toggleExport &&
         afterSource === "Toggle title|Hidden body text plus source" &&
         status === "" &&
         !rawHtml,
-      `export ${JSON.stringify(toggleExport)}, imported ${JSON.stringify(importedShape)}, source ${JSON.stringify(source)}, after the source edit ${JSON.stringify(afterSource)}, note ${JSON.stringify(status)}, raw HTML ${rawHtml}`,
+      `export ${JSON.stringify(toggleExport)}, imported ${JSON.stringify(importedShape)} (${importedState}), source ${JSON.stringify(source)}, after the source edit ${JSON.stringify(afterSource)}, note ${JSON.stringify(status)}, raw HTML ${rawHtml}`,
     )
 
     // 9. Backspace at the start of an empty title keeps the body.
     await newDocument(page, "Toggle backspace")
     await page.keyboard.type(">> ")
+    await sleep(200)
+    const typedNew = await toggleFacts(page)
     await page.keyboard.press("Enter")
+    await sleep(200)
+    const typedEntered = await toggleFacts(page)
     await page.keyboard.type("kept body")
     // A short pause, the way a person pauses: an ArrowUp at once after
     // the last key ran before the editor read the typed text.
@@ -599,9 +659,9 @@ async function main() {
     await sleep(300)
     const afterBackspace = await page.evaluate(() => ({ toggles: document.querySelectorAll("#editor-root .x-toggle").length, blocks: [...document.querySelectorAll("#editor-root .ProseMirror > p")].map((p) => p.textContent) }))
     add(
-      "The typed rule \">> \" makes a toggle. Backspace at the start of its empty title takes the toggle away and keeps the body as a paragraph",
-      beforeBackspace === 1 && afterBackspace.toggles === 0 && afterBackspace.blocks.includes("kept body"),
-      `toggles before ${beforeBackspace}, after ${JSON.stringify(afterBackspace)}`,
+      "The typed rule \">> \" makes a toggle that starts closed with the caret in its title. Enter opens it and goes into the body. Backspace at the start of its empty title takes the toggle away and keeps the body as a paragraph",
+      typedNew.state === "closed" && typedNew.caret === "title" && typedEntered.state === "open" && typedEntered.caret === "body" && beforeBackspace === 1 && afterBackspace.toggles === 0 && afterBackspace.blocks.includes("kept body"),
+      `new ${JSON.stringify(typedNew)}, after Enter ${JSON.stringify(typedEntered)}, toggles before ${beforeBackspace}, after ${JSON.stringify(afterBackspace)}`,
     )
 
     // 10. The indent guides and their options.
@@ -782,8 +842,9 @@ async function main() {
     await ipadPage.goto(`${webOrigin}/?room=${toggleRoom}`, { timeout: TIMEOUT_MS })
     await ipadPage.waitForSelector("#editor-root .x-toggle", { timeout: TIMEOUT_MS })
     await sleep(500)
+    const ipadClosedFirst = await ipadPage.evaluate(() => document.querySelector("#editor-root .x-toggle")?.classList.contains("x-folded") ?? null)
     await pressArrow(ipadPage, ipadPage.locator("#editor-root .x-toggle").first(), { tap: true })
-    const ipadClosed = await ipadPage.evaluate(() => document.querySelector("#editor-root .x-toggle")?.classList.contains("x-folded") ?? null)
+    const ipadOpen = await ipadPage.evaluate(() => document.querySelector("#editor-root .x-toggle")?.classList.contains("x-folded") === false)
     await ipadPage.getByRole("radio", { name: "Source" }).tap()
     const ipadSource = await waitUntil(async () => {
       const text = await sourceText(ipadPage)
@@ -791,9 +852,9 @@ async function main() {
     }, 8000)
     await ipadPage.getByRole("radio", { name: "Editor" }).tap()
     add(
-      "WebKit iPad: a tap on the arrow of a toggle closes it, and the Source view shows the toggle as <details> with its <summary>",
-      ipadClosed === true && ipadSource !== null,
-      `closed ${ipadClosed}, source ${JSON.stringify(ipadSource)}`,
+      "WebKit iPad: a toggle from another client starts closed, a tap on its arrow opens it, and the Source view shows the toggle as <details> with its <summary>",
+      ipadClosedFirst === true && ipadOpen && ipadSource !== null,
+      `closed at the start ${ipadClosedFirst}, open after the tap ${ipadOpen}, source ${JSON.stringify(ipadSource)}`,
     )
 
     await ipadPage.evaluate(() => localStorage.setItem("x-editor.page-setup", JSON.stringify({ fullWidth: true, sideMargin: 96, fontSize: 24, lineSpacing: 2.4, paragraphSpacing: 24, letterSpacing: 0.2 })))

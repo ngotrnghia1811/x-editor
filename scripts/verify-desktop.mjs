@@ -2849,6 +2849,19 @@ function readVisibleBlocks(page) {
   )
 }
 
+// Unit 29A: the state of the first toggle block ("open" or "closed", from
+// the decoration of the fold plugin) and the place of the caret ("title",
+// "body", or "outside").
+function readToggleFacts(page) {
+  return page.evaluate(() => {
+    const toggle = document.querySelector("#editor-root .x-toggle")
+    const anchor = window.getSelection()?.anchorNode ?? null
+    const element = anchor ? (anchor.nodeType === Node.ELEMENT_NODE ? anchor : anchor.parentElement) : null
+    const caret = element?.closest(".x-toggle-title") ? "title" : element?.closest(".x-toggle") ? "body" : "outside"
+    return { state: toggle?.getAttribute("data-x-fold") ?? null, caret }
+  })
+}
+
 // Unit 28C: a click on the arrow of a block, left of its first line.
 async function clickFoldArrow(page, locator) {
   const point = await locator.evaluate((element) => {
@@ -2957,8 +2970,11 @@ async function runBlocksChecks(rows, page, hub) {
   await page.keyboard.press("Enter")
   await runPaletteCommand(page, ">Insert toggle block")
   await new Promise((resolve) => setTimeout(resolve, 300))
+  const toggleNew = await readToggleFacts(page)
   await page.keyboard.type("Toggle title")
   await page.keyboard.press("Enter")
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  const toggleEntered = await readToggleFacts(page)
   await page.keyboard.type("Toggle body")
   let toggleHub = ""
   await waitForAsync(async () => {
@@ -2975,11 +2991,34 @@ async function runBlocksChecks(rows, page, hub) {
   const imported = await readVisibleBlocks(page)
   addResult(
     rows,
+    "Toggle block: Insert toggle block makes a toggle that starts closed with the caret in its title, and Enter in the title opens it and goes into the body",
+    toggleNew.state === "closed" && toggleNew.caret === "title" && toggleEntered.state === "open" && toggleEntered.caret === "body",
+    `after Insert toggle block=${JSON.stringify(toggleNew)}, after Enter=${JSON.stringify(toggleEntered)}`,
+  )
+  addResult(
+    rows,
     "Toggle block: Insert toggle block makes a toggle, its title and body reach the hub (the second client), Export writes <details><summary>, and the import of that file gives a toggle again",
     toggleHub.includes("<toggle_title>Toggle title</toggle_title>") &&
       toggleExport === "Before\n\n<details>\n<summary>Toggle title</summary>\n\nToggle body\n\n</details>\n" &&
       JSON.stringify(imported.filter((text, index) => text !== "" || index < imported.length - 1)) === JSON.stringify(["Before", "toggle:Toggle title"]),
     `hub fragment=${JSON.stringify(toggleHub.slice(0, 300))}, export=${JSON.stringify(toggleExport)}, imported blocks=${JSON.stringify(imported)}`,
+  )
+
+  // 4b. Unit 29A: the typed rule ">> " makes a toggle that starts closed
+  // with the caret in its title, and Enter opens it.
+  await newTitledDocument(page, "Verify Typed Toggle", "")
+  await page.keyboard.type(">> ")
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  const typedNew = await readToggleFacts(page)
+  await page.keyboard.type("Typed title")
+  await page.keyboard.press("Enter")
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  const typedEntered = await readToggleFacts(page)
+  addResult(
+    rows,
+    'Toggle block: the typed rule ">> " makes a toggle that starts closed with the caret in its title, and Enter in the title opens it and goes into the body',
+    typedNew.state === "closed" && typedNew.caret === "title" && typedEntered.state === "open" && typedEntered.caret === "body",
+    `after ">> "=${JSON.stringify(typedNew)}, after Enter=${JSON.stringify(typedEntered)}`,
   )
 
   // 5. The indent guides in a nested list, and the Off option.

@@ -24,7 +24,9 @@ export function newToggle(state: EditorState, title: string): ProseNode | null {
 
 // "Insert toggle block": an empty paragraph at the caret becomes a new
 // toggle. Elsewhere, the new toggle goes after the block of the caret, in
-// the same parent. The caret goes into the new title.
+// the same parent. The caret goes into the new title. Unit 29A: the new
+// toggle starts closed, because the fold store of this machine holds no
+// open key for it (`folding/fold-logic.ts`). Enter in the title opens it.
 export function insertToggle(state: EditorState, dispatch: Dispatch): boolean {
   const node = newToggle(state, "")
   if (!node) return false
@@ -48,6 +50,28 @@ export function insertToggle(state: EditorState, dispatch: Dispatch): boolean {
   return false
 }
 
+// The typed rule ">> " (`toggle-plugin.ts`): the paragraph that starts with
+// the rule becomes a toggle, and the text after the rule becomes the
+// title. `start` and `end` are the range of the typed rule. The caret goes
+// to the start of the title, and the toggle starts closed (Unit 29A).
+export function typedToggle(state: EditorState, start: number, end: number): Transaction | null {
+  const $start = state.doc.resolve(start)
+  const paragraph = $start.parent
+  if (paragraph.type.name !== "paragraph" || $start.parentOffset !== 0) return null
+  const parentDepth = $start.depth - 1
+  const index = $start.index(parentDepth)
+  const container = $start.node(parentDepth)
+  const toggleType = state.schema.nodes[TOGGLE_BLOCK_NAME]
+  if (!toggleType || !container.canReplaceWith(index, index + 1, toggleType)) return null
+  const rest = paragraph.textBetween(end - start, paragraph.content.size)
+  const toggle = newToggle(state, rest)
+  if (!toggle) return null
+  const at = $start.before()
+  const tr = state.tr.replaceWith(at, at + paragraph.nodeSize, toggle)
+  tr.setSelection(TextSelection.create(tr.doc, at + 2))
+  return tr
+}
+
 // The toggle block and its position when the caret is in its title.
 function titleContext(state: EditorState): { toggle: ProseNode; pos: number } | null {
   const { $from, empty } = state.selection
@@ -59,7 +83,7 @@ function titleContext(state: EditorState): { toggle: ProseNode; pos: number } | 
 
 // Enter in the title moves into the body: to its first block when that is
 // an empty paragraph, else into a new empty paragraph at the start of the
-// body. A closed toggle opens.
+// body. A closed toggle opens, so the user types the body with no click.
 export function toggleTitleEnter(state: EditorState, dispatch: Dispatch): boolean {
   const context = titleContext(state)
   if (!context) return false

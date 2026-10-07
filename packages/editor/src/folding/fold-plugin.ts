@@ -1,19 +1,25 @@
 import type { Node as ProseNode } from "@milkdown/kit/prose/model"
 import { NodeSelection, Plugin, PluginKey, Selection, TextSelection, type EditorState, type Transaction } from "@milkdown/kit/prose/state"
+import { ReplaceStep } from "@milkdown/kit/prose/transform"
 import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/view"
 import { $prose, $useKeymap } from "@milkdown/kit/utils"
 import { FOLD_TOGGLE_SHORTCUT } from "../editor/shortcuts"
 import {
   foldsHiding,
   foldTargets,
+  hasContent,
   headingKeys,
   hiddenRangeAt,
   hiddenRanges,
+  isClosed,
+  legacyOpenToggles,
+  openTarget,
   outermostFoldHiding,
   remapFolded,
   targetAt,
   type FoldTarget,
   type Range,
+  type StoredFolds,
 } from "./fold-logic"
 
 // Unit 28C: the folds of the rich editor (`fold-logic.ts` holds the rules).
@@ -44,16 +50,24 @@ export type FoldAction =
   | { type: "reveal"; pos: number }
 
 export interface FoldState {
+  // The set of keys of the document: the folded headings and items, and
+  // the open toggles (`fold-logic.ts`).
   readonly folded: ReadonlySet<string>
   readonly targets: readonly FoldTarget[]
   readonly hidden: readonly Range[]
   readonly decorations: DecorationSet
+  // Unit 29A: the closed toggles of a store from Unit 28C, until the
+  // document has content and the migration runs. Null after that.
+  readonly legacy: ReadonlySet<string> | null
+  // True from the state of the migration on, so the view saves the store in
+  // the new format once, even when the set of keys stays the same.
+  readonly migrated: boolean
 }
 
 // The fold store of the open document on this machine. With no host, the
 // folds live only until the editor closes.
 export interface FoldHost {
-  load(): readonly string[]
+  load(): StoredFolds
   save(keys: readonly string[]): void
   // Runs after each change of the folds, for example for the line numbers.
   onChange?(): void
@@ -68,7 +82,7 @@ function sameSet(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean
 function buildDecorations(doc: ProseNode, targets: readonly FoldTarget[], folded: ReadonlySet<string>): DecorationSet {
   const decorations: Decoration[] = []
   for (const target of targets) {
-    const isFolded = folded.has(target.key)
+    const isFolded = isClosed(target, folded)
     decorations.push(Decoration.node(target.pos, target.end, { class: isFolded ? "x-foldable x-folded" : "x-foldable", "data-x-fold": isFolded ? "closed" : "open" }))
     if (!isFolded) continue
     if (target.markerText.length > 0) {
@@ -79,26 +93,40 @@ function buildDecorations(doc: ProseNode, targets: readonly FoldTarget[], folded
   return DecorationSet.create(doc, decorations)
 }
 
-function stateFor(doc: ProseNode, targets: readonly FoldTarget[], folded: ReadonlySet<string>): FoldState {
-  return { folded, targets, hidden: hiddenRanges(targets, folded), decorations: buildDecorations(doc, targets, folded) }
+function stateFor(
+  doc: ProseNode,
+  targets: readonly FoldTarget[],
+  folded: ReadonlySet<string>,
+  legacy: ReadonlySet<string> | null,
+  migrated: boolean,
+): FoldState {
+  return { folded, targets, hidden: hiddenRanges(targets, folded), decorations: buildDecorations(doc, targets, folded), legacy, migrated }
+}
+
+// Unit 29A: the migration of a store from Unit 28C, when the document has
+// content. Null when nothing is to do.
+function migrate(doc: ProseNode, targets: readonly FoldTarget[], folded: ReadonlySet<string>, legacy: ReadonlySet<string> | null): Set<string> | null {
+  if (legacy === null || !hasContent(doc)) return null
+  return new Set([...folded, ...legacyOpenToggles(targets, legacy)])
 }
 
 function applyAction(state: FoldState, action: FoldAction): Set<string> {
   const next = new Set(state.folded)
   if (action.type === "toggle") {
+    // A heading or an item folds or unfolds, and a toggle opens or closes.
     if (next.has(action.key)) next.delete(action.key)
     else next.add(action.key)
   } else if (action.type === "fold") {
     for (const key of action.keys) next.add(key)
   } else if (action.type === "unfold-all") {
-    for (const target of state.targets) next.delete(target.key)
+    for (const target of state.targets) openTarget(next, target.key)
   } else {
-    // A reveal takes away the folds that hide the position, the outer ones
+    // A reveal opens the blocks that hide the position, the outer ones
     // too, one round at a time, until nothing hides it.
     for (let round = 0; round < 32; round += 1) {
       const hiding = foldsHiding(state.targets, next, action.pos)
       if (hiding.length === 0) break
-      for (const key of hiding) next.delete(key)
+      for (const key of hiding) openTarget(next, key)
     }
   }
   return next
@@ -114,29 +142,51 @@ function isHidden(state: FoldState, editorState: EditorState): Range | null {
   return hiddenRangeAt(state.hidden, from, to, editorState.selection instanceof NodeSelection ? from + 1 : head)
 }
 
+// True for a paste, a drop, or a transaction that replaces the whole
+// document. `y-prosemirror` and the `replaceAll` of Milkdown replace the
+// whole document in one step.
+function isArrival(tr: Transaction): boolean {
+  if (!tr.docChanged) return false
+  const event = tr.getMeta("uiEvent") as unknown
+  if (tr.getMeta("paste") === true || event === "paste" || event === "drop") return true
+  return tr.steps.some((step, index) => step instanceof ReplaceStep && step.from === 0 && step.to === (tr.docs[index]?.content.size ?? -1))
+}
+
 export function createFoldPlugin(host: FoldHost | null): Plugin<FoldState> {
   return new Plugin<FoldState>({
     key: foldPluginKey,
     state: {
       init: (_config, editorState) => {
         const targets = foldTargets(editorState.doc)
-        return stateFor(editorState.doc, targets, new Set(host?.load() ?? []))
+        const stored = host?.load() ?? { keys: [], legacyClosedToggles: null }
+        const keys = new Set(stored.keys)
+        const legacy = stored.legacyClosedToggles === null ? null : new Set(stored.legacyClosedToggles)
+        const migrated = migrate(editorState.doc, targets, keys, legacy)
+        return migrated ? stateFor(editorState.doc, targets, migrated, null, true) : stateFor(editorState.doc, targets, keys, legacy, false)
       },
       apply: (tr, value, _old, editorState) => {
         const action = tr.getMeta(foldPluginKey) as FoldAction | undefined
         if (!tr.docChanged && !action) return value
         let targets = value.targets
         let folded: ReadonlySet<string> = value.folded
+        let legacy = value.legacy
+        let migrated = value.migrated
         if (tr.docChanged) {
           targets = foldTargets(editorState.doc)
           folded = remapFolded(value.folded, value.targets, targets, (pos) => {
             const result = tr.mapping.mapResult(pos, 1)
             return result.deleted ? null : result.pos
           })
+          const next = migrate(editorState.doc, targets, folded, legacy)
+          if (next) {
+            folded = next
+            legacy = null
+            migrated = true
+          }
         }
         if (action) folded = applyAction({ ...value, targets, folded }, action)
         if (!tr.docChanged && sameSet(folded, value.folded)) return value
-        return stateFor(editorState.doc, targets, sameSet(folded, value.folded) ? value.folded : folded)
+        return stateFor(editorState.doc, targets, sameSet(folded, value.folded) ? value.folded : folded, legacy, migrated)
       },
     },
     // The caret never stays in a hidden block:
@@ -152,7 +202,12 @@ export function createFoldPlugin(host: FoldHost | null): Plugin<FoldState> {
       if (!value) return null
       const hidden = isHidden(value, newState)
       if (!hidden) return null
-      const reveal = transactions.some((tr) => tr.docChanged || tr.scrolledIntoView || tr.getMeta(FOLD_REVEAL_META) === true)
+      // Unit 29A: a paste, a drop, and a replace of the whole document (the
+      // Yjs binding, a remote edit, an import) never open a block. WHY: the
+      // caret lands at the end of the new content, which is often the body
+      // of a new toggle, and a new toggle starts closed.
+      const arrived = transactions.some((tr) => isArrival(tr))
+      const reveal = !arrived && transactions.some((tr) => tr.docChanged || tr.scrolledIntoView || tr.getMeta(FOLD_REVEAL_META) === true)
       if (reveal) return newState.tr.setMeta(foldPluginKey, { type: "reveal", pos: selectionPos(newState) } satisfies FoldAction).scrollIntoView()
       const forward = newState.selection.head >= oldState.selection.head
       const doc = newState.doc
@@ -177,13 +232,19 @@ export function createFoldPlugin(host: FoldHost | null): Plugin<FoldState> {
     },
     view: () => {
       let last: ReadonlySet<string> | null = null
+      let savedMigration = false
       return {
         update(view) {
           const value = foldPluginKey.getState(view.state)
-          if (!value || value.folded === last) return
+          if (!value) return
+          // Unit 29A: the first state after the migration saves the store
+          // in the new format, so the next load reads no old list.
+          const migratedNow = value.migrated && !savedMigration
+          if (value.folded === last && !migratedNow) return
           const first = last === null
           last = value.folded
-          if (first) return
+          if (migratedNow) savedMigration = true
+          if (first && !migratedNow) return
           host?.save([...value.folded])
           host?.onChange?.()
         },
@@ -230,7 +291,7 @@ function handleArrowPress(view: EditorView, event: MouseEvent): boolean {
 function toggleFold(view: EditorView, target: FoldTarget): void {
   const value = foldPluginKey.getState(view.state)
   if (!value) return
-  const folding = !value.folded.has(target.key)
+  const folding = !isClosed(target, value.folded)
   const tr = view.state.tr.setMeta(foldPluginKey, { type: "toggle", key: target.key } satisfies FoldAction)
   const head = view.state.selection.head
   if (folding && target.hidden.some((range) => head > range.from && head < range.to)) tr.setSelection(TextSelection.create(tr.doc, target.caretPos))
@@ -245,7 +306,7 @@ export function toggleFoldAtCursor(state: EditorState, dispatch?: (tr: Transacti
   const target = targetAt(value.targets, state.selection.head)
   if (!target) return false
   if (!dispatch) return true
-  const folding = !value.folded.has(target.key)
+  const folding = !isClosed(target, value.folded)
   const tr = state.tr.setMeta(foldPluginKey, { type: "toggle", key: target.key } satisfies FoldAction)
   if (folding) tr.setSelection(TextSelection.create(tr.doc, target.caretPos)).scrollIntoView()
   dispatch(tr)
@@ -271,7 +332,7 @@ export function foldAllHeadings(state: EditorState, dispatch?: (tr: Transaction)
 // "Unfold all": the headings, the items, and the toggle blocks.
 export function unfoldAll(state: EditorState, dispatch?: (tr: Transaction) => void): boolean {
   const value = foldPluginKey.getState(state)
-  if (!value || value.folded.size === 0) return false
+  if (!value || !hasFolds(state)) return false
   if (dispatch) dispatch(state.tr.setMeta(foldPluginKey, { type: "unfold-all" } satisfies FoldAction))
   return true
 }
@@ -283,7 +344,7 @@ export function unfoldAll(state: EditorState, dispatch?: (tr: Transaction) => vo
 // section of the heading, so the fold opens (`appendTransaction`).
 export function enterAfterFold(state: EditorState, dispatch?: (tr: Transaction) => void): boolean {
   const value = foldPluginKey.getState(state)
-  if (!value || value.folded.size === 0 || !state.selection.empty) return false
+  if (!value || !state.selection.empty) return false
   const head = state.selection.head
   const target = value.targets.find((candidate) => candidate.kind === "item" && value.folded.has(candidate.key) && candidate.caretPos === head)
   if (!target) return false
@@ -303,10 +364,10 @@ export function hasFoldTargets(state: EditorState): boolean {
   return (foldPluginKey.getState(state)?.targets.length ?? 0) > 0
 }
 
-// True when one block is folded now.
+// True when one block is folded or closed now.
 export function hasFolds(state: EditorState): boolean {
   const value = foldPluginKey.getState(state)
-  return value ? value.targets.some((target) => value.folded.has(target.key)) : false
+  return value ? value.targets.some((target) => isClosed(target, value.folded)) : false
 }
 
 export const foldPlugin = (host: FoldHost | null) => $prose(() => createFoldPlugin(host))

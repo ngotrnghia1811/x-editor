@@ -489,6 +489,7 @@
   - A fold is a ProseMirror decoration of this machine. The key of a folded block is its kind, its text, and its place among the blocks with the same kind and text. The keys of each document stay in `localStorage`. A heading folds its section, a list item folds its blocks after the first one, and a toggle block folds its body.
   - A selection that a program puts in a hidden block opens the folds that hide it. A selection that moves into a hidden block with the arrow keys skips it.
   - The toggle block is a node `toggle_block` with a `toggle_title` and a body of blocks. Its open state is a fold, not a node attribute. Its Markdown is the HTML element `<details>` with `<summary>`, with the body as normal Markdown between them.
+  - Amendment, 2026-10-06 (Unit 29A, user choice "New toggle starts closed"): a toggle block is closed unless this machine stores it as open. The store holds the folded headings and items and the open toggles. A new toggle, an imported or pasted `<details>`, and a toggle from another machine start closed. A store from Unit 28C moves to the new format and keeps the open state of each toggle.
   - The indent guides of the editor are CSS pseudo elements that follow the list structure. The guides of CodeMirror are mark decorations at each step of spaces.
   - Page setup is a set of CSS values on `<html>` for each machine. A field at its default sets nothing.
 - **Reasons:**
@@ -503,6 +504,8 @@
   - A block id attribute in the document for the fold key: every block of every old document needs one, and the Markdown does not keep it.
   - A toggle Markdown of its own, for example a `> [!toggle]` callout: other tools do not show it as a toggle, and `> ` belongs to the quote.
   - An open attribute on the toggle node: the open state syncs then, and the user chose view state of each machine.
+  - A closed key for each new toggle (Unit 29A): the store grows by one key for each toggle. With "closed" as the default, only the open toggles take a key.
+  - Imported and pasted toggles open, new toggles closed (Unit 29A): two rules for one block, and the Markdown holds no open state to tell them apart.
   - Widget decorations for the arrows: a widget in the text of a heading changes the caret moves at the start of the line.
   - Page setup in the front matter of each document: the user chose one setup for each machine and all documents.
 - **Consequences:**

@@ -364,10 +364,10 @@ the document, in the export, and on the other machines.
 - The folds of each document stay on this machine after a restart. Another machine and the iPad keep their own folds.
 - The cursor never goes into a hidden block. The arrow keys skip the hidden blocks. A search match, a find match, **Go to heading**, a link, or a tag inside a fold opens the fold first.
 - Export, Copy, and print hold every block, folded or not.
-- A toggle block has a title line and a body that holds any blocks. Click the arrow left of the title to open or close the body. A new toggle block starts open.
+- A toggle block has a title line and a body that holds any blocks. Click the arrow left of the title to open or close the body. A new toggle block starts closed, with the cursor in its title.
 - To add a toggle block, type `/` and pick **Toggle** (the **+** of the block handle opens the same menu), type `>> ` at the start of an empty line, or use the palette command **Insert toggle block**.
-- Enter in the title goes into the body. Backspace at the start of an empty title takes the toggle away and keeps the body as normal blocks.
-- The open state of a toggle block belongs to this machine, like a fold. The title and the body sync to every machine.
+- Enter in the title opens the toggle and puts the cursor in the body. Backspace at the start of an empty title takes the toggle away and keeps the body as normal blocks.
+- The open state of a toggle block belongs to this machine, like a fold. The title and the body sync to every machine. A toggle block from another machine, from an import, or from a paste starts closed.
 - The Markdown of a toggle block is the HTML element `<details>`, which GitHub shows the same way:
 
   ```

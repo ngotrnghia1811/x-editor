@@ -553,7 +553,7 @@ the document, in the export, and on your other machines.
 3. Click the arrow again. The text shows again.
 4. Put the cursor in the text below a heading, and press `Mod+Alt+Enter`. The heading folds, and the cursor goes to the end of the heading.
 5. Press `Mod+P`, and run **Unfold all**.
-6. On an empty line, type `>> `. A toggle block shows, with the cursor in its title. Type a title, and press Enter. The cursor goes into the body. Type some lines.
+6. On an empty line, type `>> `. A closed toggle block shows, with the cursor in its title. Type a title, and press Enter. The toggle opens, and the cursor goes into the body. Type some lines.
 7. Click the arrow left of the title. The body closes. Click it again to open it.
 
 ![A folded heading with its marker, a toggle block, and the guides of a nested list](images/folds.png)
@@ -563,6 +563,7 @@ the document, in the export, and on your other machines.
 - The palette has **Fold or unfold the block at the cursor**, **Fold all headings**, **Unfold all**, and **Insert toggle block**.
 - The `/` menu, and the **+** of the block handle, have **Toggle** in the **Advanced** group.
 - The folds and the open state of each toggle block stay on this machine after a restart. Another machine keeps its own.
+- A new toggle block starts closed. A toggle block from an import, a paste, or another machine starts closed too.
 - The arrow keys skip the hidden blocks. A search match, a find match, **Go to heading**, a link, or a tag inside a fold opens the fold.
 - Backspace at the start of an empty toggle title takes the toggle away. The body stays as normal blocks.
 - **Export Markdown** writes a toggle block as `<details>`, with the title in `<summary>`. An import of that Markdown gives a toggle block again.
