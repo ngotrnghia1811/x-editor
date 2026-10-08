@@ -243,20 +243,25 @@ export function dashPattern(style: GuideLineStyle, width: number): { dash: numbe
 // The background of the page rulers: one vertical line at each step from
 // the left, `count` lines or all. `stepLength` is a CSS length. Each line
 // is a tile of one step wide and one dash period high, with the dash in
-// its top left corner (a quarter of a `conic-gradient`).
+// its top left corner (a quarter of a `conic-gradient`). `shift`, a CSS
+// length or null, moves every line that far to the left.
 export type RulerBackground = Record<"background-image" | "background-size" | "background-position" | "background-repeat", string>
 
-export function rulerBackground(count: number | null, stepLength: string, width: number, style: GuideLineStyle): RulerBackground {
+export function rulerBackground(count: number | null, stepLength: string, width: number, style: GuideLineStyle, shift: string | null = null): RulerBackground {
   const { dash, period } = dashPattern(style, width)
   const tile = `conic-gradient(from 270deg at ${width}px ${dash}px, var(--x-indent-guide-color) 90deg, transparent 0)`
+  const at = (index: number): string => {
+    if (shift === null) return index === 0 ? "0 0" : `calc(${stepLength} * ${index}) 0`
+    return index === 0 ? `calc(-1 * ${shift}) 0` : `calc(${stepLength} * ${index} - ${shift}) 0`
+  }
   if (count === null) {
-    return { "background-image": tile, "background-size": `${stepLength} ${period}px`, "background-position": "0 0", "background-repeat": "repeat" }
+    return { "background-image": tile, "background-size": `${stepLength} ${period}px`, "background-position": at(0), "background-repeat": "repeat" }
   }
   const layers = Array.from({ length: count }, (_, index) => index)
   return {
     "background-image": layers.map(() => tile).join(", "),
     "background-size": `${stepLength} ${period}px`,
-    "background-position": layers.map((index) => (index === 0 ? "0 0" : `calc(${stepLength} * ${index}) 0`)).join(", "),
+    "background-position": layers.map(at).join(", "),
     "background-repeat": layers.map(() => "repeat-y").join(", "),
   }
 }
@@ -276,12 +281,19 @@ export function guideStyleSheet(value: IndentGuides): string {
   const rules: string[] = []
   if (value.mode === "rulers") {
     // WHY `1ch` in CodeMirror: its font is the code font, where a space is
-    // as wide as a digit.
-    rules.push(rule("html.x-guides-rulers .cm-line", { ...rulerBackground(value.max, `${value.step}ch`, value.width, value.style), "background-origin": "content-box" }))
+    // as wide as a digit. Unit 30B: no ruler touches the first letter of a
+    // line that starts on a step (the line at the text edge touched each
+    // paragraph). In CodeMirror each ruler sits in the middle of the space
+    // before its step. In the rich editor each ruler sits in the middle of
+    // the gap between a list marker and its text (`--x-marker-gap`), so it
+    // touches neither. The lines of the rich editor are the background of
+    // a box that starts at the first ruler, so the box moves left, because
+    // a background that starts left of its box would not show.
+    rules.push(rule("html.x-guides-rulers .cm-line", { ...rulerBackground(value.max, `${value.step}ch`, value.width, value.style, "0.5ch"), "background-origin": "content-box" }))
     rules.push(
       rule("html.x-guides-rulers #editor-root .milkdown .ProseMirror::before", {
         ...rulerBackground(value.max, "var(--x-guide-unit, 1.5em)", value.width, value.style),
-        left: `calc(var(--x-text-inset, 5.5rem) - ${(value.width - 1) / 2}px)`,
+        left: `calc(var(--x-text-inset, 5.5rem) - ${value.width / 2}px - var(--x-marker-gap, 0.3em) / 2)`,
       }),
     )
   } else if (value.max !== null) {

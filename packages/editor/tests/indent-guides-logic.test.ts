@@ -104,6 +104,13 @@ describe("the grid and the rulers", () => {
     expect(three["background-repeat"]).toBe("repeat-y, repeat-y, repeat-y")
     expect(three["background-size"]).toBe("var(--x-guide-unit, 1.5em) 4px")
   })
+
+  // Unit 30B: a ruler at the text edge touched the first letter of each
+  // paragraph.
+  it("moves every ruler left by a shift, so each one sits in the space before its step", () => {
+    expect(rulerBackground(null, "4ch", 1, "solid", "0.5ch")["background-position"]).toBe("calc(-1 * 0.5ch) 0")
+    expect(rulerBackground(2, "4ch", 1, "solid", "0.5ch")["background-position"]).toBe("calc(-1 * 0.5ch) 0, calc(4ch * 1 - 0.5ch) 0")
+  })
 })
 
 describe("the style of the page", () => {
@@ -138,8 +145,8 @@ describe("the style of the page", () => {
     expect(two).toContain("display: none !important")
     const rulers = guideStyleSheet(guides({ mode: "rulers", step: 2, max: 4, width: 3 }))
     expect(rulers).toContain("html.x-guides-rulers .cm-line {")
-    expect(rulers).toContain("calc(2ch * 3) 0")
-    expect(rulers).toContain("left: calc(var(--x-text-inset, 5.5rem) - 1px);")
+    expect(rulers).toContain("calc(2ch * 3 - 0.5ch) 0")
+    expect(rulers).toContain("left: calc(var(--x-text-inset, 5.5rem) - 1.5px - var(--x-marker-gap, 0.3em) / 2);")
     expect(rulers).not.toContain("!important")
   })
 })
