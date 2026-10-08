@@ -1,25 +1,50 @@
 import { editorViewCtx } from "@milkdown/kit/core"
 import type { Ctx, MilkdownPlugin } from "@milkdown/kit/ctx"
 import { InputRule } from "@milkdown/kit/prose/inputrules"
+import { chainCommands } from "@milkdown/kit/prose/commands"
+import type { Command } from "@milkdown/kit/prose/state"
 import { $inputRule, $useKeymap } from "@milkdown/kit/utils"
+import { NEST_BLOCK_SHORTCUT, UNNEST_BLOCK_SHORTCUT } from "../editor/shortcuts"
+import { linkPickerKey } from "../links/document-links-plugin"
+import { exitToggleBody, indentBlocks, outdentBlocks, outdentEmptyLine } from "./nest-commands"
 import { insertToggle, toggleTitleBackspace, toggleTitleEnter, typedToggle } from "./toggle-commands"
+import { toggleDropPlugin } from "./toggle-drop"
 import { toggleSchemaPlugins } from "./toggle-schema"
 
 // Unit 28C: the keys and the typed rule of the toggle block.
 
-// WHY priority 60: Enter and Backspace of Milkdown have the default
-// priority 50, and these rules must run first. Each one returns false
-// outside a toggle title, so the keys work as before everywhere else.
+// Unit 30B: Tab and Shift+Tab act as before while the link picker is open
+// (`links/document-links-plugin.ts`). The picker reads Enter and the arrows
+// only, so Tab adds four spaces there, as before this unit.
+const unlessPicker = (command: Command): Command => (state, dispatch) => (linkPickerKey.getState(state) ? false : command(state, dispatch))
+
+// WHY priority 60: Enter, Backspace, Tab, and Shift-Tab of Milkdown have
+// the default priority 50, and these rules must run first. The Enter and
+// Backspace rules return false outside their case, so the keys work as
+// before everywhere else. `editor/shortcuts.ts` holds the reasons of Tab
+// and Shift-Tab. WHY one entry for each key with `chainCommands`:
+// `$useKeymap` keeps one command for each key of one keymap, so a second
+// entry with the same key replaces the first.
 export const toggleKeymap = $useKeymap("xEditorToggleKeymap", {
-  ToggleTitleEnter: {
+  ToggleEnter: {
     shortcuts: "Enter",
     priority: 60,
-    command: () => toggleTitleEnter,
+    command: () => chainCommands(toggleTitleEnter, exitToggleBody),
   },
-  ToggleTitleBackspace: {
+  ToggleBackspace: {
     shortcuts: "Backspace",
     priority: 60,
-    command: () => toggleTitleBackspace,
+    command: () => chainCommands(toggleTitleBackspace, outdentEmptyLine),
+  },
+  NestBlock: {
+    shortcuts: NEST_BLOCK_SHORTCUT,
+    priority: 60,
+    command: () => unlessPicker(indentBlocks),
+  },
+  UnnestBlock: {
+    shortcuts: UNNEST_BLOCK_SHORTCUT,
+    priority: 60,
+    command: () => unlessPicker(outdentBlocks),
   },
 })
 
@@ -48,4 +73,4 @@ export const TOGGLE_MENU_ICON = `
   </svg>
 `
 
-export const togglePlugins: MilkdownPlugin[] = [...toggleSchemaPlugins, toggleKeymap, toggleInputRule].flat()
+export const togglePlugins: MilkdownPlugin[] = [...toggleSchemaPlugins, toggleKeymap, toggleInputRule, toggleDropPlugin].flat()

@@ -50,6 +50,24 @@
   height: 1lh;
 }
 
+/* Unit 30B: the arrow of an item in a nested list sits between the guide
+   of its parent (0.49em to 0.8em left of the item, `indent-guides.css`)
+   and the guide of the level above it (1.5em further left), with its
+   centre 1.3em left of the item. Before, its chevron ended on the guide of
+   the parent, and on a touch screen, where the arrows always show, the two
+   met (WebKit, iPad profile). An item of a list in a toggle body has the
+   guide of the toggle there, so its arrow moves the same way. In the grid
+   mode each level is one guide step wide, and the guides are on the
+   steps, so the centre is 1.5 steps left of the item. `fold-plugin.ts`
+   reads the place of the arrow for a press. */
+#editor-root .ProseMirror :is(.milkdown-list-item-block, .x-toggle) :where(.milkdown-list-item-block).x-foldable::before {
+  left: calc(-1.3em - 11px);
+}
+
+html.x-guides-grid #editor-root .ProseMirror :is(.milkdown-list-item-block, .x-toggle) :where(.milkdown-list-item-block).x-foldable::before {
+  left: calc(-1.5 * var(--x-guide-unit, 1.5em) - 11px);
+}
+
 #editor-root .ProseMirror :where(h1, h2, h3, h4, h5, h6, .milkdown-list-item-block).x-folded::before,
 #editor-root .ProseMirror :where(.x-toggle.x-folded > .x-toggle-title)::before {
   transform: rotate(-90deg);
@@ -163,4 +181,19 @@
   #editor-root .ProseMirror [data-x-fold-marker]::after {
     display: none;
   }
+}
+
+/* Unit 30B: the drop target of a drag with the block handle onto the title
+   of a closed toggle (`toggle/toggle-drop.ts`). The title gets a frame and
+   a tint of the accent colour, and the drop line of Crepe hides, because
+   the block goes to the end of the hidden body, not to the place of the
+   line. */
+#editor-root .ProseMirror .x-toggle.x-toggle-drop-target > .x-toggle-title {
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--x-accent-color, #1e6fd9) 14%, transparent);
+  box-shadow: 0 0 0 2px var(--x-accent-color, #1e6fd9);
+}
+
+.x-toggle-dropping > .milkdown-drop-indicator {
+  display: none !important;
 }

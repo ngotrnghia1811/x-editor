@@ -130,6 +130,10 @@ export const FEATURES: readonly FeatureEntry[] = [
   { feature: "Fold every heading of the document", reach: { command: "fold:fold-all" } },
   { feature: "Unfold every block of the document", reach: { command: "fold:unfold-all" } },
   { feature: "Slash menu and block handle: Toggle, and the typed >> rule", reach: { command: "toggle:insert" } },
+  // Cmd+Enter and the nesting keys (Unit 30B).
+  { feature: "Editor: Cmd+Enter (Ctrl+Enter) opens or closes a toggle, folds a heading or a list item, or ticks a task", reach: { command: "toggle:act-at-cursor" } },
+  { feature: "Editor: Tab moves a block into the toggle or the list item above it", reach: { command: "nest:indent" } },
+  { feature: "Editor: Shift+Tab, and Backspace on an empty nested line, move a block out one level", reach: { command: "nest:outdent" } },
   // Open a Markdown file, Export as PDF, and Spelling (Unit 28D).
   {
     feature: "Desktop app: a Markdown file opened from Finder or the file manager becomes a document",

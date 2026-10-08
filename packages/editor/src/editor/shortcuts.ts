@@ -94,11 +94,11 @@ export const OPEN_SETTINGS_SHORTCUT = "Mod-,"
 
 // Unit 28C, folds (`folding/fold-plugin.ts`, a ProseMirror keymap): folds
 // or unfolds the block at the cursor, the same as the palette command "Fold
-// or unfold the block at the cursor". WHY not `Mod-Enter`, the key of Notion
-// for a toggle: Milkdown binds it in a table (ExitTable of
-// `@milkdown/preset-gfm`), the code block binds it (`exitCode` in
-// `@milkdown/components`), ProseMirror binds it (`exitCode` of
-// `prosemirror-commands`), and CodeMirror binds it (`insertBlankLine`). A
+// or unfold the block at the cursor". WHY not `Mod-Enter` in Unit 28C:
+// Milkdown binds it in a table (ExitTable of `@milkdown/preset-gfm`), the
+// code block binds it (`exitCode` in `@milkdown/components`), ProseMirror
+// binds it (`exitCode` of `prosemirror-commands`), and CodeMirror binds it
+// (`insertBlankLine`). Unit 30B adds `Mod-Enter` beside it (below). A
 // grep of `packages/editor/src` and of the installed Milkdown, ProseMirror,
 // y-prosemirror, and CodeMirror packages found no binding of this key in
 // any spelling ("Mod-Alt-Enter", "Alt-Mod-Enter", "Ctrl-Alt-Enter", and the
@@ -107,6 +107,42 @@ export const OPEN_SETTINGS_SHORTCUT = "Mod-,"
 // list. Option does not change `event.key` for Enter on macOS, so the key
 // works in the keymap there. Not verified: Safari on a real iPad.
 export const FOLD_TOGGLE_SHORTCUT = "Mod-Alt-Enter"
+
+// Unit 30B (user request "Cmd+Enter like Notion", Ctrl+Enter on Ubuntu):
+// opens or closes the toggle at the cursor, folds or unfolds a heading or a
+// list item with sub-items, and ticks a task (`folding/fold-plugin.ts`,
+// `toggleBlockAtCursor`). `Mod-Alt-Enter` above stays as a second key for
+// the folds. Every binding of `Mod-Enter` in the installed packages and in
+// this package, and how each one keeps working:
+// - ExitTable of `@milkdown/preset-gfm` (priority 50) and `exitCode` of
+//   `prosemirror-commands` (the base keymap, priority 50). The new command
+//   has priority 60 and returns false in a table and in a code block, so
+//   these two run there as before.
+// - `exitCode` of the code block of `@milkdown/components` and
+//   `insertBlankLine` of CodeMirror (the Markdown source): CodeMirror takes
+//   the key first while it has the focus, so the ProseMirror keymap never
+//   sees it there.
+// - `Mod-Shift-Enter` (focus mode) is a window listener with an exact match
+//   of the modifiers, so it does not see `Mod-Enter`.
+// The menu roles of Electron 44 (Edit, View, Window, File) use no
+// Cmd+Enter or Ctrl+Enter. Not verified: Safari on a real iPad.
+export const TOGGLE_BLOCK_SHORTCUT = "Mod-Enter"
+
+// Unit 30B (user request "moving forward/backward between folding
+// levels"): Tab moves the block at the cursor into the toggle or the list
+// item right above it, and Shift+Tab moves it out one level
+// (`toggle/nest-commands.ts`). Milkdown binds Tab and Shift-Tab for a list
+// item (SinkListItem and LiftListItem, priority 50), for a table (NextCell
+// priority 100, PrevCell priority 50), and Tab for four spaces
+// (`@milkdown/plugin-indent`, which Crepe loads). The new keys have
+// priority 60. They run the list rules themselves for a list item, return
+// false in a table and in a code block, and return false while the link
+// picker is open, so the keys there act as before. CodeMirror takes Tab
+// and Shift-Tab first in a code block (`indentWithTab`). The tag list takes
+// Tab first (`tags/tag-plugin.ts`, `handleKeyDown`). Everywhere else the
+// keys return true, so the browser keeps the focus in the editor.
+export const NEST_BLOCK_SHORTCUT = "Tab"
+export const UNNEST_BLOCK_SHORTCUT = "Shift-Tab"
 
 // Unit 27D, W2: "Open today's note" (`main.ts`, a window listener). The
 // letter names the daily note. A grep of `packages/editor/src` and of the

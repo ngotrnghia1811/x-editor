@@ -1,9 +1,9 @@
 import { EditorState, TextSelection, type Transaction } from "@milkdown/kit/prose/state"
 import { describe, expect, it } from "vitest"
 import type { EditorView } from "@milkdown/kit/prose/view"
-import { createFoldPlugin, enterAfterFold, FOLD_REVEAL_META, foldAllHeadings, foldPluginKey, hasFolds, toggleFoldAtCursor, unfoldAll } from "../src/folding/fold-plugin"
+import { createFoldPlugin, enterAfterFold, FOLD_LOADED_META, FOLD_REVEAL_META, foldAllHeadings, foldPluginKey, hasFolds, toggleBlockAtCursor, toggleFoldAtCursor, unfoldAll } from "../src/folding/fold-plugin"
 import { insertToggle, toggleTitleEnter, typedToggle } from "../src/toggle/toggle-commands"
-import { docOf, h, li, p, shape, startOf, toggle, ul } from "./blocks-test-schema"
+import { code, docOf, h, li, p, shape, startOf, table, task, toggle, ul } from "./blocks-test-schema"
 
 // Unit 28C: the fold plugin on a ProseMirror state with no view: the
 // state, the caret rule of `appendTransaction`, and the commands.
@@ -44,6 +44,7 @@ function apply(state: EditorState, command: (state: EditorState, dispatch: (tr: 
 }
 
 const folded = (state: EditorState) => [...(foldPluginKey.getState(state)?.folded ?? [])].sort()
+const caretText = (state: EditorState) => `${state.selection.$head.parent.textContent}@${state.selection.$head.parentOffset}`
 const hiddenTexts = (state: EditorState) =>
   (foldPluginKey.getState(state)?.hidden ?? []).map((range) => state.doc.textBetween(range.from, range.to, "|"))
 
@@ -146,19 +147,25 @@ describe("a new toggle block", () => {
     expect(foldPluginKey.getState(ruled)?.hidden).toHaveLength(1)
   })
 
-  it("opens on Enter in the title, with the caret in the body, and keeps its open key when the user types the title", () => {
+  // Unit 30B: Enter in the title goes to a new line after the toggle, and
+  // Cmd+Enter opens it.
+  it("stays closed on Enter in the title, opens on Cmd+Enter, and keeps its open key when the user types the title", () => {
     const { state } = start([], startOf(plain, ""), null, plain)
     const inserted = apply(state, insertToggle)
     const titled = inserted.apply(inserted.tr.insertText("Plan"))
     expect(folded(titled)).toEqual([])
     const entered = apply(titled, toggleTitleEnter)
-    expect(entered.selection.$from.parent.type.name).toBe("paragraph")
-    expect(entered.selection.$from.node(entered.selection.$from.depth - 1).type.name).toBe("toggle_block")
-    expect(folded(entered)).toEqual(["o:Plan#0"])
-    expect(foldPluginKey.getState(entered)?.hidden).toEqual([])
+    expect(entered.selection.$from.depth).toBe(1)
+    expect(folded(entered)).toEqual([])
+    expect(foldPluginKey.getState(entered)?.hidden).toHaveLength(1)
     const back = entered.apply(entered.tr.setSelection(TextSelection.create(entered.doc, startOf(entered.doc, "Plan") + 4)))
-    const longer = back.apply(back.tr.insertText(" B"))
+    const opened = apply(back, toggleBlockAtCursor)
+    expect(folded(opened)).toEqual(["o:Plan#0"])
+    const longer = opened.apply(opened.tr.insertText(" B"))
     expect(folded(longer)).toEqual(["o:Plan B#0"])
+    // Enter in the title of an open toggle keeps it open.
+    const again = apply(longer, toggleTitleEnter)
+    expect(folded(again)).toEqual(["o:Plan B#0"])
   })
 
   it("starts closed when it comes from another machine or an import, that is, a replace of the document", () => {
@@ -223,3 +230,72 @@ describe("the migration of a fold store from Unit 28C", () => {
   })
 })
 
+
+// Unit 30B: Cmd+Enter (Ctrl+Enter on Ubuntu), like Notion.
+describe("Cmd+Enter at the cursor", () => {
+  const blocks = docOf(
+    h(1, "Plan"),
+    p("plan text"),
+    ul(task(false, p("todo")), task(false, p("todo with kids"), ul(li(p("kid")))), li(p("plain"), ul(li(p("plain kid"))))),
+    toggle("Box", p("box body"), h(2, "Lonely")),
+    p("loose"),
+    table("cell"),
+    code("x = 1"),
+  )
+  const at = (text: string, offset = 0) => start([], startOf(blocks, text) + offset, null, blocks).state
+  const checked = (state: EditorState, text: string) => state.doc.resolve(startOf(state.doc, text)).node(-1).attrs["checked"]
+
+  it("ticks and unticks a task item, and a task item with sub-items ticks too (as in Notion)", () => {
+    const ticked = apply(at("todo", 2), toggleBlockAtCursor)
+    expect(checked(ticked, "todo")).toBe(true)
+    expect(checked(apply(ticked, toggleBlockAtCursor), "todo")).toBe(false)
+    const parent = apply(at("todo with kids"), toggleBlockAtCursor)
+    expect(checked(parent, "todo with kids")).toBe(true)
+    expect(folded(parent)).toEqual([])
+  })
+
+  it("folds a list item with sub-items, and a heading with a section from the heading only", () => {
+    expect(folded(apply(at("plain"), toggleBlockAtCursor))).toEqual(["l:plain#0"])
+    expect(folded(apply(at("Plan", 2), toggleBlockAtCursor))).toEqual(["h:Plan#0"])
+  })
+
+  it("opens and closes the nearest toggle from its title or its body, and a close puts the caret at the end of the title", () => {
+    const opened = apply(at("Box"), toggleBlockAtCursor)
+    expect(folded(opened)).toEqual(["o:Box#0"])
+    const inBody = opened.apply(opened.tr.setSelection(TextSelection.create(opened.doc, startOf(opened.doc, "box body") + 3)))
+    const closed = apply(inBody, toggleBlockAtCursor)
+    expect(folded(closed)).toEqual([])
+    expect(caretText(closed)).toBe("Box@3")
+    // A heading with no section in a toggle body acts on the toggle.
+    const lonely = opened.apply(opened.tr.setSelection(TextSelection.create(opened.doc, startOf(opened.doc, "Lonely"))))
+    expect(folded(apply(lonely, toggleBlockAtCursor))).toEqual([])
+  })
+
+  it("returns false in a table, in a code block, and in a block with nothing to act on", () => {
+    for (const text of ["cell", "x = 1", "loose"]) expect(toggleBlockAtCursor(at(text))).toBe(false)
+  })
+})
+
+// Unit 30B: the store of Unit 28C moves to the new format when the stored
+// document binds, even when the document is empty then.
+describe("the load of the stored document", () => {
+  it("saves the new format of an empty document at the load, so a toggle that the user makes later starts closed", () => {
+    const seed = docOf(p())
+    const { state, saved, plugin } = start(["h:Old#0"], 1, [], seed)
+    const update = viewOf(plugin, state)
+    const loaded = state.apply(state.tr.setMeta(FOLD_LOADED_META, true))
+    update(loaded)
+    expect(foldPluginKey.getState(loaded)?.legacy).toBeNull()
+    expect(saved).toEqual([["h:Old#0"]])
+    const made = loaded.apply(loaded.tr.replaceWith(0, loaded.doc.content.size, toggle("Made later", p("its body"))))
+    update(made)
+    expect(folded(made)).toEqual(["h:Old#0"])
+    expect(hiddenTexts(made)).toEqual(["its body"])
+  })
+
+  it("does nothing more for a store that moved already with the content of the load", () => {
+    const { state } = start([], 1, ["t:Inside#0"])
+    expect(foldPluginKey.getState(state)?.legacy).toBeNull()
+    expect(folded(state.apply(state.tr.setMeta(FOLD_LOADED_META, true)))).toEqual([])
+  })
+})

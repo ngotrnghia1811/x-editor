@@ -2,6 +2,7 @@ import {
   CYCLE_VIEW_MODE_SHORTCUT,
   EXPORT_MARKDOWN_SHORTCUT,
   FOLD_TOGGLE_SHORTCUT,
+  NEST_BLOCK_SHORTCUT,
   IMPORT_MARKDOWN_SHORTCUT,
   OPEN_COMMAND_PALETTE_SHORTCUT,
   OPEN_FIND_REPLACE_SHORTCUT,
@@ -9,7 +10,9 @@ import {
   OPEN_TODAY_NOTE_SHORTCUT,
   PASTE_PLAIN_TEXT_SHORTCUT,
   QUICK_OPEN_SHORTCUT,
+  TOGGLE_BLOCK_SHORTCUT,
   TOGGLE_FOCUS_MODE_SHORTCUT,
+  UNNEST_BLOCK_SHORTCUT,
 } from "../editor/shortcuts"
 import type { ToolbarItem } from "../toolbar/toolbar-items"
 
@@ -51,6 +54,10 @@ export const WINDOW_SHORTCUT_ROWS: readonly ShortcutRow[] = [
   // Unit 28C: a key of a ProseMirror keymap, not of a window listener. It
   // has no toolbar button, so its row lives here.
   { label: "Fold or unfold the block at the cursor", shortcut: FOLD_TOGGLE_SHORTCUT },
+  // Unit 30B: keys of ProseMirror keymaps with no toolbar button.
+  { label: "Open or close the toggle, fold or unfold, or tick the task at the cursor", shortcut: TOGGLE_BLOCK_SHORTCUT },
+  { label: "Move the block into the toggle or the list item above", shortcut: NEST_BLOCK_SHORTCUT },
+  { label: "Move the block out one level", shortcut: UNNEST_BLOCK_SHORTCUT },
 ]
 
 // The window keys first, then the toolbar keys in toolbar order. A key

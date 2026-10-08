@@ -3,7 +3,7 @@ import { NodeSelection, Plugin, PluginKey, Selection, TextSelection, type Editor
 import { ReplaceStep } from "@milkdown/kit/prose/transform"
 import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/view"
 import { $prose, $useKeymap } from "@milkdown/kit/utils"
-import { FOLD_TOGGLE_SHORTCUT } from "../editor/shortcuts"
+import { FOLD_TOGGLE_SHORTCUT, TOGGLE_BLOCK_SHORTCUT } from "../editor/shortcuts"
 import {
   foldsHiding,
   foldTargets,
@@ -42,6 +42,14 @@ export const foldPluginKey = new PluginKey<FoldState>("x-editor-folds")
 // link reveal need no meta: a selection that a transaction scrolls into
 // view unfolds its folds too (see `appendTransaction`).
 export const FOLD_REVEAL_META = "x-editor-fold-reveal"
+
+// Unit 30B: `workspace/document-session.ts` sends a transaction with this
+// meta right after the stored document binds. A store from Unit 28C that
+// still waits for content (`migrate`) moves to the new format then, with
+// the document as it is. WHY: before, a document that was empty at the
+// load kept the old list, and the first toggle that the user made later
+// counted as an old open toggle, so it showed open one time.
+export const FOLD_LOADED_META = "x-editor-fold-loaded"
 
 export type FoldAction =
   | { type: "toggle"; key: string }
@@ -166,11 +174,15 @@ export function createFoldPlugin(host: FoldHost | null): Plugin<FoldState> {
       },
       apply: (tr, value, _old, editorState) => {
         const action = tr.getMeta(foldPluginKey) as FoldAction | undefined
-        if (!tr.docChanged && !action) return value
         let targets = value.targets
         let folded: ReadonlySet<string> = value.folded
         let legacy = value.legacy
         let migrated = value.migrated
+        if (legacy !== null && tr.getMeta(FOLD_LOADED_META) === true && !tr.docChanged) {
+          const next = new Set([...folded, ...legacyOpenToggles(targets, legacy)])
+          return stateFor(editorState.doc, targets, next, null, true)
+        }
+        if (!tr.docChanged && !action) return value
         if (tr.docChanged) {
           targets = foldTargets(editorState.doc)
           folded = remapFolded(value.folded, value.targets, targets, (pos) => {
@@ -273,9 +285,14 @@ function handleArrowPress(view: EditorView, event: MouseEvent): boolean {
   const owner = arrowOwner(event.target)
   if (!owner) return false
   const box = owner.getBoundingClientRect()
-  // The arrow is 24 px wide, left of the box, on the first line.
+  // The arrow is left of the box, on the first line. Unit 30B: the place
+  // comes from the style of the arrow, because the arrow of a nested list
+  // item sits further left (`folding.css`). A press 2 px around it counts.
+  const arrow = getComputedStyle(owner, "::before")
+  const arrowLeft = box.left + (Number.parseFloat(arrow.left) || -24)
+  const arrowRight = arrowLeft + (Number.parseFloat(arrow.width) || 22)
   const firstLine = Math.min(box.height, 40)
-  if (event.clientX >= box.left || event.clientX < box.left - 28 || event.clientY < box.top || event.clientY > box.top + firstLine) return false
+  if (event.clientX >= Math.max(box.left, arrowRight + 2) || event.clientX < arrowLeft - 2 || event.clientY < box.top || event.clientY > box.top + firstLine) return false
   const block = owner.classList.contains("x-toggle-title") ? (owner.parentElement as HTMLElement) : owner
   const value = foldPluginKey.getState(view.state)
   if (!value) return false
@@ -311,6 +328,47 @@ export function toggleFoldAtCursor(state: EditorState, dispatch?: (tr: Transacti
   if (folding) tr.setSelection(TextSelection.create(tr.doc, target.caretPos)).scrollIntoView()
   dispatch(tr)
   return true
+}
+
+// Unit 30B: Cmd+Enter (Ctrl+Enter on Ubuntu), like Notion. From the block
+// of the caret outward, the first block that can act does:
+// - a task item (the innermost list item only) ticks or unticks its
+//   checkbox. A task item with sub-items ticks too, as in Notion.
+// - a list item with sub-items folds or unfolds.
+// - a heading with a section folds or unfolds, when the caret is in the
+//   heading itself.
+// - a toggle block opens or closes. A close that hides the caret puts it
+//   at the end of the title.
+// False in a table and in a code block, so their own Mod-Enter (ExitTable
+// of Milkdown, `exitCode`) runs, and false when no block acts.
+export function toggleBlockAtCursor(state: EditorState, dispatch?: (tr: Transaction) => void): boolean {
+  const value = foldPluginKey.getState(state)
+  const { $head } = state.selection
+  for (let depth = $head.depth; depth >= 0; depth -= 1) {
+    const node = $head.node(depth)
+    if (node.type.name === "table" || node.type.spec.code) return false
+  }
+  let innermostItem = true
+  for (let depth = $head.depth; depth > 0; depth -= 1) {
+    const node = $head.node(depth)
+    const pos = $head.before(depth)
+    const name = node.type.name
+    if (name === "list_item" && innermostItem && typeof node.attrs["checked"] === "boolean") {
+      if (dispatch) dispatch(state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, checked: !node.attrs["checked"] }))
+      return true
+    }
+    if (name === "list_item") innermostItem = false
+    if (name !== "list_item" && name !== "toggle_block" && !(name === "heading" && depth === $head.depth)) continue
+    const target = value?.targets.find((candidate) => candidate.pos === pos) ?? null
+    if (!target || !value) continue
+    if (!dispatch) return true
+    const tr = state.tr.setMeta(foldPluginKey, { type: "toggle", key: target.key } satisfies FoldAction)
+    const head = state.selection.head
+    if (!isClosed(target, value.folded) && target.hidden.some((range) => head > range.from && head < range.to)) tr.setSelection(TextSelection.create(tr.doc, target.caretPos))
+    dispatch(tr.scrollIntoView())
+    return true
+  }
+  return false
 }
 
 // "Fold all headings". The caret goes to the end of the outermost heading
@@ -372,11 +430,19 @@ export function hasFolds(state: EditorState): boolean {
 
 export const foldPlugin = (host: FoldHost | null) => $prose(() => createFoldPlugin(host))
 
-// `editor/shortcuts.ts` holds the key and the reason it was chosen.
+// `editor/shortcuts.ts` holds the keys and the reason each was chosen.
 export const foldKeymap = $useKeymap("xEditorFoldKeymap", {
   ToggleFold: {
     shortcuts: FOLD_TOGGLE_SHORTCUT,
     command: () => toggleFoldAtCursor,
+  },
+  // WHY priority 60: Mod-Enter of Milkdown (ExitTable) and of ProseMirror
+  // (`exitCode`) have the default priority 50. This command runs first and
+  // returns false in a table and in a code block, so theirs run there.
+  ToggleBlock: {
+    shortcuts: TOGGLE_BLOCK_SHORTCUT,
+    priority: 60,
+    command: () => toggleBlockAtCursor,
   },
   // WHY priority 60: the Enter of Milkdown has the default priority 50.
   EnterAfterFold: {

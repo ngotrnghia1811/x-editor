@@ -3,11 +3,14 @@ import {
   EXPORT_MARKDOWN_SHORTCUT,
   FOLD_TOGGLE_SHORTCUT,
   IMPORT_MARKDOWN_SHORTCUT,
+  NEST_BLOCK_SHORTCUT,
   OPEN_FIND_REPLACE_SHORTCUT,
   OPEN_TODAY_NOTE_SHORTCUT,
   OPEN_SETTINGS_SHORTCUT,
   PASTE_PLAIN_TEXT_SHORTCUT,
+  TOGGLE_BLOCK_SHORTCUT,
   TOGGLE_FOCUS_MODE_SHORTCUT,
+  UNNEST_BLOCK_SHORTCUT,
 } from "../editor/shortcuts"
 import type { PaletteItem } from "./palette-commands"
 
@@ -130,6 +133,11 @@ export const SESSION_COMMANDS = {
   "fold:fold-all": { label: "Fold all headings" },
   "fold:unfold-all": { label: "Unfold all" },
   "toggle:insert": { label: "Insert toggle block" },
+  // Unit 30B: the same as Cmd+Enter (Ctrl+Enter), Tab, and Shift+Tab in
+  // the editor.
+  "toggle:act-at-cursor": { label: "Open or close the toggle, fold or unfold, or tick the task at the cursor", shortcut: TOGGLE_BLOCK_SHORTCUT },
+  "nest:indent": { label: "Move the block into the toggle or the list item above", shortcut: NEST_BLOCK_SHORTCUT },
+  "nest:outdent": { label: "Move the block out one level", shortcut: UNNEST_BLOCK_SHORTCUT },
 } as const satisfies Record<string, CommandSpec>
 
 export type SessionCommandId = keyof typeof SESSION_COMMANDS

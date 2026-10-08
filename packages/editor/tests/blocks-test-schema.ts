@@ -72,8 +72,20 @@ export const blocksSchema = new Schema({
         runner: (state: S, node: PMNode) => state.openNode("list", undefined, { ordered: false, spread: false }).next(node.content).closeNode(),
       },
     },
+    // Unit 30B: the numbered list and the task item, for the nesting keys
+    // and Cmd+Enter. The Markdown tests do not use them.
+    ordered_list: {
+      group: "block",
+      content: "list_item+",
+      attrs: { order: { default: 1 } },
+      parseMarkdown: { match: () => false, runner: () => undefined },
+      toMarkdown: { match: () => false, runner: () => undefined },
+    },
     list_item: {
       content: "paragraph block*",
+      // `checked` of `@milkdown/preset-gfm`: null for a plain item, true or
+      // false for a task.
+      attrs: { checked: { default: null } },
       defining: true,
       parseMarkdown: {
         match: md("listItem"),
@@ -126,6 +138,32 @@ export const blocksSchema = new Schema({
         },
       },
     },
+    // Unit 30B: a code block and a table, where Tab, Shift+Tab, and
+    // Cmd+Enter keep their own action.
+    code_block: {
+      group: "block",
+      content: "text*",
+      marks: "",
+      code: true,
+      parseMarkdown: { match: () => false, runner: () => undefined },
+      toMarkdown: { match: () => false, runner: () => undefined },
+    },
+    table: {
+      group: "block",
+      content: "table_row+",
+      parseMarkdown: { match: () => false, runner: () => undefined },
+      toMarkdown: { match: () => false, runner: () => undefined },
+    },
+    table_row: {
+      content: "table_cell+",
+      parseMarkdown: { match: () => false, runner: () => undefined },
+      toMarkdown: { match: () => false, runner: () => undefined },
+    },
+    table_cell: {
+      content: "paragraph+",
+      parseMarkdown: { match: () => false, runner: () => undefined },
+      toMarkdown: { match: () => false, runner: () => undefined },
+    },
     text: {
       group: "inline",
       parseMarkdown: { match: md("text"), runner: (state: P, node: MdRaw) => state.addText(node.value ?? "") },
@@ -141,6 +179,11 @@ export const p = (text = ""): PMNode => nodes["paragraph"]!.create(null, text ? 
 export const h = (level: number, text: string): PMNode => nodes["heading"]!.create({ level }, text ? blocksSchema.text(text) : null)
 export const li = (...blocks: PMNode[]): PMNode => nodes["list_item"]!.create(null, blocks)
 export const ul = (...items: PMNode[]): PMNode => nodes["bullet_list"]!.create(null, items)
+export const ol = (order: number, ...items: PMNode[]): PMNode => nodes["ordered_list"]!.create({ order }, items)
+export const task = (checked: boolean, ...blocks: PMNode[]): PMNode => nodes["list_item"]!.create({ checked }, blocks)
+export const code = (text: string): PMNode => nodes["code_block"]!.create(null, text ? blocksSchema.text(text) : null)
+export const table = (...cells: string[]): PMNode =>
+  nodes["table"]!.create(null, [nodes["table_row"]!.create(null, cells.map((cell) => nodes["table_cell"]!.create(null, [p(cell)])))])
 export const toggle = (title: string, ...body: PMNode[]): PMNode =>
   nodes["toggle_block"]!.create(null, [nodes["toggle_title"]!.create(null, title ? blocksSchema.text(title) : null), ...(body.length > 0 ? body : [p()])])
 export const docOf = (...blocks: PMNode[]): PMNode => nodes["doc"]!.create(null, blocks)

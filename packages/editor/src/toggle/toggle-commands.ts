@@ -1,15 +1,10 @@
-import { Fragment, type Node as ProseNode } from "@milkdown/kit/prose/model"
-import { TextSelection, type EditorState, type Transaction } from "@milkdown/kit/prose/state"
+import { Fragment, type Node as ProseNode, type Slice } from "@milkdown/kit/prose/model"
+import { Selection, TextSelection, type EditorState, type Transaction } from "@milkdown/kit/prose/state"
 import { TOGGLE_BLOCK_NAME, TOGGLE_TITLE_NAME } from "../folding/fold-logic"
 
 // Unit 28C: the editing rules of the toggle block. ProseMirror commands
 // with no DOM, so `tests/toggle-commands.test.ts` runs them under plain
 // Node with the test schema.
-
-// A transaction with this meta opens the toggle that holds the new
-// selection (`folding/fold-plugin.ts`, `FOLD_REVEAL_META`). The name is
-// written here too, so this module does not import the plugin.
-const REVEAL_META = "x-editor-fold-reveal"
 
 type Dispatch = ((tr: Transaction) => void) | undefined
 
@@ -26,7 +21,8 @@ export function newToggle(state: EditorState, title: string): ProseNode | null {
 // toggle. Elsewhere, the new toggle goes after the block of the caret, in
 // the same parent. The caret goes into the new title. Unit 29A: the new
 // toggle starts closed, because the fold store of this machine holds no
-// open key for it (`folding/fold-logic.ts`). Enter in the title opens it.
+// open key for it (`folding/fold-logic.ts`). Unit 30B: Cmd+Enter or a
+// click on the arrow opens it.
 export function insertToggle(state: EditorState, dispatch: Dispatch): boolean {
   const node = newToggle(state, "")
   if (!node) return false
@@ -72,32 +68,33 @@ export function typedToggle(state: EditorState, start: number, end: number): Tra
   return tr
 }
 
-// The toggle block and its position when the caret is in its title.
-function titleContext(state: EditorState): { toggle: ProseNode; pos: number } | null {
-  const { $from, empty } = state.selection
-  if (!empty || $from.parent.type.name !== TOGGLE_TITLE_NAME || $from.depth < 1) return null
+// The toggle block and its position when the caret is in its title. With
+// `range`, a selection inside the title counts too.
+function titleContext(state: EditorState, range = false): { toggle: ProseNode; pos: number } | null {
+  const { $from, $to, empty } = state.selection
+  if ((!empty && !(range && $from.sameParent($to))) || $from.parent.type.name !== TOGGLE_TITLE_NAME || $from.depth < 1) return null
   const toggle = $from.node($from.depth - 1)
   if (toggle.type.name !== TOGGLE_BLOCK_NAME) return null
   return { toggle, pos: $from.before($from.depth - 1) }
 }
 
-// Enter in the title moves into the body: to its first block when that is
-// an empty paragraph, else into a new empty paragraph at the start of the
-// body. A closed toggle opens, so the user types the body with no click.
+// Unit 30B (user choice "Line after the toggle"): Enter in the title makes
+// a paragraph right after the whole toggle, open or closed, and the caret
+// goes there. The text after the caret moves into that paragraph. The
+// toggle keeps its state, so a closed toggle stays closed. Before, Enter
+// opened the toggle and went into its body (Unit 29A).
 export function toggleTitleEnter(state: EditorState, dispatch: Dispatch): boolean {
-  const context = titleContext(state)
-  if (!context) return false
+  const context = titleContext(state, true)
+  const paragraph = state.schema.nodes["paragraph"]
+  if (!context || !paragraph) return false
   if (!dispatch) return true
-  const title = context.toggle.firstChild as ProseNode
-  const bodyStart = context.pos + 1 + title.nodeSize
-  const first = context.toggle.childCount > 1 ? context.toggle.child(1) : null
-  const tr = state.tr
-  if (!(first && first.type.name === "paragraph" && first.content.size === 0)) {
-    const paragraph = state.schema.nodes["paragraph"]
-    if (!paragraph) return false
-    tr.insert(bodyStart, paragraph.create())
-  }
-  tr.setSelection(TextSelection.create(tr.doc, bodyStart + 1)).setMeta(REVEAL_META, true).scrollIntoView()
+  const { $from, $to } = state.selection
+  const titleEnd = $to.end()
+  const rest = $to.parent.content.cut($to.parentOffset)
+  const tr = state.tr.delete($from.pos, titleEnd)
+  const after = tr.mapping.map(context.pos + context.toggle.nodeSize)
+  tr.insert(after, paragraph.create(null, rest))
+  tr.setSelection(TextSelection.create(tr.doc, after + 1)).scrollIntoView()
   dispatch(tr)
   return true
 }
@@ -122,4 +119,26 @@ export function toggleTitleBackspace(state: EditorState, dispatch: Dispatch): bo
   tr.setSelection(near).scrollIntoView()
   dispatch(tr)
   return true
+}
+
+// Unit 30B: a block that the user drops with the block handle onto the
+// title of a closed toggle goes to the end of its body. `slice` is the
+// dragged content, and `moved` is the dragged node selection when the drag
+// moves it (null for a copy). Null when the toggle is in the dragged
+// content, because a block cannot go into itself. The transaction carries
+// the meta of a drop, so the fold plugin keeps the toggle closed.
+export function dropIntoToggle(state: EditorState, togglePos: number, slice: Slice, moved: Selection | null): Transaction | null {
+  const toggle = state.doc.nodeAt(togglePos)
+  if (!toggle || toggle.type.name !== TOGGLE_BLOCK_NAME) return null
+  if (moved && moved.from <= togglePos && togglePos < moved.to) return null
+  const tr = state.tr
+  if (moved) moved.replace(tr)
+  const pos = tr.mapping.map(togglePos)
+  const at = pos + toggle.nodeSize - 1
+  const before = tr.doc.content.size
+  tr.replaceRange(at, at, slice)
+  if (tr.doc.content.size === before) return null
+  const end = at + (tr.doc.content.size - before)
+  tr.setSelection(Selection.near(tr.doc.resolve(end), -1))
+  return tr.setMeta("uiEvent", "drop")
 }

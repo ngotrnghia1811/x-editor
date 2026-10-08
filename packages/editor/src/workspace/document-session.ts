@@ -47,7 +47,8 @@ import { createToolbar } from "../toolbar/toolbar"
 import { buildToolbarItems, type ToolbarContext } from "../toolbar/toolbar-items"
 import { createWordCountBar } from "../word-count/word-count-bar"
 import { createSourceSession } from "../view-mode/source-session"
-import { foldAllHeadings, hasFolds, hasFoldTargets, toggleFoldAtCursor, unfoldAll } from "../folding/fold-plugin"
+import { indentBlocks, outdentBlocks } from "../toggle/nest-commands"
+import { FOLD_LOADED_META, foldAllHeadings, hasFolds, hasFoldTargets, toggleBlockAtCursor, toggleFoldAtCursor, unfoldAll } from "../folding/fold-plugin"
 import { createFoldStore } from "../folding/fold-store"
 import { insertToggleBlock } from "../toggle/toggle-plugin"
 import type { ViewModeController } from "../view-mode/view-mode"
@@ -285,6 +286,11 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
   })
   await crepe.create()
   await setupCollab(crepe, syncClient)
+  // Unit 30B: the editor shows the stored document now (IndexedDB synced
+  // above, and the binding renders it at once), so a fold store from Unit
+  // 28C moves to the new format with this document (`FOLD_LOADED_META`).
+  const loadedView = crepe.editor.ctx.get(editorViewCtx)
+  loadedView.dispatch(loadedView.state.tr.setMeta(FOLD_LOADED_META, true))
 
   // Section 2.2 of the brief: an imported file's body lands here, once,
   // right after collab binds. `replaceAll` (default `flush: false`)
@@ -718,6 +724,10 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
         "fold:toggle-at-cursor": source?.mode() === "source" || !toggleFoldAtCursor(editorState()) ? null : () => runOnEditor(toggleFoldAtCursor),
         "fold:fold-all": source?.mode() === "source" || !hasFoldTargets(editorState()) || !foldAllHeadings(editorState()) ? null : () => runOnEditor(foldAllHeadings),
         "fold:unfold-all": source?.mode() === "source" || !hasFolds(editorState()) ? null : () => runOnEditor(unfoldAll),
+        // Unit 30B: Cmd+Enter, Tab, and Shift+Tab as commands.
+        "toggle:act-at-cursor": source?.mode() === "source" || !toggleBlockAtCursor(editorState()) ? null : () => runOnEditor(toggleBlockAtCursor),
+        "nest:indent": source?.mode() === "source" ? null : () => runOnEditor(indentBlocks),
+        "nest:outdent": source?.mode() === "source" ? null : () => runOnEditor(outdentBlocks),
         "toggle:insert": source?.mode() === "source" ? null : () => {
           if (!insertToggleBlock(crepe.editor.ctx)) options.onNotice("A toggle block goes after a paragraph, a heading, or a list item. Put the cursor there.")
         },
