@@ -201,6 +201,79 @@ function toggleFacts(page) {
   })
 }
 
+// Unit 30B: the structure of the document of a page, read from the
+// ProseMirror node of the editor, with the empty paragraphs at its end
+// left out (the trailing paragraph of Crepe). "p:text", "h1:text",
+// "toggle[title:… …]", "bullet_list[li[…]]", and a task item as "task[x][…]"
+// or "task[ ][…]".
+function docShape(page) {
+  return page.evaluate(() => {
+    const doc = document.querySelector("#editor-root .ProseMirror")?.pmViewDesc?.node
+    if (!doc) return null
+    const walk = (node) => {
+      const parts = []
+      node.forEach((child) => {
+        const name = child.type.name
+        if (child.isTextblock) parts.push(`${name === "toggle_title" ? "title" : name === "heading" ? `h${child.attrs.level}` : name === "paragraph" ? "p" : name}:${child.textContent}`)
+        else if (name === "list_item") parts.push(`${child.attrs.checked == null ? "li" : child.attrs.checked ? "task[x]" : "task[ ]"}[${walk(child)}]`)
+        else parts.push(`${name === "toggle_block" ? "toggle" : name}[${walk(child)}]`)
+      })
+      return parts.join(" ")
+    }
+    return walk(doc).replace(/( p:)+$/, "")
+  })
+}
+
+// Unit 30B: the block of the caret, and whether the focus stays in the
+// editor.
+function caretFacts(page) {
+  return page.evaluate(() => {
+    const anchor = window.getSelection()?.anchorNode ?? null
+    const element = anchor ? (anchor.nodeType === Node.ELEMENT_NODE ? anchor : anchor.parentElement) : null
+    const block = element?.closest("p, h1, h2, h3, .x-toggle-title, td, th, .cm-line")
+    return { text: block?.textContent ?? null, inToggle: Boolean(element?.closest(".x-toggle")), focus: document.activeElement?.classList.contains("ProseMirror") ?? false }
+  })
+}
+
+// Puts the caret at the end (or the start) of the block with this exact
+// text. WHY the pause: ProseMirror reads the selection of a click or an
+// arrow key a moment later, and a key at once after it acts on the old
+// place (the same pause as row 9).
+async function placeCaret(page, text, where = "end") {
+  await editor(page).locator("p, h1, h2, h3, .x-toggle-title").filter({ hasText: new RegExp(`^${text}$`) }).first().click()
+  await page.keyboard.press(where === "end" ? "End" : "Home")
+  await sleep(250)
+}
+
+async function press(page, key) {
+  await page.keyboard.press(key)
+  await sleep(300)
+}
+
+function toggleState(page, title) {
+  return page.evaluate((want) => [...document.querySelectorAll("#editor-root .x-toggle")].find((toggle) => toggle.querySelector(".x-toggle-title")?.textContent === want)?.getAttribute("data-x-fold") ?? null, title)
+}
+
+// Drags a block by the block handle of Crepe to a point, the way a user
+// does with the mouse. `during` runs while the pointer is over the point,
+// before the drop.
+async function dragBlock(page, text, point, during) {
+  const block = editor(page).locator("p").filter({ hasText: new RegExp(`^${text}$`) }).first()
+  const box = await block.boundingBox()
+  await page.mouse.move(box.x + 30, box.y + box.height / 2)
+  await sleep(450)
+  const handle = await page.locator(".milkdown-block-handle .operation-item").last().boundingBox()
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(handle.x + 6, handle.y + 6, { steps: 3 })
+  await page.mouse.move(point.x, point.y, { steps: 12 })
+  await sleep(250)
+  const seen = during ? await during() : null
+  await page.mouse.up()
+  await sleep(400)
+  return seen
+}
+
 function paletteRows(page) {
   return page.evaluate(() => [...document.querySelectorAll(".x-palette-option")].map((row) => row.querySelector(".x-palette-option-label")?.textContent ?? ""))
 }
@@ -351,6 +424,10 @@ async function nudge(page, field, key, presses) {
 }
 
 const rows = []
+
+// Unit 30B: the documents of the Cmd+Enter and the Tab rows.
+const KEYS_MD = "# Plan\n\nplan text\n\n- [ ] todo\n- [ ] todo with kids\n    - kid\n- plain\n    - plain kid\n\n<details>\n<summary>Box</summary>\n\nbox body\n\n</details>\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n```js\nx = 1\n```\n\nend\n"
+const NEST_MD = "<details>\n<summary>Box</summary>\n\ninside\n\n</details>\n\nbelow one\n\nbelow two\n\n- item a\n- item b\n\nunder list\n\nfirst para\n\nsecond para\n"
 
 const FOLD_MD = `# Alpha\n\nalpha one\n\nalpha two\n\n## Beta\n\nbeta one with needle\n\n- item a\n    - sub a1\n    - sub a2\n- item b\n\n# Gamma\n\ngamma one\n\n## Delta\n\ndelta one\n`
 
@@ -539,8 +616,14 @@ async function main() {
     await sleep(300)
     const toggleNew = await toggleFacts(page)
     await page.keyboard.type("Toggle title")
-    await page.keyboard.press("Enter")
+    // Unit 30B: Cmd+Enter (Ctrl+Enter) opens the toggle, and ArrowDown goes
+    // into its body. Enter in the title makes a line after the toggle (the
+    // rows of Unit 30B below).
+    await sleep(250)
+    await page.keyboard.press(`${MOD}+Enter`)
     await sleep(200)
+    await page.keyboard.press("ArrowDown")
+    await sleep(250)
     const toggleEntered = await toggleFacts(page)
     await page.keyboard.type("Hidden body text")
     await sleep(500)
@@ -567,7 +650,7 @@ async function main() {
     const openThere = ((await bodyHeight(pageB)) ?? 0) > 0
     await page.screenshot({ path: path.join(outDir, "blocks-toggle-chromium.png") })
     add(
-      "The slash menu has Toggle. A new toggle starts closed with the caret in its title. Enter in the title opens it and goes into the body. The toggle syncs to a second client and starts closed there. A click on its arrow here closes it here, and a click there opens it there",
+      "The slash menu has Toggle. A new toggle starts closed with the caret in its title. Cmd+Enter opens it, and ArrowDown goes into the body. The toggle syncs to a second client and starts closed there. A click on its arrow here closes it here, and a click there opens it there",
       slashItems.includes("Toggle") &&
         toggleNew.state === "closed" &&
         toggleNew.caret === "title" &&
@@ -647,8 +730,10 @@ async function main() {
     await page.keyboard.type(">> ")
     await sleep(200)
     const typedNew = await toggleFacts(page)
-    await page.keyboard.press("Enter")
+    await page.keyboard.press(`${MOD}+Enter`)
     await sleep(200)
+    await page.keyboard.press("ArrowDown")
+    await sleep(250)
     const typedEntered = await toggleFacts(page)
     await page.keyboard.type("kept body")
     // A short pause, the way a person pauses: an ArrowUp at once after
@@ -661,9 +746,274 @@ async function main() {
     await sleep(300)
     const afterBackspace = await page.evaluate(() => ({ toggles: document.querySelectorAll("#editor-root .x-toggle").length, blocks: [...document.querySelectorAll("#editor-root .ProseMirror > p")].map((p) => p.textContent) }))
     add(
-      "The typed rule \">> \" makes a toggle that starts closed with the caret in its title. Enter opens it and goes into the body. Backspace at the start of its empty title takes the toggle away and keeps the body as a paragraph",
+      "The typed rule \">> \" makes a toggle that starts closed with the caret in its title. Cmd+Enter opens it, and ArrowDown goes into the body. Backspace at the start of its empty title takes the toggle away and keeps the body as a paragraph",
       typedNew.state === "closed" && typedNew.caret === "title" && typedEntered.state === "open" && typedEntered.caret === "body" && beforeBackspace === 1 && afterBackspace.toggles === 0 && afterBackspace.blocks.includes("kept body"),
       `new ${JSON.stringify(typedNew)}, after Enter ${JSON.stringify(typedEntered)}, toggles before ${beforeBackspace}, after ${JSON.stringify(afterBackspace)}`,
+    )
+
+    // 9b. Unit 30B: Cmd+Enter (Ctrl+Enter on Ubuntu), like Notion, and the
+    // keys of a table and a code block, which keep their own Mod-Enter.
+    await importDocument(page, "Keys.md", KEYS_MD)
+    await placeCaret(page, "Box")
+    await press(page, `${MOD}+Enter`)
+    const boxOpened = await toggleState(page, "Box")
+    await placeCaret(page, "box body")
+    await press(page, `${MOD}+Enter`)
+    const boxClosed = await toggleState(page, "Box")
+    const caretAfterClose = await caretFacts(page)
+    await placeCaret(page, "Plan")
+    await press(page, `${MOD}+Enter`)
+    const headingFolded = await page.evaluate(() => document.querySelector("#editor-root .ProseMirror > h1")?.classList.contains("x-folded") ?? null)
+    await press(page, `${MOD}+Enter`)
+    await placeCaret(page, "plain")
+    await press(page, `${MOD}+Enter`)
+    const itemFolded = await page.evaluate(() => [...document.querySelectorAll("#editor-root .milkdown-list-item-block.x-folded")].map((item) => item.querySelector("p")?.textContent))
+    await press(page, `${MOD}+Enter`)
+    await placeCaret(page, "todo")
+    await press(page, `${MOD}+Enter`)
+    await placeCaret(page, "todo with kids")
+    await press(page, `${MOD}+Enter`)
+    const ticked = await docShape(page)
+    const kidsFolded = await page.evaluate(() => document.querySelectorAll("#editor-root .milkdown-list-item-block.x-folded").length)
+    await editor(page).locator("td", { hasText: "1" }).click()
+    await sleep(250)
+    await press(page, `${MOD}+Enter`)
+    const afterTable = { caret: await caretFacts(page), shape: await docShape(page) }
+    await editor(page).locator(".cm-line", { hasText: "x = 1" }).click()
+    await sleep(250)
+    await press(page, `${MOD}+Enter`)
+    const afterCode = { caret: await caretFacts(page), shape: await docShape(page) }
+    add(
+      "Cmd+Enter (Ctrl+Enter) opens a toggle from its title and closes it from its body with the caret back at the end of the title, folds and unfolds a heading and a list item with sub-items, and ticks a task item, also one with sub-items (as in Notion). In a table and in a code block it keeps its own action, a new line after the block",
+      boxOpened === "open" &&
+        boxClosed === "closed" &&
+        caretAfterClose.text === "Box" &&
+        headingFolded === true &&
+        JSON.stringify(itemFolded) === '["plain"]' &&
+        ticked?.includes("task[x][p:todo] task[x][p:todo with kids") &&
+        kidsFolded === 0 &&
+        afterTable.caret.text === "" &&
+        afterTable.shape?.includes("table_row[table_cell[p:1] table_cell[p:2]]] p: code_block") &&
+        afterCode.caret.text === "" &&
+        afterCode.shape?.includes("code_block:x = 1 p: p:end"),
+      `toggle ${boxOpened}/${boxClosed} caret ${JSON.stringify(caretAfterClose)}, heading folded ${headingFolded}, items folded ${JSON.stringify(itemFolded)}, after the ticks ${JSON.stringify(ticked)} (folded items ${kidsFolded}), table ${JSON.stringify(afterTable)}, code ${JSON.stringify(afterCode)}`,
+    )
+
+    // 9c. Unit 30B: Enter in a toggle title makes a line after the whole
+    // toggle, the text after the caret moves there, and the toggle stays
+    // closed.
+    await importDocument(page, "Enter.md", "<details>\n<summary>Alpha Beta</summary>\n\nhidden body\n\n</details>\n\nafter\n")
+    await placeCaret(page, "Alpha Beta")
+    await press(page, "Enter")
+    const enterEnd = { shape: await docShape(page), state: await toggleState(page, "Alpha Beta"), caret: await caretFacts(page) }
+    await page.keyboard.type("typed line")
+    await placeCaret(page, "Alpha Beta")
+    for (let index = 0; index < 4; index += 1) await page.keyboard.press("ArrowLeft")
+    await sleep(250)
+    await press(page, "Enter")
+    const enterMiddle = { shape: await docShape(page), state: await toggleState(page, "Alpha "), caret: await caretFacts(page) }
+    await page.screenshot({ path: path.join(outDir, "blocks-toggle-enter-chromium.png") })
+    add(
+      "Enter in the title of a closed toggle makes an empty line after the whole toggle with the caret there, and the toggle stays closed. With the caret inside the title, the text after the caret moves to that line",
+      enterEnd.shape === "toggle[title:Alpha Beta p:hidden body] p: p:after" &&
+        enterEnd.state === "closed" &&
+        enterEnd.caret.text === "" &&
+        !enterEnd.caret.inToggle &&
+        enterMiddle.shape === "toggle[title:Alpha  p:hidden body] p:Beta p:typed line p:after" &&
+        enterMiddle.state === "closed" &&
+        enterMiddle.caret.text === "Beta",
+      `at the end ${JSON.stringify(enterEnd)}, inside the title ${JSON.stringify(enterMiddle)}`,
+    )
+
+    // 9d. Unit 30B: Tab moves a block into the toggle or the list item
+    // above it, the move syncs to the second page, and Tab under a
+    // paragraph or a heading does nothing and keeps the focus.
+    const nestRoom = await importDocument(page, "Nest.md", NEST_MD)
+    const nestStart = await docShape(page)
+    await page.screenshot({ path: path.join(outDir, "blocks-nest-before-chromium.png") })
+    await placeCaret(page, "below one")
+    await press(page, "Tab")
+    const intoToggle = { shape: await docShape(page), state: await toggleState(page, "Box"), caret: await caretFacts(page) }
+    await placeCaret(page, "under list")
+    await press(page, "Tab")
+    const intoItem = await docShape(page)
+    await placeCaret(page, "item b")
+    await press(page, "Tab")
+    const sunk = await docShape(page)
+    await page.screenshot({ path: path.join(outDir, "blocks-nest-after-chromium.png") })
+    await placeCaret(page, "second para")
+    await press(page, "Tab")
+    const underParagraph = { shape: await docShape(page), caret: await caretFacts(page) }
+    await placeCaret(page, "Box")
+    await press(page, "Tab")
+    const firstBlock = { shape: await docShape(page), caret: await caretFacts(page) }
+    await openRoom(pageB, nestRoom)
+    const nestOnB = await waitUntil(async () => {
+      const shape = await docShape(pageB)
+      return shape === sunk ? shape : null
+    }, 10000)
+    add(
+      "Tab moves a paragraph below a closed toggle to the end of its body and opens it, a paragraph below a list into its last item, and an item into the item above it. Tab under a paragraph and on the first block does nothing, and the focus stays in the editor. The second page gets the new structure",
+      intoToggle.shape === "toggle[title:Box p:inside p:below one] p:below two bullet_list[li[p:item a] li[p:item b]] p:under list p:first para p:second para" &&
+        intoToggle.state === "open" &&
+        intoToggle.caret.text === "below one" &&
+        intoItem === "toggle[title:Box p:inside p:below one] p:below two bullet_list[li[p:item a] li[p:item b p:under list]] p:first para p:second para" &&
+        sunk === "toggle[title:Box p:inside p:below one] p:below two bullet_list[li[p:item a bullet_list[li[p:item b p:under list]]]] p:first para p:second para" &&
+        underParagraph.shape === sunk &&
+        underParagraph.caret.focus &&
+        underParagraph.caret.text === "second para" &&
+        firstBlock.shape === sunk &&
+        firstBlock.caret.focus &&
+        nestOnB === sunk,
+      `start ${JSON.stringify(nestStart)}, into the toggle ${JSON.stringify(intoToggle)}, into the item ${JSON.stringify(intoItem)}, sunk ${JSON.stringify(sunk)}, under a paragraph ${JSON.stringify(underParagraph)}, first block ${JSON.stringify(firstBlock)}, second page ${JSON.stringify(nestOnB)}`,
+    )
+
+    // 9e. Unit 30B: Shift+Tab moves a block out one level, a selection
+    // over two blocks moves both, and one Cmd+Z takes a Tab back.
+    await placeCaret(page, "below one")
+    await press(page, "Shift+Tab")
+    const outOfToggle = await docShape(page)
+    await placeCaret(page, "item b")
+    await press(page, "Shift+Tab")
+    const lifted = await docShape(page)
+    await placeCaret(page, "below one", "start")
+    await page.keyboard.press("Shift+ArrowDown")
+    await sleep(250)
+    await press(page, "Tab")
+    const twoIn = await docShape(page)
+    await press(page, "Shift+Tab")
+    const twoOut = await docShape(page)
+    // The undo of Yjs joins the edits of 500 ms into one step, so the user
+    // pauses before and after the Tab.
+    await placeCaret(page, "second para")
+    await sleep(700)
+    const beforeUndoTab = await docShape(page)
+    await placeCaret(page, "below one")
+    await press(page, "Tab")
+    const tabbed = await docShape(page)
+    await sleep(700)
+    await press(page, `${MOD}+z`)
+    const undone = await docShape(page)
+    add(
+      "Shift+Tab moves a block of a toggle body to right after the toggle and lifts an item of a nested list into the outer list. With a selection over two blocks, Tab moves both into the toggle and Shift+Tab moves both out. One Cmd+Z (Ctrl+Z) takes a Tab back",
+      outOfToggle === "toggle[title:Box p:inside] p:below one p:below two bullet_list[li[p:item a bullet_list[li[p:item b p:under list]]]] p:first para p:second para" &&
+        lifted === "toggle[title:Box p:inside] p:below one p:below two bullet_list[li[p:item a] li[p:item b p:under list]] p:first para p:second para" &&
+        twoIn === "toggle[title:Box p:inside p:below one p:below two] bullet_list[li[p:item a] li[p:item b p:under list]] p:first para p:second para" &&
+        twoOut === lifted &&
+        tabbed !== beforeUndoTab &&
+        undone === beforeUndoTab,
+      `out of the toggle ${JSON.stringify(outOfToggle)}, lifted ${JSON.stringify(lifted)}, two in ${JSON.stringify(twoIn)}, two out ${JSON.stringify(twoOut)}, before ${JSON.stringify(beforeUndoTab)}, after Tab ${JSON.stringify(tabbed)}, after Cmd+Z ${JSON.stringify(undone)}`,
+    )
+
+    // 9f. Unit 30B: Backspace on an empty line in a toggle body moves it out
+    // one level, Enter on an empty last line of the body leaves the toggle,
+    // and Backspace on an empty item of a nested list lifts it.
+    await placeCaret(page, "inside")
+    await press(page, "Enter")
+    const emptyInBody = await docShape(page)
+    await press(page, "Backspace")
+    const backspaced = { shape: await docShape(page), caret: await caretFacts(page) }
+    await page.keyboard.type("out by backspace")
+    await placeCaret(page, "inside")
+    await press(page, "Enter")
+    await press(page, "Enter")
+    const entered = { shape: await docShape(page), caret: await caretFacts(page) }
+    await page.keyboard.type("out by enter")
+    await importDocument(page, "Empty item.md", "- top\n    - nested\n")
+    await placeCaret(page, "nested")
+    for (let index = 0; index < "nested".length; index += 1) await page.keyboard.press("Backspace")
+    await sleep(250)
+    await press(page, "Backspace")
+    const liftedItem = await docShape(page)
+    add(
+      "Backspace at the start of an empty line in a toggle body moves the line out after the toggle (level 2 to level 1). Enter on an empty last line of the body leaves the toggle. Backspace on an empty item of a nested list makes it an item of the outer list",
+      emptyInBody === "toggle[title:Box p:inside p:] p:below one p:below two bullet_list[li[p:item a] li[p:item b p:under list]] p:first para p:second para" &&
+        backspaced.shape === "toggle[title:Box p:inside] p: p:below one p:below two bullet_list[li[p:item a] li[p:item b p:under list]] p:first para p:second para" &&
+        !backspaced.caret.inToggle &&
+        entered.shape === "toggle[title:Box p:inside] p: p:out by backspace p:below one p:below two bullet_list[li[p:item a] li[p:item b p:under list]] p:first para p:second para" &&
+        !entered.caret.inToggle &&
+        liftedItem === "bullet_list[li[p:top] li[p:]]",
+      `empty line in the body ${JSON.stringify(emptyInBody)}, after Backspace ${JSON.stringify(backspaced)}, after Enter on the empty last line ${JSON.stringify(entered)}, nested item ${JSON.stringify(liftedItem)}`,
+    )
+
+    // 9g. Unit 30B: Tab and Shift+Tab keep their action in a table, in a
+    // code block, and in the link picker.
+    await importDocument(page, "Tab keys.md", "<details>\n<summary>Box</summary>\n\ninside\n\n</details>\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n```js\nx = 1\n```\n\nlink here\n")
+    await editor(page).locator("td", { hasText: "1" }).click()
+    await sleep(250)
+    await press(page, "Tab")
+    const nextCell = await caretFacts(page)
+    await press(page, "Shift+Tab")
+    const previousCell = await caretFacts(page)
+    await editor(page).locator(".cm-line", { hasText: "x = 1" }).click()
+    await page.keyboard.press("Home")
+    await sleep(250)
+    await press(page, "Tab")
+    const codeIndented = await editor(page).locator(".cm-line").first().textContent()
+    await press(page, "Shift+Tab")
+    const codeBack = await editor(page).locator(".cm-line").first().textContent()
+    await placeCaret(page, "link here")
+    await page.keyboard.type(" [[")
+    await sleep(400)
+    const pickerOpen = await page.locator(".x-link-picker").isVisible()
+    await press(page, "Tab")
+    const pickerTab = await docShape(page)
+    await press(page, "Escape")
+    add(
+      "Tab and Shift+Tab move between the cells of a table and indent a line of a code block, as before. In the link picker Tab adds four spaces, as before, and moves no block",
+      nextCell.text === "2" && previousCell.text === "1" && codeIndented === "  x = 1" && codeBack === "x = 1" && pickerOpen && pickerTab?.endsWith("p:link here [[    "),
+      `table ${JSON.stringify(nextCell)} then ${JSON.stringify(previousCell)}, code ${JSON.stringify(codeIndented)} then ${JSON.stringify(codeBack)}, picker open ${pickerOpen}, after Tab ${JSON.stringify(pickerTab)}`,
+    )
+
+    // 9h. Unit 30B: a drag with the block handle onto the title of a closed
+    // toggle puts the block at the end of its body, with a clear target and
+    // no drop line, and a drag into an open body puts it at the drop place.
+    await importDocument(page, "Drag.md", "para A\n\n<details>\n<summary>Closed T</summary>\n\nbody one\n\n</details>\n\n<details>\n<summary>Open T</summary>\n\nopen body\n\n</details>\n\npara B\n\npara C\n")
+    await placeCaret(page, "Open T")
+    await press(page, `${MOD}+Enter`)
+    const closedTitle = await editor(page).locator(".x-toggle-title", { hasText: "Closed T" }).boundingBox()
+    const target = await dragBlock(page, "para C", { x: closedTitle.x + 60, y: closedTitle.y + closedTitle.height / 2 }, async () => {
+      const facts = await page.evaluate(() => ({
+        target: document.querySelector("#editor-root .x-toggle.x-toggle-drop-target .x-toggle-title")?.textContent ?? null,
+        line: getComputedStyle(document.querySelector(".milkdown-drop-indicator") ?? document.body).display,
+      }))
+      await page.screenshot({ path: path.join(outDir, "blocks-drop-target-chromium.png") })
+      return facts
+    })
+    const droppedClosed = { shape: await docShape(page), state: await toggleState(page, "Closed T") }
+    const openBody = await editor(page).locator("p", { hasText: "open body" }).boundingBox()
+    await dragBlock(page, "para B", { x: openBody.x + 60, y: openBody.y + 3 })
+    const droppedOpen = { shape: await docShape(page), state: await toggleState(page, "Open T"), targets: await page.locator("#editor-root .x-toggle-drop-target").count() }
+    add(
+      "A drag with the block handle onto the title of a closed toggle marks the toggle as the target and hides the drop line, and the drop puts the block at the end of the body, with the toggle still closed. A drag into an open body puts the block at the drop place",
+      target?.target === "Closed T" &&
+        target?.line === "none" &&
+        droppedClosed.shape === "p:para A toggle[title:Closed T p:body one p:para C] toggle[title:Open T p:open body] p:para B" &&
+        droppedClosed.state === "closed" &&
+        droppedOpen.shape === "p:para A toggle[title:Closed T p:body one p:para C] toggle[title:Open T p:para B p:open body]" &&
+        droppedOpen.state === "open" &&
+        droppedOpen.targets === 0,
+      `while over the title ${JSON.stringify(target)}, after the drop ${JSON.stringify(droppedClosed)}, after the drop in the open body ${JSON.stringify(droppedOpen)}`,
+    )
+
+    // 9i. Unit 30B: a fold store of Unit 28C for a document that is empty at
+    // the load moves to the new format at the load, so a toggle that the
+    // user makes later starts closed (it showed open one time before).
+    const emptyRoom = await newDocument(page, "Old store")
+    await page.evaluate((room) => localStorage.setItem(`x-editor.folds.${room}`, '["h:Old#0"]'), emptyRoom)
+    await page.reload()
+    await editor(page).waitFor({ timeout: TIMEOUT_MS })
+    await sleep(800)
+    const storedAtLoad = await page.evaluate((room) => localStorage.getItem(`x-editor.folds.${room}`), emptyRoom)
+    await editor(page).click()
+    await page.keyboard.type(">> ")
+    await page.keyboard.type("Made later")
+    await sleep(500)
+    const madeLater = { state: await toggleState(page, "Made later"), stored: await page.evaluate((room) => localStorage.getItem(`x-editor.folds.${room}`), emptyRoom) }
+    add(
+      "A fold store of Unit 28C for a document that is empty at the load moves to the new format at the load, and a toggle that the user makes later starts closed",
+      storedAtLoad === '{"v":2,"keys":["h:Old#0"]}' && madeLater.state === "closed" && madeLater.stored === '{"v":2,"keys":["h:Old#0"]}',
+      `stored after the load ${storedAtLoad}, the new toggle ${JSON.stringify(madeLater)}`,
     )
 
     // 10. The indent guides and their options.
@@ -808,6 +1158,10 @@ async function main() {
       `blocks in print ${printBlocks.length}/${startBlocks.length}, arrow display ${printArrow}`,
     )
 
+    // Unit 30B: a document for the keys on the iPad, made here so the hub
+    // holds it.
+    const ipadNestRoom = await importDocument(page, "iPad nest.md", "<details>\n<summary>Pad box</summary>\n\npad inside\n\n</details>\n\npad below\n\n- pad a\n- pad b\n")
+
     add("No console error in the two Chromium pages", consoleErrors.length === 0, JSON.stringify(consoleErrors))
     await contextA.close()
     await contextB.close()
@@ -857,6 +1211,40 @@ async function main() {
       "WebKit iPad: a toggle from another client starts closed, a tap on its arrow opens it, and the Source view shows the toggle as <details> with its <summary>",
       ipadClosedFirst === true && ipadOpen && ipadSource !== null,
       `closed at the start ${ipadClosedFirst}, open after the tap ${ipadOpen}, source ${JSON.stringify(ipadSource)}`,
+    )
+
+    // Unit 30B: Tab, Shift+Tab, and Cmd+Enter with a hardware keyboard on
+    // the iPad web app. A tap puts the caret in a block.
+    await ipadPage.goto(`${webOrigin}/?room=${ipadNestRoom}`, { timeout: TIMEOUT_MS })
+    await ipadPage.waitForSelector("#editor-root .x-toggle", { timeout: TIMEOUT_MS })
+    await sleep(600)
+    const tapCaret = async (text) => {
+      await editor(ipadPage).locator("p, .x-toggle-title").filter({ hasText: new RegExp(`^${text}$`) }).first().tap()
+      await ipadPage.keyboard.press("End")
+      await sleep(300)
+    }
+    await tapCaret("pad below")
+    await press(ipadPage, "Tab")
+    const ipadIn = { shape: await docShape(ipadPage), state: await toggleState(ipadPage, "Pad box"), caret: await caretFacts(ipadPage) }
+    await press(ipadPage, "Shift+Tab")
+    const ipadOut = await docShape(ipadPage)
+    await tapCaret("pad b")
+    await press(ipadPage, "Tab")
+    const ipadSunk = await docShape(ipadPage)
+    await tapCaret("Pad box")
+    await press(ipadPage, "Meta+Enter")
+    const ipadClosed = { state: await toggleState(ipadPage, "Pad box"), caret: await caretFacts(ipadPage) }
+    await ipadPage.screenshot({ path: path.join(outDir, "blocks-nest-ipad.png") })
+    add(
+      "WebKit iPad with a hardware keyboard: Tab moves a paragraph into the closed toggle above it and opens it, Shift+Tab moves it out, Tab sinks a list item, and Cmd+Enter closes the toggle. The focus stays in the editor",
+      ipadIn.shape === "toggle[title:Pad box p:pad inside p:pad below] bullet_list[li[p:pad a] li[p:pad b]]" &&
+        ipadIn.state === "open" &&
+        ipadIn.caret.focus &&
+        ipadOut === "toggle[title:Pad box p:pad inside] p:pad below bullet_list[li[p:pad a] li[p:pad b]]" &&
+        ipadSunk === "toggle[title:Pad box p:pad inside] p:pad below bullet_list[li[p:pad a bullet_list[li[p:pad b]]]]" &&
+        ipadClosed.state === "closed" &&
+        ipadClosed.caret.focus,
+      `Tab ${JSON.stringify(ipadIn)}, Shift+Tab ${JSON.stringify(ipadOut)}, Tab on an item ${JSON.stringify(ipadSunk)}, Cmd+Enter ${JSON.stringify(ipadClosed)}`,
     )
 
     await ipadPage.evaluate(() => localStorage.setItem("x-editor.page-setup", JSON.stringify({ fullWidth: true, sideMargin: 96, fontSize: 24, lineSpacing: 2.4, paragraphSpacing: 24, letterSpacing: 0.2 })))

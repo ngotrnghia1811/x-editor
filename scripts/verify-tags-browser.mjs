@@ -507,8 +507,19 @@ async function main() {
     await page.keyboard.press("Escape")
     const afterEscape = await suggestFacts(page)
     const textAfterEscape = await page.evaluate(() => [...document.querySelectorAll("#editor-root .ProseMirror > p")].map((p) => p.textContent).filter((text) => text).at(-1) ?? "")
+    // Unit 30B: Tab in the list still puts the tag in. The Tab of the
+    // editor, which moves a block into the block above it, waits.
+    await page.keyboard.type(" #wo")
+    const third = await waitUntil(async () => {
+      const facts = await suggestFacts(page)
+      return facts.shown ? facts : null
+    }, 5000)
+    await page.keyboard.press("Tab")
+    await sleep(300)
+    const afterTab = await suggestFacts(page)
+    const textAfterTab = await page.evaluate(() => [...document.querySelectorAll("#editor-root .ProseMirror > p")].map((p) => p.textContent).filter((text) => text).at(-1) ?? "")
     add(
-      "Typing # and a letter lists the known tags with their counts; Enter puts the tag and a space in, and closes the list; Escape closes the list and keeps the typed text",
+      "Typing # and a letter lists the known tags with their counts. Enter puts the tag and a space in, and closes the list. Escape closes the list and keeps the typed text. Tab in the list puts the tag in too and moves no block",
       suggest !== null &&
         suggest.rows[0]?.name === "#work" &&
         suggest.rows[0]?.count === "2" &&
@@ -517,8 +528,11 @@ async function main() {
         lastLine === "Next #work " &&
         second?.rows[0]?.name === "#home/kitchen" &&
         !afterEscape.shown &&
-        textAfterEscape === "Next #work and #ho",
-      `list ${JSON.stringify(suggest)}, after Enter ${JSON.stringify(afterEnter)} line ${JSON.stringify(lastLine)}, second ${JSON.stringify(second)}, after Escape ${JSON.stringify(afterEscape)} line ${JSON.stringify(textAfterEscape)}`,
+        textAfterEscape === "Next #work and #ho" &&
+        third !== null &&
+        !afterTab.shown &&
+        textAfterTab === "Next #work and #ho #work ",
+      `list ${JSON.stringify(suggest)}, after Enter ${JSON.stringify(afterEnter)} line ${JSON.stringify(lastLine)}, second ${JSON.stringify(second)}, after Escape ${JSON.stringify(afterEscape)} line ${JSON.stringify(textAfterEscape)}, after Tab ${JSON.stringify(afterTab)} line ${JSON.stringify(textAfterTab)}`,
     )
 
     // 6. The palette commands.

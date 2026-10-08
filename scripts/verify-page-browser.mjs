@@ -375,6 +375,87 @@ function guideFacts() {
   }
 }
 
+// Unit 30B: the space from the chevron of the fold arrow of each nested
+// list item to the nearest guide of a list around it, in px. The chevron
+// is 12 px wide in the centre of the arrow box, and its ink is 9.8 px wide
+// (`folding.css`). A negative value means that they meet.
+function arrowGuideGaps() {
+  const lineX = (element, pseudo) => {
+    const style = getComputedStyle(element, pseudo)
+    if (style.content === "none" || style.display === "none") return null
+    return element.getBoundingClientRect().left + Number.parseFloat(style.left) + Number.parseFloat(style.marginLeft) + Number.parseFloat(style.borderLeftWidth) / 2
+  }
+  return [...document.querySelectorAll("#editor-root :is(.milkdown-list-item-block, .x-toggle) .milkdown-list-item-block.x-foldable")].map((item) => {
+    const style = getComputedStyle(item, "::before")
+    const centre = item.getBoundingClientRect().left + Number.parseFloat(style.left) + Number.parseFloat(style.width) / 2
+    const guides = []
+    // The guide of each nested list (`::before`) and of each open toggle
+    // (`::after`) around the item.
+    for (let owner = item.parentElement?.closest("#editor-root :is(.content-dom > ul, .content-dom > ol, .x-toggle)"); owner; owner = owner.parentElement?.closest("#editor-root :is(.content-dom > ul, .content-dom > ol, .x-toggle)")) {
+      const x = lineX(owner, owner.matches(".x-toggle") ? "::after" : "::before")
+      if (x !== null) guides.push(x)
+    }
+    const gaps = guides.map((x) => Math.max(x - (centre + 4.9), centre - 4.9 - x))
+    return { text: item.querySelector("p")?.textContent ?? "", gap: gaps.length === 0 ? null : Math.round(Math.min(...gaps) * 100) / 100 }
+  })
+}
+
+// Unit 30B: the space from the left edge of the first letter of each line
+// of text to the nearest page ruler, in px, in the rich editor and in the
+// code block. A negative value means that a ruler touches the letter.
+function rulerTextGaps() {
+  const root = document.querySelector("#editor-root .ProseMirror")
+  const before = getComputedStyle(root, "::before")
+  const unit = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--x-guide-unit"))
+  const lineWidth = Number.parseFloat(before.backgroundImage.match(/at ([\d.]+)px/)?.[1] ?? "1")
+  const firstRuler = root.getBoundingClientRect().left + Number.parseFloat(before.left)
+  const gapTo = (x, start, step, width) => {
+    const index = Math.round((x - start) / step)
+    let best = Infinity
+    for (const k of [index - 1, index, index + 1]) {
+      if (k < 0) continue
+      const left = start + k * step
+      best = Math.min(best, x >= left + width ? x - (left + width) : left >= x ? left - x : -1)
+    }
+    return Math.round(best * 100) / 100
+  }
+  const letterLeft = (element) => {
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+    for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+      const at = text.textContent.search(/\S/)
+      if (at < 0) continue
+      const range = document.createRange()
+      range.setStart(text, at)
+      range.setEnd(text, at + 1)
+      return range.getBoundingClientRect().left
+    }
+    return null
+  }
+  const rows = []
+  for (const block of root.querySelectorAll("p, h1, h2, h3, .x-toggle-title")) {
+    if (block.closest(".x-fold-hidden") || block.getBoundingClientRect().height === 0) continue
+    const x = letterLeft(block)
+    if (x !== null) rows.push({ text: block.textContent.slice(0, 16), gap: gapTo(x, firstRuler, unit, lineWidth) })
+  }
+  for (const line of document.querySelectorAll("#editor-root .cm-line")) {
+    const x = letterLeft(line)
+    if (x === null) continue
+    const style = getComputedStyle(line)
+    const ch = (() => {
+      const probe = document.createElement("span")
+      probe.textContent = "0"
+      line.appendChild(probe)
+      const width = probe.getBoundingClientRect().width
+      probe.remove()
+      return width
+    })()
+    const step = Number.parseFloat(style.backgroundSize)
+    const start = line.getBoundingClientRect().left + Number.parseFloat(style.paddingLeft) + Number.parseFloat(style.borderLeftWidth) - ch / 2
+    rows.push({ text: line.textContent.slice(0, 16), gap: gapTo(x, start, step, lineWidth) })
+  }
+  return rows
+}
+
 const near = (a, b, tolerance = 1) => a !== null && b !== null && Math.abs(a - b) <= tolerance
 
 // A computed colour as [r, g, b] from 0 to 255. A `color-mix()` computes to
@@ -504,6 +585,14 @@ async function main() {
         markersMode.htmlStyle === "",
       `lists ${JSON.stringify(markersMode.lists)}, toggle ${JSON.stringify(markersMode.toggle)}, sheet ${markersMode.sheet}, probes ${markersMode.probes}, html style "${markersMode.htmlStyle}"`,
     )
+    // 4b. Unit 30B: the fold arrow of a nested list item keeps clear of the
+    // guides around it (it met the guide of its parent in WebKit).
+    const arrowGaps = await page.evaluate(arrowGuideGaps)
+    add(
+      "The fold arrow of each nested list item with sub-items keeps at least 2 px from every guide of the lists around it",
+      arrowGaps.length >= 1 && arrowGaps.every((row) => row.gap !== null && row.gap >= 2),
+      JSON.stringify(arrowGaps),
+    )
 
     // 5. The "-" and "+" buttons of Page setup.
     await openPageSetup(page)
@@ -607,7 +696,12 @@ async function main() {
     )
     // The markers keep their place on the lines in the grid.
     const gridMarkers = await page.evaluate(measureMarkers, GAP_EM)
-    add("Grid inside indents: every marker stays within 1 px of its line and keeps a gap of 0.3em", badRows(gridMarkers).length === 0, `markers ${gridMarkers.length}, off ${JSON.stringify(badRows(gridMarkers))}`)
+    const gridArrowGaps = await page.evaluate(arrowGuideGaps)
+    add(
+      "Grid inside indents: every marker stays within 1 px of its line and keeps a gap of 0.3em, and the fold arrow of a nested list item keeps at least 2 px from every guide (Unit 30B)",
+      badRows(gridMarkers).length === 0 && gridArrowGaps.length >= 1 && gridArrowGaps.every((row) => row.gap !== null && row.gap >= 2),
+      `markers ${gridMarkers.length}, off ${JSON.stringify(badRows(gridMarkers))}, arrows ${JSON.stringify(gridArrowGaps)}`,
+    )
 
     // 7. "Page rulers", all, then 3 of them.
     await openPageSetup(page)
@@ -616,6 +710,16 @@ async function main() {
     await sleep(200)
     const rulersAll = await page.evaluate(guideFacts)
     await docShot("guides-rulers.png")
+    // Unit 30B: the ruler at the text edge touched the first letter of each
+    // paragraph.
+    const rulerGaps = await page.evaluate(rulerTextGaps)
+    const rulerLeast = Math.min(...rulerGaps.map((row) => row.gap))
+    console.log(`MEASURE page rulers | ${rulerGaps.length} lines | least space from a ruler to a first letter ${rulerLeast} px`)
+    add(
+      "Page rulers: no ruler touches the first letter of a line, in the rich editor and in the code block (at least 1 px of space)",
+      rulerGaps.length >= 10 && rulerLeast >= 1,
+      JSON.stringify(rulerGaps),
+    )
     await openPageSetup(page)
     await page.locator("#x-indent-guide-max").selectOption("3")
     await closeSettings(page)
@@ -623,10 +727,10 @@ async function main() {
     const rulersThree = await page.evaluate(guideFacts)
     const positions = rulersThree.rulers?.positions.split(",").map((entry) => Number.parseFloat(entry)) ?? []
     add(
-      "Page rulers: lines at every step from the left edge of the text, down the whole page behind the text, in the code block too, and with Max number of lines 3 only the first 3; the guides of the lists and the toggle give way",
+      "Page rulers: lines at every step from the left edge of the text, the middle of the marker gap before the step (Unit 30B), down the whole page behind the text, in the code block too, and with Max number of lines 3 only the first 3. The guides of the lists and the toggle give way",
       rulersAll.rulers !== null &&
         rulersAll.rulers.repeat === "repeat" &&
-        near(rulersAll.rulers.left, 0) &&
+        near(rulersAll.rulers.left, -(GAP_EM * 16 + 1) / 2, 0.05) &&
         near(rulersAll.rulers.height, rulersAll.rulers.rootHeight) &&
         rulersAll.lists.every((list) => list.guide === null) &&
         rulersAll.toggle?.guide === null &&
@@ -737,6 +841,17 @@ async function main() {
       oldStored.step === "2" && oldStored.lists === false && oldStored.mode === "markers" && oldStored.classes.split(" ").includes("x-indent-guides") && !oldStored.classes.includes("x-indent-guides-lists"),
       JSON.stringify(oldStored),
     )
+    // 11b. Unit 30B: the fold arrow of a list item in an open toggle body
+    // keeps clear of the guide of the toggle.
+    await importDocument(page, "Arrow check.md", "<details>\n<summary>Arrow box</summary>\n\n- in the toggle\n    - sub item\n        - deep item\n\n</details>\n")
+    await setToggle(page, true)
+    const toggleArrowGaps = await page.evaluate(arrowGuideGaps)
+    await docShot("arrows-in-toggle.png")
+    add(
+      "The fold arrow of a list item in an open toggle body, and of its nested item, keeps at least 2 px from the guide of the toggle and of each list around it",
+      toggleArrowGaps.length === 2 && toggleArrowGaps.every((row) => row.gap !== null && row.gap >= 2),
+      JSON.stringify(toggleArrowGaps),
+    )
     add("No console error in Chromium", consoleErrors.length === 0, consoleErrors.length === 0 ? "no console errors" : JSON.stringify(consoleErrors.slice(0, 5)))
 
     // 12. WebKit, the iPad Pro 11 profile.
@@ -757,12 +872,18 @@ async function main() {
     const tabletLarge = await tablet.evaluate(measureMarkers, GAP_EM)
     await tablet.screenshot({ path: path.join(outDir, "markers-webkit-ipad-24px-2.40.png") })
     await setSize(tablet, null, null)
+    const tabletArrowGaps = await tablet.evaluate(arrowGuideGaps)
     const tabletAll = [...tabletRows, ...tabletLarge]
     console.log(`MEASURE WebKit iPad | ${tabletAll.length} markers | largest centre offset ${maxOf(tabletAll, "dy")} px`)
     add(
       "WebKit (iPad Pro 11): at the defaults and at 24 px with 2.40, every marker stays within 1 px of its line and keeps a gap of 0.3em",
       tabletRows.length >= 10 && badRows(tabletAll).length === 0,
       `markers ${tabletAll.length}, largest centre offset ${maxOf(tabletAll, "dy")} px, off ${JSON.stringify(badRows(tabletAll).slice(0, 6))}`,
+    )
+    add(
+      "WebKit (iPad Pro 11), where the fold arrows always show: the arrow of each nested list item with sub-items keeps at least 2 px from every guide around it",
+      tabletArrowGaps.length >= 1 && tabletArrowGaps.every((row) => row.gap !== null && row.gap >= 2),
+      JSON.stringify(tabletArrowGaps),
     )
     await tablet.evaluate(() => localStorage.setItem("x-editor.indent-guides", '{"on":true,"step":4,"lists":true,"mode":"grid"}'))
     await tablet.reload()
