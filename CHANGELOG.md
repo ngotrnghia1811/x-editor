@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 - 2026-10-08
+
+The third release. It collects round 30, units 30A to 30D, since 1.1.0
+(2026-10-06). The list markers sit on their lines, and the sliders of Page
+setup have **−** and **+** buttons. The indent guides have options, and
+`Mod+Enter` opens a toggle. `Tab` nests a block, Enter in a toggle title
+makes a line after it, and a drag puts a block into a toggle. A move is
+one undo step. Page setup has a Color theme and fonts, and the text can
+have a color and a background color.
 
 ### Editor
 

@@ -9,7 +9,7 @@ records the architecture decisions.
 ## Workspace
 
 x-editor is a pnpm workspace with TypeScript and Vite 8. Every package has
-the version 1.1.0. The root `package.json` has no version. The About test
+the version 1.2.0. The root `package.json` has no version. The About test
 and the About rows of the checks read the version from the package files,
 so a release changes only the four `package.json` files.
 
