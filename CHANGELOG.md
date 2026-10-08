@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Editor
+
+- Fix: the dot of a list, the number, the checkbox, the arrow of a toggle block, and the fold arrow of a list item sit on the first line of their text at every font size and line spacing. Before, the dot sat 3 px low at 16 px and 17 px high at 24 px with line spacing 2.40.
+- Fix: the text of a list item starts 0.3em after its marker, about one space. Before, it started 19 px after the dot at 16 px.
+- New: a **−** and a **+** button beside each slider of Page setup. One press moves the slider one step, and a button is off at the end of the range.
+- New: options of the indent guides in Page setup: **Guide mode** (**Under parent markers**, **Grid inside indents**, or **Page rulers**), **Color**, **Opacity**, **Max number of lines**, **Line thickness**, and **Line style**. They apply to the editor, the Markdown source, and code blocks. The defaults look as before, and the options of 1.1.0 keep working.
+
+### Tooling
+
+- New real browser check `verify-page-browser` (16 rows) in Chromium and in the WebKit iPad profile. It measures each list marker on its line in all 14 themes and at font sizes 12 to 24 px.
+- `verify-desktop` has a new row for the **+** button and the dots of a list (152 rows).
+- The checks and the About test read the version from the `package.json` files, so a release needs no edit of a check.
+
 ## 1.1.0 - 2026-10-06
 
 The second release. It collects the work of more than 90 commits since

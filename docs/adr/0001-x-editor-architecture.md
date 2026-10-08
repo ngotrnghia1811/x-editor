@@ -492,6 +492,8 @@
   - Amendment, 2026-10-06 (Unit 29A, user choice "New toggle starts closed"): a toggle block is closed unless this machine stores it as open. The store holds the folded headings and items and the open toggles. A new toggle, an imported or pasted `<details>`, and a toggle from another machine start closed. A store from Unit 28C moves to the new format and keeps the open state of each toggle.
   - The indent guides of the editor are CSS pseudo elements that follow the list structure. The guides of CodeMirror are mark decorations at each step of spaces.
   - Page setup is a set of CSS values on `<html>` for each machine. A field at its default sets nothing.
+  - Amendment, 2026-10-08 (Unit 30A, user request): a list marker gets the first line of its item. Its box takes the font, the line height, and the padding of the first paragraph. The dot sits on the middle of the x-height, the number on the baseline, and the checkbox and the arrows on the middle of the line box. Each marker ends 0.3em left of its text.
+  - Amendment, 2026-10-08 (Unit 30A, user choices "both options, user select" and the five guide controls): the indent guides get a mode (under the parent markers, a grid inside the indents, or page rulers), a colour, an opacity, a most count of lines, a thickness, and a style, in the same stored value of each machine. The grid modes measure one space of the text font in the page. The rulers and the most count are a generated style sheet. A field at its default sets nothing, and each `var()` has its default as a fallback.
 - **Reasons:**
   - Decorations keep the Yjs document free of view state. The user chose folds per machine, and a fold in the document closes the same block on every machine and in every export.
   - A key from the text survives a reload, an edit above the block, and a remote edit that replaces the whole fragment, with no id in the document. The position map of each local edit keeps the fold of a block whose text the user edits.
@@ -499,6 +501,9 @@
   - `<details>` and `<summary>` render as a toggle on GitHub and in many Markdown tools, and CommonMark parses them as HTML blocks around normal Markdown, so the body keeps its formats.
   - A pseudo element and a mark decoration move no text, take no click, and are not in the text of a copy or an export.
   - With no value set at the defaults, the page with the defaults is exactly the page of before, and a test compares the two builds.
+  - Unit 30A: a marker box with a fixed size (24 x 32 px in Crepe) leaves its line at every other font size and line spacing. A box with the metrics of the text keeps the marker on the line with no number for each font, and a browser check measures it in all 14 themes.
+  - Unit 30A: a step "in spaces of the text font" has no CSS unit (`ch` is the width of a digit), so the page measures it. A `ResizeObserver` on a hidden run of spaces follows a theme, a font size, a letter spacing, and a late font load with no other code.
+  - Unit 30A: a ruler of `conic-gradient` tiles draws a dashed or a dotted line on every line of CodeMirror and behind every block of the editor, with no element in the document.
 - **Rejected alternatives:**
   - A fold flag in the document: it reaches every machine and every export.
   - A block id attribute in the document for the fold key: every block of every old document needs one, and the Markdown does not keep it.
@@ -508,12 +513,16 @@
   - Imported and pasted toggles open, new toggles closed (Unit 29A): two rules for one block, and the Markdown holds no open state to tell them apart.
   - Widget decorations for the arrows: a widget in the text of a heading changes the caret moves at the start of the line.
   - Page setup in the front matter of each document: the user chose one setup for each machine and all documents.
+  - A text bullet "•" in place of the SVG dot of Crepe (Unit 30A): the glyph and its place differ in each font, and the measure of the dot needs one shape.
+  - A guide element in the document for the grid and the rulers (Unit 30A): the guides must stay out of the Yjs document, the export, and the copy.
+  - Repeat while a "-" or "+" button is held (Unit 30A): the slider already takes a drag and the arrow keys for long moves, and a long press on the iPad opens the text menu.
 - **Consequences:**
   - A fold of a block that another machine renames opens. A deleted document keeps its fold key on the machine.
   - The fold plugin reads every block after each edit: about 1 ms at 1,000 blocks and about 36 ms at 10,000 blocks.
   - The title of a toggle block is plain text.
   - An older build does not know the toggle block. Every machine and the iPad web app need the new build before the user makes toggle blocks.
   - The Markdown source shows every line. It has no folds.
+  - Unit 30A: the text of a nested list starts 1.5em right of its parent (34 px before, 24 px now at 16 px). In the grid modes a checkbox (1em) is wider than a step of 2 or 4 spaces in some fonts, and it reaches into the step on its left.
 
 ## Decision 18: An opened Markdown file as a new document through the import path, PDF from one print stylesheet, and the Chromium spellchecker with a menu of the main process
 

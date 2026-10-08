@@ -21,7 +21,7 @@ Version 1.1.0. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
   - Three view modes: Editor, Source (an editable Markdown source), and Side by side. Type Markdown in the source, and the editor follows after a short pause.
   - Folds: fold a heading with its section, or a list item with its sub-items. The folds belong to each machine and stay after a restart.
   - A toggle block: a title line and a body that opens and closes. The Markdown is `<details>` with `<summary>`.
-  - Indent guides in nested lists, in toggle blocks, in code blocks, and in the Markdown source.
+  - Indent guides in nested lists, in toggle blocks, in code blocks, and in the Markdown source, in three modes: under the parent markers, a grid inside the indents, or page rulers.
   - Page setup for each machine: page width, side margins, font size, line spacing, paragraph spacing, and letter spacing.
   - Focus mode.
   - Paste as plain text, and a Copy button on each code block.
@@ -392,10 +392,19 @@ document. `Mod+P`, then **Open page setup**, opens it.
 - **Line spacing**: 1.00 to 2.40.
 - **Paragraph spacing**: 0 px to 24 px above and below each paragraph.
 - **Letter spacing**: -0.05 em to 0.20 em.
+- The list markers follow the font size and the line spacing. The dot, the number, the checkbox, and the toggle arrow sit on the first line of their text, about one space before it.
+- Each slider has a **−** and a **+** button beside it. One press moves the slider one step. A button is off at the end of the range.
 - Each field shows its value and has **Reset**. **Reset all**, or the palette command **Reset page setup**, gives back the defaults. The defaults give the look of the theme of the document.
-- **Show indent guides** (on by default) draws a thin line below the marker of each list item along its nested list, and along the body of a toggle block. **Guides in nested lists** (on by default) turns off the list guides only.
-- **Guide step** (4 spaces by default) applies to the Markdown source and to code blocks: a guide at every step of spaces at the start of a line. A tab counts as 4 spaces. In the editor, the guides follow the levels of the list, so the step does not change them.
-- The guides do not move the text and do not show in a print. The palette command **Show indent guides** or **Hide indent guides** turns them on or off.
+- **Show indent guides** (on by default) turns the guides on or off. **Guides in nested lists** (on by default) turns off the list guides only.
+- **Guide mode** (**Under parent markers** by default):
+  - **Under parent markers**: a thin line below the marker of each list item along its nested list, and along the body of a toggle block.
+  - **Grid inside indents**: each level of a list, a toggle block, and a quote is one guide step wide, in spaces of the text font. A guide stands on each step, so the guides make straight columns down the page.
+  - **Page rulers**: a line at each step from the left edge of the text, down the whole page, also through plain paragraphs.
+- **Guide step** (4 spaces by default): the step of the two grid modes, and of the guides in the Markdown source and in code blocks. A tab counts as 4 spaces.
+- **Color** (**Theme text color** by default, or **Custom color** with a color picker), **Opacity** (0% to 100%, 24% by default, with **−** and **+**), **Max number of lines** (1 to 10 from the left, or **All**), **Line thickness** (1 px, 2 px, or 3 px), and **Line style** (solid, dashed, or dotted). They apply to the editor, the Markdown source, and code blocks.
+- The guides do not change the document and do not show in a print. The palette command **Show indent guides** or **Hide indent guides** turns them on or off.
+
+![The options of the indent guides in Page setup](docs/images/indent-guides.png)
 
 ## Open a Markdown file from Finder
 

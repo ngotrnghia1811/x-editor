@@ -690,6 +690,11 @@ async function main() {
     await page.keyboard.press("Enter")
     const pageSetupShown = await waitTrue(page.locator(".x-settings-panel[data-section='page-setup']").waitFor({ state: "visible", timeout: TIMEOUT_MS }))
     if (pageSetupShown) await shot(page.locator(".x-settings"), "page-setup.png")
+    // Unit 30A: the options of the indent guides, at the end of the section.
+    if (pageSetupShown) {
+      await page.locator(".x-settings-panels").evaluate((element) => element.scrollTo({ top: element.scrollHeight }))
+      await shot(page.locator(".x-settings"), "indent-guides.png")
+    }
     await page.keyboard.press("Escape")
     record("Settings: the Page setup section", pageSetupShown, `section shown=${pageSetupShown}`)
     await third.close()
