@@ -1,11 +1,13 @@
 import type { PageSetupSetting } from "../page-setup/page-setup"
 import { isDefaultPageSetup, PAGE_SETUP_FIELDS, type PageSetupField } from "../page-setup/page-setup-logic"
 import type { SettingsSection } from "./settings-registry"
+import { createSliderStepControl } from "./slider-step"
 
 // Unit 28C: the "Page setup" section of Settings: the page width, the side
 // margins, the font size, the line spacing, the paragraph spacing, and the
 // letter spacing of this machine, for all documents. Each field shows its
 // value and has its own Reset. "Reset all" gives back the look of before.
+// Unit 30A: a "-" and a "+" button beside each slider (`slider-step.ts`).
 // `extraRows` lets another setting of the same kind add its rows (the
 // indent guides, `indent-guides/indent-guides.ts`).
 
@@ -64,7 +66,8 @@ export function createPageSetupSection(options: PageSetupSectionOptions): Settin
     reset.className = "x-settings-button x-page-setup-reset"
     reset.textContent = "Reset"
     reset.setAttribute("aria-label", `Reset ${spec.label.toLowerCase()}`)
-    row.append(label, input, output, reset)
+    const steps = createSliderStepControl(input, spec.label.toLowerCase(), (value) => pageSetup.set({ ...pageSetup.get(), [spec.field]: value }))
+    row.append(label, steps.element, output, reset)
     const hint = document.createElement("p")
     hint.className = "x-page-setup-hint"
     hint.id = `${id}-hint`
@@ -113,6 +116,7 @@ export function createPageSetupSection(options: PageSetupSectionOptions): Settin
       if (fullWidth) fullWidth.checked = full
       input.disabled = full
       reset.disabled = stored === undefined && !full
+      steps.refresh()
     })
   }
 

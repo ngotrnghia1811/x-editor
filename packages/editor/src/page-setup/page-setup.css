@@ -60,6 +60,28 @@ html.x-page-letter-spacing #editor-root .milkdown .ProseMirror :is(code, pre, .c
   accent-color: var(--x-accent-color, #1e6fd9);
 }
 
+/* Unit 30A: the "-" and "+" buttons beside a slider
+   (`settings/slider-step.ts`). Square buttons in the look of the other
+   buttons of Settings, so they read as a pair with the slider. */
+.x-slider-step {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+.x-slider-step input[type="range"] {
+  flex: 1;
+  min-width: 3rem;
+}
+
+.x-slider-step-button {
+  width: 1.7rem;
+  padding: 0;
+  font-size: 1rem;
+  line-height: 1;
+}
+
 .x-page-setup-value {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
