@@ -26,7 +26,18 @@
 
    `color-scheme` tells the browser which native widgets to draw: the
    scroll bars, the select menus, and the text fields. A dark theme with
-   light native widgets shows bright boxes on a dark page. */
+   light native widgets shows bright boxes on a dark page.
+
+   Unit 30C: each theme has two rules. The first sets the fonts, the size,
+   and the line height. The second sets the colours and `color-scheme`, and
+   also applies to `<html>` with `data-x-colors`, the Color theme of Page
+   setup (`page-setup/theme-choice.ts`). WHY the `html` in that selector:
+   it outranks the `[data-x-theme]` rule of the document theme, so the
+   colours of the machine win and the fonts of the document stay. With no
+   `data-x-colors`, the two rules give the same values as the one rule of
+   before. The Text font and the Code font of Page setup set
+   `--x-font-family` and `--x-font-family-code` on `<html>` itself, the
+   same way as the font size of Page setup. */
 :root {
   --x-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
   --x-font-family-code: "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
@@ -52,6 +63,10 @@
   --x-font-family-code: "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
   --x-font-size: 16px;
   --x-line-height: normal;
+}
+
+[data-x-theme="default"],
+html[data-x-colors="default"] {
   --x-text-color: #1a1a1a;
   --x-bg-color: #ffffff;
   --x-accent-color: #1e6fd9;
@@ -72,6 +87,10 @@
   --x-font-family-code: "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
   --x-font-size: 19px;
   --x-line-height: 1.75;
+}
+
+[data-x-theme="serif-large"],
+html[data-x-colors="serif-large"] {
   --x-text-color: #1a1a1a;
   --x-bg-color: #ffffff;
   --x-accent-color: #8a5a2b;
@@ -92,6 +111,10 @@
   --x-font-family-code: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
   --x-font-size: 14px;
   --x-line-height: 1.4;
+}
+
+[data-x-theme="mono-compact"],
+html[data-x-colors="mono-compact"] {
   --x-text-color: #1a1a1a;
   --x-bg-color: #ffffff;
   --x-accent-color: #0f766e;
@@ -116,6 +139,10 @@
   --x-font-family-code: Menlo, "SFMono-Regular", "Ubuntu Mono", "DejaVu Sans Mono", monospace;
   --x-font-size: 16px;
   --x-line-height: 1.6;
+}
+
+[data-x-theme="high-contrast-dark"],
+html[data-x-colors="high-contrast-dark"] {
   --x-text-color: #f2f2f2;
   --x-bg-color: #0d0d0d;
   --x-accent-color: #ffd60a;
@@ -139,6 +166,10 @@
   --x-font-family-code: "Liberation Mono", Menlo, "SFMono-Regular", monospace;
   --x-font-size: 17px;
   --x-line-height: 1.7;
+}
+
+[data-x-theme="warm-reading"],
+html[data-x-colors="warm-reading"] {
   --x-text-color: #4b3621;
   --x-bg-color: #f4ecd8;
   --x-accent-color: #a8501a;
@@ -163,6 +194,10 @@
   --x-font-family-code: "Ubuntu Mono", "DejaVu Sans Mono", "SFMono-Regular", Menlo, "Liberation Mono", monospace;
   --x-font-size: 17px;
   --x-line-height: 1.5;
+}
+
+[data-x-theme="technical-wide"],
+html[data-x-colors="technical-wide"] {
   --x-text-color: #1a1a1a;
   --x-bg-color: #ffffff;
   --x-accent-color: #0b6e4f;
@@ -185,6 +220,10 @@
   --x-font-family-code: "DejaVu Sans Mono", "Liberation Mono", Consolas, Menlo, monospace;
   --x-font-size: 13px;
   --x-line-height: 1.25;
+}
+
+[data-x-theme="compact-dense"],
+html[data-x-colors="compact-dense"] {
   --x-text-color: #1a1a1a;
   --x-bg-color: #ffffff;
   --x-accent-color: #6d28d9;
@@ -208,6 +247,10 @@
   --x-font-family-code: Consolas, "DejaVu Sans Mono", Menlo, "Liberation Mono", monospace;
   --x-font-size: 18px;
   --x-line-height: 2;
+}
+
+[data-x-theme="generous-legible"],
+html[data-x-colors="generous-legible"] {
   --x-text-color: #242424;
   --x-bg-color: #fbfbfa;
   --x-accent-color: #7c3aed;
@@ -240,6 +283,10 @@
   --x-font-family-code: Menlo, "SFMono-Regular", "DejaVu Sans Mono", monospace;
   --x-font-size: 16px;
   --x-line-height: 1.6;
+}
+
+[data-x-theme="solarized-light"],
+html[data-x-colors="solarized-light"] {
   --x-text-color: #586e75; /* base01 */
   --x-bg-color: #fdf6e3; /* base3 */
   --x-accent-color: #268bd2; /* blue */
@@ -263,6 +310,10 @@
   --x-font-family-code: Menlo, "SFMono-Regular", "DejaVu Sans Mono", monospace;
   --x-font-size: 16px;
   --x-line-height: 1.6;
+}
+
+[data-x-theme="solarized-dark"],
+html[data-x-colors="solarized-dark"] {
   --x-text-color: #93a1a1; /* base1 */
   --x-bg-color: #002b36; /* base03 */
   --x-accent-color: #268bd2; /* blue */
@@ -286,6 +337,10 @@
   --x-font-family-code: "SFMono-Regular", Menlo, "DejaVu Sans Mono", monospace;
   --x-font-size: 16px;
   --x-line-height: 1.6;
+}
+
+[data-x-theme="nord"],
+html[data-x-colors="nord"] {
   --x-text-color: #d8dee9; /* nord4 */
   --x-bg-color: #2e3440; /* nord0 */
   --x-accent-color: #88c0d0; /* nord8 */
@@ -309,6 +364,10 @@
   --x-font-family-code: Menlo, "SFMono-Regular", "DejaVu Sans Mono", monospace;
   --x-font-size: 16px;
   --x-line-height: 1.55;
+}
+
+[data-x-theme="gruvbox-dark"],
+html[data-x-colors="gruvbox-dark"] {
   --x-text-color: #ebdbb2; /* fg */
   --x-bg-color: #282828; /* bg0 */
   --x-accent-color: #fabd2f; /* bright yellow */
@@ -333,6 +392,10 @@
   --x-font-family-code: Menlo, "SFMono-Regular", "DejaVu Sans Mono", monospace;
   --x-font-size: 18px;
   --x-line-height: 1.6;
+}
+
+[data-x-theme="high-contrast"],
+html[data-x-colors="high-contrast"] {
   --x-text-color: #000000;
   --x-bg-color: #ffffff;
   --x-accent-color: #0030b8;
@@ -355,6 +418,10 @@
   --x-font-family-code: Menlo, "SFMono-Regular", "DejaVu Sans Mono", monospace;
   --x-font-size: 18px;
   --x-line-height: 1.75;
+}
+
+[data-x-theme="sepia-paper"],
+html[data-x-colors="sepia-paper"] {
   --x-text-color: #3e2f1c;
   --x-bg-color: #f8f1e3;
   --x-accent-color: #9c4a1a;

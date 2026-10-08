@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
-import { REQUIRED_THEME_CSS_PROPERTIES, THEME_NAMES } from "../src/themes"
+import { REQUIRED_THEME_CSS_PROPERTIES, THEME_COLOR_CSS_PROPERTIES, THEME_FONT_CSS_PROPERTIES, THEME_NAMES } from "../src/themes"
 
 const STYLE_CSS_PATH = path.resolve(import.meta.dirname, "../src/style.css")
 
@@ -68,14 +68,49 @@ function escapeRegExp(text: string): string {
 describe("every theme sets every required CSS custom property", () => {
   const css = stripCssComments(readFileSync(STYLE_CSS_PATH, "utf-8"))
 
-  // Returns the body of the one rule whose selector is exactly
-  // `[data-x-theme="<name>"]`. A second rule with the same selector fails
-  // the test, because then this function cannot know which one wins.
-  function readThemeBlock(themeName: string): string {
+  // Unit 30C: every rule of `style.css` with its list of selectors. WHY the
+  // split on commas is safe here: no selector of a theme rule has a comma
+  // inside parentheses.
+  const rules = [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)].map((match) => ({
+    selectors: (match[1] ?? "").split(",").map((selector) => selector.trim()),
+    body: match[2] ?? "",
+  }))
+
+  // The rules with `[data-x-theme="<name>"]` in their list of selectors.
+  // Unit 30C splits each theme into exactly two: the font rule and the
+  // colour rule.
+  function readThemeRules(themeName: string) {
     const selector = `[data-x-theme="${themeName}"]`
-    const matches = [...css.matchAll(new RegExp(`${escapeRegExp(selector)}\\s*\\{([^}]*)\\}`, "g"))]
-    expect(matches, `style.css must have exactly one ${selector} rule`).toHaveLength(1)
-    return matches[0]?.[1] ?? ""
+    const found = rules.filter((rule) => rule.selectors.includes(selector))
+    expect(found, `style.css must have exactly two ${selector} rules`).toHaveLength(2)
+    return found
+  }
+
+  // The bodies of both rules of a theme, as one text.
+  function readThemeBlock(themeName: string): string {
+    return readThemeRules(themeName)
+      .map((rule) => rule.body)
+      .join("\n")
+  }
+
+  const declares = (body: string, property: string): number => [...body.matchAll(new RegExp(`(?:^|[\\s;{])${escapeRegExp(property)}:`, "g"))].length
+
+  for (const themeName of THEME_NAMES) {
+    it(`"${themeName}" has a font rule with only the font part and a colour rule that Page setup can apply alone`, () => {
+      const [first, second] = readThemeRules(themeName)
+      const fontRule = [first, second].find((rule) => rule?.selectors.length === 1)
+      const colorRule = [first, second].find((rule) => rule?.selectors.length === 2)
+      expect(fontRule?.selectors).toEqual([`[data-x-theme="${themeName}"]`])
+      expect(colorRule?.selectors).toEqual([`[data-x-theme="${themeName}"]`, `html[data-x-colors="${themeName}"]`])
+      for (const property of THEME_FONT_CSS_PROPERTIES) {
+        expect(declares(fontRule?.body ?? "", property), `${themeName} font rule sets ${property} once`).toBe(1)
+        expect(declares(colorRule?.body ?? "", property), `${themeName} colour rule must not set ${property}`).toBe(0)
+      }
+      for (const property of [...THEME_COLOR_CSS_PROPERTIES, "color-scheme"]) {
+        expect(declares(colorRule?.body ?? "", property), `${themeName} colour rule sets ${property} once`).toBe(1)
+        expect(declares(fontRule?.body ?? "", property), `${themeName} font rule must not set ${property}`).toBe(0)
+      }
+    })
   }
 
   for (const themeName of THEME_NAMES) {

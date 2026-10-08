@@ -66,11 +66,13 @@ export const THEME_LABELS: Record<ThemeName, string> = {
 // properties, so a test can check presence against the real CSS file
 // with no second, hand-kept copy of the theme list itself (see
 // `tests/theme-css-properties.test.ts`).
-export const REQUIRED_THEME_CSS_PROPERTIES: readonly string[] = [
-  "--x-font-family",
-  "--x-font-family-code",
-  "--x-font-size",
-  "--x-line-height",
+// Unit 30C: the first 4 are the font part of a theme, and the rest are its
+// colour part. Page setup can take each part from the machine instead of
+// the document (`page-setup/theme-choice-logic.ts`), so `style.css` sets
+// each part in a rule of its own.
+export const THEME_FONT_CSS_PROPERTIES: readonly string[] = ["--x-font-family", "--x-font-family-code", "--x-font-size", "--x-line-height"]
+
+export const THEME_COLOR_CSS_PROPERTIES: readonly string[] = [
   "--x-text-color",
   "--x-bg-color",
   "--x-accent-color",
@@ -84,6 +86,8 @@ export const REQUIRED_THEME_CSS_PROPERTIES: readonly string[] = [
   "--x-warning-color",
   "--x-success-color",
 ]
+
+export const REQUIRED_THEME_CSS_PROPERTIES: readonly string[] = [...THEME_FONT_CSS_PROPERTIES, ...THEME_COLOR_CSS_PROPERTIES]
 
 export function isThemeName(value: string): value is ThemeName {
   return (THEME_NAMES as readonly string[]).includes(value)

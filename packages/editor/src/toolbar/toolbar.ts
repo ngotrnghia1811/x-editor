@@ -95,11 +95,28 @@ export function createToolbar(context: ToolbarContext): Toolbar {
       refresh()
     })
     root.appendChild(select)
+    // Unit 30C: the note of the list, for example "Page setup: Nord" in
+    // the place of the theme list while Page setup sets the colours. WHY in
+    // its place and not beside it: the toolbar keeps one row.
+    const note = item.note ? document.createElement("span") : null
+    if (note) {
+      note.className = "x-toolbar-note"
+      note.hidden = true
+      note.id = `x-toolbar-note-${item.id}`
+      root.appendChild(note)
+    }
 
     controls.push({ element: select, isDisabled: () => item.isDisabled?.(context) ?? false })
     refreshers.push(() => {
       select.value = item.getValue(context)
       select.disabled = item.isDisabled?.(context) ?? false
+      if (!note || !item.note) return
+      const shown = item.note(context)
+      note.hidden = shown === null
+      select.hidden = shown !== null
+      note.textContent = shown?.label ?? ""
+      note.title = shown?.title ?? ""
+      select.title = shown?.title ?? ""
     })
   }
 

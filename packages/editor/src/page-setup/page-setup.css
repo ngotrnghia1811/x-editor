@@ -107,6 +107,49 @@ html.x-page-letter-spacing #editor-root .milkdown .ProseMirror :is(code, pre, .c
   font-weight: 600;
 }
 
+/* Unit 30C: a Code font of the machine reaches the lines and the numbers
+   of each code block. The base theme of CodeMirror sets `monospace` on
+   `.cm-scroller`, and this rule outranks it. With "Document theme" the
+   class is off, so a code block keeps the look of before. */
+html.x-theme-code-font #editor-root .milkdown-code-block .cm-scroller {
+  font-family: var(--x-font-family-code);
+}
+
+/* Unit 30C: the sample line under the Color theme, the Text font, and the
+   Code font (`theme-choice-rows.ts`). The colour sample carries
+   `data-x-theme` of the picked theme, so the colour rule of that theme in
+   `style.css` gives it its colours, with no second copy of any value. */
+.x-theme-choice-sample {
+  margin: 0 0 0.35rem 9.5rem;
+  padding: 0.3rem 0.5rem;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 4px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 0.95rem;
+}
+
+.x-theme-choice-sample[data-field="colors"] {
+  display: flex;
+  gap: 0.75rem;
+  color: var(--x-text-color);
+  background: var(--x-bg-color);
+}
+
+.x-theme-choice-swatch-accent {
+  color: var(--x-accent-color);
+  text-decoration: underline;
+}
+
+.x-theme-choice-swatch-chrome {
+  padding: 0 0.4rem;
+  border-radius: 3px;
+  color: var(--x-chrome-text-color);
+  background: var(--x-surface-color);
+  border: 1px solid var(--x-border-color);
+}
+
 .x-page-setup-actions {
   display: flex;
   justify-content: flex-end;
@@ -122,7 +165,8 @@ html.x-page-letter-spacing #editor-root .milkdown .ProseMirror :is(code, pre, .c
     grid-column: 1 / -1;
   }
 
-  .x-page-setup-extra {
+  .x-page-setup-extra,
+  .x-theme-choice-sample {
     margin-left: 0;
   }
 }

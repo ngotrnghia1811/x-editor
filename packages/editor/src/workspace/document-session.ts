@@ -38,6 +38,8 @@ import { buildCommands, familyCommand, SESSION_COMMANDS } from "../palette/comma
 import { commandsFromToolbarItems, type PaletteItem } from "../palette/palette-commands"
 import { isMacPlatform, matchesShortcut } from "../palette/palette-logic"
 import { createSaveIndicator } from "../save-indicator/save-indicator"
+import type { ThemeChoiceSetting } from "../page-setup/theme-choice"
+import { machineColorsNote } from "../page-setup/theme-choice-logic"
 import type { ThemePicker } from "../theme-picker/theme-picker"
 import type { ThemeDisplay } from "../theme-picker/theme-picker-logic"
 import { ThemeState, type ThemeName } from "../themes"
@@ -75,6 +77,10 @@ export interface DocumentSessionOptions {
   // display, and binds the picker to its `ThemeState`.
   themeDisplay: ThemeDisplay
   themePicker: ThemePicker
+  // Unit 30C: the Color theme, the Text font, and the Code font of this
+  // machine (`page-setup/theme-choice.ts`), owned by `main.ts`. The theme
+  // list of the toolbar shows when the machine sets the colours.
+  themeChoice?: ThemeChoiceSetting
   // Round 22 (Unit 22C): the page-wide "Line numbers" toggle, owned by
   // `main.ts`. The session draws the numbers of its own document gutter.
   lineNumbers: LineNumbersToggle
@@ -308,6 +314,7 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
     themeState,
     themePicker: { open: () => options.themePicker.open(themeState) },
     lineNumbers: options.lineNumbers,
+    ...(options.themeChoice ? { machineColorsNote: () => (options.themeChoice ? machineColorsNote(options.themeChoice.get()) : null) } : {}),
   }
   const toolbar = createToolbar(toolbarContext)
   toolbarRoot.appendChild(toolbar.element)
@@ -340,6 +347,7 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
   // real two-context Playwright check, not a typecheck, caught this: the
   // rendered font changed on the second context, but its dropdown did not.
   const unsubscribeThemeToolbar = themeState.subscribe(() => toolbar.refresh())
+  const unsubscribeChoiceToolbar = options.themeChoice?.subscribe(() => toolbar.refresh()) ?? (() => undefined)
 
   let destroyed = false
 
@@ -780,6 +788,7 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
       unbindThemeMeta()
       unsubscribeThemeCss()
       unsubscribeThemeToolbar()
+      unsubscribeChoiceToolbar()
       toolbar.element.remove()
 
       // Re-point the undo bridge before the Milkdown editor's own destroy

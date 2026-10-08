@@ -1,5 +1,7 @@
 import type { LeftMarginSetting } from "../line-numbers/left-margin"
 import type { LeftMargin } from "../line-numbers/line-numbers-logic"
+import type { ThemeChoiceSetting } from "../page-setup/theme-choice"
+import { machineColorsHint } from "../page-setup/theme-choice-logic"
 import { isThemeName, THEME_LABELS, THEME_NAMES, type ThemeState } from "../themes"
 import type { SettingsSection } from "./settings-registry"
 
@@ -20,6 +22,9 @@ export interface ThemeSectionOptions {
   openPicker(state: ThemeState): void
   // Unit 27A: the page-wide "Left margin" setting.
   leftMargin: LeftMarginSetting
+  // Unit 30C: the Color theme and the fonts of Page setup. The note says
+  // when the machine sets the colours.
+  themeChoice?: ThemeChoiceSetting
 }
 
 export interface ThemeSection {
@@ -101,8 +106,9 @@ export function createThemeSection(options: ThemeSectionOptions): ThemeSection {
     const bound = state !== null
     select.disabled = !bound
     pickerButton.disabled = !bound
+    const machine = options.themeChoice ? machineColorsHint(options.themeChoice.get()) : null
     note.textContent = bound
-      ? "The theme belongs to the open document. Every machine shows the same theme for this document."
+      ? `The theme belongs to the open document. Every machine shows the same theme for this document, unless Page setup on that machine picks a Color theme, a Text font, or a Code font.${machine ? ` ${machine}` : ""}`
       : "No document is open."
     if (state) select.value = state.get()
   }
@@ -124,6 +130,8 @@ export function createThemeSection(options: ThemeSectionOptions): ThemeSection {
   options.leftMargin.subscribe((margin) => {
     marginSelect.value = margin
   })
+
+  options.themeChoice?.subscribe(() => paint())
 
   paint()
 

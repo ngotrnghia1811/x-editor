@@ -37,7 +37,14 @@ function cardId(theme: ThemeName): string {
 // committed theme has `aria-selected="true"`. The keyboard focus moves
 // between the options (roving tabindex), and each option is labelled with
 // the theme name.
-export function createThemePicker(display: ThemeDisplay): ThemePicker {
+// Unit 30C: `machineColorsHint` gives a note while the Color theme of Page
+// setup sets the colours on this machine. The cards still show the colours
+// of each theme, and a choice still writes the theme of the document.
+export interface ThemePickerOptions {
+  machineColorsHint?: () => string | null
+}
+
+export function createThemePicker(display: ThemeDisplay, pickerOptions: ThemePickerOptions = {}): ThemePicker {
   const backdrop = document.createElement("div")
   backdrop.className = "x-theme-picker-backdrop"
   backdrop.hidden = true
@@ -56,6 +63,10 @@ export function createThemePicker(display: ThemeDisplay): ThemePicker {
   const hint = document.createElement("p")
   hint.className = "x-theme-picker-hint"
   hint.textContent = "Arrow keys preview. Enter chooses. Escape keeps the current theme."
+
+  const machineNote = document.createElement("p")
+  machineNote.className = "x-theme-picker-hint x-theme-picker-machine"
+  machineNote.hidden = true
 
   const list = document.createElement("ul")
   list.className = "x-theme-picker-list"
@@ -100,7 +111,7 @@ export function createThemePicker(display: ThemeDisplay): ThemePicker {
   })
   list.append(...cards)
 
-  dialog.append(title, hint, list)
+  dialog.append(title, hint, machineNote, list)
   backdrop.appendChild(dialog)
 
   let controller: ThemePickerController | null = null
@@ -209,6 +220,9 @@ export function createThemePicker(display: ThemeDisplay): ThemePicker {
       // keeps the preview (`ThemeDisplay`).
       unsubscribe = state.subscribe(paintCommitted)
       paintCommitted()
+      const machineHint = pickerOptions.machineColorsHint?.() ?? null
+      machineNote.hidden = machineHint === null
+      machineNote.textContent = machineHint ?? ""
       backdrop.hidden = false
       const committedIndex = THEME_NAMES.indexOf(state.get())
       focusCard(committedIndex >= 0 ? committedIndex : 0)

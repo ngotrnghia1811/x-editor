@@ -11,7 +11,10 @@
      (`page-setup/page-setup.css`). The page width and the side margins do
      not apply: the paper has its own width and a margin of 2 cm.
    - The colours: dark text on white paper, whatever the theme, so a dark
-     theme prints readable text. The fonts of the theme stay.
+     theme prints readable text. The `!important` here also wins over the
+     Color theme of Page setup (`html[data-x-colors]`, Unit 30C). The fonts
+     of the theme stay, and so do the Text font and the Code font of Page
+     setup, because they live on `<html>`.
    - In Source mode and in Side by side, the rich document prints, not the
      Markdown source. */
 

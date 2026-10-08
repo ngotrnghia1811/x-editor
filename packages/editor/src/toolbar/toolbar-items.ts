@@ -80,6 +80,10 @@ export interface ToolbarContext {
   // out.
   themePicker?: ThemePickerOpener
   lineNumbers?: LineNumbersSwitch
+  // Unit 30C: the note while the Color theme of Page setup sets the colours
+  // on this machine (`page-setup/theme-choice-logic.ts`), or null while the
+  // document theme sets them.
+  machineColorsNote?: () => { label: string; title: string } | null
 }
 
 export interface ToolbarButtonItem {
@@ -112,6 +116,9 @@ export interface ToolbarDropdownItem {
   // palette.
   isDisabled?: (context: ToolbarContext) => boolean
   worksInSource?: boolean
+  // Unit 30C: a short note that takes the place of the list while it gives
+  // one, with a tooltip.
+  note?: (context: ToolbarContext) => { label: string; title: string } | null
 }
 
 export interface ToolbarSeparator {
@@ -391,6 +398,13 @@ function allToolbarItems(): ToolbarItem[] {
         }
       },
       worksInSource: true,
+      // Unit 30C: the user chose "toolbar theme menu shows colors only".
+      // While the Color theme of Page setup sets the colours on this
+      // machine, this list cannot change the colours of the page, so it is
+      // off, and a note in its place names the colours of the machine.
+      // Settings, Theme, still changes the theme of the document.
+      isDisabled: (context) => (context.machineColorsNote?.() ?? null) !== null,
+      note: (context) => context.machineColorsNote?.() ?? null,
     },
     // Round 22 (Unit 22C): the theme dropdown above stays, so every theme
     // stays one keyboard step away and the palette keeps its

@@ -93,6 +93,9 @@ import { createHubSection, HUB_SECTION_ID } from "./settings/hub-section"
 import { createOfflineSection } from "./settings/offline-section"
 import { createPageSetupSection } from "./settings/page-setup-section"
 import { createPageSetupSetting } from "./page-setup/page-setup"
+import { createThemeChoiceSetting } from "./page-setup/theme-choice"
+import { machineColorsHint } from "./page-setup/theme-choice-logic"
+import { createThemeChoiceRows } from "./page-setup/theme-choice-rows"
 import { isDefaultPageSetup } from "./page-setup/page-setup-logic"
 import { createIndentGuidesSetting, setSharedIndentGuides } from "./indent-guides/indent-guides"
 import { createIndentGuidesRows } from "./indent-guides/indent-guides-rows"
@@ -405,6 +408,7 @@ async function main(): Promise<void> {
         sourceRoot,
         themeDisplay,
         themePicker,
+        themeChoice,
         lineNumbers,
         leftMargin,
         initialContent,
@@ -846,7 +850,13 @@ async function main(): Promise<void> {
   // its live preview. Both are created once for the whole page, like the
   // palette. Each session gives its committed theme to the display.
   const themeDisplay = createThemeDisplay(applyThemeToDocument)
-  const themePicker = createThemePicker(themeDisplay)
+  // Unit 30C: the Color theme, the Text font, and the Code font of this
+  // machine (`x-editor.theme-choice`), in the Page setup section. It applies
+  // to the page at once, before the first document opens, and wins over the
+  // theme of each document. "Document theme" in a list gives the part of
+  // the document theme back.
+  const themeChoice = createThemeChoiceSetting()
+  const themePicker = createThemePicker(themeDisplay, { machineColorsHint: () => machineColorsHint(themeChoice.get()) })
   document.body.appendChild(themePicker.element)
 
   // Unit 26A: the Settings dialog, created once for the whole page, like
@@ -858,7 +868,7 @@ async function main(): Promise<void> {
   // `localStorage` (`x-editor.left-margin`), Normal by default. It lives
   // here, before the sessions, because the Theme section shows it.
   const leftMargin = createLeftMarginSetting()
-  const themeSection = createThemeSection({ openPicker: (state) => themePicker.open(state), leftMargin })
+  const themeSection = createThemeSection({ openPicker: (state) => themePicker.open(state), leftMargin, themeChoice })
   // Unit 28C: the Page setup of this machine, in `localStorage`
   // (`x-editor.page-setup`), for every document. It applies to the page at
   // once, before the first document opens.
@@ -871,7 +881,7 @@ async function main(): Promise<void> {
   const settingsRegistry = createSettingsRegistry()
   settingsRegistry.register(hubSection.section)
   settingsRegistry.register(themeSection.section)
-  settingsRegistry.register(createPageSetupSection({ pageSetup, extraRows: [createIndentGuidesRows(indentGuides)] }))
+  settingsRegistry.register(createPageSetupSection({ pageSetup, extraRows: [createThemeChoiceRows(themeChoice), createIndentGuidesRows(indentGuides)] }))
   settingsRegistry.register(createOfflineSection(offlineStatus))
   settingsRegistry.register(
     createFileStorageSection({
@@ -1014,10 +1024,11 @@ async function main(): Promise<void> {
       "app:view-next": () => viewMode.cycle(),
       // Unit 28C: only while a field differs from its default.
       "app:reset-page-setup":
-        isDefaultPageSetup(pageSetup.get()) && indentGuides.isDefault()
+        isDefaultPageSetup(pageSetup.get()) && indentGuides.isDefault() && themeChoice.isDefault()
           ? null
           : () => {
               pageSetup.reset()
+              themeChoice.reset()
               indentGuides.reset()
             },
       "app:toggle-indent-guides": {
