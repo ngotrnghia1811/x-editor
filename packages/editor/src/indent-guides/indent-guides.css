@@ -5,9 +5,14 @@
    not to pull the eye: `scripts/verify-blocks-browser.mjs` measures its
    contrast in all 14 themes. A guide is a pseudo element or a shadow, so it
    does not move text, takes no click, and is not in the text of a copy or
-   an export. A print does not show it. */
+   an export. A print does not show it.
+
+   Unit 30A: the options of the guides (`indent-guides-logic.ts`) set the
+   custom properties below on `<html>` only when they differ from their
+   default, and each `var()` has the default as its fallback. So at the
+   defaults every computed style is the same as before. */
 :root {
-  --x-indent-guide-color: color-mix(in srgb, var(--x-text-color, #1a1a1a) 24%, var(--x-bg-color, #ffffff));
+  --x-indent-guide-color: color-mix(in srgb, var(--x-indent-guide-base, var(--x-text-color, #1a1a1a)) var(--x-indent-guide-opacity, 24%), var(--x-bg-color, #ffffff));
 }
 
 /* A nested list: one guide down from the centre of the marker of its parent
@@ -15,7 +20,7 @@
    the text, which is the left edge of the nested list. So the centre of a
    dot (0.375em wide) is 0.1875em further left, the centre of a checkbox
    (1em wide) 0.5em, and the centre of a number about 0.4em ("1." in most
-   text fonts). */
+   text fonts). The margin keeps the centre of a thick line on its place. */
 html.x-indent-guides-lists #editor-root .ProseMirror .milkdown-list-item-block > .list-item > .children > .content-dom > :is(ul, ol) {
   position: relative;
 }
@@ -26,7 +31,8 @@ html.x-indent-guides-lists #editor-root .ProseMirror .milkdown-list-item-block >
   top: 0;
   bottom: 4px;
   left: calc(-1 * (var(--x-marker-gap) + 0.4em));
-  border-left: 1px solid var(--x-indent-guide-color);
+  margin-left: calc((1px - var(--x-indent-guide-width, 1px)) / 2);
+  border-left: var(--x-indent-guide-width, 1px) var(--x-indent-guide-style, solid) var(--x-indent-guide-color);
   pointer-events: none;
 }
 
@@ -47,23 +53,104 @@ html.x-indent-guides #editor-root .ProseMirror .x-toggle:not(.x-folded)::after {
   top: calc(max(1lh, 1.5em) + 8px);
   bottom: 4px;
   left: calc(var(--x-marker-width) - 4.9px);
-  border-left: 1px solid var(--x-indent-guide-color);
+  margin-left: calc((1px - var(--x-indent-guide-width, 1px)) / 2);
+  border-left: var(--x-indent-guide-width, 1px) var(--x-indent-guide-style, solid) var(--x-indent-guide-color);
+  pointer-events: none;
+}
+
+/* Unit 30A, "Grid inside indents" and "Page rulers": each level of a list,
+   a toggle body, and a quote is one guide step wide (`--x-guide-unit`,
+   `step` spaces of the text font, measured by `indent-guides.ts`). The
+   marker keeps its gap to the text, so the text of each level starts on a
+   step. */
+html:is(.x-guides-grid, .x-guides-rulers) #editor-root .milkdown {
+  --x-marker-width: calc(var(--x-guide-unit, 1.5em) - var(--x-marker-gap));
+}
+
+html:is(.x-guides-grid, .x-guides-rulers) #editor-root .milkdown .ProseMirror blockquote {
+  padding-left: var(--x-guide-unit, 1.5em);
+}
+
+/* "Grid inside indents": the guide of a nested list goes on the step where
+   the column of its parent marker starts, and the guide of a toggle on its
+   own left edge. So the guides of all levels stand on the steps, in
+   straight columns. The `:has` gives this rule the weight of the rules of
+   each marker above. */
+html.x-guides-grid.x-indent-guides-lists #editor-root .ProseMirror .milkdown-list-item-block > .list-item:has(> .label-wrapper > .label) > .children > .content-dom > :is(ul, ol)::before {
+  left: calc(-1 * var(--x-guide-unit, 1.5em));
+}
+
+html.x-guides-grid #editor-root .ProseMirror .x-toggle:not(.x-folded)::after {
+  left: 0;
+}
+
+/* "Page rulers": one line at each step from the left edge of the text, down
+   the whole page and behind the text. The guides of the lists and the
+   toggles give way to them. `guideStyleSheet` in `indent-guides-logic.ts`
+   gives the lines (the background) and their count. */
+html.x-guides-rulers #editor-root .ProseMirror .x-toggle::after {
+  display: none;
+}
+
+html.x-guides-rulers #editor-root .milkdown .ProseMirror {
+  position: relative;
+  isolation: isolate;
+}
+
+html.x-guides-rulers #editor-root .milkdown .ProseMirror::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 1rem;
+  z-index: -1;
   pointer-events: none;
 }
 
 /* The Markdown source and the code blocks (CodeMirror): the left edge of
-   each character that starts an indent step. */
+   each character that starts an indent step. A dashed or a dotted line is
+   a gradient, because a shadow has no dashes. */
 .cm-x-indent-guide {
-  box-shadow: inset 1px 0 0 var(--x-indent-guide-color);
+  box-shadow: inset var(--x-indent-guide-width, 1px) 0 0 var(--x-indent-guide-color);
+}
+
+html.x-guides-dashed .cm-x-indent-guide {
+  box-shadow: none;
+  background: repeating-linear-gradient(to bottom, var(--x-indent-guide-color) 0 calc(4 * var(--x-indent-guide-width, 1px)), transparent 0 calc(7 * var(--x-indent-guide-width, 1px))) left top / var(--x-indent-guide-width, 1px) 100% no-repeat;
+}
+
+html.x-guides-dotted .cm-x-indent-guide {
+  box-shadow: none;
+  background: repeating-linear-gradient(to bottom, var(--x-indent-guide-color) 0 var(--x-indent-guide-width, 1px), transparent 0 calc(2 * var(--x-indent-guide-width, 1px))) left top / var(--x-indent-guide-width, 1px) 100% no-repeat;
+}
+
+/* The probe that measures one space of the text font
+   (`indent-guides.ts`). It takes no place and shows nothing. */
+.x-guide-probe {
+  position: fixed;
+  top: 0;
+  left: 0;
+  visibility: hidden;
+  white-space: pre;
+  pointer-events: none;
+  font-family: var(--x-font-family);
+  font-size: var(--x-font-size);
+}
+
+html.x-page-letter-spacing .x-guide-probe {
+  letter-spacing: var(--x-letter-spacing);
 }
 
 @media print {
   html.x-indent-guides-lists #editor-root .ProseMirror .milkdown-list-item-block > .list-item > .children > .content-dom > :is(ul, ol)::before,
-  html.x-indent-guides #editor-root .ProseMirror .x-toggle::after {
+  html.x-indent-guides #editor-root .ProseMirror .x-toggle::after,
+  html.x-guides-rulers #editor-root .milkdown .ProseMirror::before {
     display: none;
   }
 
-  .cm-x-indent-guide {
+  .cm-x-indent-guide,
+  html:is(.x-guides-dashed, .x-guides-dotted) .cm-x-indent-guide {
     box-shadow: none;
+    background: none;
   }
 }
