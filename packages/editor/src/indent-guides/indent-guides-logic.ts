@@ -288,7 +288,7 @@ export function guideStyleSheet(value: IndentGuides): string {
     // the gap between a list marker and its text (`--x-marker-gap`), so it
     // touches neither. The lines of the rich editor are the background of
     // a box that starts at the first ruler, so the box moves left, because
-    // a background that starts left of its box would not show.
+    // a background that starts left of its box does not show.
     rules.push(rule("html.x-guides-rulers .cm-line", { ...rulerBackground(value.max, `${value.step}ch`, value.width, value.style, "0.5ch"), "background-origin": "content-box" }))
     rules.push(
       rule("html.x-guides-rulers #editor-root .milkdown .ProseMirror::before", {
