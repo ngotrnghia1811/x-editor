@@ -291,8 +291,10 @@ function guideFacts(page) {
       return { shown: style.content !== "none" && style.display !== "none", x: list.getBoundingClientRect().left + Number.parseFloat(style.left) + 0.5, color: style.borderLeftColor, pointer: style.pointerEvents }
     })
     const parents = [...document.querySelectorAll("#editor-root .ProseMirror .content-dom > :is(ul, ol)")].map((list) => {
-      const marker = list.closest(".milkdown-list-item-block")?.querySelector(":scope > .list-item > .label-wrapper")
-      const box = marker?.getBoundingClientRect()
+      // Unit 30A: the centre of the marker itself (the SVG of a dot), not of
+      // its column, because the marker ends at the right edge of the column.
+      const label = list.closest(".milkdown-list-item-block")?.querySelector(":scope > .list-item > .label-wrapper > .label")
+      const box = (label?.querySelector("svg") ?? label)?.getBoundingClientRect()
       return box ? box.left + box.width / 2 : null
     })
     return {

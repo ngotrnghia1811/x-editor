@@ -11,9 +11,11 @@
 }
 
 /* A nested list: one guide down from the centre of the marker of its parent
-   item. Crepe draws the marker 24 px wide at the left of the item, and the
-   item text starts 10 px after it (`list-item.css`), so the centre of the
-   marker is 22 px left of the nested list. */
+   item. Unit 30A (`style.css`): each marker ends `--x-marker-gap` left of
+   the text, which is the left edge of the nested list. So the centre of a
+   dot (0.375em wide) is 0.1875em further left, the centre of a checkbox
+   (1em wide) 0.5em, and the centre of a number about 0.4em ("1." in most
+   text fonts). */
 html.x-indent-guides-lists #editor-root .ProseMirror .milkdown-list-item-block > .list-item > .children > .content-dom > :is(ul, ol) {
   position: relative;
 }
@@ -23,18 +25,28 @@ html.x-indent-guides-lists #editor-root .ProseMirror .milkdown-list-item-block >
   position: absolute;
   top: 0;
   bottom: 4px;
-  left: -22px;
+  left: calc(-1 * (var(--x-marker-gap) + 0.4em));
   border-left: 1px solid var(--x-indent-guide-color);
   pointer-events: none;
 }
 
-/* A toggle block: one guide along its body, below the centre of its arrow. */
+html.x-indent-guides-lists #editor-root .ProseMirror .milkdown-list-item-block > .list-item:has(> .label-wrapper > .bullet) > .children > .content-dom > :is(ul, ol)::before {
+  left: calc(-1 * (var(--x-marker-gap) + 0.1875em));
+}
+
+html.x-indent-guides-lists #editor-root .ProseMirror .milkdown-list-item-block > .list-item:has(> .label-wrapper > :is(.checked, .unchecked)) > .children > .content-dom > :is(ul, ol)::before {
+  left: calc(-1 * (var(--x-marker-gap) + 0.5em));
+}
+
+/* A toggle block: one guide along its body, below the centre of its arrow.
+   Unit 30A (`folding/folding.css`): the centre of the arrow is 4.9 px left
+   of the end of the marker column. */
 html.x-indent-guides #editor-root .ProseMirror .x-toggle:not(.x-folded)::after {
   content: "";
   position: absolute;
-  top: calc(1.5em + 8px);
+  top: calc(max(1lh, 1.5em) + 8px);
   bottom: 4px;
-  left: 11px;
+  left: calc(var(--x-marker-width) - 4.9px);
   border-left: 1px solid var(--x-indent-guide-color);
   pointer-events: none;
 }

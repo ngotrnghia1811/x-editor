@@ -3031,7 +3031,10 @@ async function runBlocksChecks(rows, page, hub) {
   const readGuide = () =>
     page.evaluate(() => {
       const list = document.querySelector("#editor-root .ProseMirror .content-dom > :is(ul, ol)")
-      const marker = list?.closest(".milkdown-list-item-block")?.querySelector(":scope > .list-item > .label-wrapper")?.getBoundingClientRect()
+      // Unit 30A: the centre of the marker itself (the SVG of a dot), not of
+      // its column, because the marker ends at the right edge of the column.
+      const label = list?.closest(".milkdown-list-item-block")?.querySelector(":scope > .list-item > .label-wrapper > .label")
+      const marker = (label?.querySelector("svg") ?? label)?.getBoundingClientRect()
       const style = list ? getComputedStyle(list, "::before") : null
       return { shown: style !== null && style.content !== "none", x: list && style ? list.getBoundingClientRect().left + Number.parseFloat(style.left) + 0.5 : null, marker: marker ? marker.left + marker.width / 2 : null }
     })

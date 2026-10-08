@@ -520,6 +520,78 @@ body {
   margin-block: 2.33em;
 }
 
+/* Unit 30A: the list markers. Crepe draws each marker in a box 24 px wide
+   and 32 px high, and centres the marker in it, 10 px left of the text.
+   With a fixed box, the marker leaves its line at every other font size
+   and line spacing: at 16 px and `normal` the dot sat 3 px low, and at
+   24 px and 2.40 it sat 17 px high. The user saw "the bulletpoint dot is
+   not align with the line" and too much space before the text (19 px).
+
+   WHY these rules: the marker box takes the font, the line height, and the
+   4 px padding of the first paragraph of the item, so it has the same
+   first line. Then:
+   - the number of an ordered item sits on the baseline of the text,
+   - the dot sits on the middle of the x-height (`vertical-align: middle`),
+     where a dot in a line of text sits,
+   - the checkbox sits on the middle of the line box.
+   Each marker ends at the right edge of its column, and the text starts
+   `--x-marker-gap` after it, about one space of the text font. All sizes
+   are in `em`, so they follow the font size of Page setup.
+   `scripts/verify-page-browser.mjs` measures each marker. */
+#editor-root .milkdown {
+  --x-marker-gap: 0.3em;
+  --x-marker-width: 1.2em;
+}
+
+#editor-root .milkdown .milkdown-list-item-block li {
+  gap: var(--x-marker-gap);
+}
+
+#editor-root .milkdown .milkdown-list-item-block li .label-wrapper {
+  flex: none;
+  display: flex;
+  justify-content: flex-end;
+  align-items: flex-start;
+  width: var(--x-marker-width);
+  height: auto;
+  padding: 4px 0;
+  line-height: var(--x-line-height);
+}
+
+#editor-root .milkdown .milkdown-list-item-block li .label-wrapper .label {
+  display: block;
+  width: auto;
+  height: 1lh;
+  padding: 0;
+  white-space: nowrap;
+}
+
+/* The dot: the SVG of Crepe is 24 units wide with a dot of 6 units in its
+   centre. The negative margins give it a margin box of no height, so it
+   does not make the line taller, and put the right edge of the dot on the
+   right edge of the column. */
+#editor-root .milkdown .milkdown-list-item-block li .label-wrapper .label.bullet svg {
+  display: inline-block;
+  vertical-align: middle;
+  width: 1.5em;
+  height: 1.5em;
+  margin: -0.75em -0.5625em -0.75em 0;
+}
+
+/* The checkbox: the SVG of Crepe is 24 units wide with a box of 18 units,
+   so 1.3333em gives a box of 1em. */
+#editor-root .milkdown .milkdown-list-item-block li .label-wrapper .label:is(.checked, .unchecked) {
+  display: flex;
+  align-items: center;
+}
+
+#editor-root .milkdown .milkdown-list-item-block li .label-wrapper .label:is(.checked, .unchecked) svg {
+  flex: none;
+  width: 1.3333em;
+  height: 1.3333em;
+  margin-right: -0.1667em;
+}
+
 /* Crepe places the block handle (the add and drag buttons, 66px wide)
    16px left of the block. WHY this padding: the left side keeps a gutter
    for that handle, and the rest drops Crepe's own 120px side padding,

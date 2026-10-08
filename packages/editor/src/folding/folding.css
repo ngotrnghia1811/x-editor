@@ -41,10 +41,13 @@
   height: 1lh;
 }
 
-/* A list item: the arrow sits on the line of its marker, which Crepe draws
-   32 px high (`list-item.css`). */
+/* A list item: the arrow sits on the first line of the item, below the
+   4 px padding of its first paragraph, the same as the marker (Unit 30A,
+   `style.css`). Before, the arrow had the fixed 32 px of the marker box of
+   Crepe, and left the line at other font sizes and line spacings. */
 #editor-root .ProseMirror :where(.milkdown-list-item-block).x-foldable::before {
-  height: 32px;
+  top: 4px;
+  height: 1lh;
 }
 
 #editor-root .ProseMirror :where(h1, h2, h3, h4, h5, h6, .milkdown-list-item-block).x-folded::before,
@@ -103,10 +106,12 @@
 }
 
 /* The toggle block: the arrow, then the title, and the body below the
-   title, at the same left edge as the title. */
+   title, at the same left edge as the title. Unit 30A: the arrow is a
+   marker like the dot of a list, so the toggle takes the marker column and
+   the gap of the list items (`style.css`). */
 #editor-root .ProseMirror .x-toggle {
   margin: 4px 0;
-  padding-left: 24px;
+  padding-left: calc(var(--x-marker-width) + var(--x-marker-gap));
 }
 
 #editor-root .ProseMirror .x-toggle > .x-toggle-title {
@@ -117,8 +122,24 @@
   line-height: var(--x-line-height);
 }
 
+/* Unit 30A: the arrow of a toggle has the height of the first line of the
+   title (it had 1.5em, which left the line at most line spacings). The
+   chevron sits at the right end of the box, and its ink ends one gap left
+   of the title text: the ink of the chevron ends 1.1 px inside its 12 px.
+   A closed toggle turns the chevron about its own centre and moves it 2 px
+   right, because the ink of the turned chevron ends 2 px further left. */
 #editor-root .ProseMirror :where(.x-toggle > .x-toggle-title)::before {
   top: 4px;
+  left: calc(-21px - var(--x-marker-gap) + 1.1px);
+  width: 21px;
+  height: 1lh;
+  -webkit-mask-position: right center;
+  mask-position: right center;
+  transform-origin: calc(100% - 6px) center;
+}
+
+#editor-root .ProseMirror :where(.x-toggle.x-folded > .x-toggle-title)::before {
+  transform: translateX(2px) rotate(-90deg);
 }
 
 /* An empty title shows a hint, the same colour as the hint of Crepe. */
