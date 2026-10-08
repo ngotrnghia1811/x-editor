@@ -65,6 +65,13 @@ export interface LineNumbersSwitch {
   toggle(): void
 }
 
+// Unit 30D: the part of the colour menu (`toolbar/color-menu.ts`) that the
+// toolbar button needs.
+export interface ColorMenuOpener {
+  toggle(anchor?: HTMLElement | null): void
+  isOpen(): boolean
+}
+
 export interface ToolbarContext {
   ctx: Ctx
   themeState: ThemeState
@@ -84,6 +91,9 @@ export interface ToolbarContext {
   // on this machine (`page-setup/theme-choice-logic.ts`), or null while the
   // document theme sets them.
   machineColorsNote?: () => { label: string; title: string } | null
+  // Optional, so a test can build a context with no menu. With no menu, the
+  // colour button shows as disabled and the palette leaves it out.
+  colorMenu?: ColorMenuOpener
 }
 
 export interface ToolbarButtonItem {
@@ -92,7 +102,9 @@ export interface ToolbarButtonItem {
   label: string
   glyph: string
   shortcut?: string
-  run: (context: ToolbarContext) => void
+  // Unit 30D: `element` is the button of the toolbar, for a menu that opens
+  // below it. A palette command gives no element.
+  run: (context: ToolbarContext, element?: HTMLElement) => void
   isActive?: (context: ToolbarContext) => boolean
   isDisabled?: (context: ToolbarContext) => boolean
   // `true` for a button that opens a panel and moves the focus into it.
@@ -103,6 +115,10 @@ export interface ToolbarButtonItem {
   // button is disabled there, because it edits the editor, which does not
   // show (`buildToolbarItems`).
   worksInSource?: boolean
+  // Unit 30D: true for a button that opens a menu. The toolbar gives it
+  // `aria-haspopup` and `aria-expanded` in place of `aria-pressed`, and
+  // `isActive` tells whether the menu is open.
+  opensMenu?: boolean
 }
 
 export interface ToolbarDropdownItem {
@@ -305,6 +321,20 @@ function allToolbarItems(): ToolbarItem[] {
       toggle: () => toggleHighlightCommand.run(),
       markType: (ctx) => highlightSchema.type(ctx),
     }),
+    // Unit 30D: the colour menu, beside the highlight. The key applies the
+    // last colour again, so the button names no key
+    // (`settings/shortcut-list.ts` lists the key).
+    {
+      kind: "button",
+      id: "color",
+      label: "Text and background color",
+      glyph: "A",
+      run: (context, element) => context.colorMenu?.toggle(element ?? null),
+      isActive: (context) => context.colorMenu?.isOpen() ?? false,
+      isDisabled: (context) => context.colorMenu === undefined,
+      keepsFocus: true,
+      opensMenu: true,
+    },
     { kind: "separator" },
     {
       kind: "button",

@@ -1,0 +1,115 @@
+/* Unit 30D: the colour menu of the toolbar (`color-menu.ts`). It takes the
+   colours of the chrome of the theme, like the other panels. */
+.x-color-menu {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  gap: 0.5rem;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 0.375rem;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 6px;
+  background: var(--x-surface-color, #ffffff);
+  color: var(--x-chrome-text-color, #1a1a1a);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  font-size: 0.85rem;
+}
+
+.x-color-menu[hidden] {
+  display: none;
+}
+
+.x-color-menu-column {
+  display: flex;
+  flex-direction: column;
+  min-width: 9rem;
+}
+
+.x-color-menu-heading {
+  padding: 0.25rem 0.375rem;
+  color: var(--x-chrome-muted-color, #666666);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+/* Each entry is at least 28 px high, above the 24 px target of WCAG 2.2,
+   for a finger on the iPad. */
+.x-color-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 1.75rem;
+  padding: 0.125rem 0.375rem;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.x-color-menu-item:hover,
+.x-color-menu-item:focus-visible {
+  background: var(--x-chrome-hover-color, rgba(0, 0, 0, 0.06));
+}
+
+.x-color-menu-item:focus-visible {
+  outline: 2px solid var(--x-accent-color, #1e6fd9);
+  outline-offset: -2px;
+}
+
+.x-color-menu-item[aria-checked="true"] {
+  background: var(--x-chrome-selected-color, rgba(30, 111, 217, 0.12));
+}
+
+.x-color-menu-item[aria-checked="true"]::after {
+  content: "\2713";
+  margin-left: auto;
+}
+
+/* The swatch: an "A" in the text colour, or a square in the background
+   colour, on the page colour of the theme, as in the document. */
+.x-color-menu-swatch {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 1.375rem;
+  height: 1.375rem;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 4px;
+  background-color: var(--x-bg-color, #ffffff);
+  color: var(--x-text-color, #1a1a1a);
+  font-weight: 600;
+}
+
+/* The toolbar button: an "A" over a bar of the 9 text shades. */
+.x-toolbar-button[data-toolbar-id="color"] {
+  position: relative;
+  font-weight: 600;
+}
+
+.x-toolbar-button[data-toolbar-id="color"]::after {
+  content: "";
+  position: absolute;
+  left: 25%;
+  right: 25%;
+  bottom: 5px;
+  height: 3px;
+  border-radius: 1px;
+  background: linear-gradient(
+    to right,
+    var(--x-color-text-red),
+    var(--x-color-text-orange),
+    var(--x-color-text-yellow),
+    var(--x-color-text-green),
+    var(--x-color-text-blue),
+    var(--x-color-text-purple),
+    var(--x-color-text-pink)
+  );
+}

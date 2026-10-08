@@ -3,12 +3,17 @@
    at its default width and room left for a scroll bar. The gaps are small
    and the separators have no margin for that reason. A window narrower
    than about 1150 pixels still wraps the row, so no control is ever cut
-   off and no control moves into a menu. */
+   off and no control moves into a menu.
+
+   Unit 30D: the gap is 1 pixel, down from 2. WHY: the colour button needs
+   29 pixels, and the row had about 5 pixels to spare at 1200 pixels. The
+   gaps give back 28 pixels, so the row keeps its width and stays on one
+   line. */
 .x-toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.125rem;
+  gap: 1px;
   padding: 0.5rem 0.25rem;
   background: var(--x-surface-color, #ffffff);
   border-bottom: 1px solid var(--x-border-color, #d0d0d0);

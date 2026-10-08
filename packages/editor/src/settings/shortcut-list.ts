@@ -1,4 +1,5 @@
 import {
+  APPLY_LAST_COLOR_SHORTCUT,
   CYCLE_VIEW_MODE_SHORTCUT,
   EXPORT_MARKDOWN_SHORTCUT,
   FOLD_TOGGLE_SHORTCUT,
@@ -58,6 +59,9 @@ export const WINDOW_SHORTCUT_ROWS: readonly ShortcutRow[] = [
   { label: "Open or close the toggle, fold or unfold, or tick the task at the cursor", shortcut: TOGGLE_BLOCK_SHORTCUT },
   { label: "Move the block into the toggle or the list item above", shortcut: NEST_BLOCK_SHORTCUT },
   { label: "Move the block out one level", shortcut: UNNEST_BLOCK_SHORTCUT },
+  // Unit 30D: a key of a ProseMirror keymap. The colour button of the
+  // toolbar opens a menu and has no key of its own.
+  { label: "Apply the last color again", shortcut: APPLY_LAST_COLOR_SHORTCUT },
 ]
 
 // The window keys first, then the toolbar keys in toolbar order. A key

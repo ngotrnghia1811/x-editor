@@ -1,4 +1,5 @@
 import {
+  APPLY_LAST_COLOR_SHORTCUT,
   CYCLE_VIEW_MODE_SHORTCUT,
   EXPORT_MARKDOWN_SHORTCUT,
   FOLD_TOGGLE_SHORTCUT,
@@ -138,6 +139,8 @@ export const SESSION_COMMANDS = {
   "toggle:act-at-cursor": { label: "Open or close the toggle, fold or unfold, or tick the task at the cursor", shortcut: TOGGLE_BLOCK_SHORTCUT },
   "nest:indent": { label: "Move the block into the toggle or the list item above", shortcut: NEST_BLOCK_SHORTCUT },
   "nest:outdent": { label: "Move the block out one level", shortcut: UNNEST_BLOCK_SHORTCUT },
+  // Unit 30D: the last text or background colour of the colour menu again.
+  "color:apply-last": { label: "Apply the last color again", shortcut: APPLY_LAST_COLOR_SHORTCUT },
 } as const satisfies Record<string, CommandSpec>
 
 export type SessionCommandId = keyof typeof SESSION_COMMANDS
@@ -158,6 +161,10 @@ export const COMMAND_FAMILIES = {
   "groups:down": { label: "Move group down" },
   // One row for each template, the same as the list of "New from template".
   "templates:new": { label: "New from template" },
+  // Unit 30D: one row for each colour of the colour menu, and Default,
+  // which removes the colour of that kind.
+  "color:text": { label: "Text color" },
+  "color:background": { label: "Background color" },
 } as const satisfies Record<string, CommandSpec>
 
 export type CommandFamilyId = keyof typeof COMMAND_FAMILIES

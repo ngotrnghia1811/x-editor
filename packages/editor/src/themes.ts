@@ -61,7 +61,8 @@ export const THEME_LABELS: Record<ThemeName, string> = {
 // section 3.2 of the brief and style the document. The next 6 style the
 // application chrome (the toolbar, the sidebar, and the panels), so a
 // dark theme also gets dark chrome. The last 3 colour the status text in
-// that chrome: an error, a warning, and a success. `style.css` is the
+// that chrome: an error, a warning, and a success. Unit 30D adds the alpha
+// of the background colours of the text. `style.css` is the
 // single source of truth for the real values. This list only names the
 // properties, so a test can check presence against the real CSS file
 // with no second, hand-kept copy of the theme list itself (see
@@ -85,6 +86,9 @@ export const THEME_COLOR_CSS_PROPERTIES: readonly string[] = [
   "--x-danger-color",
   "--x-warning-color",
   "--x-success-color",
+  // Unit 30D: the alpha of the background colours of the text
+  // (`markdown/colors.css`).
+  "--x-color-tint",
 ]
 
 export const REQUIRED_THEME_CSS_PROPERTIES: readonly string[] = [...THEME_FONT_CSS_PROPERTIES, ...THEME_COLOR_CSS_PROPERTIES]

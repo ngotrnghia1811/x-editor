@@ -37,7 +37,11 @@
    `data-x-colors`, the two rules give the same values as the one rule of
    before. The Text font and the Code font of Page setup set
    `--x-font-family` and `--x-font-family-code` on `<html>` itself, the
-   same way as the font size of Page setup. */
+   same way as the font size of Page setup.
+
+   Unit 30D: `--x-color-tint` is the alpha of the background colours of the
+   text (`markdown/colors.css`), part of the colour rule, so a Color theme
+   of Page setup changes the tints too. */
 :root {
   --x-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
   --x-font-family-code: "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
@@ -55,6 +59,7 @@
   --x-danger-color: #b3261e;
   --x-warning-color: #8a4b00;
   --x-success-color: #1e6b24;
+  --x-color-tint: 0.18;
   color-scheme: light;
 }
 
@@ -79,6 +84,7 @@ html[data-x-colors="default"] {
   --x-danger-color: #b3261e;
   --x-warning-color: #8a4b00;
   --x-success-color: #1e6b24;
+  --x-color-tint: 0.18;
   color-scheme: light;
 }
 
@@ -103,6 +109,7 @@ html[data-x-colors="serif-large"] {
   --x-danger-color: #b3261e;
   --x-warning-color: #8a4b00;
   --x-success-color: #1e6b24;
+  --x-color-tint: 0.18;
   color-scheme: light;
 }
 
@@ -127,6 +134,7 @@ html[data-x-colors="mono-compact"] {
   --x-danger-color: #b3261e;
   --x-warning-color: #8a4b00;
   --x-success-color: #1e6b24;
+  --x-color-tint: 0.18;
   color-scheme: light;
 }
 
@@ -155,6 +163,7 @@ html[data-x-colors="high-contrast-dark"] {
   --x-danger-color: #ffa39e;
   --x-warning-color: #ffc46b;
   --x-success-color: #8fd694;
+  --x-color-tint: 0.3;
   color-scheme: dark;
 }
 
@@ -182,6 +191,7 @@ html[data-x-colors="warm-reading"] {
   --x-danger-color: #8f1a1a;
   --x-warning-color: #703d00;
   --x-success-color: #22542a;
+  --x-color-tint: 0.18;
   color-scheme: light;
 }
 
@@ -210,6 +220,7 @@ html[data-x-colors="technical-wide"] {
   --x-danger-color: #b3261e;
   --x-warning-color: #8a4b00;
   --x-success-color: #1e6b24;
+  --x-color-tint: 0.18;
   color-scheme: light;
 }
 
@@ -236,6 +247,7 @@ html[data-x-colors="compact-dense"] {
   --x-danger-color: #b3261e;
   --x-warning-color: #8a4b00;
   --x-success-color: #1e6b24;
+  --x-color-tint: 0.18;
   color-scheme: light;
 }
 
@@ -263,6 +275,7 @@ html[data-x-colors="generous-legible"] {
   --x-danger-color: #b3261e;
   --x-warning-color: #8a4b00;
   --x-success-color: #1e6b24;
+  --x-color-tint: 0.18;
   color-scheme: light;
 }
 
@@ -299,6 +312,7 @@ html[data-x-colors="solarized-light"] {
   --x-danger-color: #a8231f; /* red, darker */
   --x-warning-color: #7a5c00; /* yellow, darker */
   --x-success-color: #4f5b00; /* green, darker */
+  --x-color-tint: 0.06;
   color-scheme: light;
 }
 
@@ -326,6 +340,7 @@ html[data-x-colors="solarized-dark"] {
   --x-danger-color: #f7928d; /* red, lighter */
   --x-warning-color: #e0b12b; /* yellow, lighter */
   --x-success-color: #a8bd28; /* green, lighter */
+  --x-color-tint: 0.1;
   color-scheme: dark;
 }
 
@@ -353,6 +368,7 @@ html[data-x-colors="nord"] {
   --x-danger-color: #f0b4b9; /* nord11, lighter */
   --x-warning-color: #ebcb8b; /* nord13 */
   --x-success-color: #b9d2a4; /* nord14, lighter */
+  --x-color-tint: 0.3;
   color-scheme: dark;
 }
 
@@ -380,6 +396,7 @@ html[data-x-colors="gruvbox-dark"] {
   --x-danger-color: #ff9b85; /* bright red, lighter */
   --x-warning-color: #fabd2f; /* bright yellow */
   --x-success-color: #b8bb26; /* bright green */
+  --x-color-tint: 0.3;
   color-scheme: dark;
 }
 
@@ -408,6 +425,7 @@ html[data-x-colors="high-contrast"] {
   --x-danger-color: #a4000f;
   --x-warning-color: #6a3b00;
   --x-success-color: #0a5a1e;
+  --x-color-tint: 0.18;
   color-scheme: light;
 }
 
@@ -434,6 +452,7 @@ html[data-x-colors="sepia-paper"] {
   --x-danger-color: #8f1f16;
   --x-warning-color: #6e3f00;
   --x-success-color: #2f5a26;
+  --x-color-tint: 0.18;
   color-scheme: light;
 }
 

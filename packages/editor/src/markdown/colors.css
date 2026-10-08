@@ -1,0 +1,95 @@
+/* Unit 30D: the shades of the 9 colours of colored text and colored
+   background (`markdown/color-logic.ts`). The Markdown names a CSS colour,
+   for example `<span style="color: blue">`, and x-editor shows a muted
+   shade of it, like Notion, that reads on the page of every theme.
+
+   The text shades: `light-dark()` takes the first value under a light
+   `color-scheme` and the second under a dark one. The colour rule of each
+   theme in `style.css` sets `color-scheme`, and so does the Color theme of
+   Page setup (`html[data-x-colors]`, Unit 30C), so the shades follow the
+   colours of the page. The print stylesheet sets a light `color-scheme`, so
+   the paper gets the light shades.
+
+   The background tints: one colour for each name, with the alpha
+   `--x-color-tint` of the colour rule of the theme. WHY an alpha and not a
+   fixed colour: the tint takes on the colour of the page under it, sepia
+   or dark.
+
+   WHY these values: each light text shade keeps 4.5:1 or better on the
+   page of every light theme and on paper, and each dark one on the page of
+   every dark theme. The default text of each theme keeps 4.5:1 or better
+   on each tint. Solarized light and Solarized dark have body text of lower
+   contrast, so their tints are paler. `tests/color-css.test.ts` measures
+   every pair. */
+:root {
+  --x-color-text-gray: light-dark(#6b6a67, #9d9d9d);
+  --x-color-text-brown: light-dark(#8c5e49, #c29480);
+  --x-color-text-orange: light-dark(#a1550a, #cf8f62);
+  --x-color-text-yellow: light-dark(#8a6320, #ca9849);
+  --x-color-text-green: light-dark(#3d7556, #6aac86);
+  --x-color-text-blue: light-dark(#2d6f95, #4fa6d8);
+  --x-color-text-purple: light-dark(#805a9d, #b58cde);
+  --x-color-text-pink: light-dark(#ac447b, #dd81b0);
+  --x-color-text-red: light-dark(#b6413d, #e7807f);
+  --x-color-bg-gray: rgb(140 140 135 / var(--x-color-tint));
+  --x-color-bg-brown: rgb(160 110 80 / var(--x-color-tint));
+  --x-color-bg-orange: rgb(235 130 30 / var(--x-color-tint));
+  --x-color-bg-yellow: rgb(240 190 20 / var(--x-color-tint));
+  --x-color-bg-green: rgb(70 160 100 / var(--x-color-tint));
+  --x-color-bg-blue: rgb(50 140 210 / var(--x-color-tint));
+  --x-color-bg-purple: rgb(150 100 200 / var(--x-color-tint));
+  --x-color-bg-pink: rgb(220 80 150 / var(--x-color-tint));
+  --x-color-bg-red: rgb(230 70 60 / var(--x-color-tint));
+}
+
+/* A browser with no `light-dark()` gets the light shades. */
+@supports not (color: light-dark(#000000, #ffffff)) {
+  :root {
+    --x-color-text-gray: #6b6a67;
+    --x-color-text-brown: #8c5e49;
+    --x-color-text-orange: #a1550a;
+    --x-color-text-yellow: #8a6320;
+    --x-color-text-green: #3d7556;
+    --x-color-text-blue: #2d6f95;
+    --x-color-text-purple: #805a9d;
+    --x-color-text-pink: #ac447b;
+    --x-color-text-red: #b6413d;
+  }
+}
+
+[data-text-color="gray"] { color: var(--x-color-text-gray); }
+[data-text-color="brown"] { color: var(--x-color-text-brown); }
+[data-text-color="orange"] { color: var(--x-color-text-orange); }
+[data-text-color="yellow"] { color: var(--x-color-text-yellow); }
+[data-text-color="green"] { color: var(--x-color-text-green); }
+[data-text-color="blue"] { color: var(--x-color-text-blue); }
+[data-text-color="purple"] { color: var(--x-color-text-purple); }
+[data-text-color="pink"] { color: var(--x-color-text-pink); }
+[data-text-color="red"] { color: var(--x-color-text-red); }
+
+[data-background-color="gray"] { background-color: var(--x-color-bg-gray); }
+[data-background-color="brown"] { background-color: var(--x-color-bg-brown); }
+[data-background-color="orange"] { background-color: var(--x-color-bg-orange); }
+[data-background-color="yellow"] { background-color: var(--x-color-bg-yellow); }
+[data-background-color="green"] { background-color: var(--x-color-bg-green); }
+[data-background-color="blue"] { background-color: var(--x-color-bg-blue); }
+[data-background-color="purple"] { background-color: var(--x-color-bg-purple); }
+[data-background-color="pink"] { background-color: var(--x-color-bg-pink); }
+[data-background-color="red"] { background-color: var(--x-color-bg-red); }
+
+/* A tint keeps its rounded ends on each line of a wrapped span. */
+.x-background-color {
+  border-radius: 3px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+/* WHY: a browser leaves out the background colours when it prints, unless
+   the page asks for them. The desktop app prints the backgrounds anyway
+   (`printBackground` of `print-electron.ts`). */
+@media print {
+  .x-background-color {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}

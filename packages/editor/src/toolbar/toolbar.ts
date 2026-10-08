@@ -60,10 +60,14 @@ export function createToolbar(context: ToolbarContext): Toolbar {
       const accessibleLabel = item.shortcut ? `${item.label} (${item.shortcut})` : item.label
       button.setAttribute("aria-label", accessibleLabel)
       button.title = accessibleLabel
-      button.setAttribute("aria-pressed", "false")
+      if (item.opensMenu) {
+        button.setAttribute("aria-haspopup", "menu")
+        button.setAttribute("aria-expanded", "false")
+      } else button.setAttribute("aria-pressed", "false")
+      button.dataset.toolbarId = item.id
       button.tabIndex = -1
       button.addEventListener("click", () => {
-        item.run(context)
+        item.run(context, button)
         if (!item.keepsFocus) focusEditor(context)
         refresh()
       })
@@ -73,7 +77,7 @@ export function createToolbar(context: ToolbarContext): Toolbar {
       refreshers.push(() => {
         const active = item.isActive?.(context) ?? false
         button.classList.toggle("is-active", active)
-        button.setAttribute("aria-pressed", String(active))
+        button.setAttribute(item.opensMenu ? "aria-expanded" : "aria-pressed", String(active))
         button.disabled = item.isDisabled?.(context) ?? false
       })
       return

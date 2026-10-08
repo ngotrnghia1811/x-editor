@@ -14,7 +14,9 @@
      theme prints readable text. The `!important` here also wins over the
      Color theme of Page setup (`html[data-x-colors]`, Unit 30C). The fonts
      of the theme stay, and so do the Text font and the Code font of Page
-     setup, because they live on `<html>`.
+     setup, because they live on `<html>`. Unit 30D: the colored text and
+     the colored backgrounds print with the shades of a light theme
+     (`markdown/colors.css`), which read on white.
    - In Source mode and in Side by side, the rich document prints, not the
      Markdown source. */
 
@@ -36,6 +38,7 @@
     --x-border-color: #b0b0b0 !important;
     --x-chrome-text-color: #111111 !important;
     --x-chrome-muted-color: #444444 !important;
+    --x-color-tint: 0.18 !important;
     color-scheme: light !important;
     background: #ffffff !important;
   }

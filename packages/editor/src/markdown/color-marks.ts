@@ -1,0 +1,65 @@
+import type { Ctx, MilkdownPlugin } from "@milkdown/kit/ctx"
+import { remarkStringifyOptionsCtx } from "@milkdown/kit/core"
+import { $markSchema, $remark, $useKeymap } from "@milkdown/kit/utils"
+import { APPLY_LAST_COLOR_SHORTCUT } from "../editor/shortcuts"
+import { applyLastColorCommand, colorMarkSpec } from "./color-commands"
+import { COLOR_MARK_NAMES, COLOR_MDAST_TYPES, colorSpanHandler, wrapColorSpans, type ColorKind } from "./color-logic"
+
+// Unit 30D: the two colour marks in the editor, in the shape of
+// `highlight-mark.ts` (schema, command, keymap, remark plugin). The logic
+// lives in `color-logic.ts` and `color-commands.ts`.
+
+function colorMarkSchema(kind: ColorKind) {
+  const markName = COLOR_MARK_NAMES[kind]
+  const mdastType = COLOR_MDAST_TYPES[kind]
+  return $markSchema(markName, () => ({
+    ...colorMarkSpec(kind),
+    parseMarkdown: {
+      match: (node) => node.type === mdastType,
+      runner: (state, node, markType) => {
+        state.openMark(markType, { color: String(node["color"] ?? "") })
+        state.next(node.children)
+        state.closeMark(markType)
+      },
+    },
+    toMarkdown: {
+      match: (mark) => mark.type.name === markName,
+      runner: (state, mark) => {
+        state.withMark(mark, mdastType, undefined, { color: String(mark.attrs["color"]) })
+      },
+    },
+  }))
+}
+
+export const textColorSchema = colorMarkSchema("text")
+export const backgroundColorSchema = colorMarkSchema("background")
+
+// `../editor/shortcuts.ts` holds the key and the reason it was chosen.
+export const colorKeymap = $useKeymap("colorKeymap", {
+  ApplyLastColor: {
+    shortcuts: APPLY_LAST_COLOR_SHORTCUT,
+    command: () => applyLastColorCommand,
+  },
+})
+
+// The parse: a colour span becomes one node (`color-logic.ts`).
+export const remarkColorPlugin = $remark("remarkXEditorColor", () => () => (tree) => {
+  wrapColorSpans(tree)
+})
+
+// The Markdown of the two marks for every serializer of the page: the
+// save, Export, the Markdown source, and the plain text of a copy.
+// `editor/create-editor.ts` runs it in a `config` step, the same way as the
+// toggle block.
+export function addColorStringifyHandlers(ctx: Ctx): void {
+  ctx.update(remarkStringifyOptionsCtx, (previous) => ({
+    ...previous,
+    handlers: {
+      ...previous.handlers,
+      [COLOR_MDAST_TYPES.text]: colorSpanHandler as never,
+      [COLOR_MDAST_TYPES.background]: colorSpanHandler as never,
+    },
+  }))
+}
+
+export const colorMarkPlugins: MilkdownPlugin[] = [textColorSchema, backgroundColorSchema, colorKeymap, remarkColorPlugin].flat()

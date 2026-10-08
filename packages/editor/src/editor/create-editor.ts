@@ -5,6 +5,7 @@ import { collab } from "@milkdown/plugin-collab"
 import { codeMirrorFeatureConfig } from "../code-block/code-mirror-config"
 import { findReplacePlugin } from "../find-replace/find-replace-plugin"
 import { highlightMarkPlugins } from "../markdown/highlight-mark"
+import { addColorStringifyHandlers, colorMarkPlugins } from "../markdown/color-marks"
 import { plainEmptyLineParagraphSchema } from "../markdown/plain-empty-lines"
 import { normalizeTrailingBreakPlugins } from "../markdown/normalize-trailing-break-plugin"
 import { taskListPlugins } from "../markdown/task-list"
@@ -120,6 +121,9 @@ export function createEditor(options: CreateEditorOptions): Crepe {
   // Unit 28C: the toggle block writes `<details><summary>` in the Markdown.
   crepe.editor.config(addToggleStringifyHandler)
 
+  // Unit 30D: the colour marks write `<span style="...">` in the Markdown.
+  crepe.editor.config(addColorStringifyHandlers)
+
   // Unit 28D, D2: the spellchecker of the desktop app skips inline code, so
   // a name in code shows no red line. A code block is a CodeMirror editor,
   // which sets `spellcheck="false"` on its own text. WHY the desktop app
@@ -143,6 +147,9 @@ export function createEditor(options: CreateEditorOptions): Crepe {
     .use(togglePlugins)
     .use(foldPlugins(options.folds ?? null))
     .use(highlightMarkPlugins)
+    // Unit 30D: text colour and background colour, after the highlight, so
+    // a colour span draws inside a link and a highlight.
+    .use(colorMarkPlugins)
     .use(normalizeTrailingBreakPlugins)
     .use(taskListPlugins)
     .use(extraShortcutsPlugins)

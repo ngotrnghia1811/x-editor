@@ -46,6 +46,9 @@ import { ThemeState, type ThemeName } from "../themes"
 import { tagAtCursor, type TagHost } from "../tags/tag-plugin"
 import { bodyEntryTransaction } from "../title/body-entry"
 import { createToolbar } from "../toolbar/toolbar"
+import { createColorMenu } from "../toolbar/color-menu"
+import { applyLastColorCommand, rememberPickedColor, setColorCommand } from "../markdown/color-commands"
+import { COLOR_LABELS, COLOR_NAMES, type ColorKind, type ColorName } from "../markdown/color-logic"
 import { buildToolbarItems, type ToolbarContext } from "../toolbar/toolbar-items"
 import { createWordCountBar } from "../word-count/word-count-bar"
 import { createSourceSession } from "../view-mode/source-session"
@@ -309,14 +312,26 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
     crepe.editor.action(replaceAll(options.initialContent.markdown))
   }
 
+  // Unit 30D: the colour menu of the toolbar. It refreshes the toolbar
+  // after a pick, so the button shows that the menu closed. WHY a box for
+  // the end of the session: `destroyed` is declared further down, after
+  // the toolbar exists.
+  const destroyedRef = { value: false }
+  let refreshToolbar = (): void => undefined
+  const colorMenu = createColorMenu({
+    view: () => (destroyedRef.value ? null : crepe.editor.ctx.get(editorViewCtx)),
+    onChange: () => refreshToolbar(),
+  })
   const toolbarContext: ToolbarContext = {
     ctx: crepe.editor.ctx,
     themeState,
     themePicker: { open: () => options.themePicker.open(themeState) },
     lineNumbers: options.lineNumbers,
     ...(options.themeChoice ? { machineColorsNote: () => (options.themeChoice ? machineColorsNote(options.themeChoice.get()) : null) } : {}),
+    colorMenu,
   }
   const toolbar = createToolbar(toolbarContext)
+  refreshToolbar = () => toolbar.refresh()
   toolbarRoot.appendChild(toolbar.element)
 
   const fileTransferControls = createFileTransferControls({
@@ -737,6 +752,9 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
         "toggle:act-at-cursor": source?.mode() === "source" || !toggleBlockAtCursor(editorState()) ? null : () => runOnEditor(ownUndoStep(toggleBlockAtCursor)),
         "nest:indent": source?.mode() === "source" ? null : () => runOnEditor(ownUndoStep(indentBlocks)),
         "nest:outdent": source?.mode() === "source" ? null : () => runOnEditor(ownUndoStep(outdentBlocks)),
+        // Unit 30D: the last colour of the colour menu again, the same as
+        // the key.
+        "color:apply-last": source?.mode() === "source" ? null : () => runOnEditor(applyLastColorCommand),
         "toggle:insert": source?.mode() === "source" ? null : () => {
           if (!insertToggleBlock(crepe.editor.ctx)) options.onNotice("A toggle block goes after a paragraph, a heading, or a list item. Put the cursor there.")
         },
@@ -755,12 +773,26 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
       const headings = options.outlinePanel.entries().map((entry, index) =>
         familyCommand("outline:go", String(index), entry.text.length > 0 ? entry.text : "(empty heading)", () => options.outlinePanel.jumpTo(entry))
       )
-      return [...commandsFromToolbarItems(buildToolbarItems(), toolbarContext, () => toolbar.refresh()), ...sessionCommands, ...headings]
+      // Unit 30D: one row for each colour of each kind, and Default, the
+      // same as the entries of the colour menu.
+      const colorRows =
+        source?.mode() === "source"
+          ? []
+          : (["text", "background"] as const).flatMap((kind: ColorKind) =>
+              [null, ...COLOR_NAMES].map((name: ColorName | null) =>
+                familyCommand(kind === "text" ? "color:text" : "color:background", name ?? "default", name ? COLOR_LABELS[name] : "Default", () => {
+                  runOnEditor(setColorCommand(kind, name))
+                  rememberPickedColor(name ? { kind, name } : null)
+                }),
+              ),
+            )
+      return [...commandsFromToolbarItems(buildToolbarItems(), toolbarContext, () => toolbar.refresh()), ...sessionCommands, ...colorRows, ...headings]
     },
 
     async destroy(): Promise<void> {
       if (destroyed) return
       destroyed = true
+      destroyedRef.value = true
 
       // Stop everything this session owns OUTSIDE the sync client and the
       // editor first, so none of it can fire again while the five
@@ -789,6 +821,7 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
       unsubscribeThemeCss()
       unsubscribeThemeToolbar()
       unsubscribeChoiceToolbar()
+      colorMenu.destroy()
       toolbar.element.remove()
 
       // Re-point the undo bridge before the Milkdown editor's own destroy

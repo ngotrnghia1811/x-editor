@@ -50,6 +50,11 @@ export const FEATURES: readonly FeatureEntry[] = [
   { feature: "Toolbar: Redo", reach: { command: "toolbar:redo" } },
   { feature: "Toolbar: Paragraph style", reach: { command: "toolbar:heading:1" } },
   { feature: "Toolbar: Link", reach: { command: "toolbar:link" } },
+  // Unit 30D: colored text and colored background.
+  { feature: "Toolbar: Text and background color (the colour menu)", reach: { command: "toolbar:color" } },
+  { feature: "Colour menu: a text colour, or Default", reach: { command: "color:text" } },
+  { feature: "Colour menu: a background colour, or Default", reach: { command: "color:background" } },
+  { feature: "Editor: Cmd+Shift+H (Ctrl+Shift+H) applies the last colour again", reach: { command: "color:apply-last" } },
   { feature: "Toolbar: Image", reach: { command: "toolbar:image" } },
   { feature: "Toolbar: Table", reach: { command: "toolbar:table" } },
   { feature: "Toolbar: the theme list", reach: { command: "toolbar:theme:nord" } },

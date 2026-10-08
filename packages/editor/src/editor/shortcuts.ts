@@ -17,6 +17,18 @@ export const TOGGLE_TASK_LIST_SHORTCUT = "Mod-Alt-9"
 // block (`Mod-Alt-c`).
 export const TOGGLE_HIGHLIGHT_SHORTCUT = "Mod-Alt-h"
 
+// Unit 30D, `markdown/color-marks.ts`: applies the last text or background
+// colour of the colour menu again, the key that Notion uses for it. A grep
+// of `packages/editor/src`, `packages/desktop/src`, and of the installed
+// Milkdown, ProseMirror, y-prosemirror, and CodeMirror packages found no
+// binding for it in any spelling ("Mod-Shift-h", "Shift-Mod-h",
+// "Ctrl-Shift-h", and the rest). CodeMirror binds `Ctrl-h` and
+// `Ctrl-Alt-h`, with no Shift. The menu roles of Electron 44 use no
+// Shift+Cmd+H or Ctrl+Shift+H. Safari on macOS and on the iPad opens its
+// home page with Shift+Cmd+H, so the command always takes the key in the
+// editor. Not verified: Safari on a real iPad.
+export const APPLY_LAST_COLOR_SHORTCUT = "Mod-Shift-h"
+
 // `editor/extra-keymap.ts`. `Mod-k` for link follows the convention most
 // editors use. The other three extend the same `Mod-Alt-<letter>` family.
 export const TOGGLE_LINK_SHORTCUT = "Mod-k"
