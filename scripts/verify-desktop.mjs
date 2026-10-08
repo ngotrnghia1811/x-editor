@@ -3065,6 +3065,30 @@ async function runBlocksChecks(rows, page, hub) {
   await slider("fontSize", 3)
   await slider("lineSpacing", 8)
   const lookChanged = await readParagraphLook(page)
+  // Unit 30A: the "+" button of the font size, and the dots of the list on
+  // their lines with the larger text and line spacing.
+  await page.getByRole("button", { name: "Increase font size", exact: true }).click()
+  const sizeAfterButton = await page.locator("#x-page-setup-fontSize").inputValue()
+  const dots = await page.evaluate(() => {
+    const canvas = document.createElement("canvas").getContext("2d")
+    return [...document.querySelectorAll("#editor-root .ProseMirror .list-item")].map((item) => {
+      const svg = item.querySelector(":scope > .label-wrapper > .label.bullet svg")
+      const text = item.querySelector(":scope > .children p")?.firstChild
+      if (!svg || !text) return null
+      const range = document.createRange()
+      range.setStart(text, 0)
+      range.setEnd(text, 1)
+      const rect = range.getBoundingClientRect()
+      const style = getComputedStyle(text.parentElement)
+      canvas.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
+      const metrics = canvas.measureText("x")
+      const scale = rect.height / (metrics.fontBoundingBoxAscent + metrics.fontBoundingBoxDescent)
+      const xMiddle = rect.top + (metrics.fontBoundingBoxAscent - metrics.actualBoundingBoxAscent / 2) * scale
+      const box = svg.getBoundingClientRect()
+      const gap = rect.left - (box.left + (15 * box.width) / 24)
+      return { dy: Math.round((box.top + box.height / 2 - xMiddle) * 100) / 100, gap: Math.round(gap * 100) / 100, want: Math.round(0.3 * Number.parseFloat(style.fontSize) * 100) / 100 }
+    })
+  })
   await page.locator(".x-page-setup-reset-all").click()
   const lookReset = await readParagraphLook(page)
   await closeSettings(page)
@@ -3073,6 +3097,12 @@ async function runBlocksChecks(rows, page, hub) {
     "Page setup: the font size and the line spacing change the computed style of the text, and Reset all gives back the computed style of the start",
     lookChanged.fontSize === `${Number.parseFloat(lookStart.fontSize ?? "16") + 3}px` && lookChanged.lineHeight !== lookStart.lineHeight && JSON.stringify(lookReset) === JSON.stringify(lookStart),
     `start=${JSON.stringify(lookStart)}, changed=${JSON.stringify(lookChanged)}, after Reset all=${JSON.stringify(lookReset)}`,
+  )
+  addResult(
+    rows,
+    "List markers: the + button of the font size moves one step, and with the larger text and line spacing each dot of the list stays within 1 px of the middle of the x-height of its line, 0.3em left of the text",
+    sizeAfterButton === String(Number.parseFloat(lookStart.fontSize ?? "16") + 4) && dots.length === 2 && dots.every((dot) => dot !== null && Math.abs(dot.dy) <= 1 && Math.abs(dot.gap - dot.want) <= 0.6),
+    `font size after the button=${sizeAfterButton}, dots=${JSON.stringify(dots)}`,
   )
   await reopenRoom(page, startRoom)
 }
