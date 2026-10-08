@@ -13,6 +13,7 @@
 // Usage: node scripts/capture-docs-screenshots.mjs [--skip-build] [--out <dir>]
 // The default folder is `docs/images`. Exit code 1 on a failure.
 import { spawn, spawnSync } from "node:child_process"
+import { readFileSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises"
 import net from "node:net"
 import os from "node:os"
@@ -23,6 +24,9 @@ import { addRemoteFileRows } from "./lib/remote-documents.mjs"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, "..")
+// Unit 30A: the version that About shows, from the package of the editor,
+// so a release needs no edit of this check.
+const APP_VERSION = JSON.parse(readFileSync(path.join(REPO_ROOT, "packages/editor/package.json"), "utf8")).version
 const HUB_DIR = path.join(REPO_ROOT, "packages/hub")
 const EDITOR_DIR = path.join(REPO_ROOT, "packages/editor")
 const REAL_HUB_PORT = 17017
@@ -308,11 +312,11 @@ async function main() {
     await shot(page, "command-palette.png")
     await page.locator(".x-palette-input").fill("About")
     await page.keyboard.press("Enter")
-    const aboutShown = await waitTrue(page.locator(".x-settings-about-version", { hasText: "x-editor 1.1.0" }).waitFor({ timeout: TIMEOUT_MS }))
+    const aboutShown = await waitTrue(page.locator(".x-settings-about-version", { hasText: `x-editor ${APP_VERSION}` }).waitFor({ timeout: TIMEOUT_MS }))
     const aboutLines = await page.locator(".x-settings-about p").allTextContents()
     if (aboutShown) await shot(page.locator(".x-settings"), "about.png")
     await page.keyboard.press("Escape")
-    record("About x-editor shows the version 1.1.0 and the hub state", aboutShown && aboutLines.some((line) => line.startsWith(`Hub: ${hubUrl}, synced`)), JSON.stringify(aboutLines))
+    record(`About x-editor shows the version ${APP_VERSION} and the hub state`, aboutShown && aboutLines.some((line) => line.startsWith(`Hub: ${hubUrl}, synced`)), JSON.stringify(aboutLines))
 
     // Unit 26A: the gear in the sidebar header opens Settings. The picture
     // shows the whole window with the list of sections and the keyboard

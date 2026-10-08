@@ -4,10 +4,13 @@ import { describe, expect, it } from "vitest"
 import { aboutLines, APP_VERSION } from "../src/about/about"
 
 describe("About x-editor (v1.0)", () => {
-  it("reads the version of packages/editor/package.json", () => {
-    const packageJson = JSON.parse(readFileSync(path.join(__dirname, "..", "package.json"), "utf-8")) as { version: string }
-    expect(APP_VERSION).toBe(packageJson.version)
-    expect(APP_VERSION).toBe("1.1.0")
+  it("reads the version of packages/editor/package.json, the same as the other three packages", () => {
+    // Unit 30A: the four package files give the version, so a release
+    // changes them only and needs no edit of this test.
+    const versions = ["editor", "sync", "hub", "desktop"].map((name) => (JSON.parse(readFileSync(path.join(__dirname, "..", "..", name, "package.json"), "utf-8")) as { version: string }).version)
+    expect(APP_VERSION).toBe(versions[0])
+    expect(new Set(versions)).toEqual(new Set([APP_VERSION]))
+    expect(APP_VERSION).toMatch(/^\d+\.\d+\.\d+$/)
   })
 
   it("names the version, the hub address, and the connection state", () => {

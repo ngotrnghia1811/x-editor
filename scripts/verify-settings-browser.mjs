@@ -17,6 +17,7 @@
 // Usage: node scripts/verify-settings-browser.mjs [--skip-build]
 // Prints one line per check and a RESULT line. Exit code 1 on a failure.
 import { spawn, spawnSync } from "node:child_process"
+import { readFileSync } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
 import net from "node:net"
 import os from "node:os"
@@ -26,6 +27,9 @@ import { chromium } from "playwright"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, "..")
+// Unit 30A: the version that About shows, from the package of the editor,
+// so a release needs no edit of this check.
+const APP_VERSION = JSON.parse(readFileSync(path.join(REPO_ROOT, "packages/editor/package.json"), "utf8")).version
 const HUB_DIR = path.join(REPO_ROOT, "packages/hub")
 const EDITOR_DIR = path.join(REPO_ROOT, "packages/editor")
 const TIMEOUT_MS = 15000
@@ -271,7 +275,7 @@ async function main() {
     const aboutLines = await page.locator(".x-settings-about p").allTextContents()
     record(
       "The palette command About x-editor opens Settings at About, with the version and the hub state",
-      aboutShown && aboutSection === "about" && aboutLines[0] === "x-editor 1.1.0" && aboutLines[1] === `Hub: ${hubUrl}, synced`,
+      aboutShown && aboutSection === "about" && aboutLines[0] === `x-editor ${APP_VERSION}` && aboutLines[1] === `Hub: ${hubUrl}, synced`,
       `shown=${aboutShown}, section="${aboutSection}", lines=${JSON.stringify(aboutLines)}`,
     )
     await page.keyboard.press("Escape")

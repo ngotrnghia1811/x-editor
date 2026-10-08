@@ -11,7 +11,7 @@
 // packaged-shape app through Playwright's Electron support, not a mock.
 import { spawn, spawnSync } from "node:child_process"
 import { createDecipheriv, pbkdf2Sync } from "node:crypto"
-import { existsSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, truncate, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import net from "node:net"
@@ -26,6 +26,9 @@ import { createTestTls } from "./lib/test-tls.mjs"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, "..")
+// Unit 30A: the version that About shows, from the package of the editor,
+// so a release needs no edit of this check.
+const APP_VERSION = JSON.parse(readFileSync(path.join(REPO_ROOT, "packages/editor/package.json"), "utf8")).version
 const HUB_DIR = path.join(REPO_ROOT, "packages/hub")
 const DESKTOP_DIR = path.join(REPO_ROOT, "packages/desktop")
 const EDITOR_DIR = path.join(REPO_ROOT, "packages/editor")
@@ -3257,7 +3260,7 @@ async function runSettingsAboutCheck(rows, page, hubUrl) {
   addResult(
     rows,
     label,
-    shown && section === "about" && lines[0] === "x-editor 1.1.0" && lines[1] === `Hub: ${hubUrl}, synced`,
+    shown && section === "about" && lines[0] === `x-editor ${APP_VERSION}` && lines[1] === `Hub: ${hubUrl}, synced`,
     `shown=${shown}, section="${section}", lines=${JSON.stringify(lines)} (want the hub "${hubUrl}")`,
   )
 }
