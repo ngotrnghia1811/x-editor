@@ -12,8 +12,15 @@
 // each guide mode; each guide option in the editor, the code block, and
 // the Markdown source; Reset all; a stored text of Unit 28C; and no
 // console error.
+// Unit 30C rows in Chromium: the Color theme, the Text font, and the Code
+// font of Page setup (the three lists, the computed fonts and colours of
+// the text, the heading, the title, the code block, the block numbers, and
+// the Markdown source, the note in the place of the toolbar theme list, the
+// hint of the theme picker, a reload, the fallback to the theme: line, the
+// print sheet, and Reset all).
 // WebKit rows, iPad Pro 11 profile: the markers at the default and at the
-// largest setup, the grid mode, and no console error.
+// largest setup, the grid mode, the three lists of Unit 30C, and no console
+// error.
 //
 // The measures: the centre of a dot against the middle of the x-height of
 // the first line (the baseline less half the x-height, from the metrics of
@@ -458,6 +465,46 @@ function rulerTextGaps() {
 
 const near = (a, b, tolerance = 1) => a !== null && b !== null && Math.abs(a - b) <= tolerance
 
+// Unit 30C: the document of the Color theme, Text font, and Code font rows.
+const FONTS_MD = ["---", "theme: default", "---", "", "# Fonts heading", "", "fonts paragraph text", "", "- fonts item", "", "```js", "const fonts = 1", "```", "", "<details>", "<summary>Fonts toggle</summary>", "", "fonts body", "", "</details>", ""].join("\n")
+
+// Runs in the page: the computed fonts and colours of the parts that the
+// Color theme, the Text font, and the Code font of Page setup reach, and the
+// state of the theme list of the toolbar.
+function themeChoiceFacts() {
+  const facts = (selector) => {
+    const element = document.querySelector(selector)
+    if (!element) return null
+    const style = getComputedStyle(element)
+    return { font: style.fontFamily, color: style.color, background: style.backgroundColor }
+  }
+  const root = document.documentElement
+  const select = document.querySelector(".x-toolbar-select[aria-label='Document theme']")
+  const note = document.querySelector(".x-toolbar-note")
+  return {
+    theme: root.dataset.xTheme ?? null,
+    colors: root.dataset.xColors ?? null,
+    htmlFont: root.style.getPropertyValue("--x-font-family"),
+    htmlCode: root.style.getPropertyValue("--x-font-family-code"),
+    scheme: getComputedStyle(root).colorScheme,
+    body: facts("body"),
+    text: facts("#editor-root .milkdown .ProseMirror > p"),
+    heading: facts("#editor-root .milkdown .ProseMirror > h1"),
+    item: facts("#editor-root .milkdown .ProseMirror li p"),
+    title: facts(".x-title-input"),
+    code: facts("#editor-root .milkdown-code-block .cm-content"),
+    codeNumbers: facts("#editor-root .milkdown-code-block .cm-lineNumbers"),
+    gutter: facts(".x-block-gutter"),
+    source: facts(".x-source .cm-content"),
+    toolbar: facts(".x-toolbar"),
+    select: select ? { disabled: select.disabled, hidden: select.hidden, title: select.title, value: select.value } : null,
+    note: note ? { hidden: note.hidden, text: note.textContent, title: note.title } : null,
+  }
+}
+
+// The first family of a computed font stack, with no quotes.
+const leadFamily = (stack) => (stack ?? "").split(",")[0].trim().replace(/"/g, "")
+
 // A computed colour as [r, g, b] from 0 to 255. A `color-mix()` computes to
 // "color(srgb r g b)" with parts from 0 to 1.
 function rgbOf(text) {
@@ -852,6 +899,236 @@ async function main() {
       toggleArrowGaps.length === 2 && toggleArrowGaps.every((row) => row.gap !== null && row.gap >= 2),
       JSON.stringify(toggleArrowGaps),
     )
+
+    // 13. Unit 30C: the Color theme, the Text font, and the Code font of
+    // Page setup. Every list starts with "Document theme", and at that value
+    // the page gets no attribute and no property.
+    await importDocument(page, "Fonts check.md", FONTS_MD)
+    await page.getByRole("radio", { name: "Side by side" }).click()
+    await page.locator(".x-source .cm-content").waitFor({ timeout: 5000 })
+    await sleep(400)
+    const choiceStart = await page.evaluate(themeChoiceFacts)
+    await openPageSetup(page)
+    const choiceLists = await page.evaluate(() =>
+      ["colors", "textFont", "codeFont"].map((field) => {
+        const select = document.querySelector(`#x-theme-choice-${field}`)
+        const options = [...(select?.options ?? [])]
+        return {
+          field,
+          value: select?.value,
+          first: options[0]?.textContent,
+          count: options.length,
+          fonts: options.slice(1).filter((option) => option.style.fontFamily !== "").length,
+          sample: getComputedStyle(document.querySelector(`.x-theme-choice-sample[data-field="${field}"]`)).fontFamily,
+        }
+      }),
+    )
+    const settingsPanel = page.locator(".x-settings").first()
+    await page.locator(".x-theme-choice-rows").scrollIntoViewIfNeeded()
+    await settingsPanel.screenshot({ path: path.join(outDir, "theme-choice-settings-default.png") })
+    add(
+      "Page setup has a Color theme list (Document theme and the 14 themes), a Text font list (Document theme and 14 fonts), and a Code font list (Document theme and 6 fonts), each at Document theme, each font option in its own font, and at Document theme the page has no data-x-colors and no font property",
+      JSON.stringify(choiceLists.map((list) => [list.field, list.value, list.first, list.count])) ===
+        JSON.stringify([
+          ["colors", "document", "Document theme", 15],
+          ["textFont", "document", "Document theme", 15],
+          ["codeFont", "document", "Document theme", 7],
+        ]) &&
+        choiceLists[1].fonts === 14 &&
+        choiceLists[2].fonts === 6 &&
+        choiceStart.colors === null &&
+        choiceStart.htmlFont === "" &&
+        choiceStart.htmlCode === "" &&
+        choiceStart.select?.disabled === false &&
+        choiceStart.note?.hidden === true,
+      `lists ${JSON.stringify(choiceLists)}, start ${JSON.stringify({ colors: choiceStart.colors, htmlFont: choiceStart.htmlFont, htmlCode: choiceStart.htmlCode, select: choiceStart.select, note: choiceStart.note })}`,
+    )
+
+    // 14. A picked Color theme sets the colours only, live, on the text,
+    // the title, the code block, the source, and the chrome. The theme list
+    // of the toolbar turns off and its note says that Page setup sets the
+    // colours.
+    await page.locator("#x-theme-choice-colors").selectOption("nord")
+    await sleep(200)
+    const colorSample = await page.evaluate(() => {
+      const sample = document.querySelector('.x-theme-choice-sample[data-field="colors"]')
+      return { theme: sample?.dataset.xTheme ?? null, background: sample ? getComputedStyle(sample).backgroundColor : null }
+    })
+    await closeSettings(page)
+    await sleep(200)
+    const nordColors = await page.evaluate(themeChoiceFacts)
+    await page.screenshot({ path: path.join(outDir, "theme-choice-nord-colors.png") })
+    const nordText = "rgb(216, 222, 233)"
+    const nordBg = "rgb(46, 52, 64)"
+    add(
+      "Color theme Nord on a document with theme default: the text, the heading, the list, the title, and the Markdown source take the Nord text colour, the page the Nord background, color-scheme is dark, and every font stays the font of the document theme",
+      nordColors.colors === "nord" &&
+        nordColors.theme === "default" &&
+        nordColors.scheme === "dark" &&
+        [nordColors.text, nordColors.heading, nordColors.item, nordColors.title].every((part) => part?.color === nordText) &&
+        nordColors.body?.background === nordBg &&
+        nordColors.source?.color !== choiceStart.source?.color &&
+        nordColors.toolbar?.background === "rgb(59, 66, 82)" &&
+        colorSample.theme === "nord" &&
+        colorSample.background === nordBg &&
+        ["text", "heading", "item", "title", "code", "source", "gutter"].every((part) => nordColors[part]?.font === choiceStart[part]?.font),
+      `facts ${JSON.stringify({ text: nordColors.text, heading: nordColors.heading, title: nordColors.title, body: nordColors.body, source: nordColors.source, toolbar: nordColors.toolbar, scheme: nordColors.scheme })}, sample ${JSON.stringify(colorSample)}`,
+    )
+    const pickerNote = await (async () => {
+      await page.locator(".x-toolbar-button[aria-label='Choose theme']").click()
+      await page.locator(".x-theme-picker-backdrop:not([hidden])").waitFor({ timeout: 5000 })
+      const facts = await page.evaluate(() => {
+        const note = document.querySelector(".x-theme-picker-machine")
+        const card = document.querySelector('.x-theme-card-preview[data-x-theme="sepia-paper"]')
+        return { hidden: note?.hidden, text: note?.textContent, card: card ? getComputedStyle(card).backgroundColor : null }
+      })
+      await page.screenshot({ path: path.join(outDir, "theme-choice-picker-note.png") })
+      await page.keyboard.press("Escape")
+      await sleep(200)
+      return facts
+    })()
+    await page.locator(".x-toolbar").screenshot({ path: path.join(outDir, "theme-choice-toolbar-note.png") })
+    // The toolbar keeps one row when the tops of all its controls are
+    // within 16 px of each other.
+    const toolbarRows = await page.evaluate(() => {
+      const tops = [...document.querySelectorAll(".x-toolbar > button, .x-toolbar > select, .x-toolbar > .x-toolbar-note, .x-toolbar > :last-child")]
+        .filter((element) => element.getBoundingClientRect().height > 0)
+        .map((element) => element.getBoundingClientRect().top)
+      return Math.max(...tops) - Math.min(...tops) < 16 ? 1 : 2
+    })
+    add(
+      "While Page setup sets the colours, the theme list of the toolbar is off, and the note \"Page setup: Nord\" with a tooltip takes its place, so the toolbar keeps one row. The theme picker shows the same hint, and its cards keep the colours of each theme",
+      nordColors.select?.disabled === true &&
+        nordColors.select.hidden === true &&
+        nordColors.select.value === "default" &&
+        nordColors.select.title.includes("Nord") &&
+        nordColors.note?.hidden === false &&
+        nordColors.note.text === "Page setup: Nord" &&
+        toolbarRows === 1 &&
+        nordColors.note.title.includes("Nord") &&
+        pickerNote.hidden === false &&
+        (pickerNote.text ?? "").includes("Nord") &&
+        pickerNote.card === "rgb(248, 241, 227)",
+      `select ${JSON.stringify(nordColors.select)}, note ${JSON.stringify(nordColors.note)}, toolbar rows ${toolbarRows}, picker ${JSON.stringify(pickerNote)}`,
+    )
+
+    // 15. A picked Text font and Code font set the fonts only, live.
+    await openPageSetup(page)
+    await page.locator("#x-theme-choice-textFont").selectOption("palatino")
+    await page.locator("#x-theme-choice-codeFont").selectOption("ubuntu-mono")
+    await sleep(200)
+    const fontSamples = await page.evaluate(() => ["textFont", "codeFont"].map((field) => getComputedStyle(document.querySelector(`.x-theme-choice-sample[data-field="${field}"]`)).fontFamily))
+    await page.locator(".x-theme-choice-rows").scrollIntoViewIfNeeded()
+    await settingsPanel.screenshot({ path: path.join(outDir, "theme-choice-settings-picked.png") })
+    await closeSettings(page)
+    await sleep(300)
+    const picked = await page.evaluate(themeChoiceFacts)
+    await page.screenshot({ path: path.join(outDir, "theme-choice-fonts.png") })
+    add(
+      "Text font Palatino and Code font Ubuntu Mono: the text, the heading, the list, the title, and the block numbers take Palatino, the code block, its numbers, and the Markdown source take Ubuntu Mono, the samples show both, and the Nord colours stay",
+      ["text", "heading", "item", "title", "gutter"].every((part) => leadFamily(picked[part]?.font) === "Palatino") &&
+        ["code", "codeNumbers", "source"].every((part) => leadFamily(picked[part]?.font) === "Ubuntu Mono") &&
+        leadFamily(fontSamples[0]) === "Palatino" &&
+        leadFamily(fontSamples[1]) === "Ubuntu Mono" &&
+        picked.text?.color === nordText &&
+        picked.colors === "nord",
+      `fonts ${JSON.stringify(Object.fromEntries(["text", "heading", "item", "title", "gutter", "code", "codeNumbers", "source"].map((part) => [part, leadFamily(picked[part]?.font)])))}, samples ${JSON.stringify(fontSamples.map(leadFamily))}, text colour ${picked.text?.color}`,
+    )
+
+    // 16. A reload keeps the three choices, from `localStorage`.
+    const storedChoice = await page.evaluate(() => localStorage.getItem("x-editor.theme-choice"))
+    await page.reload()
+    await editor(page).waitFor({ timeout: TIMEOUT_MS })
+    await page.locator(".x-source .cm-content").waitFor({ timeout: TIMEOUT_MS })
+    await sleep(600)
+    const reloaded = await page.evaluate(themeChoiceFacts)
+    await openPageSetup(page)
+    const reloadedLists = await page.evaluate(() => ["colors", "textFont", "codeFont"].map((field) => document.querySelector(`#x-theme-choice-${field}`)?.value))
+    await closeSettings(page)
+    add(
+      "After a reload, the stored choice comes back: the three lists show Nord, Palatino, and Ubuntu Mono, and the page shows the same fonts and colours",
+      storedChoice === '{"colors":"nord","textFont":"palatino","codeFont":"ubuntu-mono"}' &&
+        JSON.stringify(reloadedLists) === JSON.stringify(["nord", "palatino", "ubuntu-mono"]) &&
+        ["text", "title", "code", "source", "body"].every((part) => JSON.stringify(reloaded[part]) === JSON.stringify(picked[part])),
+      `stored ${storedChoice}, lists ${JSON.stringify(reloadedLists)}, text ${JSON.stringify(reloaded.text)}, code ${JSON.stringify(reloaded.code)}`,
+    )
+
+    // 17. "Document theme" falls back to the theme: line of the document,
+    // also after a change of that line. The Color theme stays the machine
+    // value while the document theme changes, and the file keeps its line.
+    await openPageSetup(page)
+    await page.locator("#x-theme-choice-textFont").selectOption("document")
+    await page.locator("#x-theme-choice-colors").selectOption("solarized-light")
+    await closeSettings(page)
+    await runPalette(page, "Open settings")
+    await page.locator(".x-settings-nav-item", { hasText: "Theme" }).first().click()
+    await page.locator("#x-settings-theme-select").selectOption("nord")
+    const themeNote = await page.evaluate(() => document.querySelector(".x-settings-theme .x-settings-note")?.textContent ?? "")
+    await closeSettings(page)
+    await sleep(300)
+    const machineColorsDocNord = await page.evaluate(themeChoiceFacts)
+    const sourceLine = await page.evaluate(() => document.querySelector(".x-source .cm-content")?.textContent ?? "")
+    await openPageSetup(page)
+    await page.locator("#x-theme-choice-colors").selectOption("document")
+    await closeSettings(page)
+    await sleep(300)
+    const documentNord = await page.evaluate(themeChoiceFacts)
+    await page.locator(".x-toolbar-select[aria-label='Document theme']").selectOption("gruvbox-dark")
+    await sleep(300)
+    const documentGruvbox = await page.evaluate(themeChoiceFacts)
+    await page.screenshot({ path: path.join(outDir, "theme-choice-document-fallback.png") })
+    add(
+      "Document theme falls back to the theme: line: with Color theme Solarized light and the document changed to nord, the colours stay Solarized light and the text font follows nord (Gill Sans). Back at Document theme, the page shows the nord colours, and a change to gruvbox-dark shows its colours and Optima, while the Code font of the machine stays. The file keeps theme: nord",
+      machineColorsDocNord.theme === "nord" &&
+        machineColorsDocNord.text?.color === "rgb(88, 110, 117)" &&
+        leadFamily(machineColorsDocNord.text?.font) === "Gill Sans" &&
+        themeNote.includes("Solarized light") &&
+        sourceLine.includes("theme: nord") &&
+        documentNord.colors === null &&
+        documentNord.text?.color === nordText &&
+        documentNord.select?.disabled === false &&
+        documentNord.note?.hidden === true &&
+        documentGruvbox.theme === "gruvbox-dark" &&
+        documentGruvbox.text?.color === "rgb(235, 219, 178)" &&
+        leadFamily(documentGruvbox.text?.font) === "Optima" &&
+        leadFamily(documentGruvbox.code?.font) === "Ubuntu Mono",
+      `machine colours ${JSON.stringify({ theme: machineColorsDocNord.theme, color: machineColorsDocNord.text?.color, font: leadFamily(machineColorsDocNord.text?.font) })}, note "${themeNote}", source has theme: nord ${sourceLine.includes("theme: nord")}, document nord ${JSON.stringify({ color: documentNord.text?.color, select: documentNord.select })}, document gruvbox ${JSON.stringify({ color: documentGruvbox.text?.color, font: leadFamily(documentGruvbox.text?.font), code: leadFamily(documentGruvbox.code?.font) })}`,
+    )
+
+    // 18. Print and PDF export: the fonts of the machine print, and the
+    // colours stay the dark ink on white paper of Unit 28D.
+    await openPageSetup(page)
+    await page.locator("#x-theme-choice-colors").selectOption("nord")
+    await page.locator("#x-theme-choice-textFont").selectOption("verdana")
+    await closeSettings(page)
+    await page.emulateMedia({ media: "print" })
+    await sleep(200)
+    const printed = await page.evaluate(themeChoiceFacts)
+    await page.emulateMedia({ media: "screen" })
+    add(
+      "In the print sheet of Export as PDF, the text prints in the Text font of the machine (Verdana) and the code in its Code font (Ubuntu Mono), with dark text on white paper under the Nord Color theme",
+      leadFamily(printed.text?.font) === "Verdana" && leadFamily(printed.code?.font) === "Ubuntu Mono" && printed.text?.color === "rgb(17, 17, 17)" && printed.body?.background === "rgb(255, 255, 255)",
+      JSON.stringify({ text: printed.text, code: printed.code?.font, body: printed.body }),
+    )
+
+    // 19. Reset all takes the three choices away with the rest.
+    await openPageSetup(page)
+    await page.locator(".x-page-setup-reset-all").click()
+    await sleep(200)
+    const afterChoiceReset = await page.evaluate(() => ({
+      lists: ["colors", "textFont", "codeFont"].map((field) => document.querySelector(`#x-theme-choice-${field}`)?.value),
+      stored: localStorage.getItem("x-editor.theme-choice"),
+      colors: document.documentElement.dataset.xColors ?? null,
+      style: document.documentElement.getAttribute("style") ?? "",
+      codeClass: document.documentElement.classList.contains("x-theme-code-font"),
+    }))
+    await closeSettings(page)
+    await page.getByRole("radio", { name: "Editor" }).click()
+    add(
+      "Reset all sets the three lists back to Document theme, takes the stored choice, data-x-colors, and the class of the Code font away, and leaves no property on the page",
+      JSON.stringify(afterChoiceReset.lists) === JSON.stringify(["document", "document", "document"]) && afterChoiceReset.stored === null && afterChoiceReset.colors === null && afterChoiceReset.style === "" && !afterChoiceReset.codeClass,
+      JSON.stringify(afterChoiceReset),
+    )
     add("No console error in Chromium", consoleErrors.length === 0, consoleErrors.length === 0 ? "no console errors" : JSON.stringify(consoleErrors.slice(0, 5)))
 
     // 12. WebKit, the iPad Pro 11 profile.
@@ -898,6 +1175,51 @@ async function main() {
       "WebKit (iPad Pro 11): Grid inside indents puts each guide on a step, and the page has no console error",
       tabletGrid.unit !== null && tabletGuides.length === 4 && tabletGuides.every((list) => near(list.guide.x, list.depth * tabletGrid.unit)) && tabletErrors.length === 0,
       `unit ${tabletGrid.unit}, guides ${JSON.stringify(tabletGuides.map((list) => [list.depth, list.guide.x]))}, console errors ${JSON.stringify(tabletErrors.slice(0, 5))}`,
+    )
+
+    // 13. WebKit (iPad Pro 11): the same three lists of Page setup work,
+    // live and after a reload.
+    await importDocument(tablet, "Fonts check.md", FONTS_MD)
+    await tablet.getByRole("radio", { name: "Side by side" }).click()
+    await tablet.locator(".x-source .cm-content").waitFor({ timeout: 5000 })
+    await sleep(400)
+    const tabletStart = await tablet.evaluate(themeChoiceFacts)
+    await openPageSetup(tablet)
+    await tablet.locator("#x-theme-choice-colors").selectOption("sepia-paper")
+    await tablet.locator("#x-theme-choice-textFont").selectOption("georgia")
+    await tablet.locator("#x-theme-choice-codeFont").selectOption("menlo")
+    await sleep(200)
+    await tablet.locator(".x-theme-choice-rows").scrollIntoViewIfNeeded()
+    await tablet.screenshot({ path: path.join(outDir, "theme-choice-settings-webkit-ipad.png") })
+    await closeSettings(tablet)
+    await sleep(300)
+    const tabletPicked = await tablet.evaluate(themeChoiceFacts)
+    await tablet.screenshot({ path: path.join(outDir, "theme-choice-webkit-ipad.png") })
+    await tablet.reload()
+    await editor(tablet).waitFor({ timeout: TIMEOUT_MS })
+    await tablet.locator(".x-source .cm-content").waitFor({ timeout: TIMEOUT_MS })
+    await sleep(600)
+    const tabletReloaded = await tablet.evaluate(themeChoiceFacts)
+    await openPageSetup(tablet)
+    await tablet.locator(".x-page-setup-reset-all").click()
+    await sleep(200)
+    await closeSettings(tablet)
+    const tabletReset = await tablet.evaluate(themeChoiceFacts)
+    const sepiaText = "rgb(62, 47, 28)"
+    add(
+      "WebKit (iPad Pro 11): Color theme Sepia paper, Text font Georgia, and Code font Menlo apply live to the text, the title, the code block, and the Markdown source, the toolbar theme list turns off with its note, the choice stays after a reload, Reset all gives the document theme back, and the page has no console error",
+      tabletStart.colors === null &&
+        tabletPicked.colors === "sepia-paper" &&
+        [tabletPicked.text, tabletPicked.title].every((part) => part?.color === sepiaText && leadFamily(part.font) === "Georgia") &&
+        tabletPicked.body?.background === "rgb(248, 241, 227)" &&
+        ["code", "source"].every((part) => leadFamily(tabletPicked[part]?.font) === "Menlo") &&
+        tabletPicked.select?.disabled === true &&
+        tabletPicked.select.hidden === true &&
+        tabletPicked.note?.hidden === false &&
+        ["text", "title", "code", "source", "body"].every((part) => JSON.stringify(tabletReloaded[part]) === JSON.stringify(tabletPicked[part])) &&
+        ["text", "title", "code", "source", "body"].every((part) => JSON.stringify(tabletReset[part]) === JSON.stringify(tabletStart[part])) &&
+        tabletErrors.length === 0,
+      `picked ${JSON.stringify({ text: tabletPicked.text, title: tabletPicked.title, code: tabletPicked.code?.font, source: tabletPicked.source?.font, body: tabletPicked.body?.background, select: tabletPicked.select?.disabled })}, reload same ${["text", "title", "code", "source", "body"].every((part) => JSON.stringify(tabletReloaded[part]) === JSON.stringify(tabletPicked[part]))}, reset same as start ${["text", "title", "code", "source", "body"].every((part) => JSON.stringify(tabletReset[part]) === JSON.stringify(tabletStart[part]))}, console errors ${JSON.stringify(tabletErrors.slice(0, 5))}`,
     )
   } finally {
     for (const browser of browsers) await browser.close().catch(() => {})
