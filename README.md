@@ -22,7 +22,7 @@ Version 1.1.0. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
   - Folds: fold a heading with its section, or a list item with its sub-items. The folds belong to each machine and stay after a restart.
   - A toggle block: a title line and a body that opens and closes. The Markdown is `<details>` with `<summary>`.
   - Indent guides in nested lists, in toggle blocks, in code blocks, and in the Markdown source, in three modes: under the parent markers, a grid inside the indents, or page rulers.
-  - Page setup for each machine: page width, side margins, font size, line spacing, paragraph spacing, and letter spacing.
+  - Page setup for each machine: page width, side margins, font size, line spacing, paragraph spacing, and letter spacing, and a Color theme, a Text font, and a Code font for every document.
   - Focus mode.
   - Paste as plain text, and a Copy button on each code block.
 - Documents
@@ -416,6 +416,10 @@ document. `Mod+P`, then **Open page setup**, opens it.
 - The list markers follow the font size and the line spacing. The dot, the number, the checkbox, and the toggle arrow sit on the first line of their text, about one space before it.
 - Each slider has a **−** and a **+** button beside it. One press moves the slider one step. A button is off at the end of the range.
 - Each field shows its value and has **Reset**. **Reset all**, or the palette command **Reset page setup**, gives back the defaults. The defaults give the look of the theme of the document.
+- **Fonts and colors**: **Color theme** (the colors of one of the 14 themes), **Text font** (14 fonts, one from each theme), and **Code font** (SF Mono, Menlo, Consolas, Ubuntu Mono, DejaVu Sans Mono, and Liberation Mono). Each list starts with **Document theme**. With **Document theme**, the `theme:` line of the document decides, as before. A pick applies to every document on this machine and wins over the theme of the document. The other machines keep their own choice, and the file does not change.
+  - Each font keeps the fallback fonts of its theme, so macOS, Ubuntu, and the iPad show a close match. A sample line under each list shows the pick in its font or in its colors.
+  - The Text font reaches the text, the headings, the title, and the line numbers. The Code font reaches the code blocks, the Markdown source, and the version history.
+  - While **Color theme** is not **Document theme**, the toolbar shows **Page setup:** and the name of the colors in the place of its theme list. **Settings**, then **Theme**, still changes the theme of the document, for the fonts on this machine and for the other machines.
 - **Show indent guides** (on by default) turns the guides on or off. **Guides in nested lists** (on by default) turns off the list guides only.
 - **Guide mode** (**Under parent markers** by default):
   - **Under parent markers**: a thin line below the marker of each list item along its nested list, and along the body of a toggle block.
@@ -449,8 +453,8 @@ The desktop app opens `.md` and `.markdown` files from the system.
 - A browser and the iPad web app open the print sheet. On the iPad, **Print**, then the share button, then **Save to Files** saves a PDF.
 - Only the document prints: the title on top, then the text. The sidebar, the toolbar, the status row, the line numbers, and the Markdown source do not print.
 - Folded blocks and closed toggle blocks print open.
-- The font size, the line spacing, the paragraph spacing, and the letter spacing of **Page setup** apply. The page width and the side margins do not, because the paper has its own.
-- The text prints dark on white in every theme, and links print blue and underlined.
+- The font size, the line spacing, the paragraph spacing, the letter spacing, the Text font, and the Code font of **Page setup** apply. The page width and the side margins do not, because the paper has its own.
+- The text prints dark on white in every theme and every Color theme, and links print blue and underlined.
 - In Source mode, the PDF shows the formatted document, not the Markdown.
 - `Mod+P` opens the palette, not the print dialog.
 

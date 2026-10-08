@@ -16,6 +16,9 @@
 - Fix: a fold store in the format of the builds before 1.1.0, for a document that was empty at the load, moved to the new format only with the first content, so the first new toggle block showed open one time. The store now moves to the new format when the document loads.
 - Fix: in **Page rulers**, no line touches the first letter of a line of text. Before, the line at the left edge of the text touched each paragraph.
 - Fix: the fold arrow of a nested list item, and of a list item in a toggle body, keeps clear of the guide lines. Before, it met the guide of its parent on the iPad, where the arrows always show.
+- New: **Color theme**, **Text font**, and **Code font** in Page setup, for every document on this machine. Each list starts with **Document theme**, where the `theme:` line of the document decides, as before. A Color theme sets the colors of one of the 14 themes and keeps the fonts. The fonts come from the 14 themes, each with the fallback fonts of its theme for macOS, Ubuntu, and the iPad. A sample line shows each pick. The file does not change.
+- Change: while Page setup sets the colors, the toolbar shows **Page setup:** and the name of the colors in the place of its theme list. The theme picker and **Settings**, then **Theme**, say the same. With every list at **Document theme**, the page looks exactly as before.
+- Fix: a `Tab`, a `Shift+Tab`, a Backspace or Enter that moves a line out, Enter in a toggle title, `Mod+Enter`, and a drop of a block are undo steps of their own. Before, a `Tab` within half a second of typing went back with the typing on one `Mod+Z`.
 
 ### Tooling
 
@@ -23,6 +26,7 @@
 - `verify-desktop` has a new row for the **+** button and the dots of a list (152 rows), and two rows for `Mod+Enter` and `Tab` (154 rows).
 - `verify-blocks-browser` has new rows for `Mod+Enter`, Enter in a toggle title, `Tab`, `Shift+Tab`, Backspace and Enter on an empty nested line, the undo of a move, the keys of a table, a code block, and the link list, the drag onto a toggle, the load of an old fold store, and the keys on the iPad (29 rows). `verify-page-browser` measures the page rulers and the fold arrows of nested items (20 rows). `verify-tags-browser` checks `Tab` in the tag list.
 - The checks and the About test read the version from the `package.json` files, so a release needs no edit of a check.
+- `verify-page-browser` has 9 new rows for the Color theme, the Text font, and the Code font, in Chromium and in the WebKit iPad profile (29 rows). `verify-blocks-browser` checks the undo of a `Tab` and a `Shift+Tab` right after typing (30 rows). `verify-desktop` has a row for the three lists in the desktop app (155 rows).
 
 ## 1.1.0 - 2026-10-06
 

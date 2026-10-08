@@ -109,6 +109,7 @@
   - The toolbar exposes 9 block types only: heading, bullet list, ordered list, task list, blockquote, table, fenced code, image, and horizontal rule.
   - Font family, font size, line height, and text colour are not inline marks. They form a per-document theme, stored in YAML frontmatter, for example `theme: serif-large`, and rendered through CSS variables.
   - The `.md` file on Drive stays a real, portable Markdown file. Any other Markdown tool can open it and edit it.
+  - Amendment, 2026-10-08 (Unit 30C, user choice "Machine, document fallback"): a machine can override the colours and the fonts of the document theme in Page setup (Decision 17). The `theme:` line of the document keeps its full meaning, and the file format does not change.
 - **Reasons:**
   - `remark` with `remark-stringify` serialises a parsed document back into Markdown text. `markdown-it` and `marked` offer no such round trip, so the pipeline builds on `remark`.
   - `remark-gfm` covers tables, task lists, strikethrough, autolinks, and footnotes. This covers most of the locked block and mark list directly.
@@ -494,6 +495,7 @@
   - Page setup is a set of CSS values on `<html>` for each machine. A field at its default sets nothing.
   - Amendment, 2026-10-08 (Unit 30A, user request): a list marker gets the first line of its item. Its box takes the font, the line height, and the padding of the first paragraph. The dot sits on the middle of the x-height, the number on the baseline, and the checkbox and the arrows on the middle of the line box. Each marker ends 0.3em left of its text.
   - Amendment, 2026-10-08 (Unit 30B, user choices "Toggles, folds, checkboxes", "Line after the toggle", "Tab, plus drag", and "Nothing" under a paragraph or a heading): the keys act on the block structure like Notion. `Mod-Enter` opens or closes the nearest toggle, folds a heading or a list item with sub-items, and ticks a task. It returns false in a table and in a code block, so their own `Mod-Enter` runs there. Enter in a toggle title makes a paragraph after the whole toggle. `Tab` moves the block at the caret into the toggle or the list item right above it, and `Shift+Tab` moves it out one level. A drag onto the title of a closed toggle puts the block at the end of its body. Each move is one transaction of the document, so it syncs as a normal edit and one undo takes it back. The open state stays a fold of each machine.
+  - Amendment, 2026-10-08 (Unit 30C, user choices "Machine, document fallback" and "Curated list"): Page setup gets a Color theme, a Text font, and a Code font. Each list starts with "Document theme", where the `theme:` line of the document decides as before. A pick applies to every document on this machine and overrides that part of the document theme. Each theme of `style.css` has a font rule and a colour rule. The colour rule also matches `html[data-x-colors="<name>"]`, which outranks the `[data-x-theme]` rule of the document, so the colours of the machine win and the fonts of the document stay. The Text font and the Code font set `--x-font-family` and `--x-font-family-code` on `<html>`, like the font size. Each font is the stack of a theme, with its fallbacks for macOS, Ubuntu, and the iPad. The theme list of the toolbar is for the colours. While the machine sets the colours, a note "Page setup: <name>" takes its place. The `theme:` line, the `meta` map, and the file format do not change.
   - Amendment, 2026-10-08 (Unit 30A, user choices "both options, user select" and the five guide controls): the indent guides get a mode (under the parent markers, a grid inside the indents, or page rulers), a colour, an opacity, a most count of lines, a thickness, and a style, in the same stored value of each machine. The grid modes measure one space of the text font in the page. The rulers and the most count are a generated style sheet. A field at its default sets nothing, and each `var()` has its default as a fallback.
 - **Reasons:**
   - Decorations keep the Yjs document free of view state. The user chose folds per machine, and a fold in the document closes the same block on every machine and in every export.
@@ -507,6 +509,8 @@
   - Unit 30A: a ruler of `conic-gradient` tiles draws a dashed or a dotted line on every line of CodeMirror and behind every block of the editor, with no element in the document.
   - Unit 30B: the user asked for the keys of Notion. A key that moves blocks in the document reaches every machine and the iPad with no new sync code, because the Yjs binding mirrors each transaction. One transaction for each key gives one step of undo.
   - Unit 30B: the key rules return false in a table, a code block, and the link picker, so the keymaps of Milkdown and CodeMirror keep those places as before, with no change to their packages.
+  - Unit 30C: one rule for each part of a theme keeps `style.css` the one source of every value. The colour rule applies alone with no copy of a colour in TypeScript, and the cards of the theme picker and the sample of Page setup use the same rule. With no pick, the page gets no attribute and no property, and a test compares the computed style of the two builds in all 14 themes.
+  - Unit 30C: `Y.UndoManager` joins the changes of 500 ms into one step. `stopCapturing` before and after each structural move of Unit 30B makes the move one step of its own.
 - **Rejected alternatives:**
   - A fold flag in the document: it reaches every machine and every export.
   - A block id attribute in the document for the fold key: every block of every old document needs one, and the Markdown does not keep it.
@@ -522,6 +526,9 @@
   - `Mod-Enter` for the folds only (Unit 28C): the user asked for the Notion key, and a rule that returns false in a table and in a code block keeps their own `Mod-Enter`.
   - A nest under a paragraph or a heading on `Tab` (Unit 30B): Markdown has no child block of a paragraph, and the user chose "Nothing".
   - A drop handler through `handleDrop` (Unit 30B): the drop line plugin of Crepe takes every drop there first, so the toggle rule uses `handleDOMEvents.drop`.
+  - A copy of the 14 colour sets in TypeScript, set as inline values on `<html>` (Unit 30C): two sources of each colour, and a test to keep them equal.
+  - A new theme name for each pair of colours and fonts (Unit 30C): 14 colour sets and 14 fonts give 196 names, and the user chose a choice of each machine.
+  - A theme list of the toolbar that stays on while the machine sets the colours (Unit 30C): a pick there changes nothing on the screen of this machine.
 - **Consequences:**
   - A fold of a block that another machine renames opens. A deleted document keeps its fold key on the machine.
   - The fold plugin reads every block after each edit: about 1 ms at 1,000 blocks and about 36 ms at 10,000 blocks.
@@ -529,7 +536,9 @@
   - An older build does not know the toggle block. Every machine and the iPad web app need the new build before the user makes toggle blocks.
   - The Markdown source shows every line. It has no folds.
   - Unit 30A: the text of a nested list starts 1.5em right of its parent (34 px before, 24 px now at 16 px). In the grid modes a checkbox (1em) is wider than a step of 2 or 4 spaces in some fonts, and it reaches into the step on its left.
-  - Unit 30B: `Tab` in a plain paragraph no longer adds four spaces (`@milkdown/plugin-indent`). It still does in the link picker. A move of the blocks of a list item out of the item splits the list there. The undo of Yjs joins the edits of 500 ms, so a `Tab` right after typing joins the typing in one undo step.
+  - Unit 30B: `Tab` in a plain paragraph no longer adds four spaces (`@milkdown/plugin-indent`). It still does in the link picker. A move of the blocks of a list item out of the item splits the list there. The undo of Yjs joins the edits of 500 ms, so a `Tab` right after typing joins the typing in one undo step. Unit 30C closes this: each move is an undo step of its own.
+  - Unit 30C: the base theme of CodeMirror sets `monospace` on `.cm-scroller`, so with "Document theme" the lines of a code block in the editor keep the generic `monospace` of the browser, as before, and not the code font of the theme. A picked Code font reaches them (`html.x-theme-code-font`). The print keeps dark text on white paper with any Color theme.
+  - Unit 30C: while the machine sets the colours, the palette does not list the "Document theme: <name>" commands, because the theme list of the toolbar is off. Settings, Theme, still changes the theme of the document.
   - Unit 30B: in the page rulers mode, each ruler sits 0.15em left of its step in the editor and half a `ch` left of it in CodeMirror, so no ruler touches the first letter of a line. The fold arrow of a nested list item sits 1.3em left of the item, between two guides.
 
 ## Decision 18: An opened Markdown file as a new document through the import path, PDF from one print stylesheet, and the Chromium spellchecker with a menu of the main process
