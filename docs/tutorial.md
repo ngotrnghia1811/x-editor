@@ -55,6 +55,21 @@ You can also type Markdown. The editor turns it into the format as you type:
 The **Paragraph** list in the toolbar also changes the block to a heading.
 Press `Mod+Z` to undo and `Mod+Y` to redo.
 
+### Color text
+
+1. Select a word.
+2. Click **A** in the toolbar. A menu opens with **Text color** and **Background color**.
+3. Click **Blue** under **Text color**. The word turns blue, and stays selected.
+4. Click **A** again, and click **Yellow** under **Background color**. The word gets a yellow background too.
+5. Select another word, and press `Mod+Shift+H`. The last color applies again.
+6. To remove a color, select the text, click **A**, and click **Default** in its column.
+
+![The color menu of the toolbar over a document with colored text](images/colors.png)
+
+- The menu works with the arrow keys, Enter, and Escape, and with a tap on the iPad.
+- The colors change their shade with the theme, so they read on a dark theme too.
+- The Markdown file keeps `<span style="color: blue">text</span>`. Typora and Obsidian show the color, and GitHub shows the plain text.
+
 ## 4. Add links and images
 
 To add a link:
@@ -607,6 +622,9 @@ again, like Notion.
 - The font size applies to the Markdown source too. The line spacing and the letter spacing apply to the editor only.
 - **Guide step** sets the guides of the Markdown source and of code blocks: one guide at every 2, 3, 4, or 8 spaces at the start of a line.
 - `Mod+P`, then **Reset page setup**, gives back every default, the indent guides too.
+- **Fonts and colors** sets a **Color theme**, a **Text font**, and a **Code font** for every document on this machine. **Document theme** keeps the theme of each document.
+
+![The Fonts and colors block of Page setup](images/page-setup-fonts.png)
 
 ## 28. Open a Markdown file from Finder or the file manager
 

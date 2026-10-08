@@ -110,6 +110,12 @@
   - Font family, font size, line height, and text colour are not inline marks. They form a per-document theme, stored in YAML frontmatter, for example `theme: serif-large`, and rendered through CSS variables.
   - The `.md` file on Drive stays a real, portable Markdown file. Any other Markdown tool can open it and edit it.
   - Amendment, 2026-10-08 (Unit 30C, user choice "Machine, document fallback"): a machine can override the colours and the fonts of the document theme in Page setup (Decision 17). The `theme:` line of the document keeps its full meaning, and the file format does not change.
+  - Amendment, 2026-10-08 (Unit 30D, user choice "HTML span, 9 colors"): text colour and background colour per word are allowed. The user asked for "colored text and colored background (like notion)", which reverses the choice of 2026-09-21 "No per-word font, size, or colour ever" for colour only. Font family and font size per word stay forbidden.
+    - The toolbar gets two more inline marks, `textColor` and `backgroundColor`, each with one of 9 names: gray, brown, orange, yellow, green, blue, purple, pink, and red.
+    - The file keeps each mark as an HTML span with one CSS property: `<span style="color: blue">text</span>` and `<span style="background-color: yellow">text</span>`. Text with both marks gets two nested spans, the text colour outside. The 9 names are CSS colour names, so Typora and Obsidian show a colour, GitHub shows the plain text, and the file stays real Markdown.
+    - x-editor shows its own muted shade of each name for the theme of the page, with a light and a dark set, not the raw CSS colour (`markdown/colors.css`).
+    - Anything else stays HTML byte for byte: another colour name, another property, two properties in one span, other quotes or attributes, and an empty span. A span in a code block or in inline code stays text. `tests/color-markdown.test.ts` proves the round trip.
+    - Why a span and not a new token such as `{color}text{/color}`: a span is valid HTML in CommonMark, every Markdown tool keeps it, and the tools that render HTML show the colour.
 - **Reasons:**
   - `remark` with `remark-stringify` serialises a parsed document back into Markdown text. `markdown-it` and `marked` offer no such round trip, so the pipeline builds on `remark`.
   - `remark-gfm` covers tables, task lists, strikethrough, autolinks, and footnotes. This covers most of the locked block and mark list directly.

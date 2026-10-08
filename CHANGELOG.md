@@ -19,6 +19,10 @@
 - New: **Color theme**, **Text font**, and **Code font** in Page setup, for every document on this machine. Each list starts with **Document theme**, where the `theme:` line of the document decides, as before. A Color theme sets the colors of one of the 14 themes and keeps the fonts. The fonts come from the 14 themes, each with the fallback fonts of its theme for macOS, Ubuntu, and the iPad. A sample line shows each pick. The file does not change.
 - Change: while Page setup sets the colors, the toolbar shows **Page setup:** and the name of the colors in the place of its theme list. The theme picker and **Settings**, then **Theme**, say the same. With every list at **Document theme**, the page looks exactly as before.
 - Fix: a `Tab`, a `Shift+Tab`, a Backspace or Enter that moves a line out, Enter in a toggle title, `Mod+Enter`, and a drop of a block are undo steps of their own. Before, a `Tab` within half a second of typing went back with the typing on one `Mod+Z`.
+- New: colored text and colored background, like Notion. **A** in the toolbar opens a menu with **Text color** and **Background color**, each with **Default** and 9 colors: gray, brown, orange, yellow, green, blue, purple, pink, and red. `Mod+Shift+H` applies the last color again, and `Mod+P` has a row for each color.
+- The Markdown keeps each color as `<span style="color: blue">` or `<span style="background-color: yellow">`. Typora and Obsidian show the color, and GitHub shows the plain text. Other HTML stays as it is, byte for byte.
+- x-editor shows a muted shade of each color for the theme of the page, or for the Color theme of Page setup, with readable contrast on all 14 themes. A print uses shades that read on white.
+- Change: the gaps between the toolbar buttons are 1 px, down from 2 px, so the new button fits and the toolbar keeps one row at 1200 px.
 
 ### Tooling
 
@@ -27,6 +31,8 @@
 - `verify-blocks-browser` has new rows for `Mod+Enter`, Enter in a toggle title, `Tab`, `Shift+Tab`, Backspace and Enter on an empty nested line, the undo of a move, the keys of a table, a code block, and the link list, the drag onto a toggle, the load of an old fold store, and the keys on the iPad (29 rows). `verify-page-browser` measures the page rulers and the fold arrows of nested items (20 rows). `verify-tags-browser` checks `Tab` in the tag list.
 - The checks and the About test read the version from the `package.json` files, so a release needs no edit of a check.
 - `verify-page-browser` has 9 new rows for the Color theme, the Text font, and the Code font, in Chromium and in the WebKit iPad profile (29 rows). `verify-blocks-browser` checks the undo of a `Tab` and a `Shift+Tab` right after typing (30 rows). `verify-desktop` has a row for the three lists in the desktop app (155 rows).
+- New real browser check `verify-colors-browser` (21 rows) for colored text in Chromium and in the WebKit iPad profile with touch. `verify-desktop` has a row for colored text (156 rows), checks the new theme variable, and prints the exit and close events of the app before a FATAL line.
+- `capture-docs-screenshots` makes `colors.png` and `page-setup-fonts.png`, the whole **Fonts and colors** block of Page setup.
 
 ## 1.1.0 - 2026-10-06
 

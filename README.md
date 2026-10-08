@@ -23,6 +23,7 @@ Version 1.1.0. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
   - A toggle block: a title line and a body that opens and closes. The Markdown is `<details>` with `<summary>`.
   - Indent guides in nested lists, in toggle blocks, in code blocks, and in the Markdown source, in three modes: under the parent markers, a grid inside the indents, or page rulers.
   - Page setup for each machine: page width, side margins, font size, line spacing, paragraph spacing, and letter spacing, and a Color theme, a Text font, and a Code font for every document.
+  - Colored text and colored background, like Notion: 9 colors from the toolbar menu, with shades for each theme. The Markdown keeps an HTML `<span>`.
   - Focus mode.
   - Paste as plain text, and a Copy button on each code block.
 - Documents
@@ -420,6 +421,9 @@ document. `Mod+P`, then **Open page setup**, opens it.
   - Each font keeps the fallback fonts of its theme, so macOS, Ubuntu, and the iPad show a close match. A sample line under each list shows the pick in its font or in its colors.
   - The Text font reaches the text, the headings, the title, and the line numbers. The Code font reaches the code blocks, the Markdown source, and the version history.
   - While **Color theme** is not **Document theme**, the toolbar shows **Page setup:** and the name of the colors in the place of its theme list. **Settings**, then **Theme**, still changes the theme of the document, for the fonts on this machine and for the other machines.
+
+  ![The Fonts and colors block of Page setup](docs/images/page-setup-fonts.png)
+
 - **Show indent guides** (on by default) turns the guides on or off. **Guides in nested lists** (on by default) turns off the list guides only.
 - **Guide mode** (**Under parent markers** by default):
   - **Under parent markers**: a thin line below the marker of each list item along its nested list, and along the body of a toggle block.
@@ -430,6 +434,37 @@ document. `Mod+P`, then **Open page setup**, opens it.
 - The guides do not change the document and do not show in a print. The palette command **Show indent guides** or **Hide indent guides** turns them on or off.
 
 ![The options of the indent guides in Page setup](docs/images/indent-guides.png)
+
+## Colored text
+
+Select text, then click **A** in the toolbar. The menu has two columns,
+**Text color** and **Background color**, each with **Default** and 9 colors:
+gray, brown, orange, yellow, green, blue, purple, pink, and red.
+
+![The color menu of the toolbar over a document with colored text](docs/images/colors.png)
+
+- A pick colors the selection, and the selection stays. **Default** removes the color of its column. With no selection, the color applies to the text that you type next.
+- Text can have one text color and one background color at the same time.
+- `Mod+Shift+H` applies the last color of the menu again.
+- The menu works with the keyboard: the arrow keys move, Enter picks, and Escape closes. On the iPad, tap the button and an entry.
+- `Mod+P` has a row for each color, for example **Text color: Blue** and **Background color: Default**.
+- x-editor shows a muted shade of each color, with a light set and a dark set. The shades follow the theme of the document, or the **Color theme** of Page setup. The highlight `==text==` stays as it is.
+- A print and a PDF use the light shades, which read on white paper.
+- A paste from another app keeps a color only when it is one of the 9 names. A copy and a paste inside x-editor keep every color.
+
+The Markdown file keeps each color as an HTML span with a CSS color name:
+
+```markdown
+<span style="color: blue">blue text</span>
+<span style="background-color: yellow">yellow background</span>
+<span style="color: red"><span style="background-color: yellow">both</span></span>
+```
+
+Typora and Obsidian show these colors. GitHub shows the plain text. The
+Markdown source and Side by side show the raw span. x-editor reads a span with
+other spaces or a semicolon at the end, and saves it in the form above. Any
+other HTML, for example a span with another color name or with two properties,
+stays as it is, byte for byte.
 
 ## Open a Markdown file from Finder
 
@@ -455,6 +490,7 @@ The desktop app opens `.md` and `.markdown` files from the system.
 - Folded blocks and closed toggle blocks print open.
 - The font size, the line spacing, the paragraph spacing, the letter spacing, the Text font, and the Code font of **Page setup** apply. The page width and the side margins do not, because the paper has its own.
 - The text prints dark on white in every theme and every Color theme, and links print blue and underlined.
+- Colored text and colored backgrounds print in the light shades, which read on white.
 - In Source mode, the PDF shows the formatted document, not the Markdown.
 - `Mod+P` opens the palette, not the print dialog.
 
@@ -489,6 +525,7 @@ The desktop app checks the spelling of the document as you type.
 | Undo, redo | Mod+Z, Mod+Y |
 | Bold, italic, inline code | Mod+B, Mod+I, Mod+E |
 | Strikethrough, highlight | Mod+Alt+X, Mod+Alt+H |
+| Apply the last text or background color again | Mod+Shift+H |
 | Link, image | Mod+K, Mod+Alt+M |
 | Open a link, list the documents with a tag | Mod+click |
 | Bullet, ordered, task list | Mod+Alt+8, Mod+Alt+7, Mod+Alt+9 |
@@ -526,6 +563,9 @@ heading, `- ` for a list, `> ` for a quote, or `**text**` for bold.
 - A Markdown file that opens on a new machine with no document also leaves the empty `Untitled` document of the first start.
 - On Ubuntu, the spellcheck needs one download of the dictionary from Google. With no network at the first use, the red lines show after the next start with a network.
 - The print sheet of a browser can add its own header and footer. Turn them off in the print sheet.
+- GitHub and other tools with no HTML show colored text as plain text.
+- When a color and bold start on the same word and the bold goes on further, the saved Markdown splits the bold in two, for example `<span style="color: red">**x**</span> **bold**`. The look and the text stay the same.
+- The print sheet of a browser leaves out background colors when its option for backgrounds is off.
 
 ## More documentation
 

@@ -699,6 +699,20 @@ async function main() {
     await page.keyboard.press("Enter")
     const pageSetupShown = await waitTrue(page.locator(".x-settings-panel[data-section='page-setup']").waitFor({ state: "visible", timeout: TIMEOUT_MS }))
     if (pageSetupShown) await shot(page.locator(".x-settings"), "page-setup.png")
+    // Unit 30D: the whole "Fonts and colors" block of Unit 30C, with its
+    // heading at the top of the panel. WHY a second image: the dialog is as
+    // high as the window, and page-setup.png ended after the Color theme row.
+    let fontsShown = false
+    if (pageSetupShown) {
+      await page.locator(".x-theme-choice-rows").evaluate((element) => element.scrollIntoView({ block: "start" }))
+      await page.waitForTimeout(200)
+      fontsShown = await page.evaluate(() => {
+        const panels = document.querySelector(".x-settings-panels")?.getBoundingClientRect()
+        const rows = [...document.querySelectorAll(".x-theme-choice-rows .x-theme-choice-row")].map((row) => row.getBoundingClientRect())
+        return Boolean(panels) && rows.length === 3 && rows.every((row) => row.top >= (panels?.top ?? 0) && row.bottom <= (panels?.bottom ?? 0))
+      })
+      await shot(page.locator(".x-settings"), "page-setup-fonts.png")
+    }
     // Unit 30A: the options of the indent guides, at the end of the section.
     if (pageSetupShown) {
       await page.locator(".x-settings-panels").evaluate((element) => element.scrollTo({ top: element.scrollHeight }))
@@ -706,6 +720,42 @@ async function main() {
     }
     await page.keyboard.press("Escape")
     record("Settings: the Page setup section", pageSetupShown, `section shown=${pageSetupShown}`)
+    record("Settings: the Fonts and colors block of Page setup shows whole, with its three rows", fontsShown, `three rows inside the panel=${fontsShown}`)
+
+    // 19. Unit 30D: colored text and colored background, with the colour
+    // menu of the toolbar open on a selected word.
+    const colorsBefore = new URL(page.url()).searchParams.get("room")
+    await page.locator(".x-file-transfer-input").setInputFiles({
+      name: "Colored notes.md",
+      mimeType: "text/markdown",
+      buffer: Buffer.from(
+        '# Launch week\n\n<span style="color: red">**Blocked:**</span> the printer driver for the office.\n\n<span style="background-color: yellow">Decide by Friday</span> which venue to book.\n\n- <span style="color: green">Done</span> slides for the keynote\n- <span style="color: orange">In progress</span> the press note\n- <span style="color: blue">Next</span> call the caterer\n\nA quiet note in <span style="color: gray">gray</span>, and a <span style="background-color: purple">purple</span> and a <span style="background-color: blue">blue</span> background.\n',
+      ),
+    })
+    await page.waitForFunction((previous) => new URL(location.href).searchParams.get("room") !== previous, colorsBefore, { timeout: TIMEOUT_MS })
+    await page.locator("#editor-root .ProseMirror [data-text-color='red']").first().waitFor({ timeout: TIMEOUT_MS })
+    await page.locator("#editor-root .ProseMirror p", { hasText: "which venue" }).first().click()
+    await page.evaluate(() => {
+      const root = document.querySelector("#editor-root .ProseMirror")
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const at = node.textContent.indexOf("venue")
+        if (at < 0) continue
+        const range = document.createRange()
+        range.setStart(node, at)
+        range.setEnd(node, at + "venue".length)
+        window.getSelection().removeAllRanges()
+        window.getSelection().addRange(range)
+        return
+      }
+    })
+    await page.waitForTimeout(200)
+    await page.locator('.x-toolbar-button[data-toolbar-id="color"]').click()
+    const colorMenuShown = await waitTrue(page.locator(".x-color-menu:not([hidden])").waitFor({ timeout: TIMEOUT_MS }))
+    const coloredSpans = await page.locator("#editor-root .ProseMirror [data-text-color], #editor-root .ProseMirror [data-background-color]").count()
+    if (colorMenuShown) await shot(page, "colors.png")
+    await page.keyboard.press("Escape")
+    record("Colored text: the colour menu of the toolbar over a document with text colours and background colours", colorMenuShown && coloredSpans === 8, `menu shown=${colorMenuShown}, coloured spans=${coloredSpans}`)
     await third.close()
     await second.close()
     await first.close()
