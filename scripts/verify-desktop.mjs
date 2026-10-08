@@ -1718,7 +1718,11 @@ async function runTrashCheck(rows, page, hub) {
   // Unit 25A: Dismiss ends the undo, so the queue sends the hub delete now.
   await page.locator(".x-undo-toast-dismiss").click({ timeout: 5000 }).catch(() => {})
   const inHubTrash = await waitForAsync(async () => (await readHubTrash(hub)).some((item) => item.title === title && item.room === room), SYNC_TIMEOUT_MS)
-  const roomFileGone = !existsSync(roomFile)
+  // Unit 30B: the hub writes the trash item first and removes the room file
+  // after it (`deleteRoomLocked` in `packages/hub/src/server.ts`), so the
+  // check waits for the file. One run read the file in the gap between the
+  // two steps and failed.
+  const roomFileGone = await waitForCondition(() => !existsSync(roomFile), SYNC_TIMEOUT_MS)
 
   await page.locator(".x-sidebar-trash-button").click()
   const dialogShown = await page
@@ -2975,8 +2979,13 @@ async function runBlocksChecks(rows, page, hub) {
   await new Promise((resolve) => setTimeout(resolve, 300))
   const toggleNew = await readToggleFacts(page)
   await page.keyboard.type("Toggle title")
-  await page.keyboard.press("Enter")
+  // Unit 30B: Cmd+Enter (Ctrl+Enter) opens the toggle, and ArrowDown goes
+  // into its body. Enter in the title makes a line after the toggle (row 4b).
+  await new Promise((resolve) => setTimeout(resolve, 250))
+  await page.keyboard.press(`${MOD_KEY}+Enter`)
   await new Promise((resolve) => setTimeout(resolve, 200))
+  await page.keyboard.press("ArrowDown")
+  await new Promise((resolve) => setTimeout(resolve, 250))
   const toggleEntered = await readToggleFacts(page)
   await page.keyboard.type("Toggle body")
   let toggleHub = ""
@@ -2994,9 +3003,9 @@ async function runBlocksChecks(rows, page, hub) {
   const imported = await readVisibleBlocks(page)
   addResult(
     rows,
-    "Toggle block: Insert toggle block makes a toggle that starts closed with the caret in its title, and Enter in the title opens it and goes into the body",
+    "Toggle block: Insert toggle block makes a toggle that starts closed with the caret in its title, Cmd+Enter (Ctrl+Enter) opens it, and ArrowDown goes into the body",
     toggleNew.state === "closed" && toggleNew.caret === "title" && toggleEntered.state === "open" && toggleEntered.caret === "body",
-    `after Insert toggle block=${JSON.stringify(toggleNew)}, after Enter=${JSON.stringify(toggleEntered)}`,
+    `after Insert toggle block=${JSON.stringify(toggleNew)}, after Cmd+Enter and ArrowDown=${JSON.stringify(toggleEntered)}`,
   )
   addResult(
     rows,
@@ -3008,20 +3017,102 @@ async function runBlocksChecks(rows, page, hub) {
   )
 
   // 4b. Unit 29A: the typed rule ">> " makes a toggle that starts closed
-  // with the caret in its title, and Enter opens it.
+  // with the caret in its title. Unit 30B: Enter in the title makes a line
+  // after the whole toggle, and the toggle stays closed.
   await newTitledDocument(page, "Verify Typed Toggle", "")
   await page.keyboard.type(">> ")
   await new Promise((resolve) => setTimeout(resolve, 200))
   const typedNew = await readToggleFacts(page)
   await page.keyboard.type("Typed title")
+  await new Promise((resolve) => setTimeout(resolve, 250))
   await page.keyboard.press("Enter")
   await new Promise((resolve) => setTimeout(resolve, 200))
   const typedEntered = await readToggleFacts(page)
+  await page.keyboard.type("after the toggle")
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  const typedBlocks = await readVisibleBlocks(page)
   addResult(
     rows,
-    'Toggle block: the typed rule ">> " makes a toggle that starts closed with the caret in its title, and Enter in the title opens it and goes into the body',
-    typedNew.state === "closed" && typedNew.caret === "title" && typedEntered.state === "open" && typedEntered.caret === "body",
-    `after ">> "=${JSON.stringify(typedNew)}, after Enter=${JSON.stringify(typedEntered)}`,
+    'Toggle block: the typed rule ">> " makes a toggle that starts closed with the caret in its title, and Enter in the title makes a line after the whole toggle, with the toggle still closed',
+    typedNew.state === "closed" && typedNew.caret === "title" && typedEntered.state === "closed" && typedEntered.caret === "outside" && JSON.stringify(typedBlocks.slice(0, 2)) === JSON.stringify(["toggle:Typed title", "after the toggle"]),
+    `after ">> "=${JSON.stringify(typedNew)}, after Enter=${JSON.stringify(typedEntered)}, blocks=${JSON.stringify(typedBlocks)}`,
+  )
+
+  // 4c. Unit 30B: Cmd+Enter (Ctrl+Enter on Ubuntu) in the desktop app: it
+  // opens and closes a toggle, ticks a task, and keeps ExitTable in a table.
+  const keysBefore = await currentRoom(page)
+  await page.locator(".x-file-transfer-input").setInputFiles({
+    name: "Verify Keys.md",
+    mimeType: "text/markdown",
+    buffer: Buffer.from("<details>\n<summary>Key box</summary>\n\nkey body\n\n</details>\n\n- [ ] key task\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\nlast line\n"),
+  })
+  await waitForRoomChange(page, keysBefore)
+  await new Promise((resolve) => setTimeout(resolve, 800))
+  const caretInto = async (selector, text) => {
+    await page.locator(`#editor-root ${selector}`, { hasText: text }).first().click()
+    await page.keyboard.press("End")
+    await new Promise((resolve) => setTimeout(resolve, 250))
+  }
+  const pressKey = async (key) => {
+    await page.keyboard.press(key)
+    await new Promise((resolve) => setTimeout(resolve, 300))
+  }
+  await caretInto(".x-toggle-title", "Key box")
+  await pressKey(`${MOD_KEY}+Enter`)
+  const keyOpened = await readToggleFacts(page)
+  await caretInto("p", "key body")
+  await pressKey(`${MOD_KEY}+Enter`)
+  const keyClosed = await readToggleFacts(page)
+  await caretInto("li p", "key task")
+  await pressKey(`${MOD_KEY}+Enter`)
+  // The tick from the ProseMirror node of the editor.
+  const taskTicked = await page.evaluate(() => {
+    let checked = null
+    document.querySelector("#editor-root .ProseMirror")?.pmViewDesc?.node.descendants((node) => {
+      if (node.type.name === "list_item" && node.textContent === "key task") checked = node.attrs.checked
+    })
+    return checked
+  })
+  await caretInto("td", "1")
+  await pressKey(`${MOD_KEY}+Enter`)
+  const afterTable = await page.evaluate(() => {
+    const anchor = window.getSelection()?.anchorNode ?? null
+    const element = anchor ? (anchor.nodeType === Node.ELEMENT_NODE ? anchor : anchor.parentElement) : null
+    const table = document.querySelector("#editor-root .ProseMirror table")?.closest(".ProseMirror > *")
+    return { inTable: Boolean(element?.closest("table")), next: table?.nextElementSibling?.textContent ?? null }
+  })
+  addResult(
+    rows,
+    "Cmd+Enter (Ctrl+Enter on Ubuntu) opens a toggle from its title, closes it from its body with the caret back in the title, ticks a task item, and keeps its own action in a table (a new line after the table)",
+    keyOpened.state === "open" && keyClosed.state === "closed" && keyClosed.caret === "title" && taskTicked === true && !afterTable.inTable && afterTable.next === "",
+    `opened=${JSON.stringify(keyOpened)}, closed=${JSON.stringify(keyClosed)}, task checked=${taskTicked}, after the table=${JSON.stringify(afterTable)}`,
+  )
+
+  // 4d. Unit 30B: Tab and Shift+Tab in the desktop app move a block into the
+  // toggle above it and out again, and the focus stays in the editor.
+  await caretInto("p", "last line")
+  await pressKey("Tab")
+  const underParagraph = { blocks: await readVisibleBlocks(page), focus: await page.evaluate(() => document.activeElement?.classList.contains("ProseMirror") ?? false) }
+  await caretInto("li p", "key task")
+  await pressKey("Tab")
+  const tabbedIn = await page.evaluate(() => ({
+    body: [...(document.querySelector("#editor-root .x-toggle")?.children ?? [])].slice(1).map((child) => child.textContent.trim()),
+    state: document.querySelector("#editor-root .x-toggle")?.getAttribute("data-x-fold") ?? null,
+    focus: document.activeElement?.classList.contains("ProseMirror") ?? false,
+  }))
+  await pressKey("Shift+Tab")
+  const tabbedOut = await readVisibleBlocks(page)
+  addResult(
+    rows,
+    "Tab moves a list item below a closed toggle into its body and opens it, Shift+Tab moves it out again, and Tab under a plain paragraph does nothing, with the focus kept in the editor",
+    underParagraph.focus &&
+      underParagraph.blocks.includes("last line") &&
+      JSON.stringify(tabbedIn.body) === JSON.stringify(["key body", "key task"]) &&
+      tabbedIn.state === "open" &&
+      tabbedIn.focus &&
+      tabbedOut[0] === "toggle:Key box" &&
+      tabbedOut[1] === "key task",
+    `under a paragraph=${JSON.stringify(underParagraph)}, after Tab=${JSON.stringify(tabbedIn)}, after Shift+Tab=${JSON.stringify(tabbedOut)}`,
   )
 
   // 5. The indent guides in a nested list, and the Off option.
@@ -5384,15 +5475,19 @@ async function runSpellcheckChecks(rows, page, electronApp) {
     `menu ${JSON.stringify(menu)}, misspelled word of each try ${JSON.stringify(tries)}`,
   )
   let replaced = false
+  // Unit 30B: the selection of the page right before the click, for the
+  // evidence. One run on this Mac kept the word, and the cause is open.
+  let selectedBefore = null
   if (menu?.word === "wrongg" && menu.suggestions > 0) {
     const first = menu.labels[0]
+    selectedBefore = await page.evaluate(() => window.getSelection()?.toString() ?? null)
     await electronApp.evaluate(() => globalThis.__xEditorLastContextMenu.template[0].click())
     replaced = await waitForAsync(async () => {
       const text = (await paragraph.textContent()) ?? ""
       return !text.includes("wrongg") && text.includes(first)
     }, 3000)
   }
-  addResult(rows, "Spelling: a click on the first suggestion replaces the word in the document", replaced, `paragraph ${JSON.stringify(await paragraph.textContent())}`)
+  addResult(rows, "Spelling: a click on the first suggestion replaces the word in the document", replaced, `paragraph ${JSON.stringify(await paragraph.textContent())}, selection before the click ${JSON.stringify(selectedBefore)}`)
 
   const codeLine = page.locator("#editor-root .ProseMirror .cm-content").first()
   const inCode = await rightClickWord(page, electronApp, codeLine, "wrongg")
