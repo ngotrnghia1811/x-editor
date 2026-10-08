@@ -659,10 +659,19 @@ async function main() {
     }
     const bedsFolded = await waitTrue(page.locator("#editor-root .ProseMirror > h2.x-folded").first().waitFor({ timeout: TIMEOUT_MS }))
     await page.locator("#editor-root .ProseMirror p", { hasText: "Harvest notes come later." }).click()
+    // Unit 30B: the toggle state is set before the shot, closed, the state
+    // of a new toggle. An imported toggle starts closed, but a click or a
+    // caret path can open it, and the image of 29A showed it open.
+    const watering = page.locator("#editor-root .x-toggle", { hasText: "Watering rules" }).first()
+    if ((await watering.getAttribute("data-x-fold")) !== "closed") {
+      const titleBox = await watering.locator(".x-toggle-title").boundingBox()
+      if (titleBox) await page.mouse.click(titleBox.x - 12, titleBox.y + Math.min(titleBox.height, 32) / 2)
+    }
+    const wateringClosed = await waitTrue(page.locator("#editor-root .x-toggle.x-folded", { hasText: "Watering rules" }).first().waitFor({ timeout: TIMEOUT_MS }))
     await page.mouse.move(5, 5)
     await page.waitForTimeout(300)
-    if (bedsFolded) await shot(page, "folds.png")
-    record("Folds: a folded heading with its marker, a toggle block, and the guides of a nested list", bedsFolded, `"Beds" folded=${bedsFolded}`)
+    if (bedsFolded && wateringClosed) await shot(page, "folds.png")
+    record("Folds: a folded heading with its marker, a closed toggle block, and the guides of a nested list", bedsFolded && wateringClosed, `"Beds" folded=${bedsFolded}, "Watering rules" closed=${wateringClosed}`)
 
     // 17b. Unit 28D: the print of the same document, which "Export as PDF"
     // writes: the title on top, the folded section open, and no app chrome.
