@@ -3195,6 +3195,57 @@ async function runBlocksChecks(rows, page, hub) {
     sizeAfterButton === String(Number.parseFloat(lookStart.fontSize ?? "16") + 4) && dots.length === 2 && dots.every((dot) => dot !== null && Math.abs(dot.dy) <= 1 && Math.abs(dot.gap - dot.want) <= 0.6),
     `font size after the button=${sizeAfterButton}, dots=${JSON.stringify(dots)}`,
   )
+
+  // 7. Unit 30C: the Color theme, the Text font, and the Code font of Page
+  // setup, in the desktop app. A pick wins over the theme of the document,
+  // the toolbar shows a note in the place of its theme list, and Reset all
+  // gives the look of the start back.
+  const choiceLook = () =>
+    page.evaluate(() => {
+      const paragraph = document.querySelector("#editor-root .ProseMirror > p")
+      const style = paragraph ? getComputedStyle(paragraph) : null
+      const note = document.querySelector(".x-toolbar-note")
+      return {
+        color: style?.color ?? null,
+        font: (style?.fontFamily ?? "").split(",")[0].trim().replace(/"/g, ""),
+        background: getComputedStyle(document.body).backgroundColor,
+        code: getComputedStyle(document.documentElement).getPropertyValue("--x-font-family-code").split(",")[0].trim().replace(/"/g, ""),
+        colors: document.documentElement.dataset.xColors ?? null,
+        note: note && !note.hidden ? note.textContent : null,
+        listHidden: document.querySelector('.x-toolbar-select[aria-label="Document theme"]')?.hidden ?? null,
+      }
+    })
+  const choiceStart = await choiceLook()
+  await runPaletteCommand(page, ">Open page setup")
+  await page.locator(".x-settings-panel[data-section='page-setup']").waitFor({ state: "visible", timeout: 5000 })
+  const firstOptions = await page.evaluate(() => ["colors", "textFont", "codeFont"].map((field) => document.querySelector(`#x-theme-choice-${field}`)?.options[0]?.textContent ?? null))
+  await page.locator("#x-theme-choice-colors").selectOption("nord")
+  await page.locator("#x-theme-choice-textFont").selectOption("palatino")
+  await page.locator("#x-theme-choice-codeFont").selectOption("menlo")
+  await closeSettings(page)
+  const choicePicked = await choiceLook()
+  const choiceStored = await page.evaluate(() => localStorage.getItem("x-editor.theme-choice"))
+  await runPaletteCommand(page, ">Open page setup")
+  await page.locator(".x-settings-panel[data-section='page-setup']").waitFor({ state: "visible", timeout: 5000 })
+  await page.locator(".x-page-setup-reset-all").click()
+  await closeSettings(page)
+  const choiceReset = await choiceLook()
+  addResult(
+    rows,
+    "Page setup: Color theme Nord, Text font Palatino, and Code font Menlo apply to the text of the desktop app over the theme of the document, the toolbar shows \"Page setup: Nord\" in the place of its theme list, and Reset all gives the look of the start back (Unit 30C)",
+    JSON.stringify(firstOptions) === JSON.stringify(["Document theme", "Document theme", "Document theme"]) &&
+      choiceStart.colors === null &&
+      choicePicked.colors === "nord" &&
+      choicePicked.color === "rgb(216, 222, 233)" &&
+      choicePicked.background === "rgb(46, 52, 64)" &&
+      choicePicked.font === "Palatino" &&
+      choicePicked.code === "Menlo" &&
+      choicePicked.note === "Page setup: Nord" &&
+      choicePicked.listHidden === true &&
+      choiceStored === '{"colors":"nord","textFont":"palatino","codeFont":"menlo"}' &&
+      JSON.stringify(choiceReset) === JSON.stringify(choiceStart),
+    `first options=${JSON.stringify(firstOptions)}, start=${JSON.stringify(choiceStart)}, picked=${JSON.stringify(choicePicked)}, stored=${choiceStored}, after Reset all=${JSON.stringify(choiceReset)}`,
+  )
   await reopenRoom(page, startRoom)
 }
 
@@ -5477,17 +5528,44 @@ async function runSpellcheckChecks(rows, page, electronApp) {
   let replaced = false
   // Unit 30B: the selection of the page right before the click, for the
   // evidence. One run on this Mac kept the word, and the cause is open.
+  // Unit 30C: `replaceMisspelling` acts on the selection of the page at the
+  // time of the click. The click came a few milliseconds after the
+  // right-click, while the page could still handle the new selection
+  // (ProseMirror reads it on `selectionchange`), and a user never clicks a
+  // menu item that fast. So the check now waits until the selection is the
+  // word and stays the word for 300 ms, as with a menu on the screen, and
+  // logs the wait and the selection after the click. Three runs of Unit 30C
+  // passed before this change, so the cause of the one failure of Unit 30B
+  // stays unproved.
   let selectedBefore = null
+  let settleMs = null
+  let selectedAfter = null
   if (menu?.word === "wrongg" && menu.suggestions > 0) {
     const first = menu.labels[0]
+    const started = Date.now()
+    let stableSince = null
+    while (Date.now() - started < 3000) {
+      const selected = await page.evaluate(() => window.getSelection()?.toString() ?? null)
+      if (selected === "wrongg") stableSince ??= Date.now()
+      else stableSince = null
+      if (stableSince !== null && Date.now() - stableSince >= 300) break
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+    settleMs = Date.now() - started
     selectedBefore = await page.evaluate(() => window.getSelection()?.toString() ?? null)
     await electronApp.evaluate(() => globalThis.__xEditorLastContextMenu.template[0].click())
     replaced = await waitForAsync(async () => {
       const text = (await paragraph.textContent()) ?? ""
       return !text.includes("wrongg") && text.includes(first)
     }, 3000)
+    selectedAfter = await page.evaluate(() => window.getSelection()?.toString() ?? null)
   }
-  addResult(rows, "Spelling: a click on the first suggestion replaces the word in the document", replaced, `paragraph ${JSON.stringify(await paragraph.textContent())}, selection before the click ${JSON.stringify(selectedBefore)}`)
+  addResult(
+    rows,
+    "Spelling: a click on the first suggestion replaces the word in the document",
+    replaced,
+    `paragraph ${JSON.stringify(await paragraph.textContent())}, selection before the click ${JSON.stringify(selectedBefore)} after ${settleMs} ms of wait, selection after the click ${JSON.stringify(selectedAfter)}`,
+  )
 
   const codeLine = page.locator("#editor-root .ProseMirror .cm-content").first()
   const inCode = await rightClickWord(page, electronApp, codeLine, "wrongg")
