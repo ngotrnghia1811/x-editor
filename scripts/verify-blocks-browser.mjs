@@ -16,7 +16,8 @@
 // store from Unit 28C), the
 // indent guides and their options, the colours in all 14 themes, Page
 // setup (values, reload, Reset all, toolbar one row at 1200 px, no
-// sideways scroll), print, and no console error.
+// sideways scroll), print, and no console error. Unit 30C: a Tab and a
+// Shift+Tab right after typing, with no pause, are undo steps of their own.
 // WebKit rows, iPad Pro 11 profile over https: a fold and a toggle by tap
 // (a toggle from another client starts closed),
 // the arrows on a touch screen, Page setup at the widest values with no
@@ -903,6 +904,44 @@ async function main() {
         tabbed !== beforeUndoTab &&
         undone === beforeUndoTab,
       `out of the toggle ${JSON.stringify(outOfToggle)}, lifted ${JSON.stringify(lifted)}, two in ${JSON.stringify(twoIn)}, two out ${JSON.stringify(twoOut)}, before ${JSON.stringify(beforeUndoTab)}, after Tab ${JSON.stringify(tabbed)}, after Cmd+Z ${JSON.stringify(undone)}`,
+    )
+
+    // 9e2. Unit 30C: a Tab or a Shift+Tab right after typing is an undo
+    // step of its own (`collab/undo-boundary.ts`). No pause between the
+    // letter, the key, and Cmd+Z: the first Cmd+Z takes only the move back,
+    // and the second takes the letter back. The pause before the letter
+    // only keeps it apart from the edits of the row above.
+    await sleep(700)
+    await placeCaret(page, "below one")
+    await page.keyboard.type("Q")
+    await page.keyboard.press("Tab")
+    const fastTab = await docShape(page)
+    await page.keyboard.press(`${MOD}+z`)
+    await sleep(300)
+    const fastTabUndo = await docShape(page)
+    await page.keyboard.press(`${MOD}+z`)
+    await sleep(300)
+    const fastTabLetterUndo = await docShape(page)
+    await sleep(700)
+    await placeCaret(page, "inside")
+    await page.keyboard.type("R")
+    await page.keyboard.press("Shift+Tab")
+    const fastShiftTab = await docShape(page)
+    await page.keyboard.press(`${MOD}+z`)
+    await sleep(300)
+    const fastShiftTabUndo = await docShape(page)
+    await page.keyboard.press(`${MOD}+z`)
+    await sleep(300)
+    const fastShiftTabLetterUndo = await docShape(page)
+    add(
+      "A Tab and a Shift+Tab pressed right after typing, with no pause, are undo steps of their own: one Cmd+Z (Ctrl+Z) takes back only the move and keeps the letter, and a second Cmd+Z takes back the letter",
+      fastTab === beforeUndoTab.replace("toggle[title:Box p:inside] p:below one", "toggle[title:Box p:inside p:below oneQ]") &&
+        fastTabUndo === beforeUndoTab.replace("p:below one", "p:below oneQ") &&
+        fastTabLetterUndo === beforeUndoTab &&
+        fastShiftTab === beforeUndoTab.replace("toggle[title:Box p:inside]", "toggle[title:Box p:] p:insideR") &&
+        fastShiftTabUndo === beforeUndoTab.replace("p:inside]", "p:insideR]") &&
+        fastShiftTabLetterUndo === beforeUndoTab,
+      `before ${JSON.stringify(beforeUndoTab)}, Tab ${JSON.stringify(fastTab)}, Cmd+Z ${JSON.stringify(fastTabUndo)}, Cmd+Z ${JSON.stringify(fastTabLetterUndo)}, Shift+Tab ${JSON.stringify(fastShiftTab)}, Cmd+Z ${JSON.stringify(fastShiftTabUndo)}, Cmd+Z ${JSON.stringify(fastShiftTabLetterUndo)}`,
     )
 
     // 9f. Unit 30B: Backspace on an empty line in a toggle body moves it out

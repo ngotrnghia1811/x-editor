@@ -1,6 +1,7 @@
 import { NodeSelection, Plugin, PluginKey, type Selection } from "@milkdown/kit/prose/state"
 import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/view"
 import { $prose } from "@milkdown/kit/utils"
+import { stopUndoCapturing } from "../collab/undo-boundary"
 import { isClosed } from "../folding/fold-logic"
 import { foldPluginKey } from "../folding/fold-plugin"
 import { dropIntoToggle } from "./toggle-commands"
@@ -93,6 +94,10 @@ export function createToggleDropPlugin(): Plugin<number | null> {
           return false
         },
         drop: (view, event) => {
+          // Unit 30C: every drop of a block is an undo step of its own,
+          // also the drop of Crepe in an open body
+          // (`collab/undo-boundary.ts`).
+          stopUndoCapturing(view.state)
           const pos = view.dragging ? closedToggleAt(view, event) : null
           show(view, null)
           const dragging = view.dragging
@@ -106,6 +111,7 @@ export function createToggleDropPlugin(): Plugin<number | null> {
           view.dragging = null
           view.focus()
           view.dispatch(tr)
+          stopUndoCapturing(view.state)
           return true
         },
       },

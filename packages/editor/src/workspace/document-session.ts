@@ -48,6 +48,7 @@ import { buildToolbarItems, type ToolbarContext } from "../toolbar/toolbar-items
 import { createWordCountBar } from "../word-count/word-count-bar"
 import { createSourceSession } from "../view-mode/source-session"
 import { indentBlocks, outdentBlocks } from "../toggle/nest-commands"
+import { ownUndoStep } from "../collab/undo-boundary"
 import { FOLD_LOADED_META, foldAllHeadings, hasFolds, hasFoldTargets, toggleBlockAtCursor, toggleFoldAtCursor, unfoldAll } from "../folding/fold-plugin"
 import { createFoldStore } from "../folding/fold-store"
 import { insertToggleBlock } from "../toggle/toggle-plugin"
@@ -725,9 +726,9 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
         "fold:fold-all": source?.mode() === "source" || !hasFoldTargets(editorState()) || !foldAllHeadings(editorState()) ? null : () => runOnEditor(foldAllHeadings),
         "fold:unfold-all": source?.mode() === "source" || !hasFolds(editorState()) ? null : () => runOnEditor(unfoldAll),
         // Unit 30B: Cmd+Enter, Tab, and Shift+Tab as commands.
-        "toggle:act-at-cursor": source?.mode() === "source" || !toggleBlockAtCursor(editorState()) ? null : () => runOnEditor(toggleBlockAtCursor),
-        "nest:indent": source?.mode() === "source" ? null : () => runOnEditor(indentBlocks),
-        "nest:outdent": source?.mode() === "source" ? null : () => runOnEditor(outdentBlocks),
+        "toggle:act-at-cursor": source?.mode() === "source" || !toggleBlockAtCursor(editorState()) ? null : () => runOnEditor(ownUndoStep(toggleBlockAtCursor)),
+        "nest:indent": source?.mode() === "source" ? null : () => runOnEditor(ownUndoStep(indentBlocks)),
+        "nest:outdent": source?.mode() === "source" ? null : () => runOnEditor(ownUndoStep(outdentBlocks)),
         "toggle:insert": source?.mode() === "source" ? null : () => {
           if (!insertToggleBlock(crepe.editor.ctx)) options.onNotice("A toggle block goes after a paragraph, a heading, or a list item. Put the cursor there.")
         },

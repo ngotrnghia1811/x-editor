@@ -3,6 +3,7 @@ import { NodeSelection, Plugin, PluginKey, Selection, TextSelection, type Editor
 import { ReplaceStep } from "@milkdown/kit/prose/transform"
 import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/view"
 import { $prose, $useKeymap } from "@milkdown/kit/utils"
+import { ownUndoStep } from "../collab/undo-boundary"
 import { FOLD_TOGGLE_SHORTCUT, TOGGLE_BLOCK_SHORTCUT } from "../editor/shortcuts"
 import {
   foldsHiding,
@@ -439,10 +440,12 @@ export const foldKeymap = $useKeymap("xEditorFoldKeymap", {
   // WHY priority 60: Mod-Enter of Milkdown (ExitTable) and of ProseMirror
   // (`exitCode`) have the default priority 50. This command runs first and
   // returns false in a table and in a code block, so theirs run there.
+  // Unit 30C: a tick of a task is an undo step of its own
+  // (`collab/undo-boundary.ts`).
   ToggleBlock: {
     shortcuts: TOGGLE_BLOCK_SHORTCUT,
     priority: 60,
-    command: () => toggleBlockAtCursor,
+    command: () => ownUndoStep(toggleBlockAtCursor),
   },
   // WHY priority 60: the Enter of Milkdown has the default priority 50.
   EnterAfterFold: {

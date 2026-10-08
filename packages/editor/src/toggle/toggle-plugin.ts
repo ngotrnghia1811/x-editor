@@ -5,6 +5,7 @@ import { chainCommands } from "@milkdown/kit/prose/commands"
 import type { Command } from "@milkdown/kit/prose/state"
 import { $inputRule, $useKeymap } from "@milkdown/kit/utils"
 import { NEST_BLOCK_SHORTCUT, UNNEST_BLOCK_SHORTCUT } from "../editor/shortcuts"
+import { ownUndoStep } from "../collab/undo-boundary"
 import { linkPickerKey } from "../links/document-links-plugin"
 import { exitToggleBody, indentBlocks, outdentBlocks, outdentEmptyLine } from "./nest-commands"
 import { insertToggle, toggleTitleBackspace, toggleTitleEnter, typedToggle } from "./toggle-commands"
@@ -24,27 +25,28 @@ const unlessPicker = (command: Command): Command => (state, dispatch) => (linkPi
 // before everywhere else. `editor/shortcuts.ts` holds the reasons of Tab
 // and Shift-Tab. WHY one entry for each key with `chainCommands`:
 // `$useKeymap` keeps one command for each key of one keymap, so a second
-// entry with the same key replaces the first.
+// entry with the same key replaces the first. Unit 30C: `ownUndoStep`
+// gives each move an undo step of its own (`collab/undo-boundary.ts`).
 export const toggleKeymap = $useKeymap("xEditorToggleKeymap", {
   ToggleEnter: {
     shortcuts: "Enter",
     priority: 60,
-    command: () => chainCommands(toggleTitleEnter, exitToggleBody),
+    command: () => ownUndoStep(chainCommands(toggleTitleEnter, exitToggleBody)),
   },
   ToggleBackspace: {
     shortcuts: "Backspace",
     priority: 60,
-    command: () => chainCommands(toggleTitleBackspace, outdentEmptyLine),
+    command: () => ownUndoStep(chainCommands(toggleTitleBackspace, outdentEmptyLine)),
   },
   NestBlock: {
     shortcuts: NEST_BLOCK_SHORTCUT,
     priority: 60,
-    command: () => unlessPicker(indentBlocks),
+    command: () => ownUndoStep(unlessPicker(indentBlocks)),
   },
   UnnestBlock: {
     shortcuts: UNNEST_BLOCK_SHORTCUT,
     priority: 60,
-    command: () => unlessPicker(outdentBlocks),
+    command: () => ownUndoStep(unlessPicker(outdentBlocks)),
   },
 })
 
