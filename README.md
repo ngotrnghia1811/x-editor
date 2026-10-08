@@ -355,18 +355,39 @@ iPad, for all documents, and it stays after a restart.
 A fold hides a part of the document on this machine only. The text stays in
 the document, in the export, and on the other machines.
 
-![A folded heading with its marker, a toggle block, and the guides of a nested list](docs/images/folds.png)
+![A folded heading with its marker, a closed toggle block, and the guides of a nested list](docs/images/folds.png)
 
 - Point at a heading. An arrow shows left of it. Click the arrow, and the blocks below the heading hide, up to the next heading of the same or a higher level. A marker after the heading shows the number of hidden blocks, for example `… 2 blocks`. Click the arrow again to show the blocks.
 - A list item with sub-items has the same arrow. It hides the sub-items, and the marker shows their number, for example `… 3 items`.
 - On the iPad, the arrows always show. Tap an arrow.
-- `Mod+Alt+Enter` folds or unfolds the block at the cursor. The palette has **Fold or unfold the block at the cursor**, **Fold all headings**, and **Unfold all**.
+- `Mod+Enter` (Cmd+Enter on macOS, Ctrl+Enter on Ubuntu) acts on the block at the cursor, like Notion:
+  - In a toggle block, the title or the body, it opens or closes the toggle. A close that hides the cursor puts it at the end of the title.
+  - In a heading with a section, or in a list item with sub-items, it folds or unfolds it.
+  - In a task item, it ticks or unticks the checkbox. A task item with sub-items ticks too.
+  - In a table and in a code block, it keeps its own action: a new line after the block.
+- `Mod+Alt+Enter` folds or unfolds the block at the cursor too. The palette has **Fold or unfold the block at the cursor**, **Fold all headings**, and **Unfold all**.
 - The folds of each document stay on this machine after a restart. Another machine and the iPad keep their own folds.
 - The cursor never goes into a hidden block. The arrow keys skip the hidden blocks. A search match, a find match, **Go to heading**, a link, or a tag inside a fold opens the fold first.
 - Export, Copy, and print hold every block, folded or not.
 - A toggle block has a title line and a body that holds any blocks. Click the arrow left of the title to open or close the body. A new toggle block starts closed, with the cursor in its title.
 - To add a toggle block, type `/` and pick **Toggle** (the **+** of the block handle opens the same menu), type `>> ` at the start of an empty line, or use the palette command **Insert toggle block**.
-- Enter in the title opens the toggle and puts the cursor in the body. Backspace at the start of an empty title takes the toggle away and keeps the body as normal blocks.
+- Enter in the title makes a new line after the whole toggle, open or closed, and puts the cursor there. The text after the cursor moves to that line. The toggle keeps its state. Backspace at the start of an empty title takes the toggle away and keeps the body as normal blocks.
+- Enter on an empty last line of a toggle body moves the line out, after the toggle, the same as Enter on an empty last item of a list.
+- Drag a block with the block handle onto the title of a closed toggle. The title gets a frame, and the block goes to the end of the body. The toggle stays closed. In an open toggle, drop the block at a place in the body.
+
+### Move blocks between levels
+
+`Tab` and `Shift+Tab` move the block at the cursor between the levels of
+the toggle blocks and the lists, like Notion.
+
+- `Tab` moves the block into the toggle block or the list right above it, as its last block. A closed toggle opens. A list item with an item above it becomes a sub-item, as before.
+- `Tab` under a plain paragraph or a heading, and on the first block, does nothing. The cursor stays in the editor.
+- `Shift+Tab` moves the block out one level, to right after its toggle or its list item. An item of a nested list moves to the outer list.
+- Backspace at the start of an empty line in a toggle body or in a list item moves the line out one level. An empty item of a nested list moves to the outer list.
+- With a selection over several blocks, `Tab` and `Shift+Tab` move all of them.
+- In a table, `Tab` and `Shift+Tab` move between the cells. In a code block, they indent the line. In the tag list, `Tab` puts the tag in.
+- One `Mod+Z` takes back one move. The new structure syncs to every machine and the iPad. The open state of each toggle stays on each machine.
+- The palette has **Move the block into the toggle or the list item above**, **Move the block out one level**, and **Open or close the toggle, fold or unfold, or tick the task at the cursor**.
 - The open state of a toggle block belongs to this machine, like a fold. The title and the body sync to every machine. A toggle block from another machine, from an import, or from a paste starts closed.
 - The Markdown of a toggle block is the HTML element `<details>`, which GitHub shows the same way:
 
@@ -399,7 +420,7 @@ document. `Mod+P`, then **Open page setup**, opens it.
 - **Guide mode** (**Under parent markers** by default):
   - **Under parent markers**: a thin line below the marker of each list item along its nested list, and along the body of a toggle block.
   - **Grid inside indents**: each level of a list, a toggle block, and a quote is one guide step wide, in spaces of the text font. A guide stands on each step, so the guides make straight columns down the page.
-  - **Page rulers**: a line at each step from the left edge of the text, down the whole page, also through plain paragraphs.
+  - **Page rulers**: a line at each step from the left edge of the text, down the whole page, also through plain paragraphs. Each line sits a little left of its step, so no line touches the first letter of a line of text.
 - **Guide step** (4 spaces by default): the step of the two grid modes, and of the guides in the Markdown source and in code blocks. A tab counts as 4 spaces.
 - **Color** (**Theme text color** by default, or **Custom color** with a color picker), **Opacity** (0% to 100%, 24% by default, with **−** and **+**), **Max number of lines** (1 to 10 from the left, or **All**), **Line thickness** (1 px, 2 px, or 3 px), and **Line style** (solid, dashed, or dotted). They apply to the editor, the Markdown source, and code blocks.
 - The guides do not change the document and do not show in a print. The palette command **Show indent guides** or **Hide indent guides** turns them on or off.

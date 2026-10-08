@@ -8,11 +8,20 @@
 - Fix: the text of a list item starts 0.3em after its marker, about one space. Before, it started 19 px after the dot at 16 px.
 - New: a **−** and a **+** button beside each slider of Page setup. One press moves the slider one step, and a button is off at the end of the range.
 - New: options of the indent guides in Page setup: **Guide mode** (**Under parent markers**, **Grid inside indents**, or **Page rulers**), **Color**, **Opacity**, **Max number of lines**, **Line thickness**, and **Line style**. They apply to the editor, the Markdown source, and code blocks. The defaults look as before, and the options of 1.1.0 keep working.
+- New: `Mod+Enter` (Cmd+Enter on macOS, Ctrl+Enter on Ubuntu), like Notion. It opens or closes the toggle at the cursor, folds or unfolds a heading or a list item with sub-items, and ticks or unticks a task. In a table and in a code block, it keeps its own action. `Mod+Alt+Enter` stays.
+- New: `Tab` moves the block at the cursor into the toggle block or the list right above it, and `Shift+Tab` moves it out one level. Backspace on an empty nested line moves it out one level. A selection moves every block in it. `Tab` under a plain paragraph or a heading does nothing.
+- New: a drag with the block handle onto the title of a closed toggle puts the block at the end of its body. The toggle gets a frame while the block is over its title.
+- Change: Enter in a toggle title makes a new line after the whole toggle, open or closed. The text after the cursor moves to that line. Before, Enter opened the toggle and went into its body.
+- Change: Enter on an empty last line of a toggle body moves the line out, after the toggle.
+- Fix: a fold store in the format of the builds before 1.1.0, for a document that was empty at the load, moved to the new format only with the first content, so the first new toggle block showed open one time. The store now moves to the new format when the document loads.
+- Fix: in **Page rulers**, no line touches the first letter of a line of text. Before, the line at the left edge of the text touched each paragraph.
+- Fix: the fold arrow of a nested list item, and of a list item in a toggle body, keeps clear of the guide lines. Before, it met the guide of its parent on the iPad, where the arrows always show.
 
 ### Tooling
 
 - New real browser check `verify-page-browser` (16 rows) in Chromium and in the WebKit iPad profile. It measures each list marker on its line in all 14 themes and at font sizes 12 to 24 px.
-- `verify-desktop` has a new row for the **+** button and the dots of a list (152 rows).
+- `verify-desktop` has a new row for the **+** button and the dots of a list (152 rows), and two rows for `Mod+Enter` and `Tab` (154 rows).
+- `verify-blocks-browser` has new rows for `Mod+Enter`, Enter in a toggle title, `Tab`, `Shift+Tab`, Backspace and Enter on an empty nested line, the undo of a move, the keys of a table, a code block, and the link list, the drag onto a toggle, the load of an old fold store, and the keys on the iPad (29 rows). `verify-page-browser` measures the page rulers and the fold arrows of nested items (20 rows). `verify-tags-browser` checks `Tab` in the tag list.
 - The checks and the About test read the version from the `package.json` files, so a release needs no edit of a check.
 
 ## 1.1.0 - 2026-10-06

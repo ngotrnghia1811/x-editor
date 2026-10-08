@@ -552,11 +552,14 @@ the document, in the export, and on your other machines.
 2. Point at the first heading. An arrow shows left of it. Click the arrow. The text below the heading hides, up to the next heading of the same level. A marker after the heading shows the number of hidden blocks.
 3. Click the arrow again. The text shows again.
 4. Put the cursor in the text below a heading, and press `Mod+Alt+Enter`. The heading folds, and the cursor goes to the end of the heading.
-5. Press `Mod+P`, and run **Unfold all**.
-6. On an empty line, type `>> `. A closed toggle block shows, with the cursor in its title. Type a title, and press Enter. The toggle opens, and the cursor goes into the body. Type some lines.
-7. Click the arrow left of the title. The body closes. Click it again to open it.
+5. Press `Mod+Enter` (Cmd+Enter on macOS, Ctrl+Enter on Ubuntu). The heading unfolds.
+6. On an empty line, type `>> `. A closed toggle block shows, with the cursor in its title. Type a title.
+7. Press `Mod+Enter`. The toggle opens. Press ArrowDown, and the cursor goes into the body. Type some lines.
+8. Press Enter on an empty last line of the body. The line moves out, after the toggle.
+9. Click the arrow left of the title. The body closes. Click it again to open it.
+10. Put the cursor in the title, and press Enter. A new line shows after the whole toggle, with the cursor in it. The toggle keeps its state.
 
-![A folded heading with its marker, a toggle block, and the guides of a nested list](images/folds.png)
+![A folded heading with its marker, a closed toggle block, and the guides of a nested list](images/folds.png)
 
 - A list item with sub-items has an arrow too. It hides the sub-items.
 - On the iPad, the arrows always show. Tap an arrow.
@@ -566,7 +569,24 @@ the document, in the export, and on your other machines.
 - A new toggle block starts closed. A toggle block from an import, a paste, or another machine starts closed too.
 - The arrow keys skip the hidden blocks. A search match, a find match, **Go to heading**, a link, or a tag inside a fold opens the fold.
 - Backspace at the start of an empty toggle title takes the toggle away. The body stays as normal blocks.
+- `Mod+Enter` in a task item ticks or unticks its checkbox. In a table and in a code block, it keeps its own action.
 - **Export Markdown** writes a toggle block as `<details>`, with the title in `<summary>`. An import of that Markdown gives a toggle block again.
+
+### Move blocks between levels
+
+`Tab` and `Shift+Tab` move a block into a toggle block or a list, and out
+again, like Notion.
+
+1. Type a paragraph right below a toggle block, and keep the cursor in it.
+2. Press `Tab`. The paragraph moves to the end of the toggle body, and the toggle opens.
+3. Press `Shift+Tab`. The paragraph moves out again, right after the toggle.
+4. Type a paragraph right below a list, and press `Tab`. The paragraph moves into the last item of the list.
+5. In the body of a toggle, press Enter at the end of a line, then Backspace on the new empty line. The line moves out one level, after the toggle.
+6. Drag a paragraph with the block handle onto the title of a closed toggle. The title gets a frame. Drop the paragraph. It goes to the end of the body, and the toggle stays closed.
+
+- `Tab` under a plain paragraph or a heading does nothing.
+- In a table and in a code block, `Tab` keeps its own action.
+- `Mod+Z` takes back one move.
 
 ## 27. Page setup and indent guides
 
