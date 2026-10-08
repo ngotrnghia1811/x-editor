@@ -1149,6 +1149,7 @@ const THEME_VARIABLES = [
   "--x-danger-color",
   "--x-warning-color",
   "--x-success-color",
+  "--x-color-tint",
 ]
 
 async function runEveryThemeAppliesCheck(rows, page, consoleErrors) {
@@ -2398,6 +2399,29 @@ async function runOfflineCopyChecks(rows, page, hub) {
 
 // The later checks type after text in the document that was open before
 // the trash check, so this opens that document again.
+// Unit 30D: the life of the Electron processes of this run: an exit of a
+// main process with its code or signal, a close or a crash of the page, and
+// the last lines of the main process output before an exit. Run 4 of 7 in
+// 30C stopped with "Target page, context or browser has been closed" at the
+// end of the open file rows, and the report could not tell an app that
+// quit or crashed from a window that closed.
+const appLife = []
+function noteAppLife(text) {
+  appLife.push(`${new Date().toISOString()} ${text}`)
+}
+
+function watchAppLife(electronApp, name) {
+  const child = electronApp.process()
+  const tail = []
+  const keep = (chunk) => {
+    tail.push(...String(chunk).split("\n").filter((line) => line.trim().length > 0))
+    tail.splice(0, Math.max(0, tail.length - 8))
+  }
+  child.stdout?.on("data", keep)
+  child.stderr?.on("data", keep)
+  child.on("exit", (code, signal) => noteAppLife(`${name}: the main process exited, code ${code}, signal ${signal}, last output ${JSON.stringify(tail.join(" / ").slice(-600))}`))
+}
+
 async function reopenRoom(page, room) {
   if (!room || (await currentRoom(page)) === room) return
   await page.locator(`.x-sidebar-item[data-document-id="${room}"] .x-sidebar-item-title`).click()
@@ -3258,6 +3282,72 @@ async function setPageSetupBeforeRestart(page) {
   for (let index = 0; index < 2; index += 1) await page.keyboard.press("ArrowRight")
   await closeSettings(page)
   return page.evaluate(() => localStorage.getItem("x-editor.page-setup"))
+}
+
+// Unit 30D: colored text and colored background in the desktop app. The
+// toolbar menu colours one word blue and another word with a yellow
+// background, the key applies the last colour again, and Export writes the
+// spans. The selection is a DOM range on the word, the same as a double
+// click.
+async function selectWordInEditor(page, word) {
+  await page.locator("#editor-root .ProseMirror").first().focus()
+  await page.evaluate((needle) => {
+    const root = document.querySelector("#editor-root .ProseMirror")
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const at = node.textContent.indexOf(needle)
+      if (at < 0) continue
+      const range = document.createRange()
+      range.setStart(node, at)
+      range.setEnd(node, at + needle.length)
+      window.getSelection().removeAllRanges()
+      window.getSelection().addRange(range)
+      return
+    }
+  }, word)
+  await new Promise((resolve) => setTimeout(resolve, 150))
+}
+
+async function runColorChecks(rows, page) {
+  const startRoom = await currentRoom(page)
+  await newTitledDocument(page, "Verify Colors", "colorone colortwo colorthree end")
+  const pick = async (word, kind, name) => {
+    await selectWordInEditor(page, word)
+    await page.locator('.x-toolbar-button[data-toolbar-id="color"]').click()
+    await page.locator(".x-color-menu:not([hidden])").waitFor({ timeout: 5000 })
+    await page.locator(`.x-color-menu-item[data-kind="${kind}"][data-name="${name}"]`).click()
+    await new Promise((resolve) => setTimeout(resolve, 200))
+  }
+  await pick("colorone", "text", "blue")
+  const selectionAfter = await page.evaluate(() => window.getSelection()?.toString() ?? "")
+  await pick("colortwo", "background", "yellow")
+  await selectWordInEditor(page, "colorthree")
+  await page.keyboard.press(`${MOD_KEY}+Shift+h`)
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  const spans = await page.evaluate(() =>
+    [...document.querySelectorAll("#editor-root .ProseMirror [data-text-color], #editor-root .ProseMirror [data-background-color]")].map((span) => ({
+      text: span.textContent,
+      name: span.getAttribute("data-text-color") ?? span.getAttribute("data-background-color"),
+      color: getComputedStyle(span).color,
+      background: getComputedStyle(span).backgroundColor,
+    })),
+  )
+  const exported = await captureExport(page)
+  const want = '<span style="color: blue">colorone</span> <span style="background-color: yellow">colortwo</span> <span style="background-color: yellow">colorthree</span> end'
+  addResult(
+    rows,
+    `Colored text: the colour menu of the toolbar colours a word blue (rgb(45, 111, 149)) and another word with a yellow background, the selection stays, ${MOD_KEY === "Meta" ? "Cmd" : "Ctrl"}+Shift+H applies the last colour again, and Export writes <span style="..."> (Unit 30D)`,
+    selectionAfter === "colorone" &&
+      spans.length === 3 &&
+      spans[0]?.name === "blue" &&
+      spans[0]?.color === "rgb(45, 111, 149)" &&
+      spans[1]?.background === "rgba(240, 190, 20, 0.18)" &&
+      spans[2]?.text === "colorthree" &&
+      spans[2]?.name === "yellow" &&
+      exported.includes(want),
+    `selection after the pick=${JSON.stringify(selectionAfter)}, spans=${JSON.stringify(spans)}, export=${JSON.stringify(exported.slice(-220))}`,
+  )
+  await reopenRoom(page, startRoom)
 }
 
 async function runPageSetupAfterRestartCheck(rows, electronApp, before) {
@@ -5713,9 +5803,12 @@ async function main() {
         },
       })
     electronApp = await launchApp()
+    watchAppLife(electronApp, "first app")
 
     const consoleErrors = []
     const page = await electronApp.firstWindow()
+    page.on("close", () => noteAppLife("first app: the page closed"))
+    page.on("crash", () => noteAppLife("first app: the page crashed"))
     page.on("console", (msg) => {
       if (msg.type() === "error") consoleErrors.push(msg.text())
     })
@@ -5757,6 +5850,8 @@ async function main() {
     // Unit 28C: the folds, the toggle block, the indent guides, and Page
     // setup. The toggle and the fold rows read the test hub.
     await runBlocksChecks(rows, page, hub)
+    // Unit 30D: colored text and colored background.
+    await runColorChecks(rows, page)
     await runConnectionPopoverCheck(rows, page)
     await runSettingsGearCheck(rows, page)
     await runSettingsKeyCheck(rows, page)
@@ -5824,6 +5919,10 @@ async function main() {
     process.exitCode = failed > 0 ? 1 : 0
   } catch (error) {
     print(`FATAL: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`)
+    // Unit 30D: what the Electron process and the page did, for a FATAL
+    // like the one of run 4 of 30C, where the page closed after the open
+    // file rows.
+    print(`App life before the FATAL: ${appLife.length > 0 ? appLife.join(" | ") : "no exit, close, or crash event"}`)
     print(formatTable(rows))
     const passed = rows.filter((row) => row.result === "PASS").length
     const failed = rows.filter((row) => row.result === "FAIL").length + 1
