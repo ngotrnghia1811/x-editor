@@ -15,9 +15,13 @@
 // Side by side, the round trip of a file with spans, a copy and a paste
 // inside x-editor, a paste of HTML from another app, the print media and a
 // PDF, the contrast on all 14 themes, and the toolbar on one row.
+// Unit 31A rows in Chromium: bold and a colour on the same word, typed in a
+// real editor, stay in one piece in the Markdown of Export and of the
+// source, after a reload too, and the last colour of Mod+Shift+H is a value
+// of this machine (no value, a broken value, a reload, and Reset all).
 // WebKit rows, iPad Pro 11 profile over https with touch: the colours of
 // the first client, a tap on the toolbar button and on an entry, a tap
-// outside, and no console error.
+// outside, the stored last colour after a reload, and no console error.
 //
 // WHY `ignoreHTTPSErrors` in WebKit: the same reason as
 // `verify-ipad-browser.mjs`. Playwright WebKit on macOS trusts the system
@@ -687,6 +691,142 @@ async function main() {
       `lowest text ${lowestText.ratio.toFixed(2)}:1 (${lowestText.name} on ${lowestText.theme}), lowest tint ${lowestTint.ratio.toFixed(2)}:1 (${lowestTint.name} on ${lowestTint.theme})`,
     )
 
+    // Unit 31A: bold and a colour on the same word, typed in a real editor.
+    // 1.2.0 saved `<span style="color: red">**bold**</span> **text**`.
+    await importDocument(page, "Bold Check.md", "Start line\n")
+    await editor(page).locator("p").first().click()
+    await page.keyboard.press("End")
+    await page.keyboard.press("Enter")
+    await page.keyboard.type("Plain then bold text here and more.")
+    await sleep(200)
+    // Bold on "bold text here", then red on "bold" alone, then the same
+    // with a colour that ends with the bold, then a background over all.
+    const selectText = async (needle) => {
+      await selectWord(page, needle)
+      return selectedText(page)
+    }
+    await selectText("bold text here")
+    await page.keyboard.press(`${MOD}+b`)
+    await sleep(150)
+    await selectText("bold")
+    await pickFromMenu(page, "text", "red")
+    await selectText("here")
+    await pickFromMenu(page, "text", "blue")
+    await selectText("and more")
+    await page.keyboard.press(`${MOD}+i`)
+    await sleep(150)
+    await selectText("more")
+    await pickFromMenu(page, "background", "yellow")
+    await sleep(400)
+    const boldExport = await exportMarkdown(page)
+    const boldLine = boldExport.split("\n").find((line) => line.startsWith("Plain then")) ?? ""
+    const boldRuns = () =>
+      page.evaluate(() => {
+        const paragraph = [...document.querySelectorAll("#editor-root .ProseMirror p")].find((element) => element.textContent.startsWith("Plain then"))
+        const runs = []
+        const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT)
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          const marks = []
+          for (let element = node.parentElement; element && element !== paragraph; element = element.parentElement) {
+            if (element.matches("strong")) marks.push("bold")
+            if (element.matches("em")) marks.push("italic")
+            if (element.hasAttribute("data-text-color")) marks.push(`text=${element.getAttribute("data-text-color")}`)
+            if (element.hasAttribute("data-background-color")) marks.push(`background=${element.getAttribute("data-background-color")}`)
+          }
+          runs.push(`${node.textContent}[${marks.sort().join(",")}]`)
+        }
+        return runs
+      })
+    const runsBefore = await boldRuns()
+    await page.reload()
+    await editor(page).waitFor({ timeout: TIMEOUT_MS })
+    await page.waitForFunction(() => [...document.querySelectorAll("#editor-root .ProseMirror p")].some((element) => element.textContent.startsWith("Plain then")), null, { timeout: TIMEOUT_MS })
+    await sleep(500)
+    const runsAfter = await boldRuns()
+    const boldExportAgain = await exportMarkdown(page)
+    await page.getByRole("radio", { name: "Side by side" }).click()
+    await page.locator(".x-source .cm-content").waitFor({ timeout: 5000 })
+    await sleep(400)
+    const boldSource = (await sourceText(page)) ?? ""
+    await page.getByRole("radio", { name: "Editor" }).click()
+    await sleep(200)
+    const wantLine = 'Plain then **<span style="color: red">bold</span> text <span style="color: blue">here</span>** *and <span style="background-color: yellow">more</span>*.'
+    add(
+      "Unit 31A: in a real editor, bold on \"bold text here\" with red on \"bold\" and blue on \"here\", and italic on \"and more\" with a yellow background on \"more\", save with each bold and italic in one piece. The Markdown of Export, the source, and the Export after a reload are the same line, and the marks of each run come back after the reload",
+      boldLine === wantLine &&
+        boldLine.split("**").length === 3 &&
+        boldExportAgain.split("\n").find((line) => line.startsWith("Plain then")) === wantLine &&
+        boldSource.includes(wantLine) &&
+        JSON.stringify(runsAfter) === JSON.stringify(runsBefore) &&
+        runsBefore.includes("bold[bold,text=red]") &&
+        runsBefore.includes("more[background=yellow,italic]"),
+      JSON.stringify({ boldLine, runsBefore, runsAfter, sourceHas: boldSource.includes(wantLine) }),
+    )
+
+    // Unit 31A: the last colour of Mod+Shift+H is a value of this machine.
+    // With no stored value and with a broken one, the key does nothing and
+    // the browser runs no action of its own. A pick lasts after a reload,
+    // and Reset all of Page setup keeps it.
+    const lastKey = async (word) => {
+      await selectWord(page, word)
+      // WHY no `once`: the presses of Meta and Shift come first.
+      await page.evaluate(() => {
+        window.__xShiftH = null
+        window.__xShiftHListener = (event) => {
+          if (event.key.toLowerCase() === "h" && event.shiftKey) window.__xShiftH = event.defaultPrevented
+        }
+        window.addEventListener("keydown", window.__xShiftHListener)
+      })
+      await page.keyboard.press(`${MOD}+Shift+h`)
+      await sleep(200)
+      const prevented = await page.evaluate(() => {
+        window.removeEventListener("keydown", window.__xShiftHListener)
+        return window.__xShiftH
+      })
+      return { prevented, spans: (await colorSpans(page)).filter((span) => span.text === word) }
+    }
+    await importDocument(page, "Last Color Check.md", "Last: kappa lambda mu nu xi omicron.\n")
+    await page.evaluate(() => localStorage.removeItem("x-editor.last-color"))
+    await page.reload()
+    await editor(page).waitFor({ timeout: TIMEOUT_MS })
+    await sleep(500)
+    const noValue = await lastKey("kappa")
+    await page.evaluate(() => localStorage.setItem("x-editor.last-color", '{"kind":"text","name":"teal"}'))
+    const brokenValue = await lastKey("lambda")
+    await page.evaluate(() => localStorage.setItem("x-editor.last-color", "{not json"))
+    const brokenText = await lastKey("lambda")
+    await selectWord(page, "mu")
+    await pickFromMenu(page, "background", "purple")
+    const storedPick = await page.evaluate(() => localStorage.getItem("x-editor.last-color"))
+    await page.reload()
+    await editor(page).waitFor({ timeout: TIMEOUT_MS })
+    await sleep(500)
+    const afterReload = await lastKey("nu")
+    await runPalette(page, "Open page setup")
+    await page.locator(".x-page-setup-reset-all").click().catch(() => {})
+    await sleep(200)
+    if (await page.locator(".x-settings-backdrop").isVisible()) await page.locator(".x-settings-close").click()
+    await sleep(200)
+    const afterReset = await lastKey("xi")
+    const storedAfterReset = await page.evaluate(() => localStorage.getItem("x-editor.last-color"))
+    add(
+      "Unit 31A: with no stored last colour, and with a stored name outside the 9 or a broken text, Mod+Shift+H takes the key (default prevented) and colours nothing. A pick from the menu stores {\"kind\":\"background\",\"name\":\"purple\"}, the key applies it after a reload, and Reset all of Page setup keeps it",
+      noValue.prevented === true &&
+        noValue.spans.length === 0 &&
+        brokenValue.prevented === true &&
+        brokenValue.spans.length === 0 &&
+        brokenText.prevented === true &&
+        brokenText.spans.length === 0 &&
+        storedPick === '{"kind":"background","name":"purple"}' &&
+        afterReload.spans.length === 1 &&
+        afterReload.spans[0]?.kind === "background" &&
+        afterReload.spans[0]?.name === "purple" &&
+        afterReset.spans.length === 1 &&
+        afterReset.spans[0]?.name === "purple" &&
+        storedAfterReset === storedPick,
+      JSON.stringify({ noValue, brokenValue, brokenText, storedPick, afterReload, afterReset, storedAfterReset }),
+    )
+
     // The toolbar on one row at the default window width of the desktop app.
     await page.setViewportSize({ width: 1200, height: 800 })
     await sleep(300)
@@ -749,6 +889,22 @@ async function main() {
       `WebKit iPad with touch: a tap on the toolbar button and on "Text color: Red" colours the selected word and keeps it selected, a tap on "Background color: Red" adds the tint, and a tap outside closes the menu`,
       ipadRed.length === 1 && ipadRed[0]?.color === shades.red.light && ipadSelection === "tred" && ipadBackground.length === 1 && ipadBackground[0]?.kind === "background" && ipadClosed === 0,
       JSON.stringify({ ipadRed, ipadSelection, ipadBackground, ipadClosed }),
+    )
+    // Unit 31A: the last colour of the iPad page lasts after a reload. The
+    // last pick of the iPad was the red background.
+    const ipadStored = await ipadPage.evaluate(() => localStorage.getItem("x-editor.last-color"))
+    await ipadPage.reload()
+    await ipadPage.waitForSelector(".milkdown .ProseMirror h1", { timeout: TIMEOUT_MS })
+    await sleep(800)
+    await editor(ipadPage).tap()
+    await selectWord(ipadPage, "tgray")
+    await ipadPage.keyboard.press("Meta+Shift+h")
+    await sleep(300)
+    const ipadKey = (await colorSpans(ipadPage)).filter((span) => span.text === "tgray")
+    add(
+      "WebKit iPad, Unit 31A: the last colour (Background color: Red) is stored on the iPad and applies with Cmd+Shift+H after a reload",
+      ipadStored === '{"kind":"background","name":"red"}' && ipadKey.some((span) => span.kind === "background" && span.name === "red"),
+      JSON.stringify({ ipadStored, ipadKey }),
     )
     const filesStatus = ipadFailed.filter((entry) => entry === "404 /files/status").length
     const otherFailed = ipadFailed.filter((entry) => entry !== "404 /files/status")
