@@ -3364,6 +3364,37 @@ async function runPageSetupAfterRestartCheck(rows, electronApp, before) {
   await page.evaluate(() => localStorage.removeItem("x-editor.page-setup"))
 }
 
+// Unit 31A: the last colour of Mod+Shift+H is a value of this machine.
+// The colour rows of Unit 30D picked the yellow background last. After the
+// restarts of the window size check, the key applies it to a word of a new
+// document, and the stored value is the same.
+async function readLastColorBeforeRestart(page) {
+  return page.evaluate(() => localStorage.getItem("x-editor.last-color"))
+}
+
+async function runLastColorAfterRestartCheck(rows, electronApp, before) {
+  const page = await electronApp.firstWindow()
+  await page.waitForSelector("#editor-root .milkdown", { state: "attached", timeout: WINDOW_READY_TIMEOUT_MS })
+  const stored = await page.evaluate(() => localStorage.getItem("x-editor.last-color"))
+  await newTitledDocument(page, "Verify Last Color", "lastone lasttwo end")
+  await selectWordInEditor(page, "lasttwo")
+  await page.keyboard.press(`${MOD_KEY}+Shift+h`)
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  const spans = await page.evaluate(() =>
+    [...document.querySelectorAll("#editor-root .ProseMirror [data-text-color], #editor-root .ProseMirror [data-background-color]")].map((span) => ({
+      text: span.textContent,
+      kind: span.hasAttribute("data-text-color") ? "text" : "background",
+      name: span.getAttribute("data-text-color") ?? span.getAttribute("data-background-color"),
+    })),
+  )
+  addResult(
+    rows,
+    `Colored text: the last colour stays after a restart of the app, and ${MOD_KEY === "Meta" ? "Cmd" : "Ctrl"}+Shift+H applies the yellow background to a word of a new document (Unit 31A)`,
+    before === '{"kind":"background","name":"yellow"}' && stored === before && spans.length === 1 && spans[0]?.text === "lasttwo" && spans[0]?.kind === "background" && spans[0]?.name === "yellow",
+    `stored before the restart=${before}, after=${stored}, spans=${JSON.stringify(spans)}`,
+  )
+}
+
 // Unit 28B: the mode is a setting of the machine. This runs before the
 // restart of the window size check.
 async function setViewModeBeforeRestart(page) {
@@ -5898,6 +5929,8 @@ async function main() {
     const viewModeBefore = await setViewModeBeforeRestart(page)
     // Unit 28C: Page setup before the restarts below.
     const pageSetupBefore = await setPageSetupBeforeRestart(page)
+    // Unit 31A: the last colour before the restarts below.
+    const lastColorBefore = await readLastColorBeforeRestart(page)
     // Unit 24A, D1: last, because it quits the app and starts it again.
     const aboutBefore = fakeDrive.state.requests.filter((request) => request.path === "/drive/v3/about").length
     electronApp = await runWindowBoundsCheck(rows, electronApp, launchApp, electronUserDataDir)
@@ -5905,6 +5938,7 @@ async function main() {
     await runLoginAfterRestartCheck(rows, { fakeDrive, userDataDir: electronUserDataDir, aboutBefore })
     await runViewModeAfterRestartCheck(rows, electronApp, viewModeBefore)
     await runPageSetupAfterRestartCheck(rows, electronApp, pageSetupBefore)
+    await runLastColorAfterRestartCheck(rows, electronApp, lastColorBefore)
 
     print(formatTable(rows))
     print("")
