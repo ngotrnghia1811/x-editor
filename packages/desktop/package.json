@@ -1,7 +1,7 @@
 {
   "name": "@x-editor/desktop",
   "private": true,
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Markdown editor that syncs your documents between your own machines",
   "author": "you",
   "desktopName": "x-editor.desktop",

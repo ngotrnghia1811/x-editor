@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.2.1 - 2026-10-09
+
+A small release of unit 31A, from the choices of the user after 1.2.0. The
+code blocks use the code font of the theme. Bold stays in one piece around a
+color. Page setup has a Marker gap, and this machine keeps the last color.
+
+### Editor
+
+- Change: the code blocks use the code font of the theme, the same font as inline code, with every list of Page setup at **Document theme**. Before, the lines and the line numbers of a code block used the plain monospace font of the browser. A **Code font** of Page setup still wins.
+- Fix: bold, italic, strikethrough, a highlight, and a link stay in one piece around a text color or a background color in the saved Markdown. Before, a color and bold that started on the same word saved as `<span style="color: red">**x**</span> **bold**`. Now the file has `**<span style="color: red">x</span> bold**`. When a color and a format overlap and neither holds the other, the color span splits in two, and the format stays in one piece.
+- New: **Marker gap** in Page setup, with **−** and **+**: 0.20 em to 1.00 em in steps of 0.05 em, for this machine. The default 0.30 em gives the look of 1.2.0. The gap applies to the dots, the numbers, the checkboxes, and the toggle arrows, and the guides and the fold arrows move with it. **Reset all** resets it.
+- Change: this machine keeps the last color of `Mod+Shift+H` after a reload and a restart. It does not go to the other machines or into the document. **Reset all** of Page setup keeps it. With no last color, the key still does nothing.
+
+### Tooling
+
+- `verify-page-browser` has rows for the Marker gap at the default, at 0.20 em, and at 1.00 em in the three guide modes and in print, and for the code font in the 14 themes (38 rows).
+- `verify-colors-browser` has rows for bold and a color typed in a real editor and for the stored last color, in Chromium and in the WebKit iPad profile (24 rows).
+- `verify-desktop` has a row for the last color after a restart of the app (157 rows).
+
 ## 1.2.0 - 2026-10-08
 
 The third release. It collects round 30, units 30A to 30D, since 1.1.0
