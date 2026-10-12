@@ -9,7 +9,7 @@ an extra copy of the hub data, but only when you turn it on.
 
 ![The editor with a document, the document list, and the toolbar](docs/images/first-document.png)
 
-Version 1.2.0. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
+Version 1.2.1. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
 
 ## Features
 
@@ -22,7 +22,7 @@ Version 1.2.0. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
   - Folds: fold a heading with its section, or a list item with its sub-items. The folds belong to each machine and stay after a restart.
   - A toggle block: a title line and a body that opens and closes. The Markdown is `<details>` with `<summary>`.
   - Indent guides in nested lists, in toggle blocks, in code blocks, and in the Markdown source, in three modes: under the parent markers, a grid inside the indents, or page rulers.
-  - Page setup for each machine: page width, side margins, font size, line spacing, paragraph spacing, and letter spacing, and a Color theme, a Text font, and a Code font for every document.
+  - Page setup for each machine: page width, side margins, font size, line spacing, paragraph spacing, letter spacing, and the gap after a list marker, and a Color theme, a Text font, and a Code font for every document.
   - Colored text and colored background, like Notion: 9 colors from the toolbar menu, with shades for each theme. The Markdown keeps an HTML `<span>`.
   - Focus mode.
   - Paste as plain text, and a Copy button on each code block.
@@ -414,12 +414,14 @@ document. `Mod+P`, then **Open page setup**, opens it.
 - **Line spacing**: 1.00 to 2.40.
 - **Paragraph spacing**: 0 px to 24 px above and below each paragraph.
 - **Letter spacing**: -0.05 em to 0.20 em.
-- The list markers follow the font size and the line spacing. The dot, the number, the checkbox, and the toggle arrow sit on the first line of their text, about one space before it.
+- **Marker gap**: 0.20 em to 1.00 em, 0.30 em by default, in steps of 0.05 em. It is the space between the dot, the number, the checkbox, or the toggle arrow and its text. The guides and the fold arrows move with it. In **Grid inside indents** and **Page rulers**, the gap stops where the marker keeps its room on the guide step.
+- The list markers follow the font size and the line spacing. The dot, the number, the checkbox, and the toggle arrow sit on the first line of their text, one marker gap before it.
 - Each slider has a **−** and a **+** button beside it. One press moves the slider one step. A button is off at the end of the range.
 - Each field shows its value and has **Reset**. **Reset all**, or the palette command **Reset page setup**, gives back the defaults. The defaults give the look of the theme of the document.
 - **Fonts and colors**: **Color theme** (the colors of one of the 14 themes), **Text font** (14 fonts, one from each theme), and **Code font** (SF Mono, Menlo, Consolas, Ubuntu Mono, DejaVu Sans Mono, and Liberation Mono). Each list starts with **Document theme**. With **Document theme**, the `theme:` line of the document decides, as before. A pick applies to every document on this machine and wins over the theme of the document. The other machines keep their own choice, and the file does not change.
   - Each font keeps the fallback fonts of its theme, so macOS, Ubuntu, and the iPad show a close match. A sample line under each list shows the pick in its font or in its colors.
   - The Text font reaches the text, the headings, the title, and the line numbers. The Code font reaches the code blocks, the Markdown source, and the version history.
+  - With **Document theme**, the code blocks use the code font of the theme, the same font as inline code. Before 1.2.1, the code blocks used the plain monospace font of the browser.
   - While **Color theme** is not **Document theme**, the toolbar shows **Page setup:** and the name of the colors in the place of its theme list. **Settings**, then **Theme**, still changes the theme of the document, for the fonts on this machine and for the other machines.
 
   ![The Fonts and colors block of Page setup](docs/images/page-setup-fonts.png)
@@ -445,7 +447,7 @@ gray, brown, orange, yellow, green, blue, purple, pink, and red.
 
 - A pick colors the selection, and the selection stays. **Default** removes the color of its column. With no selection, the color applies to the text that you type next.
 - Text can have one text color and one background color at the same time.
-- `Mod+Shift+H` applies the last color of the menu again.
+- `Mod+Shift+H` applies the last color of the menu again. This machine keeps the last color after a reload and a restart. It does not go to the other machines or into the document, and **Reset all** of Page setup keeps it. With no last color yet, the key does nothing.
 - The menu works with the keyboard: the arrow keys move, Enter picks, and Escape closes. On the iPad, tap the button and an entry.
 - `Mod+P` has a row for each color, for example **Text color: Blue** and **Background color: Default**.
 - x-editor shows a muted shade of each color, with a light set and a dark set. The shades follow the theme of the document, or the **Color theme** of Page setup. The highlight `==text==` stays as it is.
@@ -459,6 +461,16 @@ The Markdown file keeps each color as an HTML span with a CSS color name:
 <span style="background-color: yellow">yellow background</span>
 <span style="color: red"><span style="background-color: yellow">both</span></span>
 ```
+
+Bold, italic, strikethrough, a highlight, and a link stay in one piece around
+a color span. A format that goes on past the color stays outside the span:
+
+```markdown
+**<span style="color: red">bold</span> and more bold**
+```
+
+When a color starts inside a format and ends after it, x-editor splits the
+color span in two, not the format.
 
 Typora and Obsidian show these colors. GitHub shows the plain text. The
 Markdown source and Side by side show the raw span. x-editor reads a span with
@@ -564,7 +576,7 @@ heading, `- ` for a list, `> ` for a quote, or `**text**` for bold.
 - On Ubuntu, the spellcheck needs one download of the dictionary from Google. With no network at the first use, the red lines show after the next start with a network.
 - The print sheet of a browser can add its own header and footer. Turn them off in the print sheet.
 - GitHub and other tools with no HTML show colored text as plain text.
-- When a color and bold start on the same word and the bold goes on further, the saved Markdown splits the bold in two, for example `<span style="color: red">**x**</span> **bold**`. The look and the text stay the same.
+- When a color and a format overlap and neither holds the other, the saved Markdown splits the color span in two, for example `<span style="color: red">a</span> **<span style="color: red">b</span> c**`. Inside a word, for example a bold and colored second letter, the format goes inside the span and can split. The look and the text stay the same.
 - The print sheet of a browser leaves out background colors when its option for backgrounds is off.
 
 ## More documentation
