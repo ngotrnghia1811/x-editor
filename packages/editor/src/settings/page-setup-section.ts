@@ -8,6 +8,7 @@ import { createSliderStepControl } from "./slider-step"
 // letter spacing of this machine, for all documents. Each field shows its
 // value and has its own Reset. "Reset all" gives back the look of before.
 // Unit 30A: a "-" and a "+" button beside each slider (`slider-step.ts`).
+// Unit 31A: the Marker gap, the space between a list marker and its text.
 // `extraRows` lets another setting of the same kind add its rows (the
 // indent guides, `indent-guides/indent-guides.ts`).
 
@@ -39,7 +40,7 @@ export function createPageSetupSection(options: PageSetupSectionOptions): Settin
 
   const note = document.createElement("p")
   note.className = "x-settings-note"
-  note.textContent = "Page setup and the indent guides apply to this machine only, for every document. The font size applies to the Markdown source too. The defaults of the six fields give the look of the theme."
+  note.textContent = "Page setup and the indent guides apply to this machine only, for every document. The font size applies to the Markdown source too. The defaults of the seven fields give the look of the theme."
   root.append(note)
 
   const paints: Array<() => void> = []

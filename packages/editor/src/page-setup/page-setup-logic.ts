@@ -9,7 +9,7 @@
 
 export const PAGE_SETUP_STORAGE_KEY = "x-editor.page-setup"
 
-export type PageSetupField = "pageWidth" | "sideMargin" | "fontSize" | "lineSpacing" | "paragraphSpacing" | "letterSpacing"
+export type PageSetupField = "pageWidth" | "sideMargin" | "fontSize" | "lineSpacing" | "paragraphSpacing" | "letterSpacing" | "markerGap"
 
 export interface PageSetupFieldSpec {
   readonly field: PageSetupField
@@ -89,6 +89,21 @@ export const PAGE_SETUP_FIELDS: readonly PageSetupFieldSpec[] = [
     format: (value) => `${value.toFixed(2)} em`,
     hint: "The space between the letters of the text, as a part of the font size.",
   },
+  // Unit 31A: the user chose a slider for the gap of 30A (0.3em, about one
+  // space) on 2026-10-08. The range goes from a thin gap to about three
+  // spaces, in steps of half a tenth of the font size. WHY not below 0.2em:
+  // in "Page rulers" a ruler of 1 px stands in the middle of the gap, and
+  // at 0.1em it came 0.3 px from the first letter of a list item.
+  {
+    field: "markerGap",
+    label: "Marker gap",
+    min: 0.2,
+    max: 1,
+    step: 0.05,
+    fallback: 0.3,
+    format: (value) => `${value.toFixed(2)} em`,
+    hint: "The space between the marker of a list item (a dot, a number, or a checkbox) or the arrow of a toggle and its text.",
+  },
 ]
 
 export type PageSetup = Partial<Record<PageSetupField, number>> & {
@@ -167,8 +182,8 @@ export interface PageSetupStyle {
 
 // Every property and class that `pageSetupStyle` can set, so the page can
 // take away the ones of an older setup.
-export const PAGE_SETUP_PROPERTIES = ["--x-page-width", "--x-side-margin", "--x-font-size", "--x-line-height", "--x-paragraph-spacing", "--x-letter-spacing"] as const
-export const PAGE_SETUP_CLASSES = ["x-page-width", "x-page-side-margin", "x-page-paragraph-spacing", "x-page-letter-spacing"] as const
+export const PAGE_SETUP_PROPERTIES = ["--x-page-width", "--x-side-margin", "--x-font-size", "--x-line-height", "--x-paragraph-spacing", "--x-letter-spacing", "--x-page-marker-gap"] as const
+export const PAGE_SETUP_CLASSES = ["x-page-width", "x-page-side-margin", "x-page-paragraph-spacing", "x-page-letter-spacing", "x-page-marker-gap"] as const
 
 export function pageSetupStyle(setup: PageSetup): PageSetupStyle {
   const normal = normalizePageSetup(setup)
@@ -196,6 +211,13 @@ export function pageSetupStyle(setup: PageSetup): PageSetupStyle {
   if (normal.letterSpacing !== undefined) {
     properties["--x-letter-spacing"] = `${normal.letterSpacing}em`
     classes.push("x-page-letter-spacing")
+  }
+  // WHY a property of its own: the list rules of `style.css` set
+  // `--x-marker-gap` on `.milkdown`, nearer to the text than `<html>`.
+  // The class rule of `page-setup.css` copies this value there.
+  if (normal.markerGap !== undefined) {
+    properties["--x-page-marker-gap"] = `${normal.markerGap}em`
+    classes.push("x-page-marker-gap")
   }
   return { properties, classes }
 }

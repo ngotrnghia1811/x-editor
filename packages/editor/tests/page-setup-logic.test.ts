@@ -16,7 +16,7 @@ import {
 // and `page-setup.ts`).
 
 describe("the fields", () => {
-  it("has the six fields that the user named, with safe ranges", () => {
+  it("has the six fields that the user named and the Marker gap of Unit 31A, with safe ranges", () => {
     expect(PAGE_SETUP_FIELDS.map((spec) => `${spec.field}:${spec.min}-${spec.max}`)).toEqual([
       "pageWidth:560-1400",
       "sideMargin:0-96",
@@ -24,7 +24,24 @@ describe("the fields", () => {
       "lineSpacing:1-2.4",
       "paragraphSpacing:0-24",
       "letterSpacing:-0.05-0.2",
+      "markerGap:0.2-1",
     ])
+  })
+
+  it("gives the Marker gap a default of 0.3em, the gap of Unit 30A, in steps of 0.05em", () => {
+    const spec = PAGE_SETUP_FIELDS.find((candidate) => candidate.field === "markerGap")
+    expect(spec?.fallback).toBe(0.3)
+    expect(spec?.step).toBe(0.05)
+    expect(spec?.format(0.45)).toBe("0.45 em")
+    expect(clampField("markerGap", 0.33)).toBe(0.35)
+    expect(clampField("markerGap", 0)).toBe(0.2)
+    expect(clampField("markerGap", 3)).toBe(1)
+    expect(pageSetupStyle({ markerGap: 0.3 })).toEqual({ properties: {}, classes: [] })
+    expect(pageSetupStyle({ markerGap: 0.6 })).toEqual({ properties: { "--x-page-marker-gap": "0.6em" }, classes: ["x-page-marker-gap"] })
+    expect(parseStoredPageSetup('{"markerGap":0.3}')).toEqual({})
+    expect(parseStoredPageSetup('{"markerGap":"0.5"}')).toEqual({})
+    expect(parseStoredPageSetup('{"markerGap":0.15}')).toEqual({ markerGap: 0.2 })
+    expect(parseStoredPageSetup('{"markerGap":0.65}')).toEqual({ markerGap: 0.65 })
   })
 
   it("keeps a value in its range and on its step", () => {
@@ -39,7 +56,7 @@ describe("the fields", () => {
 
 describe("the defaults", () => {
   it("sets nothing on the page for a field at its default, so the page looks as before", () => {
-    const style = pageSetupStyle({ pageWidth: 840, sideMargin: 16, paragraphSpacing: 4, letterSpacing: 0 })
+    const style = pageSetupStyle({ pageWidth: 840, sideMargin: 16, paragraphSpacing: 4, letterSpacing: 0, markerGap: 0.3 })
     expect(style.properties).toEqual({})
     expect(style.classes).toEqual([])
     expect(isDefaultPageSetup({ pageWidth: 840 })).toBe(true)
@@ -47,7 +64,7 @@ describe("the defaults", () => {
   })
 
   it("sets the theme values for the font size and the line spacing, and a class for each other field", () => {
-    const style = pageSetupStyle({ fontSize: 18, lineSpacing: 1.6, pageWidth: 1000, sideMargin: 40, paragraphSpacing: 10, letterSpacing: 0.02 })
+    const style = pageSetupStyle({ fontSize: 18, lineSpacing: 1.6, pageWidth: 1000, sideMargin: 40, paragraphSpacing: 10, letterSpacing: 0.02, markerGap: 0.5 })
     expect(style.properties).toEqual({
       "--x-font-size": "18px",
       "--x-line-height": "1.6",
@@ -55,6 +72,7 @@ describe("the defaults", () => {
       "--x-side-margin": "40px",
       "--x-paragraph-spacing": "10px",
       "--x-letter-spacing": "0.02em",
+      "--x-page-marker-gap": "0.5em",
     })
     expect([...style.classes].sort()).toEqual([...PAGE_SETUP_CLASSES].sort())
     expect(pageSetupStyle({ pageWidth: 700, fullWidth: true }).properties["--x-page-width"]).toBe("none")
@@ -91,18 +109,19 @@ describe("the setting", () => {
     const setting = createPageSetupSetting(page.options)
     const seen: string[] = []
     setting.subscribe((setup) => seen.push(JSON.stringify(setup)))
-    setting.set({ fontSize: 20, paragraphSpacing: 8 })
+    setting.set({ fontSize: 20, paragraphSpacing: 8, markerGap: 0.75 })
     expect(page.properties.get("--x-font-size")).toBe("20px")
     expect(page.classes.has("x-page-paragraph-spacing")).toBe(true)
-    expect(page.data.get(PAGE_SETUP_STORAGE_KEY)).toBe('{"fontSize":20,"paragraphSpacing":8}')
+    expect(page.properties.get("--x-page-marker-gap")).toBe("0.75em")
+    expect(page.data.get(PAGE_SETUP_STORAGE_KEY)).toBe('{"fontSize":20,"paragraphSpacing":8,"markerGap":0.75}')
     // A second setting reads the same machine value, as after a restart.
     const again = createPageSetupSetting(page.options)
-    expect(again.get()).toEqual({ fontSize: 20, paragraphSpacing: 8 })
+    expect(again.get()).toEqual({ fontSize: 20, paragraphSpacing: 8, markerGap: 0.75 })
     setting.reset()
     expect(page.properties.size).toBe(0)
     expect(page.classes.size).toBe(0)
     expect(page.data.has(PAGE_SETUP_STORAGE_KEY)).toBe(false)
-    expect(seen).toEqual(['{"fontSize":20,"paragraphSpacing":8}', "{}"])
+    expect(seen).toEqual(['{"fontSize":20,"paragraphSpacing":8,"markerGap":0.75}', "{}"])
   })
 
   it("keeps working with blocked storage", () => {

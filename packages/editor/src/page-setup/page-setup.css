@@ -46,6 +46,25 @@ html.x-page-letter-spacing #editor-root .milkdown .ProseMirror :is(code, pre, .c
   letter-spacing: normal;
 }
 
+/* Unit 31A: the Marker gap. The list markers, the arrow of a toggle, the
+   guides of the nested lists, and the page rulers read `--x-marker-gap`
+   (`style.css`, `folding/folding.css`, `indent-guides/indent-guides.css`),
+   so they all follow. */
+html.x-page-marker-gap #editor-root .milkdown {
+  --x-marker-gap: var(--x-page-marker-gap);
+}
+
+/* In "Grid inside indents" and "Page rulers", one guide step holds the
+   marker column and the gap (`indent-guides/indent-guides.css`), so the
+   text of each level starts on a step. WHY the limit: a gap that takes the
+   whole step leaves no column, and the markers cross the guide of their
+   level. The column keeps at least 0.75em, the width of a number such as
+   "1.", so a larger gap stops at that point. With a step of 4 spaces of a
+   16 px font, that is about the default gap of 0.3em. */
+html.x-page-marker-gap:is(.x-guides-grid, .x-guides-rulers) #editor-root .milkdown {
+  --x-marker-gap: min(var(--x-page-marker-gap), calc(var(--x-guide-unit, 1.5em) - 0.75em));
+}
+
 /* The rows of the Page setup section of Settings. */
 .x-page-setup-row {
   display: grid;

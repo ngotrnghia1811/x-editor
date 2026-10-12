@@ -59,9 +59,12 @@
    guide of the toggle there, so its arrow moves the same way. In the grid
    mode each level is one guide step wide, and the guides are on the
    steps, so the centre is 1.5 steps left of the item. `fold-plugin.ts`
-   reads the place of the arrow for a press. */
+   reads the place of the arrow for a press. Unit 31A: the centre is 1em
+   plus the marker gap left of the item (1.3em at the default gap of
+   0.3em), so the arrow keeps its space to the guide of its parent at every
+   Marker gap of Page setup. */
 #editor-root .ProseMirror :is(.milkdown-list-item-block, .x-toggle) :where(.milkdown-list-item-block).x-foldable::before {
-  left: calc(-1.3em - 11px);
+  left: calc(-1em - var(--x-marker-gap) - 11px);
 }
 
 html.x-guides-grid #editor-root .ProseMirror :is(.milkdown-list-item-block, .x-toggle) :where(.milkdown-list-item-block).x-foldable::before {
