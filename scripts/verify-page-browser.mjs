@@ -18,9 +18,15 @@
 // the Markdown source, the note in the place of the toolbar theme list, the
 // hint of the theme picker, a reload, the fallback to the theme: line, the
 // print sheet, and Reset all).
+// Unit 31A rows in Chromium: the Marker gap of Page setup (the default
+// with nothing on the page and the same computed style after + and -, the
+// markers, the guides of the three modes, the fold arrows, and the print
+// at 0.20em and 1.00em, a reload, and Reset all), and the code font of the
+// theme in the code blocks (the lines, the line numbers, the indent marks,
+// and the rulers in all 14 themes, and a picked Code font that wins).
 // WebKit rows, iPad Pro 11 profile: the markers at the default and at the
-// largest setup, the grid mode, the three lists of Unit 30C, and no console
-// error.
+// largest setup, the grid mode, the three lists of Unit 30C, the Marker gap
+// and the code font of Unit 31A, and no console error.
 //
 // The measures: the centre of a dot against the middle of the x-height of
 // the first line (the baseline less half the x-height, from the metrics of
@@ -468,6 +474,147 @@ const near = (a, b, tolerance = 1) => a !== null && b !== null && Math.abs(a - b
 // Unit 30C: the document of the Color theme, Text font, and Code font rows.
 const FONTS_MD = ["---", "theme: default", "---", "", "# Fonts heading", "", "fonts paragraph text", "", "- fonts item", "", "```js", "const fonts = 1", "```", "", "<details>", "<summary>Fonts toggle</summary>", "", "fonts body", "", "</details>", ""].join("\n")
 
+// Unit 31A: a document with inline code and a code block with indents,
+// for the code font rows.
+const CODE_MD = ["Inline `code span` here", "", "```js", "function a() {", "    if (x) {", "        y()", "    }", "}", "```", ""].join("\n")
+
+// Unit 31A: sets the Marker gap with the slider of Page setup: "Home" for
+// the min, "End" for the max, or a number of presses on "+" and "-".
+async function setMarkerGap(page, key) {
+  await openPageSetup(page)
+  const slider = page.locator("#x-page-setup-markerGap")
+  await slider.focus()
+  await page.keyboard.press(key)
+  await sleep(150)
+  const value = Number(await slider.inputValue())
+  await closeSettings(page)
+  await sleep(250)
+  return value
+}
+
+// Runs in the page: a short sum of the computed style of every element and
+// pseudo element of the editor, and their count. Two equal sums mean the
+// same look.
+function editorStyleSum() {
+  let hash = 2166136261
+  let count = 0
+  const feed = (text) => {
+    for (let index = 0; index < text.length; index += 1) {
+      hash ^= text.charCodeAt(index)
+      hash = Math.imul(hash, 16777619) >>> 0
+    }
+  }
+  for (const element of document.querySelectorAll("#editor-root *")) {
+    for (const pseudo of [null, "::before", "::after"]) {
+      const style = getComputedStyle(element, pseudo)
+      if (pseudo && style.content === "none") continue
+      count += 1
+      const values = []
+      for (let index = 0; index < style.length; index += 1) values.push(`${style[index]}:${style.getPropertyValue(style[index])}`)
+      feed(values.sort().join(";"))
+    }
+  }
+  return { hash, count }
+}
+
+// Runs in the page: the facts of the first code block for the code font of
+// Unit 31A. The font of the lines, the line numbers, and inline code, the
+// code font of the theme, each line number against its line, each indent
+// mark against its column, and the step of the rulers in the code.
+function codeBlockFacts() {
+  const round = (value) => Math.round(value * 100) / 100
+  const block = document.querySelector("#editor-root .milkdown-code-block")
+  if (!block) return null
+  const lines = [...block.querySelectorAll(".cm-line")]
+  const numbers = [...block.querySelectorAll(".cm-lineNumbers .cm-gutterElement")].filter((element) => element.textContent.trim() !== "" && element.getBoundingClientRect().height > 0)
+  const advance = (() => {
+    const probe = document.createElement("span")
+    probe.textContent = "0".repeat(10)
+    lines[0].appendChild(probe)
+    const width = probe.getBoundingClientRect().width / 10
+    probe.remove()
+    return width
+  })()
+  const textRect = (element) => {
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+    for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+      const at = text.textContent.search(/\S/)
+      if (at < 0) continue
+      const range = document.createRange()
+      range.setStart(text, at)
+      range.setEnd(text, at + 1)
+      return range.getBoundingClientRect()
+    }
+    return null
+  }
+  const pairs = lines.map((line, index) => {
+    const number = numbers[index]
+    if (!number) return { line: index + 1, number: null }
+    const a = line.getBoundingClientRect()
+    const b = number.getBoundingClientRect()
+    const ta = textRect(line)
+    const tb = textRect(number)
+    return { line: index + 1, top: round(b.top - a.top), height: round(b.height - a.height), bottom: ta && tb ? round(tb.bottom - ta.bottom) : null }
+  })
+  // Each indent mark is the character at a step: its left edge against the
+  // left edge of its column.
+  const marks = []
+  for (const line of lines) {
+    const content = line.getBoundingClientRect().left + Number.parseFloat(getComputedStyle(line).paddingLeft)
+    let column = 0
+    const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT)
+    for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+      const mark = text.parentElement?.closest(".cm-x-indent-guide")
+      if (mark) marks.push({ column, off: round(mark.getBoundingClientRect().left - (content + column * advance)) })
+      column += text.textContent.length
+    }
+  }
+  const lineStyle = getComputedStyle(lines[0])
+  const inline = document.querySelector("#editor-root .ProseMirror p code")
+  return {
+    lineFont: lineStyle.fontFamily,
+    numberFont: numbers[0] ? getComputedStyle(numbers[0]).fontFamily : null,
+    inlineFont: inline ? getComputedStyle(inline).fontFamily : null,
+    themeCode: getComputedStyle(document.documentElement).getPropertyValue("--x-font-family-code").trim(),
+    advance: round(advance),
+    pairs,
+    marks,
+    rulerStep: lineStyle.backgroundImage.includes("conic-gradient") ? round(Number.parseFloat(lineStyle.backgroundSize)) : null,
+  }
+}
+
+// Unit 31A: waits up to 3 s until the line numbers of the first code block
+// have the heights of their lines, and gives the wait in ms, or null.
+// CodeMirror sets the height of each number at its next measure of the
+// lines. WHY the resize event: while the editor has the focus, a change of
+// the theme in the toolbar does not start that measure, so the numbers keep
+// the heights of the theme before (the same in the build of 0efdb9a, which
+// had plain monospace). The next resize, scroll, or key starts it. The
+// event asks for that measure, so the row checks the place of the numbers
+// in the new font.
+async function settleCodeNumbers(page) {
+  const start = Date.now()
+  await page.evaluate(() => window.dispatchEvent(new Event("resize")))
+  try {
+    await page.waitForFunction(
+      () => {
+        const block = document.querySelector("#editor-root .milkdown-code-block")
+        const lines = [...(block?.querySelectorAll(".cm-line") ?? [])]
+        const numbers = [...(block?.querySelectorAll(".cm-lineNumbers .cm-gutterElement") ?? [])].filter((element) => element.textContent.trim() !== "" && element.getBoundingClientRect().height > 0)
+        return lines.length > 0 && numbers.length === lines.length && lines.every((line, index) => Math.abs(line.getBoundingClientRect().height - numbers[index].getBoundingClientRect().height) <= 0.5)
+      },
+      null,
+      { timeout: 3000, polling: 50 },
+    )
+    return Date.now() - start
+  } catch {
+    return null
+  }
+}
+
+// Two font stacks name the same fonts in the same order.
+const sameStack = (a, b) => (a ?? "").replace(/["']/g, "").replace(/\s*,\s*/g, ",").trim() === (b ?? "").replace(/["']/g, "").replace(/\s*,\s*/g, ",").trim()
+
 // Runs in the page: the computed fonts and colours of the parts that the
 // Color theme, the Text font, and the Code font of Page setup reach, and the
 // state of the theme list of the toolbar.
@@ -650,10 +797,17 @@ async function main() {
       ["lineSpacing", "line spacing"],
       ["paragraphSpacing", "paragraph spacing"],
       ["letterSpacing", "letter spacing"],
+      ["markerGap", "marker gap"],
     ]
     const buttonFacts = []
     for (const [field, label] of sliderFields) {
       const slider = page.locator(`#x-page-setup-${field}`)
+      // A build with no slider of this field fails the row, and the check
+      // goes on (the build of 0efdb9a has no Marker gap).
+      if ((await slider.count()) === 0) {
+        buttonFacts.push({ field, missing: true })
+        continue
+      }
       const decrease = page.getByRole("button", { name: `Decrease ${label}`, exact: true })
       const increase = page.getByRole("button", { name: `Increase ${label}`, exact: true })
       const step = Number(await slider.getAttribute("step"))
@@ -700,8 +854,8 @@ async function main() {
     await page.getByRole("button", { name: "Decrease guide opacity", exact: true }).click()
     const opacityDown = await opacitySlider.inputValue()
     add(
-      'Each slider of Page setup (the six fields and the guide opacity) has a "-" and a "+" button with a name, one press moves one step, the "+" is off at the max and the "-" at the min',
-      buttonFacts.length === 6 && buttonFacts.every((fact) => fact.up === 1 && fact.down === 0 && fact.atMax.increase && !fact.atMax.decrease && fact.atMin.decrease && !fact.atMin.increase) && opacityUp === "26" && opacityDown === "24",
+      'Each slider of Page setup (the six fields, the Marker gap of Unit 31A, and the guide opacity) has a "-" and a "+" button with a name, one press moves one step, the "+" is off at the max and the "-" at the min',
+      buttonFacts.length === 7 && buttonFacts.every((fact) => fact.up === 1 && fact.down === 0 && fact.atMax.increase && !fact.atMax.decrease && fact.atMin.decrease && !fact.atMin.increase) && opacityUp === "26" && opacityDown === "24",
       `${JSON.stringify(buttonFacts)}, opacity ${opacityUp} then ${opacityDown}`,
     )
     add(
@@ -898,6 +1052,323 @@ async function main() {
       "The fold arrow of a list item in an open toggle body, and of its nested item, keeps at least 2 px from the guide of the toggle and of each list around it",
       toggleArrowGaps.length === 2 && toggleArrowGaps.every((row) => row.gap !== null && row.gap >= 2),
       JSON.stringify(toggleArrowGaps),
+    )
+
+    // WHY the try: a build with no Marker gap (0efdb9a) fails these rows,
+    // and the code font rows below still run.
+    try {
+      // 20. Unit 31A: the Marker gap of Page setup. At the default (0.30em)
+      // the page gets no class and no property, and a press on "+" then on
+      // "-" gives back the same computed style of the whole editor.
+      await importDocument(page, "Gap check.md", DOC_MD)
+      await setToggle(page, true)
+      const gapStartRows = await page.evaluate(measureMarkers, GAP_EM)
+      await openPageSetup(page)
+      // WHY with the panel open: the focus of the editor changes its class,
+      // so each sum of this unit is taken in the same state.
+      const gapStart = await page.evaluate(editorStyleSum)
+      const gapRow = await page.evaluate(() => {
+        const row = document.querySelector(".x-page-setup-row[data-field='markerGap']")
+        return {
+          label: row?.querySelector("label")?.textContent,
+          value: row?.querySelector("output")?.textContent,
+          slider: (() => {
+            const input = row?.querySelector("input[type=range]")
+            return input ? [input.min, input.max, input.step, input.value] : null
+          })(),
+          reset: row?.querySelector(".x-page-setup-reset")?.disabled,
+          classes: document.documentElement.className,
+          style: document.documentElement.getAttribute("style") ?? "",
+        }
+      })
+      await page.locator(".x-page-setup-row[data-field='markerGap']").scrollIntoViewIfNeeded()
+      await page.locator(".x-settings").first().screenshot({ path: path.join(outDir, "page-setup-marker-gap.png") })
+      await page.getByRole("button", { name: "Increase marker gap", exact: true }).click()
+      await sleep(150)
+      const gapUp = await page.evaluate(() => ({ value: document.querySelector(".x-page-setup-row[data-field='markerGap'] output")?.textContent, property: document.documentElement.style.getPropertyValue("--x-page-marker-gap"), on: document.documentElement.classList.contains("x-page-marker-gap"), stored: localStorage.getItem("x-editor.page-setup") }))
+      await page.getByRole("button", { name: "Decrease marker gap", exact: true }).click()
+      await sleep(150)
+      const gapDown = await page.evaluate(() => ({ value: document.querySelector(".x-page-setup-row[data-field='markerGap'] output")?.textContent, property: document.documentElement.style.getPropertyValue("--x-page-marker-gap"), on: document.documentElement.classList.contains("x-page-marker-gap"), stored: localStorage.getItem("x-editor.page-setup") }))
+      await sleep(200)
+      const gapBack = await page.evaluate(editorStyleSum)
+      await closeSettings(page)
+      add(
+        "Unit 31A: Page setup has a Marker gap slider (0.20 to 1.00 em in steps of 0.05) at 0.30 em, with nothing on the page at the default. A press on + gives 0.35 em on the page and in the stored value, a press on - gives 0.30 em back, and the computed style of every element of the editor is the same as before",
+        gapRow.label === "Marker gap" &&
+          gapRow.value === "0.30 em" &&
+          JSON.stringify(gapRow.slider) === JSON.stringify(["0.2", "1", "0.05", "0.3"]) &&
+          gapRow.reset === true &&
+          !gapRow.classes.includes("x-page-marker-gap") &&
+          gapRow.style === "" &&
+          gapUp.value === "0.35 em" &&
+          gapUp.property === "0.35em" &&
+          gapUp.on &&
+          gapUp.stored === '{"markerGap":0.35}' &&
+          gapDown.value === "0.30 em" &&
+          gapDown.property === "" &&
+          !gapDown.on &&
+          gapDown.stored === null &&
+          gapBack.hash === gapStart.hash &&
+          gapBack.count === gapStart.count &&
+          badRows(gapStartRows).length === 0,
+        `row ${JSON.stringify(gapRow)}, after + ${JSON.stringify(gapUp)}, after - ${JSON.stringify(gapDown)}, style sum ${gapStart.hash} of ${gapStart.count} then ${gapBack.hash} of ${gapBack.count}`,
+      )
+
+      // 21. The markers at the min and the max, at 16 px and at 24 px with
+      // 2.40, in the default guide mode.
+      const gapSizes = []
+      const gapGuides = {}
+      for (const [key, want] of [
+        ["Home", 0.2],
+        ["End", 1],
+      ]) {
+        const value = await setMarkerGap(page, key)
+        for (const [size, spacing] of [
+          [null, null],
+          [24, 2.4],
+          [12, 1],
+        ]) {
+          await setSize(page, size, spacing)
+          for (const row of await page.evaluate(measureMarkers, value)) gapSizes.push({ gap: value, want, size: size ?? "theme", ...row })
+        }
+        await setSize(page, null, null)
+        gapGuides[want] = { facts: await page.evaluate(guideFacts), arrows: await page.evaluate(arrowGuideGaps) }
+        await docShot(`marker-gap-${want.toFixed(2)}.png`)
+      }
+      const gapBad = badRows(gapSizes)
+      const gapKinds = new Set(gapSizes.map((row) => row.kind))
+      for (const want of [0.2, 1]) {
+        const rows = gapSizes.filter((row) => row.want === want)
+        console.log(`MEASURE marker gap ${want.toFixed(2)}em | ${rows.length} markers | largest centre offset ${maxOf(rows, "dy")} px | gaps ${Math.min(...rows.filter((row) => row.gap !== null).map((row) => row.gap))} to ${Math.max(...rows.filter((row) => row.gap !== null).map((row) => row.gap))} px`)
+      }
+      add(
+        "Unit 31A: at Marker gap 0.20 em and 1.00 em, at 16 px, at 24 px with 2.40, and at 12 px with 1.00, every dot, number, checkbox, and toggle arrow (open) ends the gap left of its text within 0.6 px, and stays within 1 px of its line",
+        ["dot", "number", "checkbox", "toggle arrow (open)", "heading fold arrow", "list item fold arrow"].every((kind) => gapKinds.has(kind)) &&
+          gapSizes.filter((row) => row.want === 0.2).length === gapSizes.filter((row) => row.want === 1).length &&
+          gapBad.length === 0,
+        `markers ${gapSizes.length}, kinds ${JSON.stringify([...gapKinds])}, largest centre offset ${maxOf(gapSizes, "dy")} px, off ${JSON.stringify(gapBad.slice(0, 6))}`,
+      )
+
+      // 22. The guides and the fold arrows at the min and the max, in the
+      // three guide modes.
+      const guideRows = []
+      for (const want of [0.2, 1]) {
+        const { facts, arrows } = gapGuides[want]
+        const shown = facts.lists.filter((list) => list.guide !== null)
+        guideRows.push({
+          mode: "markers",
+          want,
+          ok:
+            shown.length === 4 &&
+            shown.every((list) => near(list.guide.x, list.marker)) &&
+            near(facts.toggle?.guide?.x ?? null, facts.toggle?.arrow ?? null) &&
+            arrows.length >= 1 &&
+            arrows.every((row) => row.gap !== null && row.gap >= 2),
+          detail: { guides: shown.map((list) => [list.guide.x, list.marker]), toggle: facts.toggle, arrows },
+        })
+      }
+      for (const mode of ["grid", "rulers"]) {
+        await openPageSetup(page)
+        await page.locator("#x-indent-guide-mode").selectOption(mode)
+        await closeSettings(page)
+        for (const [key, want] of [
+          ["Home", 0.2],
+          ["End", 1],
+        ]) {
+          await setMarkerGap(page, key)
+          await sleep(200)
+          const facts = await page.evaluate(guideFacts)
+          const arrows = await page.evaluate(arrowGuideGaps)
+          // In the grid modes the gap stops where the marker column keeps
+          // 0.75em (`page-setup.css`).
+          const effective = Math.min(want * 16, facts.unit - 0.75 * 16)
+          const markers = (await page.evaluate(measureMarkers, effective / 16)).filter((row) => row.kind !== "toggle arrow (closed)")
+          const level = (text) => facts.items.find((item) => item.text === text)?.left ?? null
+          let ok =
+            facts.unit !== null &&
+            near(level("bullet one text"), facts.unit) &&
+            near(level("nested bullet xx"), 2 * facts.unit) &&
+            near(level("deep bullet"), 3 * facts.unit) &&
+            near(level("task done"), 2 * facts.unit) &&
+            badRows(markers).length === 0
+          let extra = {}
+          if (mode === "grid") {
+            const guides = facts.lists.filter((list) => list.guide !== null)
+            ok = ok && guides.length === 4 && guides.every((list) => near(list.guide.x, list.depth * facts.unit)) && arrows.length >= 1 && arrows.every((row) => row.gap !== null && row.gap >= 2)
+            extra = { guides: guides.map((list) => [list.depth, list.guide.x]), arrows }
+          } else {
+            const gaps = await page.evaluate(rulerTextGaps)
+            const least = Math.min(...gaps.map((row) => row.gap))
+            ok = ok && gaps.length >= 10 && least >= 1 && near(facts.rulers?.left ?? null, -(effective + 1) / 2, 0.05)
+            extra = { least, left: facts.rulers?.left }
+          }
+          if (want === 1) await docShot(`marker-gap-1.00-${mode}.png`)
+          guideRows.push({ mode, want, ok, detail: { unit: facts.unit, effective: Math.round(effective * 100) / 100, items: facts.items.map((item) => item.left), off: badRows(markers).slice(0, 3), ...extra } })
+        }
+      }
+      await openPageSetup(page)
+      await page.locator("#x-indent-guide-mode").selectOption("markers")
+      await closeSettings(page)
+      for (const row of guideRows) console.log(`MEASURE marker gap ${row.want.toFixed(2)}em ${row.mode} | ${row.ok ? "ok" : "OFF"} | ${JSON.stringify(row.detail)}`)
+      add(
+        "Unit 31A: at Marker gap 0.20 em and 1.00 em, Under parent markers keeps each guide under the centre of its parent marker and the toggle guide under its arrow, Grid inside indents keeps the text and the guides on the steps, Page rulers keeps the rulers in the middle of the gap and clear of each first letter, the markers stay on their lines, and each fold arrow of a nested item keeps at least 2 px from every guide",
+        guideRows.length === 6 && guideRows.every((row) => row.ok),
+        JSON.stringify(guideRows.filter((row) => !row.ok).map((row) => ({ mode: row.mode, want: row.want, ...row.detail }))),
+      )
+
+      // 23. The print sheet at the min and the max: the markers keep the gap
+      // and their lines, and no guide prints.
+      const printGap = []
+      for (const [key, want] of [
+        ["Home", 0.2],
+        ["End", 1],
+      ]) {
+        await setMarkerGap(page, key)
+        await page.emulateMedia({ media: "print" })
+        await sleep(200)
+        const rows = await page.evaluate(measureMarkers, want)
+        const facts = await page.evaluate(guideFacts)
+        printGap.push({ want, markers: rows.length, off: badRows(rows), guides: facts.lists.filter((list) => list.guide !== null).length })
+        if (want === 1) await docShot("marker-gap-1.00-print.png")
+        await page.emulateMedia({ media: "screen" })
+      }
+      add(
+        "Unit 31A: in the print sheet at Marker gap 0.20 em and 1.00 em, every marker ends the gap left of its text and stays within 1 px of its line, and no guide prints",
+        printGap.every((row) => row.markers >= 8 && row.off.length === 0 && row.guides === 0),
+        JSON.stringify(printGap),
+      )
+
+      // 24. A reload keeps the gap of this machine, and Reset all takes it
+      // away with the rest.
+      await setMarkerGap(page, "End")
+      for (let press = 0; press < 5; press += 1) {
+        await openPageSetup(page)
+        await page.getByRole("button", { name: "Decrease marker gap", exact: true }).click()
+        await closeSettings(page)
+      }
+      const gapStored = await page.evaluate(() => localStorage.getItem("x-editor.page-setup"))
+      await page.reload()
+      await editor(page).waitFor({ timeout: TIMEOUT_MS })
+      await sleep(500)
+      const gapReloaded = await page.evaluate(() => ({ property: document.documentElement.style.getPropertyValue("--x-page-marker-gap"), gap: getComputedStyle(document.querySelector("#editor-root .milkdown")).getPropertyValue("--x-marker-gap").trim() }))
+      await openPageSetup(page)
+      const gapReloadedValue = await page.locator(".x-page-setup-row[data-field='markerGap'] output").textContent()
+      await page.locator(".x-page-setup-reset-all").click()
+      await sleep(200)
+      const gapReset = await page.evaluate(() => ({ value: document.querySelector(".x-page-setup-row[data-field='markerGap'] output")?.textContent, stored: localStorage.getItem("x-editor.page-setup"), on: document.documentElement.classList.contains("x-page-marker-gap"), style: document.documentElement.getAttribute("style") ?? "" }))
+      await closeSettings(page)
+      await setToggle(page, true)
+      const gapAfterReset = await page.evaluate(measureMarkers, GAP_EM)
+      add(
+        "Unit 31A: the Marker gap is a value of this machine: 0.75 em stays after a reload, and Reset all gives 0.30 em back with no stored value, no class, no property, and every marker 0.3em from its text",
+        gapStored === '{"markerGap":0.75}' &&
+          gapReloaded.property === "0.75em" &&
+          gapReloadedValue === "0.75 em" &&
+          gapReset.value === "0.30 em" &&
+          gapReset.stored === null &&
+          !gapReset.on &&
+          gapReset.style === "" &&
+          gapAfterReset.length >= 10 &&
+          badRows(gapAfterReset).length === 0,
+        `stored ${gapStored}, after reload ${JSON.stringify(gapReloaded)} "${gapReloadedValue}", after Reset all ${JSON.stringify(gapReset)}, markers ${gapAfterReset.length} off ${JSON.stringify(badRows(gapAfterReset).slice(0, 3))}`,
+      )
+    } catch (error) {
+      add("Unit 31A: the Marker gap rows of Page setup ran to the end", false, error instanceof Error ? error.message.split("\n")[0] : String(error))
+      await closeSettings(page).catch(() => {})
+    }
+
+    // 25. Unit 31A: the code blocks use the code font of the theme, in all
+    // 14 themes, with every list of Page setup at Document theme. The line
+    // numbers stay on their lines, the indent marks on their columns, and
+    // the rulers of the code on steps of 4 characters.
+    // The numbers of a code block show with the line numbers of the page
+    // on (`x-editor.line-numbers`).
+    await importDocument(page, "Code font check.md", CODE_MD + "\n<details>\n<summary>t</summary>\n\nb\n\n</details>\n")
+    await page.evaluate(() => localStorage.setItem("x-editor.line-numbers", "1"))
+    await page.reload()
+    await editor(page).waitFor({ timeout: TIMEOUT_MS })
+    await page.locator("#editor-root .milkdown-code-block .cm-line").first().waitFor({ timeout: TIMEOUT_MS })
+    await sleep(500)
+    // WHY the theme list of the toolbar: CodeMirror measures its line
+    // heights again on a theme change of the app, and not on a bare change
+    // of the attribute, which left the numbers 3 px apart per line in the
+    // old build as well.
+    const themeList = page.locator(".x-toolbar-select[aria-label='Document theme']")
+    const codeThemes = []
+    for (const theme of themes) {
+      await themeList.selectOption(theme)
+      await sleep(200)
+      const settle = await settleCodeNumbers(page)
+      codeThemes.push({ theme, settle, ...(await page.evaluate(codeBlockFacts)) })
+    }
+    await themeList.selectOption("default")
+    await sleep(300)
+    await openPageSetup(page)
+    await page.locator("#x-indent-guide-mode").selectOption("rulers")
+    await closeSettings(page)
+    await sleep(200)
+    const codeRulers = []
+    for (const theme of themes) {
+      await themeList.selectOption(theme)
+      await sleep(400)
+      const facts = await page.evaluate(codeBlockFacts)
+      const gaps = (await page.evaluate(rulerTextGaps)).filter((row) => /function|if|y\(|\}/.test(row.text))
+      codeRulers.push({ theme, step: facts?.rulerStep ?? null, advance: facts?.advance ?? null, least: Math.min(...gaps.map((row) => row.gap)), lines: gaps.length })
+    }
+    await themeList.selectOption("default")
+    await sleep(300)
+    await openPageSetup(page)
+    await page.locator("#x-indent-guide-mode").selectOption("markers")
+    await closeSettings(page)
+    await docShot("code-font-default.png")
+    for (const row of codeThemes) console.log(`MEASURE code font ${row.theme} | numbers settled after ${row.settle} ms | lines "${row.lineFont}" | numbers same ${sameStack(row.numberFont, row.lineFont)} | inline same ${sameStack(row.inlineFont, row.lineFont)} | number offsets ${JSON.stringify(row.pairs.map((pair) => [pair.top, pair.height, pair.bottom]))} | marks ${JSON.stringify(row.marks)}`)
+    for (const row of codeRulers) console.log(`MEASURE code rulers ${row.theme} | step ${row.step} px for 4 characters of ${row.advance} px | least space to a letter ${row.least} px over ${row.lines} lines`)
+    const codeOk = (row) =>
+      row.lineFont !== "monospace" &&
+      sameStack(row.lineFont, row.themeCode) &&
+      sameStack(row.numberFont, row.themeCode) &&
+      sameStack(row.inlineFont, row.themeCode) &&
+      row.pairs.length === 5 &&
+      row.pairs.every((pair) => pair.number !== null && Math.abs(pair.top) <= 0.5 && Math.abs(pair.height) <= 0.5 && pair.bottom !== null && Math.abs(pair.bottom) <= 1) &&
+      row.marks.length === 4 &&
+      row.marks.every((mark) => Math.abs(mark.off) <= 0.5)
+    add(
+      "Unit 31A: in each of the 14 themes under Document theme, the lines and the line numbers of a code block use the code font of the theme, the same as inline code, each line number sits on its line (top and height within 0.5 px, baseline within 1 px), and each indent mark sits on its column within 0.5 px",
+      codeThemes.length === 14 && codeThemes.every(codeOk) && new Set(codeThemes.map((row) => row.lineFont)).size >= 8,
+      `fonts ${new Set(codeThemes.map((row) => row.lineFont)).size}, off ${JSON.stringify(codeThemes.filter((row) => !codeOk(row)).map((row) => ({ theme: row.theme, line: row.lineFont, theme_code: row.themeCode, numbers: row.numberFont, inline: row.inlineFont, pairs: row.pairs, marks: row.marks })).slice(0, 3))}`,
+    )
+    add(
+      "Unit 31A: with Page rulers, the rulers of a code block stand every 4 characters of the code font of the theme, and no ruler touches the first letter of a code line, in each of the 14 themes",
+      codeRulers.length === 14 && codeRulers.every((row) => row.step !== null && near(row.step, 4 * row.advance, 0.1) && row.lines >= 4 && row.least >= 1),
+      JSON.stringify(codeRulers.filter((row) => !(row.step !== null && near(row.step, 4 * row.advance, 0.1) && row.lines >= 4 && row.least >= 1))),
+    )
+    // A picked Code font still wins over the font of the theme.
+    await openPageSetup(page)
+    await page.locator("#x-theme-choice-codeFont").selectOption("liberation-mono")
+    await closeSettings(page)
+    await sleep(200)
+    const pickedCode = []
+    for (const theme of ["default", "nord", "gruvbox-dark"]) {
+      await themeList.selectOption(theme)
+      await sleep(200)
+      await settleCodeNumbers(page)
+      const facts = await page.evaluate(codeBlockFacts)
+      pickedCode.push({ theme, line: leadFamily(facts?.lineFont), numbers: leadFamily(facts?.numberFont), inline: leadFamily(facts?.inlineFont), marks: facts?.marks.every((mark) => Math.abs(mark.off) <= 0.5), pairs: facts?.pairs.every((pair) => pair.number !== null && Math.abs(pair.top) <= 0.5) })
+    }
+    await themeList.selectOption("default")
+    await sleep(300)
+    await docShot("code-font-picked.png")
+    await openPageSetup(page)
+    await page.locator("#x-theme-choice-codeFont").selectOption("document")
+    await closeSettings(page)
+    await page.evaluate(() => localStorage.removeItem("x-editor.line-numbers"))
+    await page.reload()
+    await editor(page).waitFor({ timeout: TIMEOUT_MS })
+    await sleep(500)
+    add(
+      "Unit 31A: a Code font of Page setup (Liberation Mono) still wins over the code font of the theme in the code block, its line numbers, and inline code, in the themes default, nord, and gruvbox-dark",
+      pickedCode.every((row) => row.line === "Liberation Mono" && row.numbers === "Liberation Mono" && row.inline === "Liberation Mono" && row.marks && row.pairs),
+      JSON.stringify(pickedCode),
     )
 
     // 13. Unit 30C: the Color theme, the Text font, and the Code font of
@@ -1220,6 +1691,57 @@ async function main() {
         ["text", "title", "code", "source", "body"].every((part) => JSON.stringify(tabletReset[part]) === JSON.stringify(tabletStart[part])) &&
         tabletErrors.length === 0,
       `picked ${JSON.stringify({ text: tabletPicked.text, title: tabletPicked.title, code: tabletPicked.code?.font, source: tabletPicked.source?.font, body: tabletPicked.body?.background, select: tabletPicked.select?.disabled })}, reload same ${["text", "title", "code", "source", "body"].every((part) => JSON.stringify(tabletReloaded[part]) === JSON.stringify(tabletPicked[part]))}, reset same as start ${["text", "title", "code", "source", "body"].every((part) => JSON.stringify(tabletReset[part]) === JSON.stringify(tabletStart[part]))}, console errors ${JSON.stringify(tabletErrors.slice(0, 5))}`,
+    )
+
+    // 26. Unit 31A in WebKit (iPad Pro 11): the Marker gap at the max, a
+    // reload, and the code font of the theme in a code block.
+    await importDocument(tablet, "Page check.md", DOC_MD)
+    await setToggle(tablet, true)
+    const tabletGapValue = await setMarkerGap(tablet, "End").catch(async () => {
+      await closeSettings(tablet).catch(() => {})
+      return null
+    })
+    const tabletGapRows = await tablet.evaluate(measureMarkers, 1)
+    const tabletGapArrows = await tablet.evaluate(arrowGuideGaps)
+    await tablet.screenshot({ path: path.join(outDir, "marker-gap-1.00-webkit-ipad.png") })
+    await tablet.reload()
+    await editor(tablet).waitFor({ timeout: TIMEOUT_MS })
+    await tablet.locator("#editor-root .x-toggle").waitFor({ timeout: TIMEOUT_MS })
+    await sleep(500)
+    await setToggle(tablet, true)
+    const tabletGapReloaded = await tablet.evaluate(measureMarkers, 1)
+    await openPageSetup(tablet)
+    if (await tablet.locator(".x-page-setup-reset-all").isEnabled()) await tablet.locator(".x-page-setup-reset-all").click()
+    await sleep(200)
+    await closeSettings(tablet)
+    await importDocument(tablet, "Code font check.md", CODE_MD + "\n<details>\n<summary>t</summary>\n\nb\n\n</details>\n")
+    await tablet.evaluate(() => localStorage.setItem("x-editor.line-numbers", "1"))
+    await tablet.reload()
+    await editor(tablet).waitFor({ timeout: TIMEOUT_MS })
+    await tablet.locator("#editor-root .milkdown-code-block .cm-line").first().waitFor({ timeout: TIMEOUT_MS })
+    await sleep(500)
+    const tabletCode = []
+    for (const theme of ["default", "nord", "sepia-paper", "compact-dense"]) {
+      await tablet.locator(".x-toolbar-select[aria-label='Document theme']").selectOption(theme)
+      await sleep(200)
+      await settleCodeNumbers(tablet)
+      const facts = await tablet.evaluate(codeBlockFacts)
+      tabletCode.push({ theme, line: facts?.lineFont, same: sameStack(facts?.lineFont, facts?.themeCode) && sameStack(facts?.numberFont, facts?.themeCode), pairs: facts?.pairs.every((pair) => pair.number !== null && Math.abs(pair.top) <= 0.5 && Math.abs(pair.height) <= 0.5), marks: facts?.marks.length === 4 && facts.marks.every((mark) => Math.abs(mark.off) <= 0.5) })
+    }
+    await tablet.locator(".x-toolbar-select[aria-label='Document theme']").selectOption("default")
+    await tablet.evaluate(() => localStorage.removeItem("x-editor.line-numbers"))
+    add(
+      "WebKit (iPad Pro 11), Unit 31A: at Marker gap 1.00 em every marker ends the gap left of its text and stays on its line, also after a reload, the fold arrows keep 2 px from the guides, and the lines and numbers of a code block use the code font of the theme, on their lines and columns, in 4 themes, with no console error",
+      tabletGapValue === 1 &&
+        tabletGapRows.length >= 10 &&
+        badRows(tabletGapRows).length === 0 &&
+        badRows(tabletGapReloaded).length === 0 &&
+        tabletGapReloaded.length === tabletGapRows.length &&
+        tabletGapArrows.length >= 1 &&
+        tabletGapArrows.every((row) => row.gap !== null && row.gap >= 2) &&
+        tabletCode.every((row) => row.same && row.pairs && row.marks) &&
+        tabletErrors.length === 0,
+      `gap ${tabletGapValue}, markers ${tabletGapRows.length} off ${JSON.stringify(badRows(tabletGapRows).slice(0, 3))}, after reload off ${JSON.stringify(badRows(tabletGapReloaded).slice(0, 3))}, arrows ${JSON.stringify(tabletGapArrows)}, code ${JSON.stringify(tabletCode)}, console errors ${JSON.stringify(tabletErrors.slice(0, 5))}`,
     )
   } finally {
     for (const browser of browsers) await browser.close().catch(() => {})
