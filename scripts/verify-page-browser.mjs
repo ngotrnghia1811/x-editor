@@ -1129,7 +1129,9 @@ async function main() {
           [12, 1],
         ]) {
           await setSize(page, size, spacing)
-          for (const row of await page.evaluate(measureMarkers, value)) gapSizes.push({ gap: value, want, size: size ?? "theme", ...row })
+          // WHY `gapEm` after the spread: each row of `measureMarkers` has its
+          // own `want` (the gap in px), which overwrote the gap in em before.
+          for (const row of await page.evaluate(measureMarkers, value)) gapSizes.push({ ...row, gapEm: want, size: size ?? "theme" })
         }
         await setSize(page, null, null)
         gapGuides[want] = { facts: await page.evaluate(guideFacts), arrows: await page.evaluate(arrowGuideGaps) }
@@ -1138,13 +1140,14 @@ async function main() {
       const gapBad = badRows(gapSizes)
       const gapKinds = new Set(gapSizes.map((row) => row.kind))
       for (const want of [0.2, 1]) {
-        const rows = gapSizes.filter((row) => row.want === want)
+        const rows = gapSizes.filter((row) => row.gapEm === want)
         console.log(`MEASURE marker gap ${want.toFixed(2)}em | ${rows.length} markers | largest centre offset ${maxOf(rows, "dy")} px | gaps ${Math.min(...rows.filter((row) => row.gap !== null).map((row) => row.gap))} to ${Math.max(...rows.filter((row) => row.gap !== null).map((row) => row.gap))} px`)
       }
       add(
         "Unit 31A: at Marker gap 0.20 em and 1.00 em, at 16 px, at 24 px with 2.40, and at 12 px with 1.00, every dot, number, checkbox, and toggle arrow (open) ends the gap left of its text within 0.6 px, and stays within 1 px of its line",
         ["dot", "number", "checkbox", "toggle arrow (open)", "heading fold arrow", "list item fold arrow"].every((kind) => gapKinds.has(kind)) &&
-          gapSizes.filter((row) => row.want === 0.2).length === gapSizes.filter((row) => row.want === 1).length &&
+          gapSizes.filter((row) => row.gapEm === 0.2).length > 0 &&
+          gapSizes.filter((row) => row.gapEm === 0.2).length === gapSizes.filter((row) => row.gapEm === 1).length &&
           gapBad.length === 0,
         `markers ${gapSizes.length}, kinds ${JSON.stringify([...gapKinds])}, largest centre offset ${maxOf(gapSizes, "dy")} px, off ${JSON.stringify(gapBad.slice(0, 6))}`,
       )
