@@ -128,12 +128,12 @@ export interface ThemeChoiceStyle {
   readonly colors: ThemeName | null
 }
 
-// The class of `<html>` while the machine picks a Code font. WHY a class:
-// the base theme of CodeMirror sets `font-family: monospace` on
-// `.cm-scroller`, so the lines of a code block in the editor never showed
-// the code font of the theme. `page-setup.css` gives them the picked Code
-// font. With "Document theme" the class stays off, so the code blocks keep
-// the look of before (see the ADR, Decision 17).
+// The class of `<html>` while the machine picks a Code font. Unit 30C gave
+// the lines of a code block the picked Code font through this class. Unit
+// 31A: `code-block/code-block.css` gives them `--x-font-family-code` at all
+// times, the font of the theme or the picked Code font, so no rule reads
+// the class now. It stays as a mark of the pick for the checks (see the
+// ADR, Decision 5 and Decision 17).
 export const CODE_FONT_CLASS = "x-theme-code-font"
 
 // Every property that `themeChoiceStyle` can set, so the page can take away

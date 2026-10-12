@@ -107,14 +107,6 @@ html.x-page-letter-spacing #editor-root .milkdown .ProseMirror :is(code, pre, .c
   font-weight: 600;
 }
 
-/* Unit 30C: a Code font of the machine reaches the lines and the numbers
-   of each code block. The base theme of CodeMirror sets `monospace` on
-   `.cm-scroller`, and this rule outranks it. With "Document theme" the
-   class is off, so a code block keeps the look of before. */
-html.x-theme-code-font #editor-root .milkdown-code-block .cm-scroller {
-  font-family: var(--x-font-family-code);
-}
-
 /* Unit 30C: the sample line under the Color theme, the Text font, and the
    Code font (`theme-choice-rows.ts`). The colour sample carries
    `data-x-theme` of the picked theme, so the colour rule of that theme in
