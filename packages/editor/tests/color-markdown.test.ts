@@ -1,4 +1,4 @@
-import type { Node as PMNode } from "@milkdown/kit/prose/model"
+import type { Mark, Node as PMNode } from "@milkdown/kit/prose/model"
 import { ParserState, SerializerState } from "@milkdown/kit/transformer"
 import { remark } from "remark"
 import remarkGfm from "remark-gfm"
@@ -14,6 +14,7 @@ import {
   parseColorOpenTag,
   wrapColorSpans,
 } from "../src/markdown/color-logic"
+import { marksOutside, planColorNesting } from "../src/markdown/color-nesting"
 import { colorSchema } from "./color-test-schema"
 
 // Unit 30D: the Markdown form of the colour marks, through the real parser
@@ -148,10 +149,10 @@ describe("the parse and the save of a colour span", () => {
       ['**<span style="color: blue">bold</span>**\n', '<span style="color: blue">**bold**</span>\n'],
       ['[<span style="color: blue">link</span>](https://example.com)\n', '<span style="color: blue">[link](https://example.com)</span>\n'],
       ['==<span style="background-color: red">mark</span>==\n', '<span style="background-color: red">==mark==</span>\n'],
-      // WHY the bold splits here: the serializer of Milkdown opens the marks
-      // that start on the same text in the order of their priority, and
-      // cannot see that the bold goes on further.
-      ['**<span style="color: red">x</span> bold**\n', '<span style="color: red">**x**</span> **bold**\n'],
+      // Unit 31A: the bold goes on further than the colour, so it opens
+      // outside the span and stays in one piece. 1.2.0 wrote
+      // `<span style="color: red">**x**</span> **bold**`.
+      ['**<span style="color: red">x</span> bold**\n', '**<span style="color: red">x</span> bold**\n'],
     ] as const) {
       const colored = (markdown: string) => runs(parse(markdown)).filter((run) => run.includes("Color="))
       expect(parse(markdown).textContent).toBe(parse(saved).textContent)
@@ -181,6 +182,130 @@ describe("the parse and the save of a colour span", () => {
 
   it("moves spaces at the ends out of the span", () => {
     expect(roundTrip('a<span style="color: blue"> b </span>c\n')).toBe('a <span style="color: blue">b</span> c\n')
+  })
+})
+
+// Unit 31A: bold, italic, strikethrough, inline code, a highlight, and a
+// link stay in one piece around a colour span. Each case builds the
+// document of the editor, saves it, reads the Markdown back, saves again,
+// and compares.
+describe("the order of the marks around a colour span (Unit 31A)", () => {
+  const s = colorSchema
+  const red = s.marks["textColor"]!.create({ color: "red" })
+  const yellow = s.marks["backgroundColor"]!.create({ color: "yellow" })
+  const bold = s.marks["strong"]!.create()
+  const italic = s.marks["emphasis"]!.create()
+  const strike = s.marks["strike_through"]!.create()
+  const highlight = s.marks["highlight"]!.create()
+  const code = s.marks["inlineCode"]!.create()
+  const link = s.marks["link"]!.create({ href: "https://example.com" })
+  type Run = [string, Mark[]]
+  const paragraph = (...parts: Run[]) => s.node("doc", null, [s.node("paragraph", null, parts.map(([text, marks]) => s.text(text, marks)))])
+  const count = (text: string, token: string) => text.split(token).length - 1
+  // Each letter with its marks, with no white space.
+  const letters = (doc: PMNode) => runs(doc).flatMap((run) => {
+    const [text = "", marks = ""] = run.split("[")
+    return [...text].filter((char) => char.trim() !== "").map((char) => `${char}[${marks}`)
+  })
+
+  // The saved Markdown, read back, saved again, and read again, gives the
+  // same document and the same bytes.
+  function expectStable(markdown: string): void {
+    const first = parse(markdown)
+    const again = serialize(first)
+    expect(again, markdown).toBe(markdown)
+    expect(parse(again).eq(first), markdown).toBe(true)
+  }
+
+  it("keeps the 7 cases of the request in one piece, with the same document after the round trip", () => {
+    const cases: Array<{ name: string; doc: PMNode; saved: string }> = [
+      { name: "colour inside bold", doc: paragraph(["a ", [bold]], ["b", [bold, red]], [" c", [bold]]), saved: '**a <span style="color: red">b</span> c**\n' },
+      { name: "bold inside colour", doc: paragraph(["a ", [red]], ["b", [bold, red]], [" c", [red]]), saved: '<span style="color: red">a **b** c</span>\n' },
+      { name: "colour and bold start on the same word, the bold goes on", doc: paragraph(["x", [bold, red]], [" bold", [bold]]), saved: '**<span style="color: red">x</span> bold**\n' },
+      { name: "colour and bold start on the same word, the colour goes on", doc: paragraph(["x", [bold, red]], [" more", [red]]), saved: '<span style="color: red">**x** more</span>\n' },
+      { name: "colour and bold end on the same word", doc: paragraph(["bold ", [bold]], ["x", [bold, red]]), saved: '**bold <span style="color: red">x</span>**\n' },
+      { name: "colour across a whole link", doc: paragraph(["a ", [red]], ["link", [red, link]], [" b", [red]]), saved: '<span style="color: red">a [link](https://example.com) b</span>\n' },
+      { name: "colour, background, and bold", doc: paragraph(["x", [bold, red, yellow]], [" y", [bold, yellow]], [" z", [bold]]), saved: '**<span style="background-color: yellow"><span style="color: red">x</span> y</span> z**\n' },
+    ]
+    for (const { name, doc, saved } of cases) {
+      expect(serialize(doc), name).toBe(saved)
+      expect(parse(saved).eq(doc), name).toBe(true)
+      expectStable(saved)
+      expect(count(saved, "**"), name).toBe(saved.includes("**") ? 2 : 0)
+    }
+  })
+
+  it("splits the colour span, not the bold, in an overlap where neither mark holds the other", () => {
+    const cases: Array<{ name: string; doc: PMNode; saved: string; token: string }> = [
+      { name: "colour first, bold after", doc: paragraph(["a ", [red]], ["b", [bold, red]], [" c", [bold]]), saved: '<span style="color: red">a</span> **<span style="color: red">b</span> c**\n', token: "**" },
+      { name: "bold first, colour after", doc: paragraph(["a ", [bold]], ["b", [bold, red]], [" c", [red]]), saved: '**a <span style="color: red">b</span>** <span style="color: red">c</span>\n', token: "**" },
+      { name: "colour across the start of a link", doc: paragraph(["a ", [red]], ["lin", [red, link]], ["k b", [link]]), saved: '<span style="color: red">a</span> [<span style="color: red">lin</span>k b](https://example.com)\n', token: "](" },
+      { name: "colour and background, then bold", doc: paragraph(["a ", [red, yellow]], ["b", [bold, red, yellow]], [" c", [bold]]), saved: '<span style="color: red"><span style="background-color: yellow">a</span></span> **<span style="color: red"><span style="background-color: yellow">b</span></span> c**\n', token: "**" },
+    ]
+    for (const { name, doc, saved, token } of cases) {
+      const markdown = serialize(doc)
+      expect(markdown, name).toBe(saved)
+      expect(count(markdown, token), name).toBe(token === "**" ? 2 : 1)
+      // The text and the marks of each letter stay. The space at the split
+      // leaves the span, as at every end of a mark (see "moves spaces").
+      const back = parse(markdown)
+      expect(back.textContent, name).toBe(doc.textContent)
+      expect(letters(back), name).toEqual(letters(doc))
+      expectStable(markdown)
+    }
+  })
+
+  it("keeps italic, strikethrough, a highlight, and inline code in one piece when a colour starts on the same word", () => {
+    for (const [doc, saved] of [
+      [paragraph(["x", [italic, red]], [" it", [italic]]), '*<span style="color: red">x</span> it*\n'],
+      [paragraph(["x", [strike, red]], [" gone", [strike]]), '~~<span style="color: red">x</span> gone~~\n'],
+      [paragraph(["x", [highlight, yellow]], [" mark", [highlight]]), '==<span style="background-color: yellow">x</span> mark==\n'],
+      [paragraph(["x", [code, red]], [" y", [red]]), '<span style="color: red">`x` y</span>\n'],
+      [paragraph(["x", [link, red]], [" site", [link]]), '[<span style="color: red">x</span> site](https://example.com)\n'],
+    ] as const) {
+      expect(serialize(doc)).toBe(saved)
+      expect(parse(saved).eq(doc), saved).toBe(true)
+      expectStable(saved)
+    }
+  })
+
+  it("keeps the order of 1.2.0 inside a word, where CommonMark cannot open the bold before the span", () => {
+    const doc = paragraph(["a", []], ["x", [bold, red]], [" bold", [bold]])
+    const saved = 'a<span style="color: red">**x**</span> **bold**\n'
+    expect(serialize(doc)).toBe(saved)
+    expect(saved).not.toContain("&#x")
+    expectStable(saved)
+  })
+
+  it("plans only the textblocks with a colour, and gives no facts to a node object in two places with other neighbours", () => {
+    const shared = s.text("x", [bold, red])
+    const doc = s.node("doc", null, [
+      s.node("paragraph", null, [shared, s.text(" bold", [bold])]),
+      s.node("paragraph", null, [shared]),
+      s.node("paragraph", null, [s.text("plain", [bold])]),
+    ])
+    const plan = planColorNesting(doc)
+    expect(plan.size).toBe(1)
+    expect(plan.get(shared)).toBeNull()
+    // With no facts, the node keeps the order of Milkdown.
+    expect(serialize(doc)).toBe('<span style="color: red">**x**</span> **bold**\n\n<span style="color: red">**x**</span>\n\n**plain**\n')
+    const facts = planColorNesting(paragraph(["x", [bold, red, yellow]], [" y", [bold, yellow]], [" z", [bold]]))
+    const first = [...facts.values()][0]
+    expect(first && marksOutside(first, red).map((mark) => mark.type.name)).toEqual(["strong", "backgroundColor"])
+    expect(first && marksOutside(first, yellow).map((mark) => mark.type.name)).toEqual(["strong"])
+  })
+
+  it("gives the same Markdown as 1.2.0 for every fixture of Unit 30D", () => {
+    for (const markdown of [
+      'A <span style="color: blue">blue</span> and <span style="background-color: yellow">yellow</span> word.\n',
+      '<span style="color: red"><span style="background-color: yellow">both</span></span>\n',
+      '<span style="background-color: green">one <span style="color: red">two</span></span>\n',
+      '<span style="color: blue">**bold** and *italic*</span>\n',
+      'Before **bold <span style="color: red">x</span> bold** after\n',
+      '<span style="color: blue">a</span><span style="color: red">b</span>\n',
+    ]) {
+      expectStable(markdown)
+    }
   })
 })
 

@@ -1,9 +1,10 @@
 import type { Ctx, MilkdownPlugin } from "@milkdown/kit/ctx"
 import { remarkStringifyOptionsCtx } from "@milkdown/kit/core"
-import { $markSchema, $remark, $useKeymap } from "@milkdown/kit/utils"
+import { $markSchema, $node, $remark, $useKeymap } from "@milkdown/kit/utils"
 import { APPLY_LAST_COLOR_SHORTCUT } from "../editor/shortcuts"
 import { applyLastColorCommand, colorMarkSpec } from "./color-commands"
 import { COLOR_MARK_NAMES, COLOR_MDAST_TYPES, colorSpanHandler, wrapColorSpans, type ColorKind } from "./color-logic"
+import { openColorMark, planColorNesting, setNestingPlan, type NestingState } from "./color-nesting"
 
 // Unit 30D: the two colour marks in the editor, in the shape of
 // `highlight-mark.ts` (schema, command, keymap, remark plugin). The logic
@@ -24,8 +25,10 @@ function colorMarkSchema(kind: ColorKind) {
     },
     toMarkdown: {
       match: (mark) => mark.type.name === markName,
-      runner: (state, mark) => {
-        state.withMark(mark, mdastType, undefined, { color: String(mark.attrs["color"]) })
+      // Unit 31A: the marks that go on further than the colour open
+      // outside the span (`color-nesting.ts`).
+      runner: (state, mark, node) => {
+        openColorMark(state as unknown as NestingState, mark, node, String(mark.attrs["color"]))
       },
     },
   }))
@@ -62,4 +65,28 @@ export function addColorStringifyHandlers(ctx: Ctx): void {
   }))
 }
 
-export const colorMarkPlugins: MilkdownPlugin[] = [textColorSchema, backgroundColorSchema, colorKeymap, remarkColorPlugin].flat()
+// Unit 31A: the doc node of `@milkdown/preset-commonmark` (`node/doc.ts`)
+// with one more step in its `toMarkdown` runner: the facts of the colour
+// spans for `color-nesting.ts`. WHY a new node with the same id: the doc
+// of the preset is a plain `$node` with no `extendSchema`, and a node with
+// the same id replaces it in its place in the schema, as in
+// `plain-empty-lines.ts`.
+export const colorNestingDocSchema = $node("doc", () => ({
+  content: "block+",
+  parseMarkdown: {
+    match: ({ type }) => type === "root",
+    runner: (state, node, type) => {
+      state.injectRoot(node, type)
+    },
+  },
+  toMarkdown: {
+    match: (node) => node.type.name === "doc",
+    runner: (state, node) => {
+      setNestingPlan(state, planColorNesting(node))
+      state.openNode("root")
+      state.next(node.content)
+    },
+  },
+}))
+
+export const colorMarkPlugins: MilkdownPlugin[] = [textColorSchema, backgroundColorSchema, colorKeymap, remarkColorPlugin, colorNestingDocSchema].flat()

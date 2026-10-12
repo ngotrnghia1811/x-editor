@@ -2,6 +2,7 @@ import { Schema, type Mark, type Node as PMNode } from "@milkdown/kit/prose/mode
 import type { ParserState, SerializerState } from "@milkdown/kit/transformer"
 import { colorMarkSpec } from "../src/markdown/color-commands"
 import { COLOR_MARK_NAMES, COLOR_MDAST_TYPES, type ColorKind } from "../src/markdown/color-logic"
+import { openColorMark, planColorNesting, setNestingPlan, type NestingState } from "../src/markdown/color-nesting"
 
 // Unit 30D: a schema with the real node and mark names of
 // `@milkdown/preset-commonmark`, `@milkdown/preset-gfm`, and
@@ -12,7 +13,8 @@ import { COLOR_MARK_NAMES, COLOR_MDAST_TYPES, type ColorKind } from "../src/mark
 // serializer of Milkdown with remark, with no editor and no DOM. A mark
 // runner of `toMarkdown` returns nothing, because a true value tells the
 // serializer that the mark wrote the text itself (inline code). The
-// colour runners are the same as in `markdown/color-marks.ts`. This file's
+// colour runners and the doc runner are the same as in
+// `markdown/color-marks.ts`, with the order of Unit 31A. This file's
 // name does not match `*.test.ts`.
 
 type P = ParserState
@@ -58,8 +60,8 @@ function colorMark(kind: ColorKind) {
     },
     toMarkdown: {
       match: pmMark(name),
-      runner: (state: S, mark: Mark) => {
-        state.withMark(mark, mdType, undefined, { color: String(mark.attrs["color"]) })
+      runner: (state: S, mark: Mark, node: PMNode) => {
+        openColorMark(state as unknown as NestingState, mark, node, String(mark.attrs["color"]))
       },
     },
   }
@@ -70,7 +72,13 @@ export const colorSchema = new Schema({
     doc: {
       content: "block+",
       parseMarkdown: { match: md("root"), runner: (state: P, node: MdRaw, type: never) => state.injectRoot(node as never, type) },
-      toMarkdown: { match: pm("doc"), runner: (state: S, node: PMNode) => state.openNode("root").next(node.content) },
+      toMarkdown: {
+        match: pm("doc"),
+        runner: (state: S, node: PMNode) => {
+          setNestingPlan(state, planColorNesting(node))
+          state.openNode("root").next(node.content)
+        },
+      },
     },
     paragraph: {
       group: "block",
