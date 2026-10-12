@@ -223,6 +223,33 @@ export interface PickedColor {
   name: ColorName
 }
 
+// Unit 31A: the last colour is a value of this machine in `localStorage`,
+// so it lasts after a reload and a restart of the app. The user chose
+// "Remember per machine" on 2026-10-08. It does not sync to the other
+// machines, and the document does not hold it.
+export const LAST_COLOR_STORAGE_KEY = "x-editor.last-color"
+
+export function serializePickedColor(color: PickedColor): string {
+  return JSON.stringify({ kind: color.kind, name: color.name })
+}
+
+// A stored text that is not a kind and one of the 9 names gives null, so
+// a broken or an old value does nothing.
+export function parseStoredPickedColor(raw: string | null): PickedColor | null {
+  if (raw === null) return null
+  try {
+    const value: unknown = JSON.parse(raw)
+    if (typeof value !== "object" || value === null || Array.isArray(value)) return null
+    const record = value as Record<string, unknown>
+    const kind = record["kind"]
+    const name = record["name"]
+    if ((kind !== "text" && kind !== "background") || typeof name !== "string" || !isColorName(name)) return null
+    return { kind, name }
+  } catch {
+    return null
+  }
+}
+
 export function pickedColorLabel(color: PickedColor): string {
   return `${COLOR_KIND_LABELS[color.kind]}: ${COLOR_LABELS[color.name]}`
 }

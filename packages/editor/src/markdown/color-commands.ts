@@ -7,6 +7,9 @@ import {
   colorFromCssValue,
   COLOR_CSS_PROPERTY,
   isColorName,
+  LAST_COLOR_STORAGE_KEY,
+  parseStoredPickedColor,
+  serializePickedColor,
   type ColorKind,
   type ColorName,
   type PickedColor,
@@ -108,17 +111,48 @@ export function colorsAtSelection(state: EditorState): Record<ColorKind, ColorNa
 }
 
 // The colour that the key applies again. One value for the page, so the key
-// works the same after a switch to another document. WHY not stored on
-// the machine: Notion keeps it for the session, and a colour from another
-// day can surprise.
+// works the same after a switch to another document.
+// Unit 31A: the value is also in `localStorage` of this machine
+// (`LAST_COLOR_STORAGE_KEY`), so it lasts after a reload and a restart. The
+// key reads the stored value each time, so two windows of the app on one
+// machine share it. WHY the copy in memory too: with blocked storage, the
+// key still works for the page, as in Unit 30D.
 let lastPicked: PickedColor | null = null
 
+export type PickedColorStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">
+
+function defaultStorage(): PickedColorStorage | null {
+  return typeof localStorage === "undefined" ? null : localStorage
+}
+
+let storage: () => PickedColorStorage | null = defaultStorage
+
+// Tests only: a plain object in place of `localStorage`.
+export function usePickedColorStorage(next: (() => PickedColorStorage | null) | null): void {
+  storage = next ?? defaultStorage
+}
+
 export function lastPickedColor(): PickedColor | null {
-  return lastPicked
+  try {
+    const raw = storage()?.getItem(LAST_COLOR_STORAGE_KEY) ?? null
+    if (raw !== null) {
+      const stored = parseStoredPickedColor(raw)
+      if (stored) return stored
+    }
+  } catch {
+    // Blocked storage: the value of the page.
+  }
+  return lastPicked ? { ...lastPicked } : null
 }
 
 export function rememberPickedColor(color: PickedColor | null): void {
-  if (color) lastPicked = { ...color }
+  if (!color) return
+  lastPicked = { ...color }
+  try {
+    storage()?.setItem(LAST_COLOR_STORAGE_KEY, serializePickedColor(color))
+  } catch {
+    // Blocked storage keeps the colour for this page only.
+  }
 }
 
 // Test only: the start state.
@@ -130,7 +164,7 @@ export function forgetPickedColor(): void {
 // yet, it does nothing, and returns true, so the browser does not run its
 // own action for the key (Safari opens its home page).
 export const applyLastColorCommand: Command = (state, dispatch) => {
-  const color = lastPicked
+  const color = lastPickedColor()
   if (!color) return true
   return setColorCommand(color.kind, color.name)(state, dispatch)
 }

@@ -11,7 +11,9 @@ import {
   lastPickedColor,
   rememberPickedColor,
   setColorCommand,
+  usePickedColorStorage,
 } from "../src/markdown/color-commands"
+import { LAST_COLOR_STORAGE_KEY, parseStoredPickedColor, serializePickedColor } from "../src/markdown/color-logic"
 import { colorSchema } from "./color-test-schema"
 
 // Unit 30D: the commands of the colour menu and of the key, with a plain
@@ -50,7 +52,20 @@ function colorRuns(doc: PMNode): string[] {
 const paragraph = (text: string) => s.nodes["paragraph"]!.create(null, s.text(text))
 const docOf = (...blocks: PMNode[]) => s.nodes["doc"]!.create(null, blocks)
 
-afterEach(() => forgetPickedColor())
+afterEach(() => {
+  forgetPickedColor()
+  usePickedColorStorage(null)
+})
+
+// A plain object in place of `localStorage`, shared by two "pages" of one
+// machine.
+function machineStorage() {
+  const data = new Map<string, string>()
+  return {
+    data,
+    storage: { getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => void data.set(key, value), removeItem: (key: string) => void data.delete(key) },
+  }
+}
 
 describe("setColorCommand", () => {
   it("colours the selection, keeps the selection, and a second colour of the same kind takes the place of the first", () => {
@@ -102,6 +117,50 @@ describe("the last colour and its key", () => {
     rememberPickedColor(null)
     const state = run(stateWith(docOf(paragraph("hello")), 1, 4), applyLastColorCommand)
     expect(colorRuns(state.doc)).toEqual(["hel[bg=orange]", "lo"])
+  })
+})
+
+// Unit 31A: the last colour is a value of this machine.
+describe("the stored last colour", () => {
+  it("stores each pick, and a new page of the same machine applies it with the key", () => {
+    const machine = machineStorage()
+    usePickedColorStorage(() => machine.storage)
+    rememberPickedColor({ kind: "text", name: "blue" })
+    expect(machine.data.get(LAST_COLOR_STORAGE_KEY)).toBe('{"kind":"text","name":"blue"}')
+    rememberPickedColor({ kind: "background", name: "pink" })
+    // A reload: the memory of the page is gone, the storage stays.
+    forgetPickedColor()
+    expect(lastPickedColor()).toEqual({ kind: "background", name: "pink" })
+    const state = run(stateWith(docOf(paragraph("hello")), 1, 6), applyLastColorCommand)
+    expect(colorRuns(state.doc)).toEqual(["hello[bg=pink]"])
+    // Default is not a pick, and does not clear the stored colour.
+    rememberPickedColor(null)
+    expect(lastPickedColor()).toEqual({ kind: "background", name: "pink" })
+  })
+
+  it("ignores an invalid stored value, and the key still takes the press and does nothing", () => {
+    const machine = machineStorage()
+    usePickedColorStorage(() => machine.storage)
+    for (const raw of ["{bad", "[1]", "null", '"blue"', '{"kind":"text","name":"teal"}', '{"kind":"border","name":"red"}', '{"kind":"text","name":"Blue"}', '{"kind":"text"}']) {
+      machine.data.set(LAST_COLOR_STORAGE_KEY, raw)
+      expect(lastPickedColor(), raw).toBeNull()
+      const state = stateWith(docOf(paragraph("hello")), 1, 6)
+      expect(run(state, applyLastColorCommand).doc.eq(state.doc), raw).toBe(true)
+    }
+  })
+
+  it("keeps the colour for the page when the storage is blocked", () => {
+    usePickedColorStorage(() => {
+      throw new Error("blocked")
+    })
+    expect(() => rememberPickedColor({ kind: "text", name: "green" })).not.toThrow()
+    expect(lastPickedColor()).toEqual({ kind: "text", name: "green" })
+  })
+
+  it("reads and writes one form", () => {
+    expect(serializePickedColor({ kind: "background", name: "yellow" })).toBe('{"kind":"background","name":"yellow"}')
+    expect(parseStoredPickedColor('{"kind":"background","name":"yellow","extra":1}')).toEqual({ kind: "background", name: "yellow" })
+    expect(parseStoredPickedColor(null)).toBeNull()
   })
 })
 
