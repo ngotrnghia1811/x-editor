@@ -93,7 +93,7 @@ export const PAGE_SETUP_FIELDS: readonly PageSetupFieldSpec[] = [
   // space) on 2026-10-08. The range goes from a thin gap to about three
   // spaces, in steps of half a tenth of the font size. WHY not below 0.2em:
   // in "Page rulers" a ruler of 1 px stands in the middle of the gap, and
-  // at 0.1em it came 0.3 px from the first letter of a list item.
+  // at 0.1em it came 0.25 px from the first letter of a list item.
   {
     field: "markerGap",
     label: "Marker gap",
