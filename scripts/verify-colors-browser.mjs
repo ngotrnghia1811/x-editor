@@ -19,9 +19,17 @@
 // real editor, stay in one piece in the Markdown of Export and of the
 // source, after a reload too, and the last colour of Mod+Shift+H is a value
 // of this machine (no value, a broken value, a reload, and Reset all).
+// Unit 32A rows in Chromium: a background colour with nothing selected
+// colours the whole block (a paragraph, a heading, a list item, a task item,
+// a quote) and the whole toggle in its title (closed, open, and nested), a
+// selection still colours only its text, a text colour keeps its rule, the
+// hint of the menu, the Markdown of Export and of the source, a reload, a
+// second client, replace and remove, Mod+Shift+H, print, and the contrast of
+// the boxes in all 14 themes.
 // WebKit rows, iPad Pro 11 profile over https with touch: the colours of
 // the first client, a tap on the toolbar button and on an entry, a tap
-// outside, the stored last colour after a reload, and no console error.
+// outside, the stored last colour after a reload, a tap with no selection
+// that colours a block and a toggle, and no console error.
 //
 // WHY `ignoreHTTPSErrors` in WebKit: the same reason as
 // `verify-ipad-browser.mjs`. Playwright WebKit on macOS trusts the system
@@ -243,6 +251,172 @@ function contrast(first, second) {
 }
 
 const over = (top, bottom) => ({ r: top.r * top.a + bottom.r * (1 - top.a), g: top.g * top.a + bottom.g * (1 - top.a), b: top.b * top.a + bottom.b * (1 - top.a), a: 1 })
+
+
+// Unit 32A: the colour of a whole block. Puts the caret at the end of the
+// block (a paragraph, a heading, or a toggle title) with this exact text,
+// with no selection. WHY a DOM range and not a click: it works the same in
+// Chromium and in WebKit with touch, and in a toggle title.
+//
+// WHY `plainText`: the cursor label of another client ("Amber Vole") is a
+// widget inside the block, and its text belongs to no block.
+const PLAIN_TEXT = `(element) => {
+  const copy = element.cloneNode(true)
+  copy.querySelectorAll(".ProseMirror-yjs-cursor").forEach((cursor) => cursor.remove())
+  return copy.textContent
+}`
+
+async function caretAtEnd(page, text) {
+  await editor(page).focus()
+  const found = await page.evaluate(({ needle, source }) => {
+    const plainText = eval(source)
+    const root = document.querySelector("#editor-root .ProseMirror")
+    const target = [...root.querySelectorAll("p, h1, h2, h3, .x-toggle-title")].find((element) => plainText(element) === needle)
+    if (!target) return false
+    const range = document.createRange()
+    range.selectNodeContents(target)
+    range.collapse(false)
+    const selection = window.getSelection()
+    selection.removeAllRanges()
+    selection.addRange(range)
+    return true
+  }, { needle: text, source: PLAIN_TEXT })
+  await sleep(200)
+  return found
+}
+
+// The background spans of the block with this exact text.
+function blockFacts(page, text) {
+  return page.evaluate(({ needle, source }) => {
+    const plainText = eval(source)
+    const block = [...document.querySelectorAll("#editor-root .ProseMirror p, #editor-root .ProseMirror h1, #editor-root .ProseMirror h2")].find((element) => plainText(element) === needle)
+    if (!block) return null
+    const spans = [...block.querySelectorAll("[data-background-color]")]
+    return {
+      spans: spans.length,
+      color: spans[0]?.getAttribute("data-background-color") ?? null,
+      covers: spans.length === 1 && spans[0].textContent === needle,
+      texts: spans.map((span) => span.textContent),
+      background: spans[0] ? getComputedStyle(spans[0]).backgroundColor : null,
+      textColored: block.querySelectorAll("[data-text-color]").length,
+    }
+  }, { needle: text, source: PLAIN_TEXT })
+}
+
+// The box of the toggle with this exact title: its colour, its state, its
+// computed background, and where it sits against its title, its arrow, and
+// the last line of its body that shows.
+function toggleBox(page, title) {
+  return page.evaluate(({ needle, source }) => {
+    const plainText = eval(source)
+    const toggle = [...document.querySelectorAll("#editor-root .x-toggle")].find((element) => {
+      const head = element.querySelector(":scope > .x-toggle-title")
+      return head !== null && plainText(head) === needle
+    })
+    if (!toggle) return null
+    const head = toggle.querySelector(":scope > .x-toggle-title")
+    const box = toggle.getBoundingClientRect()
+    const titleRect = head.getBoundingClientRect()
+    const arrow = getComputedStyle(head, "::before")
+    // The chevron is drawn at the right end of the box of the arrow, 12 px
+    // wide (`folding.css`), so the ink starts 12 px before the right end.
+    const arrowLeft = titleRect.left + Number.parseFloat(arrow.left) + Number.parseFloat(arrow.width) - 12
+    const shown = [...toggle.children].slice(1).filter((element) => element.getBoundingClientRect().height > 0)
+    const last = shown.length > 0 ? shown[shown.length - 1].getBoundingClientRect() : titleRect
+    const round = (value) => Math.round(value * 10) / 10
+    return {
+      color: toggle.getAttribute("data-background-color"),
+      state: toggle.getAttribute("data-x-fold"),
+      background: getComputedStyle(toggle).backgroundColor,
+      radius: getComputedStyle(toggle).borderTopLeftRadius,
+      bodyLines: shown.length,
+      inside: box.left <= arrowLeft && box.top <= titleRect.top + 0.5 && box.right >= titleRect.right - 0.5 && box.bottom >= last.bottom - 0.5,
+      gapTop: round(titleRect.top - box.top),
+      gapBottom: round(box.bottom - last.bottom),
+      gapLeft: round(arrowLeft - box.left),
+      rect: { left: round(box.left), top: round(box.top), right: round(box.right), bottom: round(box.bottom) },
+    }
+  }, { needle: title, source: PLAIN_TEXT })
+}
+
+// "rgb(1, 2, 3)", "rgba(1, 2, 3, 0.18)", and "color(srgb 0.1 0.2 0.3)" (the
+// form of a `color-mix()`).
+function parseAnyColor(text) {
+  const srgb = /color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+))?\)/.exec(text ?? "")
+  if (srgb) return { r: Number(srgb[1]) * 255, g: Number(srgb[2]) * 255, b: Number(srgb[3]) * 255, a: srgb[4] === undefined ? 1 : Number(srgb[4]) }
+  return parseRgb(text)
+}
+
+// The box colour over the page colour: a tint with an alpha is mixed, a
+// solid colour stays.
+const flatten = (top, bottom) => (top === null || bottom === null ? null : top.a >= 1 ? top : over(top, bottom))
+
+const BLOCKS_MD = [
+  "# Block heading",
+  "",
+  "Block paragraph with some words.",
+  "",
+  "* Block list item",
+  "* [ ] Block task item",
+  "",
+  "> Block quote line",
+  "",
+  "| Cell one | Cell two |",
+  "| --- | --- |",
+  "| Plain cell | Other cell |",
+  "",
+  "Plain control paragraph.",
+  "",
+  "Pick one target here.",
+  "",
+  "<details>",
+  "<summary>Closed box</summary>",
+  "",
+  "closed body line",
+  "",
+  "</details>",
+  "",
+  "<details>",
+  "<summary>Open box</summary>",
+  "",
+  "open body line",
+  "",
+  "</details>",
+  "",
+  "<details>",
+  "<summary>Outer box</summary>",
+  "",
+  "outer body line",
+  "",
+  "<details>",
+  "<summary>Inner box</summary>",
+  "",
+  "inner body line",
+  "",
+  "</details>",
+  "",
+  "</details>",
+  "",
+].join("\n")
+
+// The same toggles with a colour on each `<details>` tag, in the one form
+// that x-editor writes, and with extra attributes that stay out.
+const TOGGLE_COLORS_MD = [
+  ...NAMES.flatMap((name) => [`<details style="background-color: ${name}">`, `<summary>Box ${name}</summary>`, "", `body ${name}`, "", "</details>", ""]),
+  '<details style="background-color: gray">',
+  "<summary>Outer gray</summary>",
+  "",
+  ...NAMES.flatMap((name) => [`<details style="background-color: ${name}">`, `<summary>Inner ${name}</summary>`, "", `deep ${name}`, "", "</details>", ""]),
+  "</details>",
+  "",
+  '<details open style="background-color: yellow">',
+  "<summary>Extra attributes</summary>",
+  "",
+  "kept as a plain toggle",
+  "",
+  "</details>",
+  "",
+].join("\n")
 
 const rows = []
 
@@ -827,6 +1001,391 @@ async function main() {
       JSON.stringify({ noValue, brokenValue, brokenText, storedPick, afterReload, afterReset, storedAfterReset }),
     )
 
+
+    // Unit 32A (user choice "No selection means whole block", 2026-10-15):
+    // a background colour with nothing selected colours the whole block, and
+    // in a toggle title the whole toggle. A selection keeps the rule of 1.2.1.
+    const tintBase = Object.fromEntries(
+      NAMES.map((name) => {
+        const match = new RegExp(`--x-color-bg-${name}: rgb\\((\\d+) (\\d+) (\\d+) /`).exec(colorsCss)
+        return [name, { r: Number(match?.[1]), g: Number(match?.[2]), b: Number(match?.[3]) }]
+      }),
+    )
+    const near = (first, second, tolerance = 2) => first !== null && second !== null && Math.abs(first.r - second.r) <= tolerance && Math.abs(first.g - second.g) <= tolerance && Math.abs(first.b - second.b) <= tolerance
+    const pageColor32 = async (target) => parseRgb(await target.evaluate(() => getComputedStyle(document.body).backgroundColor))
+    const blocksRoom = await importDocument(page, "Blocks Check.md", BLOCKS_MD)
+    const blockTexts = ["Block heading", "Block paragraph with some words.", "Block list item", "Block task item", "Block quote line"]
+    const whole = {}
+    for (const text of blockTexts) {
+      const placed = await caretAtEnd(page, text)
+      await pickFromMenu(page, "background", "yellow")
+      whole[text] = { placed, ...(await blockFacts(page, text)), collapsed: await page.evaluate(() => window.getSelection()?.isCollapsed ?? null) }
+    }
+    const control = await blockFacts(page, "Plain control paragraph.")
+    await page.screenshot({ path: path.join(outDir, "colors-block-whole.png") })
+    add(
+      "Unit 32A: with the caret in a paragraph, a heading, a list item, a task item, and a quote, and nothing selected, \"Background color: Yellow\" of the menu colours all the text of that block with one span and the tint 0.18, keeps the caret, and leaves the next paragraph alone",
+      blockTexts.every((text) => whole[text].placed && whole[text].spans === 1 && whole[text].covers && whole[text].color === "yellow" && Math.abs((parseRgb(whole[text].background)?.a ?? 0) - 0.18) < 0.01 && whole[text].collapsed === true) && control?.spans === 0,
+      JSON.stringify({ whole, control }),
+    )
+
+    // A caret in a table cell colours the text of that cell only.
+    await caretAtEnd(page, "Plain cell")
+    await pickFromMenu(page, "background", "purple")
+    const cellFacts = await blockFacts(page, "Plain cell")
+    const otherCell = await blockFacts(page, "Other cell")
+    await page.screenshot({ path: path.join(outDir, "colors-block-table-cell.png") })
+    add(
+      "Unit 32A: with the caret in a table cell and nothing selected, the background colours the text of that cell with one span, and the other cells stay as they are",
+      cellFacts?.spans === 1 && cellFacts.covers && cellFacts.color === "purple" && otherCell?.spans === 0,
+      JSON.stringify({ cellFacts, otherCell }),
+    )
+    await caretAtEnd(page, "Plain cell")
+    await pickFromMenu(page, "background", null)
+
+    // A selection colours only the selected text, as in 1.2.1.
+    await selectWord(page, "target")
+    await pickFromMenu(page, "background", "red")
+    const wordOnly = await blockFacts(page, "Pick one target here.")
+    // A text colour with a caret colours no text, and the text typed next.
+    await caretAtEnd(page, "Plain control paragraph.")
+    await pickFromMenu(page, "text", "red")
+    const textKept = await blockFacts(page, "Plain control paragraph.")
+    await page.keyboard.type(" typed")
+    await sleep(250)
+    const textTyped = await page.evaluate(() => [...document.querySelectorAll("#editor-root .ProseMirror [data-text-color]")].filter((span) => span.textContent === " typed").map((span) => span.getAttribute("data-text-color")))
+    for (let index = 0; index < 6; index += 1) await page.keyboard.press("Backspace")
+    await sleep(250)
+    add(
+      "Unit 32A: a selected word (target) still gets the background alone (the rest of its paragraph stays plain), and \"Text color: Red\" with a caret colours no text of the block, only the text typed next",
+      wordOnly?.spans === 1 && JSON.stringify(wordOnly.texts) === '["target"]' && wordOnly.covers === false && textKept?.spans === 0 && textKept?.textColored === 0 && JSON.stringify(textTyped) === '["red"]',
+      JSON.stringify({ wordOnly, textKept, textTyped }),
+    )
+
+    // The hint of the menu names where a pick goes.
+    const hintOf = async () => {
+      await page.locator('.x-toolbar-button[data-toolbar-id="color"]').click()
+      await page.locator(".x-color-menu:not([hidden])").waitFor({ timeout: 5000 })
+      const facts = await page.evaluate(() => {
+        const menu = document.querySelector(".x-color-menu")
+        const hint = menu.querySelector(".x-color-menu-hint")
+        const first = [...menu.querySelectorAll(".x-color-menu-column")].map((column) => Math.round(column.querySelector(".x-color-menu-item").getBoundingClientRect().top))
+        const box = menu.getBoundingClientRect()
+        return {
+          hint: hint?.textContent ?? null,
+          hintInBackgroundColumn: hint?.closest(".x-color-menu-column")?.querySelector(".x-color-menu-heading")?.textContent ?? null,
+          rowsLevel: first[0] === first[1],
+          inWindow: box.right <= window.innerWidth && box.bottom <= window.innerHeight,
+          checked: [...menu.querySelectorAll('.x-color-menu-item[aria-checked="true"]')].map((item) => item.getAttribute("aria-label")),
+        }
+      })
+      return facts
+    }
+    await caretAtEnd(page, "Block heading")
+    const hintBlock = await hintOf()
+    await page.screenshot({ path: path.join(outDir, "colors-block-menu-hint.png") })
+    await page.keyboard.press("Escape")
+    await selectWord(page, "paragraph")
+    const hintText = await hintOf()
+    await page.keyboard.press("Escape")
+    await caretAtEnd(page, "Closed box")
+    const hintToggle = await hintOf()
+    await page.keyboard.press("Escape")
+    await sleep(150)
+    add(
+      "Unit 32A: the colour menu ends its Background column with a hint: \"Colors the whole block\" for a caret in a block (with Yellow checked), \"Colors the selected text\" for a selection, and \"Colors the whole toggle\" in a toggle title. The rows of the two columns stay level",
+      hintBlock.hint === "Colors the whole block" &&
+        hintBlock.hintInBackgroundColumn === "Background color" &&
+        hintBlock.checked.includes("Background color: Yellow") &&
+        hintText.hint === "Colors the selected text" &&
+        hintToggle.hint === "Colors the whole toggle" &&
+        [hintBlock, hintText, hintToggle].every((facts) => facts.rowsLevel && facts.inWindow),
+      JSON.stringify({ hintBlock, hintText, hintToggle }),
+    )
+
+    // The toggle: closed, open, nested, and a block inside a toggle.
+    await caretAtEnd(page, "Closed box")
+    await pickFromMenu(page, "background", "yellow")
+    const closedBox = await toggleBox(page, "Closed box")
+    await page.screenshot({ path: path.join(outDir, "colors-block-toggle-closed.png") })
+    await runPalette(page, "Unfold all")
+    await sleep(300)
+    await caretAtEnd(page, "Open box")
+    await pickFromMenu(page, "background", "green")
+    await caretAtEnd(page, "Outer box")
+    await pickFromMenu(page, "background", "gray")
+    await caretAtEnd(page, "Inner box")
+    await pickFromMenu(page, "background", "red")
+    await caretAtEnd(page, "outer body line")
+    await pickFromMenu(page, "background", "blue")
+    await sleep(300)
+    const openBox = await toggleBox(page, "Open box")
+    const outerBox = await toggleBox(page, "Outer box")
+    const innerBox = await toggleBox(page, "Inner box")
+    const reopenedBox = await toggleBox(page, "Closed box")
+    const pageColor = await pageColor32(page)
+    const bodySpan = await page.evaluate(() => {
+      const span = [...document.querySelectorAll("#editor-root .x-toggle [data-background-color]")].find((element) => element.textContent === "outer body line")
+      return span ? { color: span.getAttribute("data-background-color"), background: getComputedStyle(span).backgroundColor } : null
+    })
+    await page.screenshot({ path: path.join(outDir, "colors-block-toggles-open.png") })
+    const insideOuter = outerBox && innerBox && innerBox.rect.left >= outerBox.rect.left && innerBox.rect.right <= outerBox.rect.right && innerBox.rect.top >= outerBox.rect.top && innerBox.rect.bottom <= outerBox.rect.bottom
+    add(
+      "Unit 32A: with the caret in a toggle title, \"Background color\" colours the whole toggle in one box. A closed toggle (yellow) draws the box around its title, an open one (green) around the title and the body, with the arrow inside the box and rounded corners",
+      closedBox?.color === "yellow" &&
+        closedBox.state === "closed" &&
+        closedBox.bodyLines === 0 &&
+        closedBox.inside &&
+        closedBox.gapBottom <= 6 &&
+        Math.abs((parseRgb(closedBox.background)?.a ?? 0) - 0.18) < 0.01 &&
+        closedBox.radius === "6px" &&
+        openBox?.color === "green" &&
+        openBox.state === "open" &&
+        openBox.bodyLines >= 1 &&
+        openBox.inside &&
+        openBox.gapBottom <= 6 &&
+        openBox.gapLeft >= 0,
+      JSON.stringify({ closedBox, openBox }),
+    )
+    const innerExpected = pageColor ? over({ ...tintBase.red, a: 0.18 }, pageColor) : null
+    const bodyExpected = pageColor ? over({ ...tintBase.blue, a: 0.18 }, pageColor) : null
+    add(
+      "Unit 32A: a toggle inside a toggle (red in gray) shows its own box inside the outer box, and a coloured block in a coloured toggle (blue in gray) keeps its colour on top. Each inner colour is the tint over the page, not two tints over each other",
+      outerBox?.color === "gray" &&
+        innerBox?.color === "red" &&
+        Boolean(insideOuter) &&
+        outerBox.inside &&
+        innerBox.inside &&
+        near(parseAnyColor(innerBox.background), innerExpected) &&
+        parseAnyColor(innerBox.background)?.a === 1 &&
+        bodySpan?.color === "blue" &&
+        near(parseAnyColor(bodySpan.background), bodyExpected) &&
+        reopenedBox?.state === "open" &&
+        reopenedBox.inside,
+      JSON.stringify({ outerBox, innerBox, bodySpan, innerExpected, bodyExpected, reopenedBox }),
+    )
+
+    // The Markdown of Export and of the source.
+    const blocksExport = await exportMarkdown(page)
+    const bgTag = (name) => `<span style="background-color: ${name}">`
+    const wantToggleClosed = '<details style="background-color: yellow">\n<summary>Closed box</summary>\n\nclosed body line\n\n</details>'
+    const wantToggleOpen = '<details style="background-color: green">\n<summary>Open box</summary>\n\nopen body line\n\n</details>'
+    const wantNested = `<details style="background-color: gray">\n<summary>Outer box</summary>\n\n${bgTag("blue")}outer body line</span>\n\n<details style="background-color: red">\n<summary>Inner box</summary>\n\ninner body line\n\n</details>\n\n</details>`
+    const exportLines = blocksExport.split("\n")
+    const hasLine = (pattern) => exportLines.some((line) => pattern.test(line))
+    const exportOk =
+      blocksExport.includes(wantToggleClosed) &&
+      blocksExport.includes(wantToggleOpen) &&
+      blocksExport.includes(wantNested) &&
+      exportLines.includes(`# ${bgTag("yellow")}Block heading</span>`) &&
+      exportLines.includes(`${bgTag("yellow")}Block paragraph with some words.</span>`) &&
+      hasLine(new RegExp(`^[-*] ${bgTag("yellow")}Block list item</span>$`)) &&
+      hasLine(new RegExp(`^[-*] \\[ \\] ${bgTag("yellow")}Block task item</span>$`)) &&
+      exportLines.includes(`> ${bgTag("yellow")}Block quote line</span>`) &&
+      exportLines.includes(`Pick one ${bgTag("red")}target</span> here.`) &&
+      exportLines.includes("Plain control paragraph.")
+    await runPalette(page, "View: Source")
+    const blocksSource = await waitUntil(async () => {
+      const text = await sourceText(page)
+      return text && text.includes(wantToggleClosed) ? text : null
+    })
+    await page.screenshot({ path: path.join(outDir, "colors-block-source.png") })
+    await runPalette(page, "View: Editor")
+    add(
+      "Unit 32A: the Markdown of Export has <details style=\"background-color: NAME\"> for each coloured toggle, nested ones too, and one <span style=\"background-color: NAME\"> around all the text of each coloured block, and a selected word keeps its own span. The source shows the same bytes. The text beside them is unchanged",
+      exportOk && blocksSource !== null && blocksSource.includes(wantNested) && blocksSource.includes(`# ${bgTag("yellow")}Block heading</span>`),
+      exportOk ? "export ok" : JSON.stringify(blocksExport),
+    )
+
+    // A reload keeps the colours.
+    const colorFacts = async () => ({
+      blocks: Object.fromEntries(await Promise.all(blockTexts.map(async (text) => [text, (await blockFacts(page, text))?.color ?? null]))),
+      toggles: Object.fromEntries(await Promise.all(["Closed box", "Open box", "Outer box", "Inner box"].map(async (title) => [title, (await toggleBox(page, title))?.color ?? null]))),
+    })
+    const colorsBefore = await colorFacts()
+    await page.reload()
+    await editor(page).waitFor({ timeout: TIMEOUT_MS })
+    await waitUntil(async () => ((await toggleBox(page, "Inner box")) !== null ? true : null))
+    await sleep(500)
+    const colorsAfter = await colorFacts()
+    add(
+      "Unit 32A: after a reload, the block colours and the toggle colours are the same",
+      JSON.stringify(colorsAfter) === JSON.stringify(colorsBefore) && colorsAfter.toggles["Closed box"] === "yellow" && colorsAfter.toggles["Inner box"] === "red" && colorsAfter.blocks["Block heading"] === "yellow",
+      JSON.stringify({ colorsBefore, colorsAfter }),
+    )
+
+    // A second client sees the block colours and the toggle colours, and a
+    // colour that it picks shows in the first client.
+    const secondBlocks = await chromiumBrowser.newContext({ viewport: { width: 1280, height: 900 } })
+    const otherBlocks = await secondBlocks.newPage()
+    await otherBlocks.goto(`${appOrigin}/?room=${blocksRoom}`)
+    await editor(otherBlocks).waitFor({ timeout: TIMEOUT_MS })
+    const otherBlocksSynced = await connectPage(otherBlocks, hubUrl)
+    const otherSees = await waitUntil(async () => {
+      const closed = await otherBlocks.evaluate(() => [...document.querySelectorAll("#editor-root .x-toggle[data-background-color]")].map((toggle) => `${toggle.querySelector(":scope > .x-toggle-title")?.textContent}=${toggle.getAttribute("data-background-color")}`))
+      return closed.length >= 4 ? closed : null
+    })
+    await caretAtEnd(otherBlocks, "Plain control paragraph.")
+    await pickFromMenu(otherBlocks, "background", "pink")
+    await caretAtEnd(otherBlocks, "Open box")
+    await pickFromMenu(otherBlocks, "background", null)
+    const firstSees = async () => {
+      const control32 = await blockFacts(page, "Plain control paragraph.")
+      const open32 = await toggleBox(page, "Open box")
+      const titles = await page.evaluate(() => [...document.querySelectorAll("#editor-root .x-toggle")].map((toggle) => `${toggle.querySelector(":scope > .x-toggle-title")?.textContent}|${toggle.getAttribute("data-background-color")}|${toggle.className}`))
+      return { control32, open32, titles, ok: control32?.color === "pink" && control32.covers && open32?.color === null }
+    }
+    const backInFirstBlocks = await waitUntil(async () => ((await firstSees()).ok ? true : null))
+    const backFacts = await firstSees()
+    add(
+      "Unit 32A: a second client of the same document sees the block colours and the toggle colours, a block colour that it picks shows in the first client, and Default on a toggle removes the box there too",
+      otherBlocksSynced && otherSees !== null && JSON.stringify([...otherSees].sort()) === JSON.stringify(["Closed box=yellow", "Inner box=red", "Open box=green", "Outer box=gray"]) && backInFirstBlocks !== null,
+      JSON.stringify({ otherBlocksSynced, otherSees, backInFirst: backFacts }),
+    )
+    await secondBlocks.close()
+
+    // Replace, Default, and a partial span.
+    await caretAtEnd(page, "Block paragraph with some words.")
+    await pickFromMenu(page, "background", "green")
+    const replaced = await blockFacts(page, "Block paragraph with some words.")
+    await pickFromMenu(page, "background", null)
+    const removed = await blockFacts(page, "Block paragraph with some words.")
+    await selectWord(page, "some")
+    await pickFromMenu(page, "background", "red")
+    const partial = await blockFacts(page, "Block paragraph with some words.")
+    await caretAtEnd(page, "Block paragraph with some words.")
+    await pickFromMenu(page, "background", "blue")
+    const wrapped = await blockFacts(page, "Block paragraph with some words.")
+    const wrappedExport = (await exportMarkdown(page)).split("\n")
+    await pickFromMenu(page, "background", null)
+    const clearedPartial = await blockFacts(page, "Block paragraph with some words.")
+    add(
+      "Unit 32A: a new colour replaces the colour of the whole block (yellow to green, one span), Default removes it, a block with a partial span (red on \"some\") gets one blue span around all its text in place of it, and Default removes that too. The Markdown holds one span",
+      replaced?.spans === 1 &&
+        replaced.color === "green" &&
+        replaced.covers &&
+        removed?.spans === 0 &&
+        partial?.spans === 1 &&
+        JSON.stringify(partial.texts) === '["some"]' &&
+        wrapped?.spans === 1 &&
+        wrapped.color === "blue" &&
+        wrapped.covers &&
+        wrappedExport.includes(`${bgTag("blue")}Block paragraph with some words.</span>`) &&
+        clearedPartial?.spans === 0,
+      JSON.stringify({ replaced, removed, partial, wrapped, clearedPartial }),
+    )
+
+    // Mod+Shift+H with a background colour as the last colour.
+    await caretAtEnd(page, "Block paragraph with some words.")
+    await pickFromMenu(page, "background", "pink")
+    await caretAtEnd(page, "Pick one target here.")
+    await page.keyboard.press(`${MOD}+Shift+h`)
+    await sleep(250)
+    const keyBlock = await blockFacts(page, "Pick one target here.")
+    await caretAtEnd(page, "Open box")
+    await page.keyboard.press(`${MOD}+Shift+h`)
+    await sleep(250)
+    const keyToggle = await toggleBox(page, "Open box")
+    await caretAtEnd(page, "Block paragraph with some words.")
+    await pickFromMenu(page, "background", null)
+    add(
+      `Unit 32A: ${MOD === "Meta" ? "Cmd" : "Ctrl"}+Shift+H with the last colour Background color: Pink colours the whole block of the caret (the span of the selected word turns into one span around all the text) and the whole toggle in a title`,
+      keyBlock?.spans === 1 && keyBlock.color === "pink" && keyBlock.covers && keyToggle?.color === "pink",
+      JSON.stringify({ keyBlock, keyToggle }),
+    )
+
+    // Print, with a dark theme on the screen.
+    await page.locator('.x-toolbar-select[aria-label="Document theme"]').selectOption("high-contrast-dark")
+    await sleep(300)
+    await page.emulateMedia({ media: "print" })
+    await page.setViewportSize({ width: 794, height: 1123 })
+    await sleep(300)
+    const printFacts = await page.evaluate(() => {
+      const read = (title) => {
+        const toggle = [...document.querySelectorAll("#editor-root .x-toggle")].find((element) => element.querySelector(":scope > .x-toggle-title")?.textContent === title)
+        if (!toggle) return null
+        const head = toggle.querySelector(":scope > .x-toggle-title")
+        const box = toggle.getBoundingClientRect()
+        const titleRect = head.getBoundingClientRect()
+        return { color: toggle.getAttribute("data-background-color"), adjust: getComputedStyle(toggle).printColorAdjust, background: getComputedStyle(toggle).backgroundColor, arrow: getComputedStyle(head, "::before").display, contains: box.left <= titleRect.left && box.right >= titleRect.right && box.top <= titleRect.top && box.bottom >= titleRect.bottom }
+      }
+      return { closed: read("Closed box"), inner: read("Inner box"), page: getComputedStyle(document.body).backgroundColor, tint: getComputedStyle(document.documentElement).getPropertyValue("--x-color-tint").trim() }
+    })
+    await page.screenshot({ path: path.join(outDir, "colors-block-print.png") })
+    await page.pdf({ path: path.join(outDir, "colors-block-print.pdf"), format: "A4", printBackground: true })
+    const blockPdf = compactText(extractPdfText(await readFile(path.join(outDir, "colors-block-print.pdf"))))
+    await page.emulateMedia({ media: "screen" })
+    await page.setViewportSize({ width: 1280, height: 900 })
+    const printPage = parseRgb(printFacts.page)
+    const printInner = parseAnyColor(printFacts.inner?.background)
+    add(
+      "Unit 32A: in print, with the dark theme High contrast dark on the screen, a coloured toggle keeps its box with the tint 0.18 and asks the browser to print it, the arrow is gone, the box holds its title, a box inside it is the tint over white, and the PDF holds the words",
+      printFacts.closed?.color === "yellow" &&
+        printFacts.closed.adjust === "exact" &&
+        Math.abs((parseRgb(printFacts.closed.background)?.a ?? 0) - 0.18) < 0.01 &&
+        printFacts.closed.arrow === "none" &&
+        printFacts.closed.contains &&
+        printFacts.inner?.color === "red" &&
+        printFacts.inner.adjust === "exact" &&
+        near(printInner, printPage ? over({ ...tintBase.red, a: 0.18 }, { r: 255, g: 255, b: 255, a: 1 }) : null) &&
+        blockPdf.includes("Closedbox") &&
+        blockPdf.includes("Blockheading"),
+      JSON.stringify({ printFacts, pdfHas: [blockPdf.includes("Closedbox"), blockPdf.includes("Blockheading")] }),
+    )
+    await page.locator('.x-toolbar-select[aria-label="Document theme"]').selectOption("default")
+    await sleep(200)
+
+    // The contrast of the boxes on the 14 themes, measured in the page.
+    await importDocument(page, "Toggle Colors.md", TOGGLE_COLORS_MD)
+    await runPalette(page, "Unfold all")
+    await sleep(300)
+    const importedBoxes = await page.evaluate(() => [...document.querySelectorAll("#editor-root .x-toggle")].map((toggle) => `${toggle.querySelector(":scope > .x-toggle-title")?.textContent}=${toggle.getAttribute("data-background-color")}`))
+    const wantImported = [...NAMES.map((name) => `Box ${name}=${name}`), "Outer gray=gray", ...NAMES.map((name) => `Inner ${name}=${name}`), "Extra attributes=null"]
+    let lowestBox = { ratio: Infinity }
+    let lowestSolid = { ratio: Infinity }
+    let solidMismatch = 0
+    let nordBoxAlpha = null
+    for (const theme of THEMES) {
+      await page.locator('.x-toolbar-select[aria-label="Document theme"]').selectOption(theme)
+      await sleep(120)
+      const facts = await page.evaluate(() => ({
+        page: getComputedStyle(document.body).backgroundColor,
+        tint: Number(getComputedStyle(document.documentElement).getPropertyValue("--x-color-tint").trim()),
+        boxes: [...document.querySelectorAll("#editor-root .x-toggle[data-background-color]")].map((toggle) => ({
+          name: toggle.getAttribute("data-background-color"),
+          nested: toggle.parentElement?.closest(".x-toggle[data-background-color]") !== null,
+          text: getComputedStyle(toggle.querySelector(":scope > .x-toggle-title")).color,
+          background: getComputedStyle(toggle).backgroundColor,
+        })),
+      }))
+      const pageRgb = parseRgb(facts.page)
+      if (theme === "nord") nordBoxAlpha = parseAnyColor(facts.boxes.find((box) => !box.nested)?.background)?.a ?? null
+      for (const box of facts.boxes) {
+        const flat = flatten(parseAnyColor(box.background), pageRgb)
+        const text = parseRgb(box.text)
+        if (flat === null || text === null) continue
+        const ratio = contrast(text, flat)
+        if (ratio < lowestBox.ratio) lowestBox = { ratio, theme, name: box.name, nested: box.nested }
+        if (box.nested) {
+          if (ratio < lowestSolid.ratio) lowestSolid = { ratio, theme, name: box.name }
+          if (!near(flat, over({ ...tintBase[box.name], a: facts.tint }, pageRgb))) solidMismatch += 1
+        }
+      }
+    }
+    await page.locator('.x-toolbar-select[aria-label="Document theme"]').selectOption("default")
+    await sleep(200)
+    add(
+      "Unit 32A: the 19 coloured toggles of a file (9 names, 9 nested in a gray one, and a <details> with extra attributes that loads with no colour) show their colours. On each of the 14 themes, the default text keeps 4.5:1 or better on each box, a nested box is the tint over the page (0 differences), and Nord uses the tint 0.3",
+      JSON.stringify(importedBoxes) === JSON.stringify(wantImported) && lowestBox.ratio >= 4.5 && solidMismatch === 0 && Math.abs((nordBoxAlpha ?? 0) - 0.3) < 0.01,
+      `boxes ${importedBoxes.length}, lowest ${lowestBox.ratio.toFixed(2)}:1 (${lowestBox.name}${lowestBox.nested ? " nested" : ""} on ${lowestBox.theme}), lowest nested ${lowestSolid.ratio.toFixed(2)}:1 (${lowestSolid.name} on ${lowestSolid.theme}), nested differences ${solidMismatch}, Nord alpha ${nordBoxAlpha}${JSON.stringify(importedBoxes) === JSON.stringify(wantImported) ? "" : `, boxes ${JSON.stringify(importedBoxes)}`}`,
+    )
+    await page.locator('.x-toolbar-select[aria-label="Document theme"]').selectOption("nord")
+    await sleep(300)
+    await page.screenshot({ path: path.join(outDir, "colors-block-nord.png") })
+    await page.locator('.x-toolbar-select[aria-label="Document theme"]').selectOption("default")
+    await sleep(200)
+    await page.screenshot({ path: path.join(outDir, "colors-block-toggle-colors.png") })
+
     // The toolbar on one row at the default window width of the desktop app.
     await page.setViewportSize({ width: 1200, height: 800 })
     await sleep(300)
@@ -905,6 +1464,27 @@ async function main() {
       "WebKit iPad, Unit 31A: the last colour (Background color: Red) is stored on the iPad and applies with Cmd+Shift+H after a reload",
       ipadStored === '{"kind":"background","name":"red"}' && ipadKey.some((span) => span.kind === "background" && span.name === "red"),
       JSON.stringify({ ipadStored, ipadKey }),
+    )
+
+    // Unit 32A on the iPad: a tap with no selection colours a block and a
+    // toggle.
+    await importDocument(ipadPage, "Blocks iPad.md", BLOCKS_MD)
+    await editor(ipadPage).tap()
+    await caretAtEnd(ipadPage, "Block paragraph with some words.")
+    await ipadPage.locator('.x-toolbar-button[data-toolbar-id="color"]').tap()
+    await ipadPage.locator(".x-color-menu:not([hidden])").waitFor({ timeout: 5000 })
+    const ipadHint = await ipadPage.locator(".x-color-menu-hint").textContent()
+    await ipadPage.locator(".x-color-menu-item[data-kind='background'][data-name='green']").tap()
+    await sleep(250)
+    const ipadBlock = await blockFacts(ipadPage, "Block paragraph with some words.")
+    await caretAtEnd(ipadPage, "Closed box")
+    await pickFromMenu(ipadPage, "background", "blue", { tap: true })
+    const ipadBox = await toggleBox(ipadPage, "Closed box")
+    await ipadPage.screenshot({ path: path.join(outDir, "colors-block-ipad.png") })
+    add(
+      "WebKit iPad with touch: a tap on \"Background color: Green\" with the caret in a paragraph colours the whole paragraph (the hint says \"Colors the whole block\"), and the same tap with the caret in a toggle title colours the whole toggle in one box",
+      ipadHint === "Colors the whole block" && ipadBlock?.spans === 1 && ipadBlock.covers && ipadBlock.color === "green" && ipadBox?.color === "blue" && ipadBox.inside && ipadBox.state === "closed",
+      JSON.stringify({ ipadHint, ipadBlock, ipadBox }),
     )
     const filesStatus = ipadFailed.filter((entry) => entry === "404 /files/status").length
     const otherFailed = ipadFailed.filter((entry) => entry !== "404 /files/status")

@@ -756,6 +756,56 @@ async function main() {
     if (colorMenuShown) await shot(page, "colors.png")
     await page.keyboard.press("Escape")
     record("Colored text: the colour menu of the toolbar over a document with text colours and background colours", colorMenuShown && coloredSpans === 8, `menu shown=${colorMenuShown}, coloured spans=${coloredSpans}`)
+
+    // 20. Unit 32A: the background colour of a whole block and of a whole
+    // toggle. Each pick is a click on the colour menu with the caret in the
+    // block or in the toggle title and nothing selected.
+    const wholeBefore = new URL(page.url()).searchParams.get("room")
+    await page.locator(".x-file-transfer-input").setInputFiles({
+      name: "Launch plan.md",
+      mimeType: "text/markdown",
+      buffer: Buffer.from(
+        "# Checklist\n\nThe venue is booked.\n\nThe catering is still open.\n\n<details>\n<summary>Packing list</summary>\n\nBanner, badges, and the signs.\n\n</details>\n\n<details>\n<summary>Open questions</summary>\n\nWho opens the doors on Monday?\n\n<details>\n<summary>Budget</summary>\n\nKeep it under 500.\n\n</details>\n\n</details>\n",
+      ),
+    })
+    await page.waitForFunction((previous) => new URL(location.href).searchParams.get("room") !== previous, wholeBefore, { timeout: TIMEOUT_MS })
+    await page.locator("#editor-root .ProseMirror .x-toggle").first().waitFor({ timeout: TIMEOUT_MS })
+    await page.keyboard.press("ControlOrMeta+Shift+p")
+    await page.locator(".x-palette-input").fill(">Unfold all")
+    await page.keyboard.press("Enter")
+    await page.waitForTimeout(300)
+    const colorAt = async (selector, text, name) => {
+      await page.evaluate(
+        ({ selector, text }) => {
+          const target = [...document.querySelectorAll(`#editor-root .ProseMirror ${selector}`)].find((element) => element.textContent === text)
+          const range = document.createRange()
+          range.selectNodeContents(target)
+          range.collapse(false)
+          document.querySelector("#editor-root .ProseMirror").focus()
+          window.getSelection().removeAllRanges()
+          window.getSelection().addRange(range)
+        },
+        { selector, text },
+      )
+      await page.waitForTimeout(150)
+      await page.locator('.x-toolbar-button[data-toolbar-id="color"]').click()
+      await page.locator(".x-color-menu:not([hidden])").waitFor({ timeout: TIMEOUT_MS })
+      await page.locator(`.x-color-menu-item[data-kind="background"][data-name="${name}"]`).click()
+      await page.waitForTimeout(150)
+    }
+    await colorAt("p", "The venue is booked.", "green")
+    await colorAt("p", "The catering is still open.", "yellow")
+    await colorAt(".x-toggle-title", "Packing list", "blue")
+    await colorAt(".x-toggle-title", "Open questions", "orange")
+    await colorAt(".x-toggle-title", "Budget", "pink")
+    await page.evaluate(() => document.querySelector("#editor-root .ProseMirror").blur())
+    const wholeFacts = await page.evaluate(() => ({
+      blocks: [...document.querySelectorAll("#editor-root .ProseMirror p > [data-background-color]")].map((span) => `${span.textContent}=${span.getAttribute("data-background-color")}`),
+      toggles: [...document.querySelectorAll("#editor-root .ProseMirror .x-toggle[data-background-color]")].map((toggle) => `${toggle.querySelector(":scope > .x-toggle-title")?.textContent}=${toggle.getAttribute("data-background-color")}`),
+    }))
+    const wholeShown = wholeFacts.blocks.length === 2 && wholeFacts.toggles.length === 3
+    if (wholeShown) await shot(page, "block-colors.png")
+    record("Colored text: the background of a whole block and of a whole toggle, picked with the caret and no selection", wholeShown, `blocks=${JSON.stringify(wholeFacts.blocks)}, toggles=${JSON.stringify(wholeFacts.toggles)}`)
     await third.close()
     await second.close()
     await first.close()

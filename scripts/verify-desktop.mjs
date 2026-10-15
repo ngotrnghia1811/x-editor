@@ -3004,7 +3004,7 @@ async function runBlocksChecks(rows, page, hub) {
   const toggleNew = await readToggleFacts(page)
   await page.keyboard.type("Toggle title")
   // Unit 30B: Cmd+Enter (Ctrl+Enter) opens the toggle, and ArrowDown goes
-  // into its body. Enter in the title makes a line after the toggle (row 4b).
+  // into its body. Enter in the title goes into its body (row 4b).
   await new Promise((resolve) => setTimeout(resolve, 250))
   await page.keyboard.press(`${MOD_KEY}+Enter`)
   await new Promise((resolve) => setTimeout(resolve, 200))
@@ -3041,8 +3041,10 @@ async function runBlocksChecks(rows, page, hub) {
   )
 
   // 4b. Unit 29A: the typed rule ">> " makes a toggle that starts closed
-  // with the caret in its title. Unit 30B: Enter in the title makes a line
-  // after the whole toggle, and the toggle stays closed.
+  // with the caret in its title. Unit 32A (user choice "Go to existing first
+  // line"): Enter in the title opens the toggle and puts the caret in its
+  // body. Unit 30B made a line after the whole toggle, and the toggle stayed
+  // closed.
   await newTitledDocument(page, "Verify Typed Toggle", "")
   await page.keyboard.type(">> ")
   await new Promise((resolve) => setTimeout(resolve, 200))
@@ -3052,14 +3054,23 @@ async function runBlocksChecks(rows, page, hub) {
   await page.keyboard.press("Enter")
   await new Promise((resolve) => setTimeout(resolve, 200))
   const typedEntered = await readToggleFacts(page)
-  await page.keyboard.type("after the toggle")
+  await page.keyboard.type("inside the toggle")
   await new Promise((resolve) => setTimeout(resolve, 300))
   const typedBlocks = await readVisibleBlocks(page)
+  const typedBody = await page.evaluate(() => {
+    const toggle = document.querySelector("#editor-root .x-toggle")
+    return toggle ? [...toggle.children].slice(1).map((child) => child.textContent) : null
+  })
   addResult(
     rows,
-    'Toggle block: the typed rule ">> " makes a toggle that starts closed with the caret in its title, and Enter in the title makes a line after the whole toggle, with the toggle still closed',
-    typedNew.state === "closed" && typedNew.caret === "title" && typedEntered.state === "closed" && typedEntered.caret === "outside" && JSON.stringify(typedBlocks.slice(0, 2)) === JSON.stringify(["toggle:Typed title", "after the toggle"]),
-    `after ">> "=${JSON.stringify(typedNew)}, after Enter=${JSON.stringify(typedEntered)}, blocks=${JSON.stringify(typedBlocks)}`,
+    'Toggle block: the typed rule ">> " makes a toggle that starts closed with the caret in its title, and Enter in the title opens it and puts the caret in its body, with no line after the toggle (Unit 32A)',
+    typedNew.state === "closed" &&
+      typedNew.caret === "title" &&
+      typedEntered.state === "open" &&
+      typedEntered.caret === "body" &&
+      JSON.stringify(typedBody) === '["inside the toggle"]' &&
+      JSON.stringify(typedBlocks.filter((text) => text !== "")) === JSON.stringify(["toggle:Typed title"]),
+    `after ">> "=${JSON.stringify(typedNew)}, after Enter=${JSON.stringify(typedEntered)}, body=${JSON.stringify(typedBody)}, blocks=${JSON.stringify(typedBlocks)}`,
   )
 
   // 4c. Unit 30B: Cmd+Enter (Ctrl+Enter on Ubuntu) in the desktop app: it
@@ -3346,6 +3357,69 @@ async function runColorChecks(rows, page) {
       spans[2]?.name === "yellow" &&
       exported.includes(want),
     `selection after the pick=${JSON.stringify(selectionAfter)}, spans=${JSON.stringify(spans)}, export=${JSON.stringify(exported.slice(-220))}`,
+  )
+
+  // Unit 32A (user choice "No selection means whole block"): with a caret
+  // and nothing selected, the yellow background of the menu colours the
+  // whole paragraph, and in a toggle title the whole toggle. A word that is
+  // selected still gets its own span. The yellow background stays the last
+  // colour, which the rows of Unit 31A read after a restart.
+  await newTitledDocument(page, "Verify Block Colors", "whole paragraph here")
+  const caretAtEndOf = async (selector, text) => {
+    await page.evaluate(
+      ({ selector, text }) => {
+        const target = [...document.querySelectorAll(`#editor-root .ProseMirror ${selector}`)].find((element) => element.textContent === text)
+        const range = document.createRange()
+        range.selectNodeContents(target)
+        range.collapse(false)
+        window.getSelection().removeAllRanges()
+        window.getSelection().addRange(range)
+      },
+      { selector, text },
+    )
+    await new Promise((resolve) => setTimeout(resolve, 200))
+  }
+  const pickBackground = async (name) => {
+    await page.locator('.x-toolbar-button[data-toolbar-id="color"]').click()
+    await page.locator(".x-color-menu:not([hidden])").waitFor({ timeout: 5000 })
+    await page.locator(`.x-color-menu-item[data-kind="background"][data-name="${name}"]`).click()
+    await new Promise((resolve) => setTimeout(resolve, 250))
+  }
+  await page.locator("#editor-root .ProseMirror").first().focus()
+  await caretAtEndOf("p", "whole paragraph here")
+  await pickBackground("yellow")
+  const wholeSpans = await page.evaluate(() => [...document.querySelectorAll("#editor-root .ProseMirror p [data-background-color]")].map((span) => ({ text: span.textContent, name: span.getAttribute("data-background-color"), background: getComputedStyle(span).backgroundColor })))
+  await page.keyboard.press("Enter")
+  await page.keyboard.type("second line")
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  await selectWordInEditor(page, "line")
+  await pickBackground("yellow")
+  await runPaletteCommand(page, ">Insert toggle block")
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  await page.keyboard.type("Colored box")
+  await new Promise((resolve) => setTimeout(resolve, 250))
+  await pickBackground("yellow")
+  const boxFacts = await page.evaluate(() => {
+    const toggle = document.querySelector("#editor-root .x-toggle")
+    const head = toggle?.querySelector(":scope > .x-toggle-title")
+    const box = toggle?.getBoundingClientRect()
+    const titleRect = head?.getBoundingClientRect()
+    return toggle ? { color: toggle.getAttribute("data-background-color"), background: getComputedStyle(toggle).backgroundColor, contains: box.top <= titleRect.top && box.bottom >= titleRect.bottom && box.left <= titleRect.left && box.right >= titleRect.right } : null
+  })
+  const blockExport = await captureExport(page)
+  addResult(
+    rows,
+    'Colored text: with the caret in a paragraph and nothing selected, the yellow background of the menu colours the whole paragraph, a selected word gets its own span, and in a toggle title it colours the whole toggle, and Export writes one <span style="background-color: yellow"> around the paragraph and <details style="background-color: yellow"> (Unit 32A)',
+    wholeSpans.length === 1 &&
+      wholeSpans[0]?.text === "whole paragraph here" &&
+      wholeSpans[0]?.background === "rgba(240, 190, 20, 0.18)" &&
+      boxFacts?.color === "yellow" &&
+      boxFacts.background === "rgba(240, 190, 20, 0.18)" &&
+      boxFacts.contains &&
+      blockExport.includes('<span style="background-color: yellow">whole paragraph here</span>') &&
+      blockExport.includes('second <span style="background-color: yellow">line</span>') &&
+      blockExport.includes('<details style="background-color: yellow">\n<summary>Colored box</summary>'),
+    `spans after the pick with a caret=${JSON.stringify(wholeSpans)}, toggle=${JSON.stringify(boxFacts)}, export=${JSON.stringify(blockExport.slice(-330))}`,
   )
   await reopenRoom(page, startRoom)
 }

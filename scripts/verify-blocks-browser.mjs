@@ -482,7 +482,7 @@ async function main() {
       target.on("console", (message) => {
         if (message.type() === "error") consoleErrors.push(`${name}: ${message.text()}`)
       })
-      target.on("pageerror", (error) => consoleErrors.push(`${name}: ${String(error)}`))
+      target.on("pageerror", (error) => consoleErrors.push(`${name} after ${rows.length} rows: ${String(error)} ${String(error.stack ?? "").split("\n").slice(1, 6).join(" | ")}`))
     }
     await page.goto(`${appOrigin}/`)
     await editor(page).waitFor({ timeout: TIMEOUT_MS })
@@ -800,30 +800,156 @@ async function main() {
       `toggle ${boxOpened}/${boxClosed} caret ${JSON.stringify(caretAfterClose)}, heading folded ${headingFolded}, items folded ${JSON.stringify(itemFolded)}, after the ticks ${JSON.stringify(ticked)} (folded items ${kidsFolded}), table ${JSON.stringify(afterTable)}, code ${JSON.stringify(afterCode)}`,
     )
 
-    // 9c. Unit 30B: Enter in a toggle title makes a line after the whole
-    // toggle, the text after the caret moves there, and the toggle stays
-    // closed.
-    await importDocument(page, "Enter.md", "<details>\n<summary>Alpha Beta</summary>\n\nhidden body\n\n</details>\n\nafter\n")
-    await placeCaret(page, "Alpha Beta")
+    // 9c. Unit 32A (user choice "Go to existing first line", 2026-10-15):
+    // Enter in a toggle title goes INTO the toggle. Unit 30B made a line
+    // after the whole toggle. The five rows below are the checks of the new
+    // rule.
+    const ENTER_MD = [
+      "<details>",
+      "<summary>Closed one</summary>",
+      "",
+      "first line",
+      "",
+      "second line",
+      "",
+      "</details>",
+      "",
+      "<details>",
+      "<summary>Empty one</summary>",
+      "",
+      "</details>",
+      "",
+      "<details>",
+      "<summary>Alpha Beta</summary>",
+      "",
+      "hidden body",
+      "",
+      "</details>",
+      "",
+      "# Head",
+      "",
+      "* item",
+      "",
+      "after",
+      "",
+    ].join("\n")
+    await importDocument(page, "Enter.md", ENTER_MD)
+    const enterStart = await docShape(page)
+
+    // A closed toggle with a body: the caret goes to the start of the first
+    // body line, the toggle opens, and no line is added.
+    await placeCaret(page, "Closed one")
+    const closedBefore = await toggleState(page, "Closed one")
     await press(page, "Enter")
-    const enterEnd = { shape: await docShape(page), state: await toggleState(page, "Alpha Beta"), caret: await caretFacts(page) }
-    await page.keyboard.type("typed line")
+    const enterClosed = { shape: await docShape(page), state: await toggleState(page, "Closed one"), caret: await caretFacts(page) }
+    await page.keyboard.type("X")
+    await sleep(250)
+    const typedAtStart = await editor(page).locator("p").filter({ hasText: /^Xfirst line$/ }).count()
+    await page.keyboard.press("Backspace")
+    await sleep(200)
+
+    // An open toggle with a body: the same.
+    await placeCaret(page, "Closed one")
+    await press(page, "Enter")
+    const enterOpen = { shape: await docShape(page), state: await toggleState(page, "Closed one"), caret: await caretFacts(page) }
+    await page.screenshot({ path: path.join(outDir, "blocks-toggle-enter-chromium.png") })
+    add(
+      "Enter in the title of a closed toggle with a body opens it and puts the caret at the start of the first body line, with no new line. Enter in the title of an open toggle does the same",
+      closedBefore === "closed" &&
+        enterClosed.shape === enterStart &&
+        enterClosed.state === "open" &&
+        enterClosed.caret.text === "first line" &&
+        enterClosed.caret.inToggle &&
+        enterClosed.caret.focus &&
+        typedAtStart === 1 &&
+        enterOpen.shape === enterStart &&
+        enterOpen.state === "open" &&
+        enterOpen.caret.text === "first line",
+      `closed before ${closedBefore}, start ${JSON.stringify(enterStart)}, after Enter ${JSON.stringify(enterClosed)}, "X" typed at the start of the first line ${typedAtStart}, open toggle ${JSON.stringify(enterOpen)}`,
+    )
+
+    // An empty body: Enter goes into its one empty line and adds no second
+    // one. A second Enter, on that empty last body line, leaves the toggle.
+    await placeCaret(page, "Empty one")
+    const emptyBefore = await toggleState(page, "Empty one")
+    await press(page, "Enter")
+    const enterEmpty = { shape: await docShape(page), state: await toggleState(page, "Empty one"), caret: await caretFacts(page) }
+    await page.keyboard.type("typed")
+    await sleep(250)
+    const emptyTyped = (await docShape(page))?.includes("toggle[title:Empty one p:typed]") ?? false
+    for (let index = 0; index < 5; index += 1) await page.keyboard.press("Backspace")
+    await sleep(250)
+    await press(page, "Enter")
+    const exitEmpty = { shape: await docShape(page), caret: await caretFacts(page) }
+    add(
+      "Enter in the title of a toggle with an empty body opens it and puts the caret in its one empty line, with no second empty line. Enter on that empty last body line leaves the toggle, as in 1.2.1",
+      emptyBefore === "closed" &&
+        enterEmpty.shape.includes("toggle[title:Empty one p:] ") &&
+        enterEmpty.state === "open" &&
+        enterEmpty.caret.text === "" &&
+        enterEmpty.caret.inToggle &&
+        emptyTyped &&
+        exitEmpty.shape.includes("toggle[title:Empty one p:] p: toggle[title:Alpha Beta") &&
+        !exitEmpty.caret.inToggle &&
+        exitEmpty.caret.text === "",
+      `before ${emptyBefore}, after Enter ${JSON.stringify(enterEmpty)}, typed in the line ${emptyTyped}, second Enter ${JSON.stringify(exitEmpty)}`,
+    )
+
+    // Text after the caret: it moves to a new first body line, the caret
+    // goes to its start, and one Cmd+Z takes the Enter back with no loss of
+    // the typing before it.
+    await placeCaret(page, "after")
+    await page.keyboard.type(" more")
+    await sleep(100)
     await placeCaret(page, "Alpha Beta")
     for (let index = 0; index < 4; index += 1) await page.keyboard.press("ArrowLeft")
     await sleep(250)
+    const splitBefore = await docShape(page)
     await press(page, "Enter")
-    const enterMiddle = { shape: await docShape(page), state: await toggleState(page, "Alpha "), caret: await caretFacts(page) }
-    await page.screenshot({ path: path.join(outDir, "blocks-toggle-enter-chromium.png") })
+    const enterSplit = { shape: await docShape(page), state: await toggleState(page, "Alpha "), caret: await caretFacts(page) }
+    await page.keyboard.press(`${MOD}+z`)
+    await sleep(500)
+    const afterUndo = await docShape(page)
     add(
-      "Enter in the title of a closed toggle makes an empty line after the whole toggle with the caret there, and the toggle stays closed. With the caret inside the title, the text after the caret moves to that line",
-      enterEnd.shape === "toggle[title:Alpha Beta p:hidden body] p: p:after" &&
-        enterEnd.state === "closed" &&
-        enterEnd.caret.text === "" &&
-        !enterEnd.caret.inToggle &&
-        enterMiddle.shape === "toggle[title:Alpha  p:hidden body] p:Beta p:typed line p:after" &&
-        enterMiddle.state === "closed" &&
-        enterMiddle.caret.text === "Beta",
-      `at the end ${JSON.stringify(enterEnd)}, inside the title ${JSON.stringify(enterMiddle)}`,
+      "Enter inside a toggle title moves the text after the caret to a new first body line before the old body, the caret goes to the start of that line, and the toggle opens. One Cmd+Z (Ctrl+Z) takes the Enter back and keeps the typing before it",
+      enterSplit.shape.includes("toggle[title:Alpha  p:Beta p:hidden body]") &&
+        enterSplit.state === "open" &&
+        enterSplit.caret.text === "Beta" &&
+        afterUndo === splitBefore &&
+        afterUndo.includes("p:after more"),
+      `before ${JSON.stringify(splitBefore)}, after Enter ${JSON.stringify(enterSplit)}, after one Cmd+Z ${JSON.stringify(afterUndo)}`,
+    )
+
+    // Headings, list items, and paragraphs keep their own Enter, and
+    // Shift+Enter in a title is unchanged (no new binding).
+    await placeCaret(page, "Head")
+    await press(page, "Enter")
+    const afterHeading = await docShape(page)
+    await page.keyboard.type("under head")
+    await placeCaret(page, "item")
+    await press(page, "Enter")
+    await page.keyboard.type("item two")
+    await sleep(250)
+    const afterItem = await docShape(page)
+    await placeCaret(page, "Closed one")
+    const shiftBefore = { shape: await docShape(page), state: await toggleState(page, "Closed one") }
+    // WHY the errors leave the shared list: Shift+Enter in a title throws a
+    // RangeError in the page of 1.2.1 too (Milkdown, `setNodeMarkup` in an
+    // `appendTransaction`). The user said "ignore this" for Shift+Enter in
+    // Unit 32A, so the key stays as it is, and the error shows as evidence
+    // of this row only.
+    const errorsBeforeShift = consoleErrors.length
+    await press(page, "Shift+Enter")
+    const shiftErrors = consoleErrors.splice(errorsBeforeShift).map((text) => text.slice(0, 90))
+    const shiftAfter = { shape: await docShape(page), state: await toggleState(page, "Closed one"), caret: await caretFacts(page) }
+    add(
+      "Enter in a heading and in a list item keeps its own action (a new paragraph under the heading, a new item), and Shift+Enter in a toggle title is not bound by this unit: it adds no block and no body line, and the caret stays in the title",
+      afterHeading.includes("h1:Head p:") &&
+        afterItem.includes("li[p:item] li[p:item two]") &&
+        shiftAfter.shape.replace(/Closed one\s+p:first/, "Closed one p:first") === shiftBefore.shape &&
+        shiftAfter.caret.inToggle &&
+        shiftAfter.caret.text?.startsWith("Closed one"),
+      `after Enter in the heading ${JSON.stringify(afterHeading)}, in the item ${JSON.stringify(afterItem)}, Shift+Enter in a title ${JSON.stringify({ shiftBefore, shiftAfter, shiftErrors })}`,
     )
 
     // 9d. Unit 30B: Tab moves a block into the toggle or the list item
