@@ -60,6 +60,7 @@ export function createSourceSession(options: SourceSessionOptions): SourceSessio
   const view = createSourceView({
     onUserEdit: () => sync.noteSourceEdit(),
     onUpdate: options.onSourceUpdate,
+    onBlur: () => sync.noteBlur(),
     readCopyText: () => {
       sync.flush()
       return readExportMarkdown(ctx, themeState, meta)
@@ -112,6 +113,7 @@ export function createSourceSession(options: SourceSessionOptions): SourceSessio
     readSource: () => view.readText(),
     writeSource: (changes, origin) => view.write(changes, origin),
     isComposing: () => view.isComposing(),
+    hasFocus: () => view.hasFocus(),
     onDropped: (words) =>
       view.showStatus(
         `The editor has no place for some Markdown (${words.join(", ")}). The source keeps that text, but the document leaves it out, so the export and the other machines do not get it.`,

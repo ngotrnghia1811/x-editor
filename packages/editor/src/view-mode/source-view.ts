@@ -109,6 +109,9 @@ export interface SourceViewOptions {
   // Each change of the text or the selection, for example for the Undo
   // button of the toolbar.
   onUpdate?: () => void
+  // The source lost the focus. It runs after the update that carried the
+  // change, because CodeMirror allows no change inside an update.
+  onBlur?: () => void
   // The text of the Copy button, the export text.
   readCopyText: () => string
   lineNumbers: boolean
@@ -214,6 +217,15 @@ export function createSourceView(options: SourceViewOptions): SourceView {
         EditorView.contentAttributes.of({ "aria-label": "Markdown source of the open document", spellcheck: "false", autocapitalize: "off", autocorrect: "off" }),
         EditorView.updateListener.of((update) => {
           if (update.focusChanged && update.view.hasFocus) lastFocused = "source"
+          if (update.focusChanged && !update.view.hasFocus && options.onBlur) {
+            const onBlur = options.onBlur
+            const owner = update.view
+            // A focus that came back at once (a click inside the source)
+            // is no blur.
+            queueMicrotask(() => {
+              if (!owner.hasFocus) onBlur()
+            })
+          }
           if (update.docChanged && update.transactions.some((tr) => tr.docChanged && tr.annotation(programChange) === undefined)) options.onUserEdit()
           if (update.docChanged || update.selectionSet) options.onUpdate?.()
         }),

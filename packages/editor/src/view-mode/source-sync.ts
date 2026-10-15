@@ -6,8 +6,9 @@ import { droppedWords, mergeThreeWay, textChanges, wordsOf, type TextChange } fr
 //
 // The rule, in four parts:
 // 1. `base` is the document Markdown that the source text agrees with. The
-//    source is "dirty" while the user typed text that is not in the
-//    document yet, that is, while the source text differs from `base`.
+//    source is "dirty" while the source text differs from `base`: the user
+//    typed text that is not in the document yet, or the standard form of the
+//    typed text waits for the focus to leave the source.
 // 2. Document to source (`follow`): after a local edit in the editor or a
 //    remote edit, the source gets the new document Markdown. A clean
 //    source takes it as it is. A dirty source takes the three-way merge of
@@ -16,13 +17,21 @@ import { droppedWords, mergeThreeWay, textChanges, wordsOf, type TextChange } fr
 //    stay.
 // 3. Source to document (`apply`): after a pause in the typing, the source
 //    text goes into the document. The host parses it and replaces only the
-//    changed blocks (`block-apply.ts`).
+//    changed blocks (`block-apply.ts`). `base` then holds the standard form
+//    of the document, and the source can differ from it by the text that
+//    the standard form leaves out, for example a trailing space.
 // 4. Standard form: after the apply, the source gets the Markdown of the
 //    document where it differs, for example "+ item" becomes "* item".
-//    This runs only after a pause, never while the user types. Markdown
-//    that the document has no place for, for example a link reference
-//    definition, stays in the source with a notice, and the document
-//    leaves it out.
+//    Unit 32B: this write never runs while the caret is in the source (the
+//    host reports the focus), because the parser drops a trailing space
+//    that the user typed a moment ago, and the next word then joins the
+//    word before it. The document still takes the typed text after the
+//    pause, so Side by side shows the change at once, but the source text
+//    stays as typed. The write runs once when the source loses the focus,
+//    when the mode changes, and on a flush while the source has no focus.
+//    Markdown that the document has no place for, for example a link
+//    reference definition, stays in the source with a notice, and the
+//    document leaves it out.
 
 // The wait after the last typed key before the source goes into the
 // document. WHY 600 ms: a fast typist makes about 8 key presses a second,
@@ -51,6 +60,9 @@ export interface SourceSyncHost {
   // True while an input method composes text in the source. No write and
   // no apply happens then.
   isComposing(): boolean
+  // True while the caret is in the source (the source editor has the
+  // focus). The standard form does not go into the source then.
+  hasFocus(): boolean
   // The words of the typed text that the document did not keep. The source
   // keeps that text.
   onDropped?(words: readonly string[]): void
@@ -75,13 +87,19 @@ export interface SourceSync {
   isActive(): boolean
   // The user typed in the source.
   noteSourceEdit(): void
+  // The source lost the focus. A pending apply runs now, and the standard
+  // form that waited for the focus goes into the source.
+  noteBlur(): void
   // The document changed: a local edit in the editor, a remote edit, or a
   // change of the theme or the frontmatter.
   noteDocumentChange(): void
   // Runs a pending apply now, for example before an export, a copy, a
-  // version restore, a document switch, or a page close.
+  // version restore, a document switch, or a page close. The standard form
+  // goes into the source only while the source has no focus.
   flush(): void
-  // True while typed text waits for the apply.
+  // True while the source text differs from the standard form of the
+  // document: typed text waits for the apply, or the standard form waits for
+  // the focus to leave the source.
   isDirty(): boolean
   destroy(): void
 }
@@ -129,8 +147,11 @@ export function createSourceSync(host: SourceSyncHost, options: SourceSyncOption
     base = theirs
   }
 
-  // Parts 3 and 4 of the rule.
-  function apply(): void {
+  // Parts 3 and 4 of the rule. `forceRewrite` writes the standard form
+  // although the source has the focus. Only the change of the mode uses it,
+  // because the source then goes out of sight or takes the text of the
+  // document again.
+  function apply(forceRewrite = false): void {
     cancelApply()
     if (!active) return
     // The document changes that wait for `follow` go into the source
@@ -150,8 +171,11 @@ export function createSourceSync(host: SourceSyncHost, options: SourceSyncOption
     base = kept
     const dropped = droppedWords(source, kept, Number.POSITIVE_INFINITY)
     const changes = textChanges(source, kept)
+    // The caret is in the source: the typed text stays as it is. The next
+    // blur, flush, or change of the mode writes the standard form.
+    const held = !forceRewrite && host.hasFocus()
     if (dropped.length === 0) {
-      if (changes.length > 0) host.writeSource(changes, "rewrite")
+      if (changes.length > 0 && !held) host.writeSource(changes, "rewrite")
       return
     }
     // Markdown that the document has no place for: the standard form
@@ -161,7 +185,7 @@ export function createSourceSync(host: SourceSyncHost, options: SourceSyncOption
     host.onDropped?.(dropped.slice(0, 5))
     const droppedSet = new Set(dropped)
     const rewrites = changes.filter((change) => !wordsOf(source.slice(change.from, change.to)).some((word) => droppedSet.has(word)))
-    if (rewrites.length > 0) host.writeSource(rewrites, "rewrite")
+    if (rewrites.length > 0 && !held) host.writeSource(rewrites, "rewrite")
   }
 
   function scheduleApply(): void {
@@ -178,7 +202,7 @@ export function createSourceSync(host: SourceSyncHost, options: SourceSyncOption
     setActive(next: boolean): void {
       if (next === active) return
       if (!next) {
-        apply()
+        apply(true)
         cancelFollow()
         active = false
         return
@@ -193,6 +217,12 @@ export function createSourceSync(host: SourceSyncHost, options: SourceSyncOption
     noteSourceEdit(): void {
       if (!active) return
       scheduleApply()
+    },
+
+    noteBlur(): void {
+      if (!active || host.isComposing()) return
+      // Nothing waits when the source is the standard form already.
+      apply()
     },
 
     noteDocumentChange(): void {
@@ -210,7 +240,10 @@ export function createSourceSync(host: SourceSyncHost, options: SourceSyncOption
 
     flush(): void {
       if (!active) return
-      if (applyTimer !== undefined) apply()
+      // A source with no focus gets its standard form here, so a flush
+      // before a mode change or a page close leaves no held text. A source
+      // with the focus keeps its typed text.
+      if (applyTimer !== undefined || (!host.hasFocus() && host.readSource() !== base)) apply()
       else follow()
     },
 

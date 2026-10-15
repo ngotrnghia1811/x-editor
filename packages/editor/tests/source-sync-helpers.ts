@@ -67,12 +67,15 @@ export interface ToyHost extends SourceSyncHost {
   writes: number
   // Types into the source, the same as a user.
   type(next: string): void
+  // The caret is in the source. The tests set it.
+  focused: boolean
 }
 
 export function toyHost(doc: Y.Doc, options: { replaceWholeDocument?: boolean } = {}): ToyHost {
   const host: ToyHost = {
     source: "",
     writes: 0,
+    focused: false,
     type(next: string) {
       host.source = next
     },
@@ -100,6 +103,7 @@ export function toyHost(doc: Y.Doc, options: { replaceWholeDocument?: boolean } 
       host.source = applyTextChanges(host.source, changes)
     },
     isComposing: () => false,
+    hasFocus: () => host.focused,
   }
   return host
 }
