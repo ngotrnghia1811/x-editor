@@ -3,6 +3,8 @@ import type { ParserState, SerializerState } from "@milkdown/kit/transformer"
 import { colorMarkSpec } from "../src/markdown/color-commands"
 import { COLOR_MARK_NAMES, COLOR_MDAST_TYPES, type ColorKind } from "../src/markdown/color-logic"
 import { openColorMark, planColorNesting, setNestingPlan, type NestingState } from "../src/markdown/color-nesting"
+import { TOGGLE_MDAST_TYPE, type MdNode } from "../src/toggle/toggle-markdown"
+import { TOGGLE_BLOCK_SPEC, TOGGLE_TITLE_SPEC } from "../src/toggle/toggle-spec"
 
 // Unit 30D: a schema with the real node and mark names of
 // `@milkdown/preset-commonmark`, `@milkdown/preset-gfm`, and
@@ -16,10 +18,14 @@ import { openColorMark, planColorNesting, setNestingPlan, type NestingState } fr
 // colour runners and the doc runner are the same as in
 // `markdown/color-marks.ts`, with the order of Unit 31A. This file's
 // name does not match `*.test.ts`.
+//
+// Unit 32A: the schema also has a bullet list with task items, a quote, and
+// the toggle block (the real specs of `toggle/toggle-spec.ts`), for the
+// background colour of a whole block.
 
 type P = ParserState
 type S = SerializerState
-type MdRaw = { type: string; children?: MdRaw[]; value?: string; depth?: number; url?: string; title?: string; color?: string; lang?: string }
+type MdRaw = { type: string; children?: MdRaw[]; value?: string; depth?: number; url?: string; title?: string; color?: string; lang?: string; checked?: boolean | null }
 
 const md = (name: string) => (node: MdRaw) => node.type === name
 const pm = (name: string) => (node: PMNode) => node.type.name === name
@@ -92,6 +98,65 @@ export const colorSchema = new Schema({
       attrs: { level: { default: 1 } },
       parseMarkdown: { match: md("heading"), runner: (state: P, node: MdRaw, type: never) => state.openNode(type, { level: node.depth }).next(node.children as never).closeNode() },
       toMarkdown: { match: pm("heading"), runner: (state: S, node: PMNode) => state.openNode("heading", undefined, { depth: node.attrs["level"] }).next(node.content).closeNode() },
+    },
+    bullet_list: {
+      group: "block",
+      content: "list_item+",
+      parseMarkdown: { match: (node: MdRaw) => node.type === "list", runner: (state: P, node: MdRaw, type: never) => state.openNode(type).next(node.children as never).closeNode() },
+      toMarkdown: { match: pm("bullet_list"), runner: (state: S, node: PMNode) => state.openNode("list", undefined, { ordered: false, spread: false }).next(node.content).closeNode() },
+    },
+    list_item: {
+      content: "paragraph block*",
+      attrs: { checked: { default: null } },
+      defining: true,
+      parseMarkdown: {
+        match: md("listItem"),
+        runner: (state: P, node: MdRaw, type: never) => state.openNode(type, { checked: typeof node.checked === "boolean" ? node.checked : null }).next(node.children as never).closeNode(),
+      },
+      toMarkdown: {
+        match: pm("list_item"),
+        runner: (state: S, node: PMNode) =>
+          state.openNode("listItem", undefined, { spread: false, ...(typeof node.attrs["checked"] === "boolean" ? { checked: node.attrs["checked"] } : {}) }).next(node.content).closeNode(),
+      },
+    },
+    blockquote: {
+      group: "block",
+      content: "block+",
+      defining: true,
+      parseMarkdown: { match: md("blockquote"), runner: (state: P, node: MdRaw, type: never) => state.openNode(type).next(node.children as never).closeNode() },
+      toMarkdown: { match: pm("blockquote"), runner: (state: S, node: PMNode) => state.openNode("blockquote").next(node.content).closeNode() },
+    },
+    toggle_title: {
+      ...TOGGLE_TITLE_SPEC,
+      parseMarkdown: { match: () => false, runner: () => undefined },
+      toMarkdown: { match: () => false, runner: () => undefined },
+    },
+    // The same runners as `toggle/toggle-schema.ts`.
+    toggle_block: {
+      ...TOGGLE_BLOCK_SPEC,
+      parseMarkdown: {
+        match: md(TOGGLE_MDAST_TYPE),
+        runner: (state: P, node: MdRaw, type: never) => {
+          const toggle = node as unknown as MdNode
+          state.openNode(type, { color: toggle.color ?? null })
+          state.openNode(colorSchema.nodes["toggle_title"] as never)
+          if (toggle.title) state.addText(toggle.title)
+          state.closeNode()
+          if ((toggle.children ?? []).length > 0) state.next(toggle.children as never)
+          else state.addNode(colorSchema.nodes["paragraph"] as never)
+          state.closeNode()
+        },
+      },
+      toMarkdown: {
+        match: pm("toggle_block"),
+        runner: (state: S, node: PMNode) => {
+          state.openNode(TOGGLE_MDAST_TYPE, undefined, { title: node.firstChild?.textContent ?? "", color: node.attrs["color"] ?? undefined })
+          node.forEach((child, _offset, index) => {
+            if (index > 0) state.next(child)
+          })
+          state.closeNode()
+        },
+      },
     },
     code_block: {
       group: "block",

@@ -118,7 +118,7 @@ export const blocksSchema = new Schema({
         match: md(TOGGLE_MDAST_TYPE),
         runner: (state: P, node: MdRaw, type: never) => {
           const toggle = node as unknown as MdNode
-          state.openNode(type)
+          state.openNode(type, { color: toggle.color ?? null })
           state.openNode(blocksSchema.nodes["toggle_title"] as never)
           if (toggle.title) state.addText(toggle.title)
           state.closeNode()
@@ -130,7 +130,7 @@ export const blocksSchema = new Schema({
       toMarkdown: {
         match: pm("toggle_block"),
         runner: (state: S, node: PMNode) => {
-          state.openNode(TOGGLE_MDAST_TYPE, undefined, { title: node.firstChild?.textContent ?? "" })
+          state.openNode(TOGGLE_MDAST_TYPE, undefined, { title: node.firstChild?.textContent ?? "", color: node.attrs["color"] ?? undefined })
           node.forEach((child, _offset, index) => {
             if (index > 0) state.next(child)
           })
@@ -186,6 +186,9 @@ export const table = (...cells: string[]): PMNode =>
   nodes["table"]!.create(null, [nodes["table_row"]!.create(null, cells.map((cell) => nodes["table_cell"]!.create(null, [p(cell)])))])
 export const toggle = (title: string, ...body: PMNode[]): PMNode =>
   nodes["toggle_block"]!.create(null, [nodes["toggle_title"]!.create(null, title ? blocksSchema.text(title) : null), ...(body.length > 0 ? body : [p()])])
+// Unit 32A: a toggle with a background colour.
+export const coloredToggle = (color: string, title: string, ...body: PMNode[]): PMNode =>
+  nodes["toggle_block"]!.create({ color }, [nodes["toggle_title"]!.create(null, title ? blocksSchema.text(title) : null), ...(body.length > 0 ? body : [p()])])
 export const docOf = (...blocks: PMNode[]): PMNode => nodes["doc"]!.create(null, blocks)
 
 // The position at the start of the text of the first text block whose text

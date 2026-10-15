@@ -3,7 +3,10 @@ import { ParserState, SerializerState } from "@milkdown/kit/transformer"
 import { remark } from "remark"
 import remarkGfm from "remark-gfm"
 import { remarkHighlightMark } from "remark-highlight-mark"
+import { EditorState, TextSelection } from "@milkdown/kit/prose/state"
 import { describe, expect, it } from "vitest"
+import { setColorCommand } from "../src/markdown/color-commands"
+import { TOGGLE_MDAST_TYPE, toggleHandler, wrapToggles, type MdNode } from "../src/toggle/toggle-markdown"
 import {
   COLOR_MDAST_TYPES,
   colorFromCssValue,
@@ -367,5 +370,138 @@ describe("the colour menu", () => {
     expect(nextMenuPosition("Home", { column: 1, row: 5 }, 2, 10)).toEqual({ column: 1, row: 0 })
     expect(nextMenuPosition("End", { column: 1, row: 5 }, 2, 10)).toEqual({ column: 1, row: 9 })
     expect(nextMenuPosition("a", { column: 1, row: 5 }, 2, 10)).toBeNull()
+  })
+})
+
+// Unit 32A (user choice "Details tag plus text span", 2026-10-15): the
+// background colour of a whole block saves as one span around all the inline
+// content of the block, and a toggle saves it on its <details> tag. The
+// pipeline is the one of the editor: toggles and colour spans.
+describe("the background colour of a whole block in the Markdown (Unit 32A)", () => {
+  const both = remark()
+    .use(remarkGfm)
+    .use(remarkHighlightMark)
+    .use(() => (tree) => {
+      wrapToggles(tree as unknown as MdNode)
+      wrapColorSpans(tree)
+    })
+    .data("settings", { handlers: { ...handlers, [TOGGLE_MDAST_TYPE]: toggleHandler } as never })
+  const parseAll = ParserState.create(colorSchema, both as never)
+  const serializeAll = SerializerState.create(colorSchema, both as never)
+  const bg = (name: string) => `<span style="background-color: ${name}">`
+
+  // The document after the whole-block command in the block that holds
+  // `text`, with the caret in that text.
+  function colorBlock(markdown: string, text: string, name: string | null, kind: "background" | "text" = "background"): { doc: PMNode; markdown: string } {
+    const doc = parseAll(markdown)
+    let at = -1
+    doc.descendants((node, pos) => {
+      if (at < 0 && node.isTextblock && node.textContent.includes(text)) at = pos + 1 + node.textContent.indexOf(text) + 1
+      return at < 0
+    })
+    let state = EditorState.create({ doc, selection: TextSelection.create(doc, at) })
+    setColorCommand(kind, name as never)(state, (tr) => {
+      state = state.apply(tr)
+    })
+    return { doc: state.doc, markdown: serializeAll(state.doc) }
+  }
+
+  // The second save and the second parse give the same bytes and the same
+  // document.
+  function expectStable(result: { doc: PMNode; markdown: string }): void {
+    const again = parseAll(result.markdown)
+    expect(serializeAll(again)).toBe(result.markdown)
+    expect(again.eq(result.doc)).toBe(true)
+  }
+
+  it("reads a span around all the text of a paragraph, a heading, a list item, a task item, and a quote as a background mark on all of it", () => {
+    const markdown = `${bg("yellow")}para</span>\n\n## ${bg("blue")}head</span>\n\n* ${bg("green")}item</span>\n* [x] ${bg("pink")}done</span>\n\n> ${bg("red")}said</span>\n`
+    expect(runs(parseAll(markdown))).toEqual(["para[backgroundColor=yellow]", "head[backgroundColor=blue]", "item[backgroundColor=green]", "done[backgroundColor=pink]", "said[backgroundColor=red]"])
+    expect(serializeAll(parseAll(markdown))).toBe(markdown)
+  })
+
+  it("writes one span around all the text when the command runs in a paragraph, a heading, a list item, a task item, and a quote", () => {
+    for (const [markdown, text, saved] of [
+      ["para\n", "para", `${bg("yellow")}para</span>\n`],
+      ["## head\n", "head", `## ${bg("yellow")}head</span>\n`],
+      ["* one\n* two\n", "one", `* ${bg("yellow")}one</span>\n* two\n`],
+      ["* [ ] todo\n", "todo", `* [ ] ${bg("yellow")}todo</span>\n`],
+      ["> said\n", "said", `> ${bg("yellow")}said</span>\n`],
+    ] as const) {
+      const result = colorBlock(markdown, text, "yellow")
+      expect(result.markdown, markdown).toBe(saved)
+      expectStable(result)
+    }
+  })
+
+  it("keeps bold, a link, inline code, italic, and a highlight inside the one span", () => {
+    const markdown = "plain **bold** [link](https://example.com/page) `code` *it* ==mark== end\n"
+    const result = colorBlock(markdown, "plain", "yellow")
+    expect(result.markdown).toBe(`${bg("yellow")}plain **bold** [link](https://example.com/page) \`code\` *it* ==mark== end</span>\n`)
+    expectStable(result)
+    // The text of the block is the same text as before.
+    expect(result.doc.textContent).toBe(parseAll(markdown).textContent)
+  })
+
+  it("keeps a text colour of part of the block inside the span, and a text colour of the whole block outside it", () => {
+    const partial = colorBlock('a <span style="color: red">red</span> b\n', "red", "yellow")
+    expect(partial.markdown).toBe(`${bg("yellow")}a <span style="color: red">red</span> b</span>\n`)
+    expectStable(partial)
+    const whole = colorBlock('<span style="color: red">all</span>\n', "all", "yellow")
+    expect(whole.markdown).toBe(`<span style="color: red">${bg("yellow")}all</span></span>\n`)
+    expectStable(whole)
+    // A text colour with a caret does not change the text, only the stored mark.
+    const typed = colorBlock("plain\n", "plain", "red", "text")
+    expect(typed.markdown).toBe("plain\n")
+  })
+
+  it("replaces a colour of the whole block, replaces a partial span with one span, and Default removes the span", () => {
+    expect(colorBlock(`${bg("yellow")}all</span>\n`, "all", "green").markdown).toBe(`${bg("green")}all</span>\n`)
+    const partial = colorBlock(`one ${bg("red")}two</span> three\n`, "one", "blue")
+    expect(partial.markdown).toBe(`${bg("blue")}one two three</span>\n`)
+    expectStable(partial)
+    expect(colorBlock(`${bg("yellow")}all</span>\n`, "all", null).markdown).toBe("all\n")
+    expect(colorBlock(`one ${bg("red")}two</span> three\n`, "one", null).markdown).toBe("one two three\n")
+  })
+
+  it("writes nothing for an empty block, because there is no text to wrap, and the colour waits as a stored mark", () => {
+    const empty = EditorState.create({ doc: colorSchema.nodes["doc"]!.create(null, [colorSchema.nodes["paragraph"]!.create()]) })
+    let next = empty
+    setColorCommand("background", "yellow")(empty, (tr) => {
+      next = empty.apply(tr)
+    })
+    expect(next.doc.eq(empty.doc)).toBe(true)
+    expect(next.storedMarks?.map((mark) => mark.type.name)).toEqual(["backgroundColor"])
+  })
+
+  it("saves a toggle with a colour on its <details> tag, and the blocks inside keep their own colours on top", () => {
+    const markdown = `<details style="background-color: yellow">\n<summary>Plan</summary>\n\n${bg("blue")}body</span>\n\nplain <span style="color: red">red</span>\n\n</details>\n`
+    const doc = parseAll(markdown)
+    expect(doc.firstChild?.attrs["color"]).toBe("yellow")
+    expect(runs(doc)).toEqual(["Plan", "body[backgroundColor=blue]", "plain ", "red[textColor=red]"])
+    expect(serializeAll(doc)).toBe(markdown)
+    expect(parseAll(serializeAll(doc)).eq(doc)).toBe(true)
+  })
+
+  it("saves nested toggles with different colours, and a coloured toggle with a coloured block, as the same bytes after a round trip", () => {
+    const markdown =
+      `<details style="background-color: gray">\n<summary>Outer</summary>\n\n<details style="background-color: red">\n<summary>Inner</summary>\n\n* ${bg("green")}item</span>\n\n</details>\n\n</details>\n`
+    const doc = parseAll(markdown)
+    expect(doc.firstChild?.attrs["color"]).toBe("gray")
+    expect(doc.firstChild?.child(1).attrs["color"]).toBe("red")
+    expect(serializeAll(doc)).toBe(markdown)
+    expect(parseAll(serializeAll(doc)).eq(doc)).toBe(true)
+  })
+
+  it("colours a toggle with the command in its title, and Default removes the colour from the <details> tag", () => {
+    const result = colorBlock("<details>\n<summary>Plan</summary>\n\nbody\n\n</details>\n", "Plan", "purple")
+    expect(result.markdown).toBe('<details style="background-color: purple">\n<summary>Plan</summary>\n\nbody\n\n</details>\n')
+    expectStable(result)
+    expect(colorBlock(result.markdown, "Plan", null).markdown).toBe("<details>\n<summary>Plan</summary>\n\nbody\n\n</details>\n")
+  })
+
+  it("gives the same Markdown as 1.2.1 for a page with no block colour", () => {
+    const page = "# Title\n\nplain **bold** text\n\n* item\n\n<details>\n<summary>T</summary>\n\nbody\n\n</details>\n"
+    expect(serializeAll(parseAll(page))).toBe(page)
   })
 })

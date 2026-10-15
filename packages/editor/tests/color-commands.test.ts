@@ -5,6 +5,8 @@ import * as Y from "yjs"
 import { afterEach, describe, expect, it } from "vitest"
 import {
   applyLastColorCommand,
+  backgroundScope,
+  backgroundScopeHint,
   colorMarkSpec,
   colorsAtSelection,
   forgetPickedColor,
@@ -201,5 +203,203 @@ describe("the sync of the colour marks through Yjs", () => {
     const seen = yXmlFragmentToProseMirrorRootNode(second.getXmlFragment("prosemirror"), s)
     expect(colorRuns(seen)).toEqual(["one two[text=red,bg=blue]", " three"])
     expect(seen.eq(state.doc)).toBe(true)
+  })
+})
+
+// Unit 32A (user choice "No selection means whole block", 2026-10-15): a
+// background colour with nothing selected goes to the whole block, and a
+// selection keeps the rule of 1.2.1.
+describe("the background colour of a whole block (Unit 32A)", () => {
+  const strong = s.marks["strong"]!
+  const link = s.marks["link"]!
+  const inlineCode = s.marks["inlineCode"]!
+  const heading = (text: string) => s.nodes["heading"]!.create({ level: 2 }, s.text(text))
+  const item = (...blocks: PMNode[]) => s.nodes["list_item"]!.create(null, blocks)
+  const task = (checked: boolean, text: string) => s.nodes["list_item"]!.create({ checked }, [paragraph(text)])
+  const list = (...items: PMNode[]) => s.nodes["bullet_list"]!.create(null, items)
+  const quote = (text: string) => s.nodes["blockquote"]!.create(null, [paragraph(text)])
+  const toggleOf = (title: string, ...body: PMNode[]) =>
+    s.nodes["toggle_block"]!.create(null, [s.nodes["toggle_title"]!.create(null, title ? s.text(title) : null), ...(body.length > 0 ? body : [s.nodes["paragraph"]!.create()])])
+  const inTitle = (doc: PMNode, title: string) => {
+    let found = -1
+    doc.descendants((node, pos) => {
+      if (found < 0 && node.type.name === "toggle_title" && node.textContent === title) found = pos + 1
+      return found < 0
+    })
+    return found
+  }
+  const dispatchCount = (state: EditorState, command: (state: EditorState, dispatch?: (tr: Transaction) => void) => boolean): number => {
+    let count = 0
+    command(state, () => {
+      count += 1
+    })
+    return count
+  }
+
+  it("colours all the text of the block when nothing is selected, and keeps the caret", () => {
+    const state = run(stateWith(docOf(paragraph("hello world")), 4), setColorCommand("background", "yellow"))
+    expect(colorRuns(state.doc)).toEqual(["hello world[bg=yellow]"])
+    expect([state.selection.from, state.selection.to]).toEqual([4, 4])
+    expect(colorsAtSelection(state).background).toBe("yellow")
+  })
+
+  it("colours only the selected text when text is selected, as in 1.2.1", () => {
+    const state = run(stateWith(docOf(paragraph("hello world")), 1, 6), setColorCommand("background", "yellow"))
+    expect(colorRuns(state.doc)).toEqual(["hello[bg=yellow]", " world"])
+  })
+
+  it("colours the block of the caret only, in a heading, a list item, a task item, and a quote", () => {
+    const doc = docOf(heading("Title"), list(item(paragraph("first")), task(false, "todo")), quote("said"), paragraph("other"))
+    for (const [text, expected] of [
+      ["Title", ["Title[bg=blue]", "first", "todo", "said", "other"]],
+      ["first", ["Title", "first[bg=blue]", "todo", "said", "other"]],
+      ["todo", ["Title", "first", "todo[bg=blue]", "said", "other"]],
+      ["said", ["Title", "first", "todo", "said[bg=blue]", "other"]],
+    ] as const) {
+      let at = -1
+      doc.descendants((node, pos) => {
+        if (at < 0 && node.isTextblock && node.textContent === text) at = pos + 2
+        return at < 0
+      })
+      const state = run(stateWith(doc, at), setColorCommand("background", "blue"))
+      expect(colorRuns(state.doc), text).toEqual(expected)
+    }
+  })
+
+  it("replaces the colour of the block with a new one, and Default removes it", () => {
+    let state = run(stateWith(docOf(paragraph("hello world")), 3), setColorCommand("background", "yellow"))
+    state = run(state, setColorCommand("background", "green"))
+    expect(colorRuns(state.doc)).toEqual(["hello world[bg=green]"])
+    state = run(state, setColorCommand("background", null))
+    expect(colorRuns(state.doc)).toEqual(["hello world"])
+  })
+
+  it("takes away a partial background first and wraps the whole block once", () => {
+    let state = stateWith(docOf(paragraph("one two three")), 5, 8)
+    state = run(state, setColorCommand("background", "red"))
+    expect(colorRuns(state.doc)).toEqual(["one ", "two[bg=red]", " three"])
+    state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, 2)))
+    state = run(state, setColorCommand("background", "yellow"))
+    expect(colorRuns(state.doc)).toEqual(["one two three[bg=yellow]"])
+    // Default takes away a partial background of the block, too.
+    let partial = stateWith(docOf(paragraph("one two three")), 5, 8)
+    partial = run(partial, setColorCommand("background", "red"))
+    partial = partial.apply(partial.tr.setSelection(TextSelection.create(partial.doc, 2)))
+    partial = run(partial, setColorCommand("background", null))
+    expect(colorRuns(partial.doc)).toEqual(["one two three"])
+  })
+
+  it("keeps a text colour of part of the block, and keeps bold, a link, and inline code", () => {
+    const text = s.text("a ")
+    const para = s.nodes["paragraph"]!.create(null, [
+      text,
+      s.text("bold", [strong.create()]),
+      s.text(" "),
+      s.text("site", [link.create({ href: "https://example.com", title: null })]),
+      s.text(" "),
+      s.text("code", [inlineCode.create()]),
+      s.text(" red", [textColor.create({ color: "red" })]),
+    ])
+    const state = run(stateWith(docOf(para), 3), setColorCommand("background", "pink"))
+    const marks: string[] = []
+    state.doc.descendants((node) => {
+      if (node.isText) marks.push(`${node.text}:${node.marks.map((mark) => mark.type.name).join("+")}`)
+      return true
+    })
+    expect(marks).toEqual(["a :backgroundColor", "bold:strong+backgroundColor", " :backgroundColor", "site:link+backgroundColor", " :backgroundColor", "code:inlineCode+backgroundColor", " red:textColor+backgroundColor"])
+  })
+
+  it("leaves a text colour to the rule of 1.2.1: the stored mark of the caret, no change of the text", () => {
+    const state = run(stateWith(docOf(paragraph("hello")), 3), setColorCommand("text", "red"))
+    expect(colorRuns(state.doc)).toEqual(["hello"])
+    expect(colorsAtSelection(state).text).toBe("red")
+  })
+
+  it("keeps the rule of 1.2.1 in an empty block, in a block with only spaces, and in a code block", () => {
+    const empty = run(stateWith(docOf(s.nodes["paragraph"]!.create()), 1), setColorCommand("background", "red"))
+    expect(empty.doc.textContent).toBe("")
+    expect(colorsAtSelection(empty).background).toBe("red")
+    expect(backgroundScope(stateWith(docOf(s.nodes["paragraph"]!.create()), 1))).toBe("text")
+    const spaces = run(stateWith(docOf(paragraph("   ")), 2), setColorCommand("background", "red"))
+    expect(colorRuns(spaces.doc)).toEqual(["   "])
+    const code = s.nodes["code_block"]!.create(null, s.text("const a = 1"))
+    const inCode = stateWith(docOf(code), 3)
+    expect(backgroundScope(inCode)).toBe("text")
+    expect(run(inCode, setColorCommand("background", "red")).doc.eq(inCode.doc)).toBe(true)
+  })
+
+  it("makes no change, and no undo step, when the block has the colour already", () => {
+    const state = run(stateWith(docOf(paragraph("hello")), 2), setColorCommand("background", "gray"))
+    expect(dispatchCount(state, setColorCommand("background", "gray"))).toBe(0)
+    expect(dispatchCount(stateWith(docOf(paragraph("hello")), 2), setColorCommand("background", null))).toBe(0)
+    expect(dispatchCount(state, setColorCommand("background", "red"))).toBe(1)
+  })
+
+  it("applies the last picked background colour to the whole block with the key", () => {
+    rememberPickedColor({ kind: "background", name: "orange" })
+    const state = run(stateWith(docOf(paragraph("hello world")), 3), applyLastColorCommand)
+    expect(colorRuns(state.doc)).toEqual(["hello world[bg=orange]"])
+  })
+
+  it("colours the whole toggle with the caret in its title, with an empty selection or a selection inside the title", () => {
+    const doc = docOf(toggleOf("Plan", paragraph("body")))
+    const caret = run(stateWith(doc, inTitle(doc, "Plan") + 2), setColorCommand("background", "yellow"))
+    expect(caret.doc.firstChild?.attrs["color"]).toBe("yellow")
+    expect(colorRuns(caret.doc)).toEqual(["Plan", "body"])
+    expect(colorsAtSelection(caret).background).toBe("yellow")
+    const selected = run(stateWith(doc, inTitle(doc, "Plan"), inTitle(doc, "Plan") + 3), setColorCommand("background", "green"))
+    expect(selected.doc.firstChild?.attrs["color"]).toBe("green")
+    const replaced = run(caret, setColorCommand("background", "purple"))
+    expect(replaced.doc.firstChild?.attrs["color"]).toBe("purple")
+    const removed = run(replaced, setColorCommand("background", null))
+    expect(removed.doc.firstChild?.attrs["color"]).toBeNull()
+    expect(dispatchCount(removed, setColorCommand("background", null))).toBe(0)
+  })
+
+  it("colours a toggle in an empty title, and colours the paragraph of the body, not the toggle, with the caret in the body", () => {
+    const doc = docOf(toggleOf("", paragraph("body")))
+    const title = run(stateWith(doc, inTitle(doc, "")), setColorCommand("background", "blue"))
+    expect(title.doc.firstChild?.attrs["color"]).toBe("blue")
+    const body = run(stateWith(doc, inTitle(doc, "") + 3), setColorCommand("background", "blue"))
+    expect(body.doc.firstChild?.attrs["color"]).toBeNull()
+    expect(colorRuns(body.doc)).toEqual(["body[bg=blue]"])
+  })
+
+  it("gives a text colour in a toggle title no effect, as in 1.2.1", () => {
+    const doc = docOf(toggleOf("Plan", paragraph("body")))
+    const state = run(stateWith(doc, inTitle(doc, "Plan"), inTitle(doc, "Plan") + 3), setColorCommand("text", "red"))
+    expect(state.doc.eq(doc)).toBe(true)
+  })
+
+  it("keeps the colour of an outer toggle and gives an inner toggle its own", () => {
+    const doc = docOf(toggleOf("Outer", toggleOf("Inner", paragraph("deep"))))
+    let state = run(stateWith(doc, inTitle(doc, "Outer")), setColorCommand("background", "gray"))
+    state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, inTitle(state.doc, "Inner"))))
+    state = run(state, setColorCommand("background", "red"))
+    expect(state.doc.firstChild?.attrs["color"]).toBe("gray")
+    expect(state.doc.firstChild?.child(1).attrs["color"]).toBe("red")
+  })
+
+  it("names where a pick goes, for the hint of the colour menu", () => {
+    const doc = docOf(toggleOf("Plan", paragraph("body")), paragraph("text"))
+    expect(backgroundScopeHint(stateWith(doc, inTitle(doc, "Plan")))).toBe("Colors the whole toggle")
+    expect(backgroundScopeHint(stateWith(doc, inTitle(doc, "Plan") + 4 + 2))).toBe("Colors the whole block")
+    expect(backgroundScopeHint(stateWith(docOf(paragraph("text")), 1, 3))).toBe("Colors the selected text")
+    expect(backgroundScopeHint(stateWith(docOf(s.nodes["paragraph"]!.create()), 1))).toBe("Colors the text typed next")
+  })
+
+  it("syncs a block colour and a toggle colour to a second client through Yjs", () => {
+    const doc = docOf(toggleOf("Plan", paragraph("body")), paragraph("text"))
+    let state = run(stateWith(doc, inTitle(doc, "Plan")), setColorCommand("background", "yellow"))
+    state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, state.doc.content.size - 2)))
+    state = run(state, setColorCommand("background", "blue"))
+    const first = new Y.Doc()
+    const second = new Y.Doc()
+    first.on("update", (update: Uint8Array) => Y.applyUpdate(second, update))
+    prosemirrorToYXmlFragment(state.doc, first.getXmlFragment("prosemirror"))
+    const seen = yXmlFragmentToProseMirrorRootNode(second.getXmlFragment("prosemirror"), s)
+    expect(seen.eq(state.doc)).toBe(true)
+    expect(seen.firstChild?.attrs["color"]).toBe("yellow")
+    expect(colorRuns(seen)).toEqual(["Plan", "body", "text[bg=blue]"])
   })
 })

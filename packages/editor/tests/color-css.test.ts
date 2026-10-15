@@ -130,6 +130,42 @@ describe("the contrast of the colored text and the colored backgrounds (unit 30D
     expect(tint.ratio).toBeGreaterThanOrEqual(MINIMUM)
   })
 
+  // Unit 32A: a toggle with a background colour draws the same tint as a
+  // span (`[data-background-color]`). Its box holds the default text, so
+  // the ratio is the one of the tints above. A box in a box, or a coloured
+  // span on a coloured toggle, would stack two tints over the page. So the
+  // inner one is a solid colour (the tint over the page), and covers the
+  // outer one.
+  it("shows a box inside a coloured toggle as a solid colour, the tint over the page, so the tints do not stack", () => {
+    for (const name of COLOR_NAMES) {
+      const [red, green, blue] = tintSource(name)
+      expect(colorsCss).toContain(
+        `.x-toggle[data-background-color] :is(.x-toggle, .x-background-color)[data-background-color="${name}"] { background-color: color-mix(in srgb, rgb(${red} ${green} ${blue}) calc(var(--x-color-tint) * 100%), var(--x-bg-color, #ffffff)); }`,
+      )
+    }
+  })
+
+  it("reports the lowest ratio of the default text on a toggle box, alone and inside another box", () => {
+    // Without the rule above, two tints over the page.
+    const stacked: Array<{ page: string; outer: string; inner: string; ratio: number }> = []
+    for (const page of pages) {
+      for (const outer of COLOR_NAMES) {
+        for (const inner of COLOR_NAMES) {
+          const box = over(tintSource(outer), page.tint, page.background)
+          stacked.push({ page: page.name, outer, inner, ratio: contrast(page.text, over(tintSource(inner), page.tint, box)) })
+        }
+      }
+    }
+    const worst = stacked.reduce((lowest, entry) => (entry.ratio < lowest.ratio ? entry : lowest))
+    // With the rule: the inner box is the tint over the page, whatever is under it.
+    const single = tintRatios.reduce((lowest, entry) => (entry.ratio < lowest.ratio ? entry : lowest))
+    console.log(
+      `Lowest default text on a toggle box, alone or inside another box (solid): ${single.ratio.toFixed(2)}:1 (${single.name} on ${single.page}). Two tints stacked would give ${worst.ratio.toFixed(2)}:1 (${worst.inner} over ${worst.outer} on ${worst.page}).`,
+    )
+    expect(single.ratio).toBeGreaterThanOrEqual(MINIMUM)
+    expect(worst.ratio).toBeLessThan(MINIMUM)
+  })
+
   it("has a rule for each name of each kind, and a light fallback with no light-dark()", () => {
     for (const name of COLOR_NAMES) {
       expect(colorsCss).toContain(`[data-text-color="${name}"] { color: var(--x-color-text-${name}); }`)

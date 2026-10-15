@@ -143,6 +143,22 @@ html.x-guides-grid #editor-root .ProseMirror :is(.milkdown-list-item-block, .x-t
   line-height: var(--x-line-height);
 }
 
+/* Unit 32A: a toggle with a background colour (`toggle/toggle-spec.ts`)
+   is one box around the title and the body, like Notion. The shade comes
+   from `markdown/colors.css` (`[data-background-color]`), the same tint as a
+   coloured span, with the alpha of the theme. The arrow sits in the marker
+   column, which the box includes. A closed toggle hides its body, so the box
+   shrinks to the title. An inner toggle draws its own box over the outer
+   one, and the colours of the blocks inside stay on top. The right padding
+   keeps the text off the edge of the box, and the bottom padding keeps the
+   last block of the body, a toggle inside the toggle for example, off the
+   bottom edge. */
+#editor-root .ProseMirror .x-toggle[data-background-color] {
+  padding-right: 0.5em;
+  padding-bottom: 4px;
+  border-radius: 6px;
+}
+
 /* Unit 30A: the arrow of a toggle has the height of the first line of the
    title (it had 1.5em, which left the line at most line spacings). The
    chevron sits at the right end of the box, and its ink ends one gap left
@@ -176,6 +192,16 @@ html.x-guides-grid #editor-root .ProseMirror :is(.milkdown-list-item-block, .x-t
   color: color-mix(in srgb, var(--x-text-color, #1a1a1a), transparent 60%);
   font-weight: 400;
   pointer-events: none;
+}
+
+/* WHY: a browser leaves out the background colours when it prints, unless
+   the page asks for them (the same rule as `.x-background-color` in
+   `markdown/colors.css`). */
+@media print {
+  #editor-root .ProseMirror .x-toggle[data-background-color] {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
 }
 
 @media print {

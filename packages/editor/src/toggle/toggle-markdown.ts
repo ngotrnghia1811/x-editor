@@ -16,6 +16,19 @@
 // the two HTML blocks and the body, and `wrapToggles` below turns them into
 // one `xToggle` node of the syntax tree (mdast), which the node schema of
 // the toggle block reads (`toggle-schema.ts`).
+//
+// Unit 32A: a toggle with a background colour (user choice "Details tag
+// plus text span") opens with the same CSS property as a colour span:
+//
+//   <details style="background-color: yellow">
+//   <summary>Title</summary>
+//
+// Typora and Obsidian draw one box around the title and the body. The name
+// is one of the 9 names of `markdown/color-logic.ts`, in the one form that
+// `parseColorOpenTag` reads for a span. A `<details>` with any other
+// attribute or style loads as a toggle with no colour, as before.
+
+import { COLOR_CSS_PROPERTY, isColorName, type ColorName } from "../markdown/color-logic"
 
 export const TOGGLE_MDAST_TYPE = "xToggle"
 
@@ -25,12 +38,28 @@ export interface MdNode {
   value?: string
   children?: MdNode[]
   title?: string
+  // Unit 32A: one of the 9 names, or absent.
+  color?: string
 }
 
 const OPEN = /^<details(?:\s[^>]*)?>\s*<summary(?:\s[^>]*)?>([\s\S]*?)<\/summary>\s*$/i
 const OPEN_AND_CLOSE = /^<details(?:\s[^>]*)?>\s*<summary(?:\s[^>]*)?>([\s\S]*?)<\/summary>\s*<\/details>\s*$/i
 const CLOSE = /^<\/details>\s*$/i
 const OPEN_ONLY = /^<details(?:\s[^>]*)?>\s*$/i
+
+// The one form of the colour that x-editor reads on `<details>`: the
+// written form, with any spaces around the parts and a semicolon at the end
+// as the span allows. The name must be in lower case.
+const DETAILS_TAG = /^<details(?:\s[^>]*)?>/i
+const DETAILS_COLOR_TAG = /^<details\s+style\s*=\s*"\s*background-color\s*:\s*([a-z]+)\s*;?\s*"\s*>$/
+
+// The colour of the `<details>` start tag in `html`, or null.
+export function detailsColor(html: string): ColorName | null {
+  const tag = DETAILS_TAG.exec(html.trim())?.[0]
+  if (!tag) return null
+  const name = DETAILS_COLOR_TAG.exec(tag)?.[1] ?? ""
+  return isColorName(name) ? name : null
+}
 
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " }
 
@@ -53,18 +82,24 @@ export function escapeSummary(text: string): string {
   return text.replace(/\s+/g, " ").trim().replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
 }
 
+// The `<details>` start tag of a toggle block.
+export function detailsOpenTag(color?: string | null): string {
+  return color && isColorName(color) ? `<details style="${COLOR_CSS_PROPERTY.background}: ${color}">` : "<details>"
+}
+
 // The first lines of a toggle block in the Markdown.
-export function toggleOpening(title: string): string {
-  return `<details>\n<summary>${escapeSummary(title)}</summary>`
+export function toggleOpening(title: string, color?: string | null): string {
+  return `${detailsOpenTag(color)}\n<summary>${escapeSummary(title)}</summary>`
 }
 
 export const TOGGLE_CLOSING = "</details>"
 
 // The whole Markdown of one toggle block, from its title and the Markdown
 // of its body (empty for an empty body).
-export function toggleMarkdown(title: string, body: string): string {
+export function toggleMarkdown(title: string, body: string, color?: string | null): string {
   const inner = body.replace(/^\n+|\n+$/g, "")
-  return inner.length > 0 ? `${toggleOpening(title)}\n\n${inner}\n\n${TOGGLE_CLOSING}` : `${toggleOpening(title)}\n\n${TOGGLE_CLOSING}`
+  const opening = toggleOpening(title, color)
+  return inner.length > 0 ? `${opening}\n\n${inner}\n\n${TOGGLE_CLOSING}` : `${opening}\n\n${TOGGLE_CLOSING}`
 }
 
 // The HTML of a node: an `html` node, or a paragraph that holds one `html`
@@ -81,16 +116,16 @@ function htmlOf(node: MdNode): string | null {
   return null
 }
 
-type Mark = { kind: "open"; title: string } | { kind: "whole"; title: string } | { kind: "close" } | null
+type Mark = { kind: "open"; title: string; color: ColorName | null } | { kind: "whole"; title: string; color: ColorName | null } | { kind: "close" } | null
 
 function markOf(node: MdNode): Mark {
   const html = htmlOf(node)
   if (html === null) return null
   const trimmed = html.trim()
   const whole = OPEN_AND_CLOSE.exec(trimmed)
-  if (whole) return { kind: "whole", title: summaryText(whole[1] ?? "") }
+  if (whole) return { kind: "whole", title: summaryText(whole[1] ?? ""), color: detailsColor(trimmed) }
   const open = OPEN.exec(trimmed)
-  if (open) return { kind: "open", title: summaryText(open[1] ?? "") }
+  if (open) return { kind: "open", title: summaryText(open[1] ?? ""), color: detailsColor(trimmed) }
   if (CLOSE.test(trimmed)) return { kind: "close" }
   return null
 }
@@ -110,19 +145,23 @@ function closingIndex(children: readonly MdNode[], start: number): number {
   return -1
 }
 
+function toggleNode(title: string, color: ColorName | null, children: MdNode[]): MdNode {
+  return color ? { type: TOGGLE_MDAST_TYPE, title, color, children } : { type: TOGGLE_MDAST_TYPE, title, children }
+}
+
 function wrapChildren(children: readonly MdNode[]): MdNode[] {
   const result: MdNode[] = []
   for (let index = 0; index < children.length; index += 1) {
     const child = children[index] as MdNode
     const mark = markOf(child)
     if (mark?.kind === "whole") {
-      result.push({ type: TOGGLE_MDAST_TYPE, title: mark.title, children: [] })
+      result.push(toggleNode(mark.title, mark.color, []))
       continue
     }
     if (mark?.kind === "open") {
       const end = closingIndex(children, index)
       if (end >= 0) {
-        result.push({ type: TOGGLE_MDAST_TYPE, title: mark.title, children: wrapChildren(children.slice(index + 1, end)) })
+        result.push(toggleNode(mark.title, mark.color, wrapChildren(children.slice(index + 1, end))))
         index = end
         continue
       }
@@ -158,5 +197,5 @@ export function toggleHandler(node: unknown, _parent: unknown, state: unknown, i
   const toggle = node as MdNode
   const children = toggle.children ?? []
   const body = children.length > 0 ? (state as FlowState).containerFlow(toggle, info) : ""
-  return toggleMarkdown(toggle.title ?? "", body)
+  return toggleMarkdown(toggle.title ?? "", body, toggle.color)
 }

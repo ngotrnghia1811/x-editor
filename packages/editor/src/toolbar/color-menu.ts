@@ -1,5 +1,5 @@
 import type { EditorView } from "@milkdown/kit/prose/view"
-import { colorsAtSelection, rememberPickedColor, setColorCommand } from "../markdown/color-commands"
+import { backgroundScopeHint, colorsAtSelection, rememberPickedColor, setColorCommand } from "../markdown/color-commands"
 import { COLOR_KIND_LABELS, colorMenuColumns, nextMenuPosition, type ColorMenuEntry } from "../markdown/color-logic"
 
 // Unit 30D: the colour menu of the toolbar, like the one of Notion. Two
@@ -7,6 +7,11 @@ import { COLOR_KIND_LABELS, colorMenuColumns, nextMenuPosition, type ColorMenuEn
 // the 9 colours, each entry with a swatch and a name. The logic of the
 // marks is in `markdown/color-commands.ts`, and the keys of the menu in
 // `markdown/color-logic.ts` (`nextMenuPosition`).
+//
+// Unit 32A: the Background column ends with a hint that names where a pick
+// goes now: the whole block (or the whole toggle) with nothing selected,
+// or the selected text. WHY at the end of the column: the rows of the two
+// columns stay level, so Left and Right still move to the same row.
 //
 // The selection of the editor keeps its range: the menu changes the marks
 // with one transaction, and gives the focus back to the editor, which
@@ -79,6 +84,13 @@ export function createColorMenu(options: ColorMenuOptions): ColorMenu {
       return button
     })
   })
+
+  // The hint of the Background column.
+  const hint = document.createElement("div")
+  hint.className = "x-color-menu-hint"
+  hint.dataset.testid = "color-menu-hint"
+  const backgroundGroup = menu.querySelector<HTMLElement>(`[aria-labelledby="x-color-menu-heading-background"]`)
+  backgroundGroup?.appendChild(hint)
 
   let mounted = false
   let open = false
@@ -166,6 +178,7 @@ export function createColorMenu(options: ColorMenuOptions): ColorMenu {
     }
     anchorElement = anchor
     const current = colorsAtSelection(view.state)
+    hint.textContent = backgroundScopeHint(view.state)
     for (const column of buttons) {
       for (const button of column) {
         const kind = button.dataset.kind === "background" ? "background" : "text"

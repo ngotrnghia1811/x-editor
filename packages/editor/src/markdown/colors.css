@@ -77,6 +77,26 @@
 [data-background-color="pink"] { background-color: var(--x-color-bg-pink); }
 [data-background-color="red"] { background-color: var(--x-color-bg-red); }
 
+/* Unit 32A: a coloured toggle (`folding/folding.css`) or a coloured span
+   inside a coloured toggle shows its own tint over the page, not over the
+   tint of the toggle around it. WHY: two tints over each other gave the
+   default text 3.09:1 (yellow in yellow, theme nord), below the 4.5:1 that a
+   single tint keeps. A solid colour is the same colour as the tint over the
+   page, so the look of one box is the look of 1.2.1, and the box inside
+   covers the box around it. WHY the colour in each rule and not in a custom
+   property: a custom property on `:root` reaches the computed style of
+   every element, and the page with no block colour must keep its computed
+   style as it was. `tests/color-css.test.ts` measures it. */
+.x-toggle[data-background-color] :is(.x-toggle, .x-background-color)[data-background-color="gray"] { background-color: color-mix(in srgb, rgb(140 140 135) calc(var(--x-color-tint) * 100%), var(--x-bg-color, #ffffff)); }
+.x-toggle[data-background-color] :is(.x-toggle, .x-background-color)[data-background-color="brown"] { background-color: color-mix(in srgb, rgb(160 110 80) calc(var(--x-color-tint) * 100%), var(--x-bg-color, #ffffff)); }
+.x-toggle[data-background-color] :is(.x-toggle, .x-background-color)[data-background-color="orange"] { background-color: color-mix(in srgb, rgb(235 130 30) calc(var(--x-color-tint) * 100%), var(--x-bg-color, #ffffff)); }
+.x-toggle[data-background-color] :is(.x-toggle, .x-background-color)[data-background-color="yellow"] { background-color: color-mix(in srgb, rgb(240 190 20) calc(var(--x-color-tint) * 100%), var(--x-bg-color, #ffffff)); }
+.x-toggle[data-background-color] :is(.x-toggle, .x-background-color)[data-background-color="green"] { background-color: color-mix(in srgb, rgb(70 160 100) calc(var(--x-color-tint) * 100%), var(--x-bg-color, #ffffff)); }
+.x-toggle[data-background-color] :is(.x-toggle, .x-background-color)[data-background-color="blue"] { background-color: color-mix(in srgb, rgb(50 140 210) calc(var(--x-color-tint) * 100%), var(--x-bg-color, #ffffff)); }
+.x-toggle[data-background-color] :is(.x-toggle, .x-background-color)[data-background-color="purple"] { background-color: color-mix(in srgb, rgb(150 100 200) calc(var(--x-color-tint) * 100%), var(--x-bg-color, #ffffff)); }
+.x-toggle[data-background-color] :is(.x-toggle, .x-background-color)[data-background-color="pink"] { background-color: color-mix(in srgb, rgb(220 80 150) calc(var(--x-color-tint) * 100%), var(--x-bg-color, #ffffff)); }
+.x-toggle[data-background-color] :is(.x-toggle, .x-background-color)[data-background-color="red"] { background-color: color-mix(in srgb, rgb(230 70 60) calc(var(--x-color-tint) * 100%), var(--x-bg-color, #ffffff)); }
+
 /* A tint keeps its rounded ends on each line of a wrapped span. */
 .x-background-color {
   border-radius: 3px;

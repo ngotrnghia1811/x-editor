@@ -28,7 +28,7 @@ export const toggleBlockSchema = $nodeSchema(TOGGLE_BLOCK_NAME, (ctx) => ({
     match: (node) => node.type === TOGGLE_MDAST_TYPE,
     runner: (state, node, type) => {
       const toggle = node as unknown as MdNode
-      state.openNode(type)
+      state.openNode(type, { color: toggle.color ?? null })
       state.openNode(toggleTitleSchema.type(ctx))
       if (toggle.title) state.addText(toggle.title)
       state.closeNode()
@@ -41,7 +41,7 @@ export const toggleBlockSchema = $nodeSchema(TOGGLE_BLOCK_NAME, (ctx) => ({
   toMarkdown: {
     match: (node) => node.type.name === TOGGLE_BLOCK_NAME,
     runner: (state, node) => {
-      state.openNode(TOGGLE_MDAST_TYPE, undefined, { title: node.firstChild?.textContent ?? "" })
+      state.openNode(TOGGLE_MDAST_TYPE, undefined, { title: node.firstChild?.textContent ?? "", color: node.attrs["color"] ?? undefined })
       node.forEach((child, _offset, index) => {
         if (index > 0) state.next(child)
       })

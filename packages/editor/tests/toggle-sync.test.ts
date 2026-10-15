@@ -4,7 +4,7 @@ import { prosemirrorToYXmlFragment, updateYFragment, yXmlFragmentToProseMirrorRo
 import * as Y from "yjs"
 import { describe, expect, it } from "vitest"
 import { extractPlainText, extractPlainTextWithLinks } from "../src/search/plain-text"
-import { blocksSchema, docOf, h, p, shape, startOf, toggle } from "./blocks-test-schema"
+import { blocksSchema, coloredToggle, docOf, h, p, shape, startOf, toggle } from "./blocks-test-schema"
 
 // Unit 28C: the toggle block syncs between two clients through
 // y-prosemirror, the same binding as the editor (`@milkdown/plugin-collab`).
@@ -39,6 +39,42 @@ describe("the toggle block in Yjs", () => {
     write(a, EditorState.create({ doc: onA }).tr.insertText("New ", startOf(onA, "Details")).doc)
     sync(a, b)
     expect(shape(read(b))).toBe("h1:Plan toggle[title:New Details p:hidden text from B]")
+  })
+
+  // Unit 32A: the colour of a toggle is an attribute of the node, so an
+  // edit of it reaches the other client as an attribute change, with the
+  // body and its colours kept.
+  it("syncs the colour of a toggle to a second client, a change of it, and its removal", () => {
+    const a = new Y.Doc()
+    const b = new Y.Doc()
+    prosemirrorToYXmlFragment(docOf(toggle("Details", p("hidden text"))), fragmentOf(a))
+    sync(a, b)
+    expect(read(b).firstChild?.attrs["color"]).toBeNull()
+
+    const onA = read(a)
+    write(a, EditorState.create({ doc: onA }).tr.setNodeMarkup(0, undefined, { color: "yellow" }).doc)
+    sync(a, b)
+    expect(read(b).firstChild?.attrs["color"]).toBe("yellow")
+    expect(shape(read(b))).toBe("toggle[title:Details p:hidden text]")
+
+    const onB = read(b)
+    write(b, EditorState.create({ doc: onB }).tr.setNodeMarkup(0, undefined, { color: "red" }).doc)
+    sync(b, a)
+    expect(read(a).firstChild?.attrs["color"]).toBe("red")
+
+    write(a, EditorState.create({ doc: read(a) }).tr.setNodeMarkup(0, undefined, { color: null }).doc)
+    sync(a, b)
+    expect(read(b).firstChild?.attrs["color"]).toBeNull()
+  })
+
+  it("keeps the colour of each of two nested toggles in Yjs", () => {
+    const a = new Y.Doc()
+    const b = new Y.Doc()
+    prosemirrorToYXmlFragment(docOf(coloredToggle("gray", "Outer", p("o"), coloredToggle("blue", "Inner", p("i")))), fragmentOf(a))
+    sync(a, b)
+    const outer = read(b).firstChild
+    expect(outer?.attrs["color"]).toBe("gray")
+    expect(outer?.child(2).attrs["color"]).toBe("blue")
   })
 
   it("gives its title and its body to the search text, the backlinks, and the tags", () => {
