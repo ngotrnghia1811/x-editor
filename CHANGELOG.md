@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+Unit 32A, from the choices of the user on 2026-10-15. Enter in a toggle title
+goes into the toggle, and a background color with nothing selected colors the
+whole block.
+
+### Editor
+
+- Change (user choice "Go to existing first line"): Enter in a toggle title goes into the toggle. The cursor goes to the start of the first body line, and a closed toggle opens. Enter adds no new line. If the body is one empty line, the cursor goes into that line, and no second empty line shows. The text after the cursor moves to a new first line of the body, in front of the old body, or into the empty first line. Before, Enter made a new line after the whole toggle. A heading, a list item, and every other block keep their Enter. Enter on an empty last line of a toggle body still leaves the toggle.
+- New (user choice "No selection means whole block"): with the cursor in a block and nothing selected, **Background color** colors the whole block. In a toggle title it colors the whole toggle, the title and the body, in one box, open, closed, nested, and in a print. A selection keeps the rule of 1.2.1: the color goes to the selected text only. **Text color** keeps its rule too.
+- A new pick replaces the background color of the block or the toggle, and **Default** removes it. If a block has a color on part of its text, the whole-block pick takes that color away and colors all the text with one span. An empty block, a block with only spaces, and a code block keep the rule of 1.2.1.
+- New: the **A** menu ends its **Background color** column with a hint: `Colors the whole block`, `Colors the whole toggle`, `Colors the selected text`, or `Colors the text typed next`. `Mod+Shift+H` follows the same rules.
+- New (user choice "Details tag plus text span"): a toggle with a color saves as `<details style="background-color: yellow">`, with the same 9 names. A block with a color saves one `<span style="background-color: yellow">` around all its text. Typora and Obsidian can show these colors. A `<details>` with any other attribute or style loads as a toggle with no color, as before.
+- A box inside a colored toggle, and a colored span inside it, show the tint over the page and not over the tint around them. Two tints stacked gave the default text 3.09:1 on Nord. The lowest ratio of the default text on a box is 4.63:1, the same as on a tint.
+- Not changed: Shift+Enter in a toggle title has no new rule. It adds two spaces to the title and shows an error in the browser console, the same as in 1.2.1.
+
+### Tooling
+
+- `verify-blocks-browser` has new rows for Enter into a closed toggle, an open toggle, an empty body, the text after the cursor with one undo step, and Enter in a heading and a list item (33 rows). `verify-colors-browser` has new rows for the whole-block background, the hint of the menu, a toggle closed, open, and nested, Export, the source, a reload, a second client, replace and Default, `Mod+Shift+H`, print, the contrast in 14 themes, and a tap on the iPad (38 rows). `verify-desktop` has a row for a whole-block color and a toggle color, and the row of the typed toggle follows the new Enter (158 rows). `capture-docs-screenshots` makes `block-colors.png` (62 results).
+- The unit tests: 1529 (sync 24, editor 968, hub 357, desktop 180).
+
 ## 1.2.1 - 2026-10-09
 
 A small release of unit 31A, from the choices of the user after 1.2.0. The

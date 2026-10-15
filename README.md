@@ -23,7 +23,7 @@ Version 1.2.1. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
   - A toggle block: a title line and a body that opens and closes. The Markdown is `<details>` with `<summary>`.
   - Indent guides in nested lists, in toggle blocks, in code blocks, and in the Markdown source, in three modes: under the parent markers, a grid inside the indents, or page rulers.
   - Page setup for each machine: page width, side margins, font size, line spacing, paragraph spacing, letter spacing, and the gap after a list marker, and a Color theme, a Text font, and a Code font for every document.
-  - Colored text and colored background, like Notion: 9 colors from the toolbar menu, with shades for each theme. The Markdown keeps an HTML `<span>`.
+  - Colored text and colored background, like Notion: 9 colors from the toolbar menu, with shades for each theme. A background color with nothing selected colors the whole block, or the whole toggle. The Markdown keeps an HTML `<span>`, and `<details style="background-color: yellow">` for a toggle.
   - Focus mode.
   - Paste as plain text, and a Copy button on each code block.
 - Documents
@@ -372,7 +372,9 @@ the document, in the export, and on the other machines.
 - Export, Copy, and print hold every block, folded or not.
 - A toggle block has a title line and a body that holds any blocks. Click the arrow left of the title to open or close the body. A new toggle block starts closed, with the cursor in its title.
 - To add a toggle block, type `/` and pick **Toggle** (the **+** of the block handle opens the same menu), type `>> ` at the start of an empty line, or use the palette command **Insert toggle block**.
-- Enter in the title makes a new line after the whole toggle, open or closed, and puts the cursor there. The text after the cursor moves to that line. The toggle keeps its state. Backspace at the start of an empty title takes the toggle away and keeps the body as normal blocks.
+- Enter in the title goes into the toggle. The cursor goes to the start of the first body line, and a closed toggle opens. Enter adds no new line. If the body is one empty line, the cursor goes into that line.
+- The text after the cursor moves with Enter. It becomes a new first line of the body, in front of the old body. If the first body line is empty, the text goes into that line. No text is lost. At the start of the title, the whole title moves down, and the title is empty.
+- Enter in a heading, in a list item, and in every other block keeps its own action. Backspace at the start of an empty title takes the toggle away and keeps the body as normal blocks.
 - Enter on an empty last line of a toggle body moves the line out, after the toggle, the same as Enter on an empty last item of a list.
 - Drag a block with the block handle onto the title of a closed toggle. The title gets a frame, and the block goes to the end of the body. The toggle stays closed. In an open toggle, drop the block at a place in the body.
 
@@ -439,15 +441,18 @@ document. `Mod+P`, then **Open page setup**, opens it.
 
 ## Colored text
 
-Select text, then click **A** in the toolbar. The menu has two columns,
-**Text color** and **Background color**, each with **Default** and 9 colors:
-gray, brown, orange, yellow, green, blue, purple, pink, and red.
+Select text or put the cursor in a block, then click **A** in the toolbar.
+The menu has two columns, **Text color** and **Background color**, each with
+**Default** and 9 colors: gray, brown, orange, yellow, green, blue, purple,
+pink, and red. Under **Background color**, a hint names where a pick goes:
+`Colors the selected text`, `Colors the whole block`, or `Colors the whole toggle`.
 
 ![The color menu of the toolbar over a document with colored text](docs/images/colors.png)
 
-- A pick colors the selection, and the selection stays. **Default** removes the color of its column. With no selection, the color applies to the text that you type next.
+- With text selected, a pick colors the selected text, and the selection stays. **Default** removes the color of its column.
+- With nothing selected, **Background color** colors the whole block (see below). **Text color** applies to the text that you type next.
 - Text can have one text color and one background color at the same time.
-- `Mod+Shift+H` applies the last color of the menu again. This machine keeps the last color after a reload and a restart. It does not go to the other machines or into the document, and **Reset all** of Page setup keeps it. With no last color yet, the key does nothing.
+- `Mod+Shift+H` applies the last color of the menu again, with the same rules for a selection and for the whole block. This machine keeps the last color after a reload and a restart. It does not go to the other machines or into the document, and **Reset all** of Page setup keeps it. With no last color yet, the key does nothing.
 - The menu works with the keyboard: the arrow keys move, Enter picks, and Escape closes. On the iPad, tap the button and an entry.
 - `Mod+P` has a row for each color, for example **Text color: Blue** and **Background color: Default**.
 - x-editor shows a muted shade of each color, with a light set and a dark set. The shades follow the theme of the document, or the **Color theme** of Page setup. The highlight `==text==` stays as it is.
@@ -477,6 +482,38 @@ Markdown source and Side by side show the raw span. x-editor reads a span with
 other spaces or a semicolon at the end, and saves it in the form above. Any
 other HTML, for example a span with another color name or with two properties,
 stays as it is, byte for byte.
+
+### Background color of a whole block
+
+![A background color on two paragraphs and on three toggle blocks, one inside another](docs/images/block-colors.png)
+
+- Put the cursor in a paragraph, a heading, a list item, a task item, a quote line, or a table cell. Select nothing. Pick a **Background color**. The color goes to all the text of that block.
+- Put the cursor in the title of a toggle block. Pick a **Background color**. The color goes to the whole toggle, the title and the body, in one box. The box looks the same when the toggle is open, closed, nested in another toggle, and in a print. The blocks in the body keep their own colors on top of the box. A selection that stays inside the title colors the whole toggle too, because a title holds no format.
+- A new pick replaces the background color of the block or the toggle. **Default** removes it. If the block has a color on part of its text, the whole-block pick takes that color away first, and then colors all the text with one span.
+- Text color, bold, italic, links, and inline code stay as they are. Inline code takes the background color too.
+- Select text first, and the background colors only that text, as before. The highlight `==text==` is a separate format.
+- An empty block, a block with only spaces, and a code block have no text to color. A pick there applies to the text that you type next, or does nothing in a code block. A pick with the cursor in a table colors the text of that cell. The table, a divider, and an image keep their look.
+- A new line made with Enter has no color.
+
+The Markdown file keeps a whole-block color as one span around all the text of
+the block, and a toggle color on its `<details>` tag, with the same 9 names:
+
+```markdown
+<span style="background-color: yellow">All the text of this paragraph.</span>
+
+<details style="background-color: green">
+<summary>Plan</summary>
+
+The body is in the same box.
+
+</details>
+```
+
+A viewer that reads the HTML style, for example Typora and Obsidian, shows
+the box of a `<details>` with a color. GitHub shows a plain toggle. Another
+`<details>` attribute or style, for example `open`, loads as a toggle with no
+color and saves as a plain `<details>`. A `<details>` with no style loads as
+before.
 
 ## Open a Markdown file from Finder
 
@@ -578,6 +615,8 @@ heading, `- ` for a list, `> ` for a quote, or `**text**` for bold.
 - GitHub and other tools with no HTML show colored text as plain text.
 - When a color and a format overlap and neither holds the other, the saved Markdown splits the color span in two, for example `<span style="color: red">a</span> **<span style="color: red">b</span> c**`. Inside a word, for example a bold and colored second letter, the format goes inside the span and can split. The look and the text stay the same.
 - The print sheet of a browser leaves out background colors when its option for backgrounds is off.
+- A background color of a whole block is a span around its text, so it covers the text and not the full width of the block. A toggle box covers the full width.
+- Shift+Enter in a toggle title has no rule of its own. It adds two spaces to the title and shows an error in the browser console, the same as in 1.2.1.
 
 ## More documentation
 

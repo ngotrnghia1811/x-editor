@@ -63,12 +63,19 @@ Press `Mod+Z` to undo and `Mod+Y` to redo.
 4. Click **A** again, and click **Yellow** under **Background color**. The word gets a yellow background too.
 5. Select another word, and press `Mod+Shift+H`. The last color applies again.
 6. To remove a color, select the text, click **A**, and click **Default** in its column.
+7. Put the cursor in a paragraph, and select nothing. Click **A**, and click **Green** under **Background color**. The whole paragraph gets the color. The hint under the column says `Colors the whole block`.
+8. Put the cursor in the title of a toggle block, click **A**, and click **Blue** under **Background color**. The title and the body show in one blue box. The hint says `Colors the whole toggle`.
+9. Click **A**, and click **Default** under **Background color**. The color of the block, or of the toggle, goes away.
 
 ![The color menu of the toolbar over a document with colored text](images/colors.png)
 
+![A background color on two paragraphs and on three toggle blocks, one inside another](images/block-colors.png)
+
 - The menu works with the arrow keys, Enter, and Escape, and with a tap on the iPad.
 - The colors change their shade with the theme, so they read on a dark theme too.
-- The Markdown file keeps `<span style="color: blue">text</span>`. Typora and Obsidian show the color, and GitHub shows the plain text.
+- With text selected, a background color applies to that text only. With nothing selected, it applies to the whole block. A text color with nothing selected applies to the text that you type next.
+- A new pick replaces the background color of a block. If the block has a color on part of its text, the new color takes the whole block.
+- The Markdown file keeps `<span style="color: blue">text</span>`. A whole block saves as one span around all its text, and a toggle saves as `<details style="background-color: blue">`. A viewer that reads the HTML style, for example Typora and Obsidian, shows the color, and GitHub shows the plain text.
 
 ## 4. Add links and images
 
@@ -572,7 +579,7 @@ the document, in the export, and on your other machines.
 7. Press `Mod+Enter`. The toggle opens. Press ArrowDown, and the cursor goes into the body. Type some lines.
 8. Press Enter on an empty last line of the body. The line moves out, after the toggle.
 9. Click the arrow left of the title. The body closes. Click it again to open it.
-10. Put the cursor in the title, and press Enter. A new line shows after the whole toggle, with the cursor in it. The toggle keeps its state.
+10. Close the toggle, put the cursor in the title, and press Enter. The toggle opens, and the cursor goes to the start of the first body line. Enter adds no new line. If the cursor is inside the title, the text after the cursor moves to a new first line of the body.
 
 ![A folded heading with its marker, a closed toggle block, and the guides of a nested list](images/folds.png)
 
