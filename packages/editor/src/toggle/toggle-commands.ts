@@ -78,23 +78,38 @@ function titleContext(state: EditorState, range = false): { toggle: ProseNode; p
   return { toggle, pos: $from.before($from.depth - 1) }
 }
 
-// Unit 30B (user choice "Line after the toggle"): Enter in the title makes
-// a paragraph right after the whole toggle, open or closed, and the caret
-// goes there. The text after the caret moves into that paragraph. The
-// toggle keeps its state, so a closed toggle stays closed. Before, Enter
-// opened the toggle and went into its body (Unit 29A).
+// Unit 32A (user choice "Go to existing first line", 2026-10-15): Enter in
+// the title goes into the toggle. It replaces the rule of Unit 30B, where
+// Enter made a line after the whole toggle. Toggle blocks only: a heading,
+// a list item, and every other block keep their own Enter.
+// - The caret goes to the start of the first body line. A closed toggle
+//   opens, because the fold plugin shows a hidden selection
+//   (`folding/fold-plugin.ts`).
+// - The first body line takes the text after the caret. WHY: no text is
+//   lost, and the rule is the same for every title. When the first body
+//   block is an empty paragraph, the text goes into it, so the body gets
+//   no second empty line. Otherwise the text becomes a new paragraph in
+//   front of the body. With no text after the caret, no line is added.
+// - A toggle with no body block (the schema asks for one, but a remote
+//   edit can leave none) gets one new paragraph, as an empty body.
+// - A selection inside the title goes away first.
 export function toggleTitleEnter(state: EditorState, dispatch: Dispatch): boolean {
   const context = titleContext(state, true)
   const paragraph = state.schema.nodes["paragraph"]
   if (!context || !paragraph) return false
   if (!dispatch) return true
   const { $from, $to } = state.selection
-  const titleEnd = $to.end()
   const rest = $to.parent.content.cut($to.parentOffset)
-  const tr = state.tr.delete($from.pos, titleEnd)
-  const after = tr.mapping.map(context.pos + context.toggle.nodeSize)
-  tr.insert(after, paragraph.create(null, rest))
-  tr.setSelection(TextSelection.create(tr.doc, after + 1)).scrollIntoView()
+  const tr = state.tr.delete($from.pos, $to.end())
+  // The start of the body: right after the title.
+  const bodyStart = tr.mapping.map(context.pos + 1 + (context.toggle.firstChild?.nodeSize ?? 0))
+  const first = context.toggle.childCount > 1 ? context.toggle.child(1) : null
+  if (!first || first.type !== paragraph || first.content.size > 0) {
+    if (!first || rest.size > 0) tr.insert(bodyStart, paragraph.create(null, rest))
+  } else if (rest.size > 0) {
+    tr.insert(bodyStart + 1, rest)
+  }
+  tr.setSelection(Selection.near(tr.doc.resolve(bodyStart), 1)).scrollIntoView()
   dispatch(tr)
   return true
 }

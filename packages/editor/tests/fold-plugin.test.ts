@@ -147,18 +147,23 @@ describe("a new toggle block", () => {
     expect(foldPluginKey.getState(ruled)?.hidden).toHaveLength(1)
   })
 
-  // Unit 30B: Enter in the title goes to a new line after the toggle, and
-  // Cmd+Enter opens it.
-  it("stays closed on Enter in the title, opens on Cmd+Enter, and keeps its open key when the user types the title", () => {
+  // Unit 32A (user choice "Go to existing first line"): Enter in the title
+  // goes into the body and opens a closed toggle. Unit 30B made a line
+  // after the toggle, and the toggle stayed closed. Cmd+Enter opens it too.
+  it("opens on Enter in the title and puts the caret in the body, and keeps its open key when the user types the title", () => {
     const { state } = start([], startOf(plain, ""), null, plain)
     const inserted = apply(state, insertToggle)
     const titled = inserted.apply(inserted.tr.insertText("Plan"))
     expect(folded(titled)).toEqual([])
+    expect(foldPluginKey.getState(titled)?.hidden).toHaveLength(1)
     const entered = apply(titled, toggleTitleEnter)
-    expect(entered.selection.$from.depth).toBe(1)
-    expect(folded(entered)).toEqual([])
-    expect(foldPluginKey.getState(entered)?.hidden).toHaveLength(1)
-    const back = entered.apply(entered.tr.setSelection(TextSelection.create(entered.doc, startOf(entered.doc, "Plan") + 4)))
+    expect(entered.selection.$from.parent.type.name).toBe("paragraph")
+    expect(entered.selection.$from.depth).toBe(2)
+    expect(folded(entered)).toEqual(["o:Plan#0"])
+    expect(foldPluginKey.getState(entered)?.hidden).toHaveLength(0)
+    expect(shape(entered.doc)).toBe("p:before toggle[title:Plan p:] p:after")
+    // Cmd+Enter on the title of a closed toggle opens it too.
+    const back = titled.apply(titled.tr.setSelection(TextSelection.create(titled.doc, startOf(titled.doc, "Plan") + 4)))
     const opened = apply(back, toggleBlockAtCursor)
     expect(folded(opened)).toEqual(["o:Plan#0"])
     const longer = opened.apply(opened.tr.insertText(" B"))
@@ -166,6 +171,7 @@ describe("a new toggle block", () => {
     // Enter in the title of an open toggle keeps it open.
     const again = apply(longer, toggleTitleEnter)
     expect(folded(again)).toEqual(["o:Plan B#0"])
+    expect(again.selection.$from.parent.type.name).toBe("paragraph")
   })
 
   it("starts closed when it comes from another machine or an import, that is, a replace of the document", () => {
