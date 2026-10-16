@@ -6,6 +6,10 @@ Unit 32A, from the choices of the user on 2026-10-15. Enter in a toggle title
 goes into the toggle, and a background color with nothing selected colors the
 whole block.
 
+Unit 32B, from the choices of the user on 2026-10-15. The Markdown source keeps
+what you type while the cursor is in it, and a change of the view mode keeps the
+cursor and the scroll position.
+
 ### Editor
 
 - Change (user choice "Go to existing first line"): Enter in a toggle title goes into the toggle. The cursor goes to the start of the first body line, and a closed toggle opens. Enter adds no new line. If the body is one empty line, the cursor goes into that line, and no second empty line shows. The text after the cursor moves to a new first line of the body, in front of the old body, or into the empty first line. Before, Enter made a new line after the whole toggle. A heading, a list item, and every other block keep their Enter. Enter on an empty last line of a toggle body still leaves the toggle.
@@ -16,10 +20,19 @@ whole block.
 - A box inside a colored toggle, and a colored span inside it, show the tint over the page and not over the tint around them. Two tints stacked gave the default text 3.09:1 on Nord. The lowest ratio of the default text on a box is 4.63:1, the same as on a tint.
 - Not changed: Shift+Enter in a toggle title has no new rule. It adds two spaces to the title and shows an error in the browser console, the same as in 1.2.1.
 
+### View modes and the Markdown source
+
+- Fix (user choice "No rewrite while typing"): a space that you type in the Markdown source stays when you wait before the next word. Before, 0.6 seconds after the last key the source changed to the standard form, which has no space at the end of a line, and the next word joined the word before. The cause was the same for a line of a paragraph, a list item, a task item, a heading, and a quote. Now the source text does not change while the cursor is in it. The document and the editor pane still take the text after the pause.
+- Change: the standard form (for example `* item` for `+ item`) goes into the source when the cursor leaves the source and when you change the mode. The cursor and the top line of the source stay in place.
+- Change: when the source applies its text, a block stays as it is if the Markdown of the old and the new block is the same, not counting the spaces at the end of a line. A space that you just typed at the end of a block in the editor pane stays, and the cursor does not move to the next block. An edit in the editor pane right after a click out of the source keeps both texts. This was not checked on 1.2.1.
+- New (user choice "keep the cursor and the scroll position"): a change between **Editor**, **Source**, and **Side by side** keeps the cursor, the selection, and the scroll position, in all six directions. The cursor lands on the same text, and the page keeps the same line at the same height (within 5 px in the browser checks). A cursor in a tag, in the delimiter row of a table, in a code fence, or in the front matter lands on the nearest text. A fold that hides the cursor opens. In a long document the cost of one change is 9 ms to 34 ms at 1,000 lines and 97 ms to 308 ms at 10,000 lines. Over about 150,000 characters of Markdown from **Source**, the cursor lands at the same share of the text, not on the same word.
+- Tests changed on purpose: the rows of the browser checks and the unit tests that said the source takes the standard form after the pause now say that it takes it when the focus leaves.
+
 ### Tooling
 
+- `verify-source-browser` (new, 26 rows): the slow space in 7 shapes, Side by side, the blur, an edit in the editor pane, the six switch directions, a selection, the hard cases, a fold, the cost at 1,000, 5,000, and 10,000 lines, and the WebKit iPad profile. `verify-view-modes-browser` changes the row of the standard form (23 rows). `verify-desktop` has 2 new rows and 2 changed rows (160 rows).
 - `verify-blocks-browser` has new rows for Enter into a closed toggle, an open toggle, an empty body, the text after the cursor with one undo step, and Enter in a heading and a list item (33 rows). `verify-colors-browser` has new rows for the whole-block background, the hint of the menu, a toggle closed, open, and nested, Export, the source, a reload, a second client, replace and Default, `Mod+Shift+H`, print, the contrast in 14 themes, and a tap on the iPad (38 rows). `verify-desktop` has a row for a whole-block color and a toggle color, and the row of the typed toggle follows the new Enter (158 rows). `capture-docs-screenshots` makes `block-colors.png` (62 results).
-- The unit tests: 1529 (sync 24, editor 968, hub 357, desktop 180).
+- The unit tests: 1572 (sync 24, editor 1011, hub 357, desktop 180).
 
 ## 1.2.1 - 2026-10-09
 

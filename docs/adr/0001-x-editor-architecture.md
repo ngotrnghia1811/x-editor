@@ -479,6 +479,8 @@
   - Standard form: after the apply, the source gets the document Markdown where it differs, as the smallest edits, so the caret and the scroll stay.
   - Undo: the apply is out of the Yjs undo history, and the document changes in the source are out of the CodeMirror history.
   - Dropped Markdown: a note names the words that the document did not keep, and the rewrite leaves that text in the source.
+  - Amendment, 2026-10-15 (Unit 32B, user choice "No rewrite while typing"): the standard form never goes into the source while the caret is in the source text (the CodeMirror editor has the focus). The apply after the pause still goes into the document, so the editor pane shows the typed text, but the source text stays as typed. The standard form goes in once when the focus leaves the source, when the mode turns the source off, and on a flush while the source has no focus. It goes in as a three-way merge of the text at the apply, the text with the standard form, and the text of that moment, before the changes of the document since.
+  - Amendment, 2026-10-15 (Unit 32B, user choice "keep the caret and the scroll position when the mode changes"): a change between Editor, Source, and Side by side keeps the caret, the selection, and the scroll position, in all six directions. The caret goes through a private marker character in a copy of the document (serialize) or of the source text (parse), and a caret in a tag, a table row, a fence, or the front matter goes to the nearest text. Above 150,000 characters of Markdown from Source, and above 400,000 positions from Editor, the place is the same share of the text.
 - **Reasons:**
   - The Yjs document stays the one source of truth. The source is a view of it with a short buffer of typed text, so sync, the offline copy, versions, links, and tags need no change.
   - A replace of the changed blocks keeps the Yjs items of every other block, so the cursor of another machine and an edit that arrives at the same time stay. A replace of the whole fragment loses the remote cursor, and a unit test with two Y.Docs shows it.
@@ -486,6 +488,8 @@
   - The pause keeps the parse out of the typing. At 10,000 lines the parse and apply take about 1 s, and the pause hides the cost for a document of normal size (about 90 ms at 1,000 lines).
   - Two separate undo histories match what the user sees: each side undoes its own typing, and neither removes the text of the other side.
   - CodeMirror ships with Crepe already, so the source adds no new editor library.
+  - Amendment, 2026-10-15 (Unit 32B): the parser drops a space at the end of a line, so a rewrite 600 ms after a typed space removed the space and joined the next word to the word before. The user types slowly, so the pause is no safe moment for a rewrite. The source text is the text of the user while the caret is in it.
+  - Amendment, 2026-10-15 (Unit 32B): only the serializer and the parser know where a text sits in the Markdown (a heading mark, a list bullet, an address, and a table pipe are in the source and not in the editor), so a marker character through them is exact where a count of characters is not. The cost is one serialize or one parse for each switch, measured in `docs/development.md`.
 - **Rejected alternatives:**
   - A `Y.Text` for the Markdown beside the `Y.XmlFragment`: two synced copies of one document that can disagree, and every older build ignores one of them.
   - A replace of the whole document with the parsed source on each pause (the `replaceAll` of Milkdown), with no merge: it moves the remote cursors, and a remote edit that arrives during the typing vanishes.
@@ -496,6 +500,8 @@
   - Two edits of the same characters keep both lines in the source and then in the document, the document version first. The user removes one.
   - The startup JavaScript grows by about 225 kB (86 kB gzip), because the Markdown language of CodeMirror imports the HTML, CSS, and JavaScript languages.
   - The `[[` picker, the tag list, and Cmd+click work in the editor only. In the source, the user types the link or the tag as text.
+  - Amendment, 2026-10-15 (Unit 32B): while the caret is in the source, the source can differ from the standard form by a space at the end of a line, so `isDirty` stays true until the focus leaves. A remote edit at the same place as such a space keeps both versions, as before.
+  - Amendment, 2026-10-15 (Unit 32B): in a very long document the caret lands at the same share of the text and not on the same word. The editor pane keeps a space that the user typed in it, because a replace of blocks is left out when the Markdown of the old and the new blocks is the same, not counting the spaces at the end of a line.
 
 ## Decision 17: Folds and toggle state as decorations of each machine, the toggle block as `<details>`, and Page setup as CSS values of each machine
 

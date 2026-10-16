@@ -344,7 +344,8 @@ iPad, for all documents, and it stays after a restart.
 - **Source** shows the Markdown of the document in one editable text column. The formatting buttons of the toolbar are off there, because you type the Markdown.
 - **Side by side** shows the source on the left and the editor on the right. Both are editable. In a narrow window, for example an iPad in portrait, the source goes above the editor.
 - `Mod+Shift+E` moves to the next mode. The palette has **View: Editor**, **View: Source**, **View: Side by side**, and **View: Next mode**.
-- Type Markdown in the source. After a pause of 0.6 seconds, the document takes the change, and the source shows the standard form of the Markdown, for example `* item` for `+ item`. The cursor stays in its place.
+- Type Markdown in the source. After a pause of 0.6 seconds, the document takes the change, and the editor shows it. While the cursor is in the source, the source text stays exactly as you typed it, for example a space at the end of a line. The source shows the standard form of the Markdown, for example `* item` for `+ item`, when the cursor leaves the source or when you change the mode.
+- A change of the mode keeps the cursor, the selection, and the scroll position, in all six directions. The cursor lands on the same text in the new mode, and the page keeps the same line at the same height on the screen. A cursor in a tag, in the line of a table that holds no text, in a code fence, or in the front matter lands on the nearest text. In **Side by side**, the pane that had the cursor last gives the place.
 - An edit from the editor or from another machine shows in the source. When it arrives while you type, the source keeps both texts.
 - Undo in the source undoes only what you typed in the source. Undo in the editor undoes only what you typed in the editor.
 - Markdown that the editor has no place for, for example a link reference definition `[ref]: https://…`, stays in the source with a note above it. The document, the export, and the other machines do not get that text.
@@ -617,6 +618,7 @@ heading, `- ` for a list, `> ` for a quote, or `**text**` for bold.
 - The print sheet of a browser leaves out background colors when its option for backgrounds is off.
 - A background color of a whole block is a span around its text, so it covers the text and not the full width of the block. A toggle box covers the full width.
 - Shift+Enter in a toggle title has no rule of its own. It adds two spaces to the title and shows an error in the browser console, the same as in 1.2.1.
+- In a very long document, a change of the mode puts the cursor at the same share of the text and not on the same word. The limit is about 150,000 characters of Markdown when you change from **Source**, and about 400,000 characters when you change from **Editor**. A test document of 10,000 lines (183,892 characters) landed on the same word, but a document with other markup can land a few lines away.
 
 ## More documentation
 

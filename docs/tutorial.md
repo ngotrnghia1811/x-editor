@@ -548,17 +548,19 @@ of the switch to see its name.
 
 1. Open a document, and click ◫ **Side by side**. The Markdown of the document shows on the left, and the editor on the right.
 2. Click in the source, and type `## Shopping` on a new line. Stop typing. After about 0.6 seconds, the editor shows the heading.
-3. Type `+   milk` on a new line, and stop. The source changes it to `* milk`, the standard form, and the cursor stays at the end of the line.
-4. Click in the editor, and type a word. The word shows in the source.
-5. Click M↓ **Source**. The source fills the column, and the formatting buttons of the toolbar turn off.
-6. Press `Mod+Shift+E` to go to the next mode. Press it again to come back to **Editor**.
+3. Type `+   milk` on a new line, and stop. The editor shows a list item. The source keeps `+   milk` as you typed it, and the cursor stays at the end of the line.
+4. Click in the editor, and type a word. The source changes `+   milk` to `* milk`, the standard form, and the word shows in the source.
+5. Click M↓ **Source**. The source fills the column, and the formatting buttons of the toolbar turn off. The cursor and the page stay on the same text.
+6. Press `Mod+Shift+E` to go to the next mode. Press it again to come back to **Editor**. Again the cursor and the page stay where they were.
 
 ![Side by side: the Markdown source on the left, the editor on the right](images/view-modes.png)
 
 - The mode is a setting of each machine and each iPad, for all documents. It stays after a restart. The first mode is **Editor**.
 - The palette has **View: Editor**, **View: Source**, **View: Side by side**, and **View: Next mode**.
 - In a narrow window, for example an iPad in portrait, **Side by side** puts the source above the editor. Both stay editable.
+- The source keeps a space that you typed, also when you wait a few seconds before the next word. The standard form comes when the cursor leaves the source.
 - An edit from another machine that arrives while you type in the source goes into the source too. The source keeps your text and the other text.
+- In a table, a toggle, a colored text, a code block, and the front matter, the cursor lands on the nearest text when you change the mode.
 - `Mod+Z` in the source undoes only what you typed in the source. `Mod+Z` in the editor undoes only what you typed in the editor.
 - Markdown that the editor has no place for, for example a link reference definition `[ref]: https://…`, stays in the source with a note above it. The document does not get that text.
 - In **Source**, `Mod+F` opens the search of the source, and **Go to heading** in `Mod+P` puts the cursor on the heading line.
