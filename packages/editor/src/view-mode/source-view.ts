@@ -285,6 +285,10 @@ export function createSourceView(options: SourceViewOptions): SourceView {
     write(changes, origin) {
       view.dispatch({
         changes: changes as TextChange[],
+        // The standard form can remove a line above the visible text (for
+        // example three new lines become two). The snapshot keeps the line at
+        // the top where it was (Unit 32B).
+        ...(origin === "rewrite" ? { effects: view.scrollSnapshot() } : {}),
         annotations: [programChange.of(origin), Transaction.addToHistory.of(false), Transaction.remote.of(true)],
       })
     },

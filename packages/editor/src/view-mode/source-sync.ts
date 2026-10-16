@@ -1,4 +1,4 @@
-import { droppedWords, mergeThreeWay, textChanges, wordsOf, type TextChange } from "./text-merge"
+import { applyTextChanges, droppedWords, mergeThreeWay, textChanges, wordsOf, type TextChange } from "./text-merge"
 
 // Unit 28B: the two-way link between the editable Markdown source and the
 // document. No DOM and no editor here, so `tests/source-sync.test.ts` runs
@@ -29,6 +29,10 @@ import { droppedWords, mergeThreeWay, textChanges, wordsOf, type TextChange } fr
 //    pause, so Side by side shows the change at once, but the source text
 //    stays as typed. The write runs once when the source loses the focus,
 //    when the mode changes, and on a flush while the source has no focus.
+//    The text that waits for it is `held`: the source text at the apply, and
+//    the source text with the standard form written. The write is a
+//    three-way merge of both with the source text of that moment, so a change
+//    that the follow of the document made in the meantime stays.
 //    Markdown that the document has no place for, for example a link
 //    reference definition, stays in the source with a notice, and the
 //    document leaves it out.
@@ -112,6 +116,11 @@ export function createSourceSync(host: SourceSyncHost, options: SourceSyncOption
   let base = ""
   let applyTimer: ReturnType<typeof setTimeout> | undefined
   let followTimer: ReturnType<typeof setTimeout> | undefined
+  // The standard form that waits for the source to lose the focus, or null.
+  // `source` is the text that the document took, and `target` is the same text
+  // with the standard form written, apart from the words that the document
+  // dropped.
+  let held: { source: string; target: string } | null = null
 
   function cancelApply(): void {
     if (applyTimer === undefined) return
@@ -147,6 +156,24 @@ export function createSourceSync(host: SourceSyncHost, options: SourceSyncOption
     base = theirs
   }
 
+  // Writes the standard form that waited for the focus to leave the source.
+  function releaseHeld(): void {
+    if (!held) return
+    const { source, target } = held
+    held = null
+    const ours = host.readSource()
+    if (ours === target) return
+    if (ours === source) {
+      write(target, "rewrite")
+      return
+    }
+    // The follow of the document changed the source while the standard form
+    // waited: both changes stay, as in `follow`.
+    const merged = mergeThreeWay(source, ours, target)
+    if (merged.conflicts > 0) host.onConflict?.(merged.conflicts)
+    write(merged.text, "rewrite")
+  }
+
   // Parts 3 and 4 of the rule. `forceRewrite` writes the standard form
   // although the source has the focus. Only the change of the mode uses it,
   // because the source then goes out of sight or takes the text of the
@@ -154,6 +181,8 @@ export function createSourceSync(host: SourceSyncHost, options: SourceSyncOption
   function apply(forceRewrite = false): void {
     cancelApply()
     if (!active) return
+    // The new apply finds all the differences again.
+    held = null
     // The document changes that wait for `follow` go into the source
     // first, so the apply never writes over them.
     follow()
@@ -173,9 +202,11 @@ export function createSourceSync(host: SourceSyncHost, options: SourceSyncOption
     const changes = textChanges(source, kept)
     // The caret is in the source: the typed text stays as it is. The next
     // blur, flush, or change of the mode writes the standard form.
-    const held = !forceRewrite && host.hasFocus()
+    const waits = !forceRewrite && host.hasFocus()
     if (dropped.length === 0) {
-      if (changes.length > 0 && !held) host.writeSource(changes, "rewrite")
+      if (changes.length === 0) return
+      if (waits) held = { source, target: kept }
+      else host.writeSource(changes, "rewrite")
       return
     }
     // Markdown that the document has no place for: the standard form
@@ -185,7 +216,9 @@ export function createSourceSync(host: SourceSyncHost, options: SourceSyncOption
     host.onDropped?.(dropped.slice(0, 5))
     const droppedSet = new Set(dropped)
     const rewrites = changes.filter((change) => !wordsOf(source.slice(change.from, change.to)).some((word) => droppedSet.has(word)))
-    if (rewrites.length > 0 && !held) host.writeSource(rewrites, "rewrite")
+    if (rewrites.length === 0) return
+    if (waits) held = { source, target: applyTextChanges(source, rewrites) }
+    else host.writeSource(rewrites, "rewrite")
   }
 
   function scheduleApply(): void {
@@ -202,12 +235,16 @@ export function createSourceSync(host: SourceSyncHost, options: SourceSyncOption
     setActive(next: boolean): void {
       if (next === active) return
       if (!next) {
-        apply(true)
+        // Typed text goes into the document, and the standard form goes into
+        // the source, also while the source has the focus.
+        if (applyTimer !== undefined) apply(true)
+        else releaseHeld()
         cancelFollow()
         active = false
         return
       }
       active = true
+      held = null
       base = host.readDocument()
       write(base, "document")
     },
@@ -221,8 +258,15 @@ export function createSourceSync(host: SourceSyncHost, options: SourceSyncOption
 
     noteBlur(): void {
       if (!active || host.isComposing()) return
-      // Nothing waits when the source is the standard form already.
-      apply()
+      // Typed text that waits goes into the document first. Without it, the
+      // standard form that waited goes into the source, and then the changes
+      // of the document since, so the two never meet in one merge.
+      if (applyTimer !== undefined) {
+        apply()
+        return
+      }
+      releaseHeld()
+      follow()
     },
 
     noteDocumentChange(): void {
@@ -243,8 +287,12 @@ export function createSourceSync(host: SourceSyncHost, options: SourceSyncOption
       // A source with no focus gets its standard form here, so a flush
       // before a mode change or a page close leaves no held text. A source
       // with the focus keeps its typed text.
-      if (applyTimer !== undefined || (!host.hasFocus() && host.readSource() !== base)) apply()
-      else follow()
+      if (applyTimer !== undefined) {
+        apply()
+        return
+      }
+      if (!host.hasFocus()) releaseHeld()
+      follow()
     },
 
     isDirty: () => active && host.readSource() !== base,
@@ -252,6 +300,7 @@ export function createSourceSync(host: SourceSyncHost, options: SourceSyncOption
     destroy(): void {
       cancelApply()
       cancelFollow()
+      held = null
       active = false
     },
   }

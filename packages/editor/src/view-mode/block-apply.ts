@@ -1,4 +1,4 @@
-import type { Node } from "@milkdown/kit/prose/model"
+import { Fragment, type Node } from "@milkdown/kit/prose/model"
 import type { Transaction } from "@milkdown/kit/prose/state"
 import { diffSequences } from "./text-merge"
 
@@ -85,16 +85,22 @@ export function withoutLineEndSpaces(markdown: string): string {
     .join("\n")
 }
 
-// Like `blockEdits`, but no edit at all when `serialize` gives the same
-// Markdown for both documents, not counting the spaces at the end of a line.
-// WHY: the editor can hold text that its Markdown leaves out, for example a
-// space that the user just typed at the end of a block. The parser drops that
-// space, so a replace of the block would remove it and move the caret of the
-// user to the next block. The source already agrees with the document in the
-// Markdown, so nothing needs to change (Unit 32B).
+// Like `blockEdits`, but a replace of blocks is left out when `serialize`
+// gives the same Markdown for the old blocks and the new blocks, not counting
+// the spaces at the end of a line. WHY: the editor can hold text that its
+// Markdown leaves out, for example a space that the user just typed at the end
+// of a block. The parser drops that space, so a replace of the block would
+// remove it and move the caret of the user to the next block. The source
+// already agrees with the document in the Markdown, so nothing needs to change
+// (Unit 32B). Only the blocks of a replace go through `serialize`, so the cost
+// follows the size of the change and not the size of the document.
 export function blockEditsUnlessSame(current: Node, next: Node, serialize: (doc: Node) => string): BlockEdit[] {
-  if (current.eq(next)) return []
-  return withoutLineEndSpaces(serialize(current)) === withoutLineEndSpaces(serialize(next)) ? [] : blockEdits(current, next)
+  return blockEdits(current, next).filter((edit) => {
+    if (edit.from === edit.to || edit.nodes.length === 0) return true
+    const before = current.copy(current.slice(edit.from, edit.to).content)
+    const after = current.copy(Fragment.from(edit.nodes as Node[]))
+    return withoutLineEndSpaces(serialize(before)) !== withoutLineEndSpaces(serialize(after))
+  })
 }
 
 // Adds the replaces to `tr`, the last one first, so the positions of the
