@@ -1,4 +1,4 @@
-import { editorViewCtx, parserCtx } from "@milkdown/kit/core"
+import { editorViewCtx, parserCtx, serializerCtx } from "@milkdown/kit/core"
 import type { Ctx } from "@milkdown/kit/ctx"
 import type * as Y from "yjs"
 import { FRONTMATTER_META_KEY, readFrontmatterExtrasFromMeta } from "../collab/frontmatter-sync"
@@ -7,7 +7,7 @@ import type { LineNumbersToggle } from "../line-numbers/line-numbers"
 import { extractFrontmatter, type FrontmatterExtras } from "../markdown/frontmatter"
 import { isThemeName, type ThemeState } from "../themes"
 import type { SourceToolbarTarget } from "../toolbar/toolbar-items"
-import { applyBlockEdits, blockEdits } from "./block-apply"
+import { applyBlockEdits, blockEditsUnlessSame } from "./block-apply"
 import { createSourceSync, type SourceSync } from "./source-sync"
 import { createSourceView, type SourceView } from "./source-view"
 import type { ViewModeController } from "./view-mode"
@@ -85,7 +85,8 @@ export function createSourceSession(options: SourceSessionOptions): SourceSessio
     const { theme, body, extras } = extractFrontmatter(markdown)
     const editorView = ctx.get(editorViewCtx)
     const next = ctx.get(parserCtx)(body)
-    const edits = blockEdits(editorView.state.doc, next)
+    const serialize = ctx.get(serializerCtx)
+    const edits = blockEditsUnlessSame(editorView.state.doc, next, serialize)
     if (edits.length > 0) {
       const tr = editorView.state.tr
       applyBlockEdits(tr, edits)

@@ -22,7 +22,7 @@ export interface BlockEdit {
 // parser never makes it from a blank line. The rule keeps the empty lines
 // that the user made in the editor, and the source cannot remove what it
 // does not show.
-function isEmptyParagraph(node: Node): boolean {
+export function isEmptyParagraph(node: Node): boolean {
   return node.type.name === "paragraph" && node.content.size === 0
 }
 
@@ -56,6 +56,45 @@ export function blockEdits(current: Node, next: Node): BlockEdit[] {
     const at = hunk.aStart > 0 ? (before[hunk.aStart - 1] as Block).to : 0
     return { from: at, to: at, nodes }
   })
+}
+
+// The Markdown with no spaces at the end of its lines, except inside a fenced
+// code block, where a space at the end of a line is part of the code. WHY: the
+// Markdown of the editor has no meaning in such a space (a hard break is a
+// backslash), and the parser drops it.
+export function withoutLineEndSpaces(markdown: string): string {
+  let fence: { char: string; size: number } | null = null
+  return markdown
+    .split("\n")
+    .map((line) => {
+      const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
+      if (match) {
+        const run = match[1] as string
+        const info = match[2] as string
+        if (!fence && !(run.startsWith("`") && info.includes("`"))) {
+          fence = { char: run[0] as string, size: run.length }
+          return line.replace(/[ \t]+$/, "")
+        }
+        if (fence && run[0] === fence.char && run.length >= fence.size && info.trim() === "") {
+          fence = null
+          return line.replace(/[ \t]+$/, "")
+        }
+      }
+      return fence ? line : line.replace(/[ \t]+$/, "")
+    })
+    .join("\n")
+}
+
+// Like `blockEdits`, but no edit at all when `serialize` gives the same
+// Markdown for both documents, not counting the spaces at the end of a line.
+// WHY: the editor can hold text that its Markdown leaves out, for example a
+// space that the user just typed at the end of a block. The parser drops that
+// space, so a replace of the block would remove it and move the caret of the
+// user to the next block. The source already agrees with the document in the
+// Markdown, so nothing needs to change (Unit 32B).
+export function blockEditsUnlessSame(current: Node, next: Node, serialize: (doc: Node) => string): BlockEdit[] {
+  if (current.eq(next)) return []
+  return withoutLineEndSpaces(serialize(current)) === withoutLineEndSpaces(serialize(next)) ? [] : blockEdits(current, next)
 }
 
 // Adds the replaces to `tr`, the last one first, so the positions of the
