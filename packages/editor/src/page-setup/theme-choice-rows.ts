@@ -86,6 +86,8 @@ export function createThemeChoiceRows(setting: ThemeChoiceSetting) {
 
   const hint = document.createElement("p")
   hint.className = "x-page-setup-hint"
+  // Unit 32C: this hint belongs to the three lists, so the search keeps it with the block.
+  hint.dataset["settingsSearch"] = "note"
   hint.textContent =
     "Document theme: the theme line of each document decides, as before. A pick applies to every document on this machine and wins over the theme of the document. Other machines keep their own choice. The Color theme sets the colors only, and the fonts set the font only. The file does not change."
 

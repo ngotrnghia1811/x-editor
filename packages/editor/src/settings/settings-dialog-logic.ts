@@ -63,17 +63,20 @@ export function settingsKeyAction(event: SettingsKeyEvent): "close" | "trap" | n
 }
 
 // The index of the element that Tab or Shift+Tab must focus, or null when
-// the browser can move the focus by itself. `current` is the index of the
-// focused element in the list, or -1 when the focus is outside the list.
-// - Tab on the last element goes to the first one.
-// - Shift+Tab on the first element goes to the last one.
+// the list is empty. `current` is the index of the focused element in the
+// list, or -1 when the focus is outside the list.
+// - Tab goes to the next element, and from the last one to the first one.
+// - Shift+Tab goes to the one before, and from the first one to the last one.
 // - From outside the list, Tab goes to the first element, and Shift+Tab
 //   goes to the last one.
-export function trapFocusIndex(count: number, current: number, backward: boolean): number | null {
+// WHY the dialog moves the focus on every Tab (Unit 32C): Safari on the iPad
+// and on macOS does not stop on buttons, so a Tab from the last text field
+// left the dialog. The old rule wrapped only at the two ends of a list of
+// every control, which Safari never reached.
+export function nextFocusIndex(count: number, current: number, backward: boolean): number | null {
   if (count <= 0) return null
   const last = count - 1
   if (current < 0 || current > last) return backward ? last : 0
-  if (backward && current === 0) return last
-  if (!backward && current === last) return 0
-  return null
+  if (backward) return current === 0 ? last : current - 1
+  return current === last ? 0 : current + 1
 }

@@ -1,5 +1,7 @@
-import { createSettingsDialogState, settingsKeyAction, trapFocusIndex } from "./settings-dialog-logic"
+import { createSettingsDialogState, nextFocusIndex, settingsKeyAction } from "./settings-dialog-logic"
 import type { SettingsRegistry, SettingsSection } from "./settings-registry"
+import { createSettingsSearch, SEARCH_HIDDEN_CLASS } from "./settings-search"
+import { isFindKey, searchEscapeAction } from "./settings-search-logic"
 
 // Unit 26A: the Settings dialog. The gear button in the sidebar header, the
 // palette command "Open settings", the `Mod-,` key, the connection status
@@ -14,9 +16,20 @@ import type { SettingsRegistry, SettingsSection } from "./settings-registry"
 // and hides each section that does not show. WHY not build on each open:
 // the hub controls listen to the connection all the time, and the checks of
 // `scripts/` read the discovered-hub list with the dialog closed.
+//
+// Unit 32C: a search box sits between the header and the body
+// (`settings-search.ts`). With no query, the dialog shows one section at a
+// time, as before. With a query, it shows every section that has a match, in
+// one list, with the rows that match. The list of sections on the left then
+// lists only those sections, and a click on one scrolls to it. The box keeps
+// its text while you click through the list. A close of the dialog, and an
+// open at a named section, empty the box.
 
 export interface SettingsDialogOptions {
   registry: SettingsRegistry
+  // Cmd+F on macOS and the iPad, Ctrl+F elsewhere, puts the caret in the
+  // search box. Defaults to the platform of the page.
+  isMac?: boolean
   // Runs after a close when the element that opened the dialog is gone,
   // for example the connection status of a document that closed.
   onCloseWithoutOpener(): void
@@ -61,6 +74,7 @@ const FOCUSABLE_SELECTOR = [
 export function createSettingsDialog(options: SettingsDialogOptions): SettingsDialog {
   const sections = options.registry.sections()
   const state = createSettingsDialogState(options.registry)
+  const isMac = options.isMac ?? /Mac|iP(hone|[oa]d)/.test(navigator.platform)
 
   const backdrop = document.createElement("div")
   backdrop.className = "x-settings-backdrop"
@@ -98,7 +112,9 @@ export function createSettingsDialog(options: SettingsDialogOptions): SettingsDi
   panels.className = "x-settings-panels"
 
   const navButtons = new Map<string, HTMLButtonElement>()
+  const navItems = new Map<string, HTMLElement>()
   const panelElements = new Map<string, HTMLElement>()
+  const contents: Array<{ id: string; title: string; content: HTMLElement }> = []
 
   for (const section of sections) {
     const item = document.createElement("li")
@@ -110,11 +126,16 @@ export function createSettingsDialog(options: SettingsDialogOptions): SettingsDi
     button.dataset["section"] = section.id
     button.setAttribute("aria-controls", panelId(section))
     button.addEventListener("click", () => {
-      if (state.select(section.id)) paint()
+      if (!state.select(section.id)) return
+      paint()
+      // With a query, every section that matches shows in one list. The
+      // click takes you to the section.
+      if (search.isActive()) panelElements.get(section.id)?.scrollIntoView({ block: "start" })
     })
     item.appendChild(button)
     navList.appendChild(item)
     navButtons.set(section.id, button)
+    navItems.set(section.id, item)
 
     const panel = document.createElement("section")
     panel.className = "x-settings-panel"
@@ -126,30 +147,55 @@ export function createSettingsDialog(options: SettingsDialogOptions): SettingsDi
     heading.className = "x-settings-panel-heading"
     heading.id = `${panelId(section)}-heading`
     heading.textContent = section.label
-    panel.append(heading, section.render())
+    const content = section.render()
+    panel.append(heading, content)
     panels.appendChild(panel)
     panelElements.set(section.id, panel)
+    contents.push({ id: section.id, title: section.label, content })
   }
 
+  // Unit 32C: the search box. `paint` runs after each change of the query.
+  const search = createSettingsSearch({ panels: contents, onChange: () => paint() })
+  panels.appendChild(search.emptyElement)
+
   body.append(nav, panels)
-  dialog.append(header, body)
+  dialog.append(header, search.element, body)
   backdrop.appendChild(dialog)
 
   let opener: HTMLElement | null = null
 
-  // Shows the selected section and marks its button in the list.
+  // The ids of the sections that showed in the last paint with a query.
+  let shownInSearch = new Set<string>()
+
+  // Shows the selected section and marks its button in the list. With a
+  // query, it shows every section that has a match, and the list holds only
+  // those sections. This function alone sets the `hidden` attribute of a
+  // panel. The search hides rows with its own class (`settings-search.ts`).
   function paint(): void {
     const selected = state.selected()
+    const verdict = search.verdict()
+    const searching = verdict.active
+    const nowShown = new Set<string>()
     for (const section of sections) {
-      const shown = section.id === selected
+      const matched = verdict.sections.find((entry) => entry.id === section.id)?.shown === true
+      const shown = searching ? matched : section.id === selected
       const button = navButtons.get(section.id)
-      if (shown) button?.setAttribute("aria-current", "true")
+      if (section.id === selected && (!searching || matched)) button?.setAttribute("aria-current", "true")
       else button?.removeAttribute("aria-current")
+      navItems.get(section.id)?.classList.toggle(SEARCH_HIDDEN_CLASS, searching && !matched)
       const panel = panelElements.get(section.id)
       if (panel) panel.hidden = !shown
-      if (shown) section.onShow?.()
+      if (shown) nowShown.add(section.id)
+      // WHY only a new section with a query: `onShow` changes the text of its
+      // section, the search sees that change and paints again, and an
+      // `onShow` on each paint would not stop.
+      if (shown && (!searching || !shownInSearch.has(section.id))) section.onShow?.()
     }
+    shownInSearch = searching ? nowShown : new Set()
     backdrop.dataset["section"] = selected ?? ""
+    backdrop.dataset["search"] = searching ? "on" : "off"
+    backdrop.dataset["searchSections"] = String(searching ? verdict.sectionCount : sections.length)
+    backdrop.dataset["searchItems"] = String(verdict.itemCount)
   }
 
   function focusables(): HTMLElement[] {
@@ -165,6 +211,7 @@ export function createSettingsDialog(options: SettingsDialogOptions): SettingsDi
   function close(): void {
     if (!state.close()) return
     backdrop.hidden = true
+    search.clear()
     const target = opener
     opener = null
     // WHY a check of the layout box: an opener that still exists can be
@@ -182,18 +229,45 @@ export function createSettingsDialog(options: SettingsDialogOptions): SettingsDi
       // ends, on an Escape that reaches `window`. This Escape only closes
       // the dialog.
       event.stopPropagation()
+      // Unit 32C: a box with text clears first. An empty box keeps the old
+      // meaning of Escape.
+      if (searchEscapeAction(search.query()) === "clear") {
+        search.clear()
+        // A control in a section that the clear hides loses the focus.
+        const active = document.activeElement
+        if (!(active instanceof HTMLElement) || !dialog.contains(active) || active.getClientRects().length === 0) search.input.focus()
+        return
+      }
       close()
       return
     }
     const items = focusables()
     const active = document.activeElement
-    const index = trapFocusIndex(items.length, active instanceof HTMLElement ? items.indexOf(active) : -1, event.shiftKey)
+    const index = nextFocusIndex(items.length, active instanceof HTMLElement ? items.indexOf(active) : -1, event.shiftKey)
     if (index === null) return
     event.preventDefault()
     items[index]?.focus()
   })
 
   closeButton.addEventListener("click", close)
+
+  // Unit 32C: Cmd+F (Ctrl+F elsewhere) puts the caret in the search box
+  // while the dialog is open. WHY a capture listener on the document: it
+  // runs before the find of the editor (`find-replace-panel.ts`, a `window`
+  // listener) and before the find of the browser. A palette or a picker above
+  // the dialog keeps its own keys.
+  document.addEventListener(
+    "keydown",
+    (event) => {
+      if (!state.isOpen() || !isFindKey(event, isMac)) return
+      const active = document.activeElement
+      if (active instanceof HTMLElement && active !== document.body && !dialog.contains(active)) return
+      event.preventDefault()
+      event.stopPropagation()
+      search.focus()
+    },
+    true,
+  )
 
   backdrop.addEventListener("mousedown", (event) => {
     if (event.target !== backdrop) return
@@ -206,6 +280,8 @@ export function createSettingsDialog(options: SettingsDialogOptions): SettingsDi
 
     open(sectionId?: string): void {
       const wasOpen = state.isOpen()
+      // An open at a named section shows that section, so the box empties.
+      if (sectionId !== undefined) search.clear()
       // A second plain open, for example `Mod-,` from the menu and from the
       // page, keeps the section and the focus as they are.
       if (wasOpen && sectionId === undefined) return

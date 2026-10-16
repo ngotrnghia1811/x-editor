@@ -109,6 +109,8 @@ export function createIndentGuidesRows(setting: IndentGuidesSetting) {
 
   const hint = document.createElement("p")
   hint.className = "x-page-setup-hint"
+  // Unit 32C: this hint belongs to all the rows, so the search keeps it with the block.
+  hint.dataset["settingsSearch"] = "note"
   hint.textContent =
     "Under parent markers: in the editor, a guide goes down from the marker of each list item along its nested list, and in a toggle block. Grid inside indents: each level of a list, a toggle, and a quote is one guide step wide, in spaces of the text font, and the guides stand on the steps in straight columns. Page rulers: a line at each step from the left edge of the text, down the whole page. In the Markdown source and in a code block, a guide goes at every step of spaces at the start of a line, and a tab counts as 4 spaces. The guides do not change the document, and a print does not show them."
 

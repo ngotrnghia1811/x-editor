@@ -907,6 +907,7 @@ async function main(): Promise<void> {
   )
   const settingsDialog = createSettingsDialog({
     registry: settingsRegistry,
+    isMac,
     onCloseWithoutOpener: () => focusOpenView(),
   })
   document.body.appendChild(settingsDialog.element)

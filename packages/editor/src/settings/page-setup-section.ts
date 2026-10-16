@@ -81,6 +81,8 @@ export function createPageSetupSection(options: PageSetupSectionOptions): Settin
     if (spec.field === "pageWidth") {
       const extra = document.createElement("label")
       extra.className = "x-page-setup-extra"
+      // Unit 32C: the search shows this label with the row of the page width.
+      extra.dataset["settingsSearch"] = "text"
       fullWidth = document.createElement("input")
       fullWidth.type = "checkbox"
       fullWidth.className = "x-page-setup-full-width"
@@ -128,6 +130,8 @@ export function createPageSetupSection(options: PageSetupSectionOptions): Settin
 
   const actions = document.createElement("div")
   actions.className = "x-page-setup-actions"
+  // Unit 32C: "Reset all" stands outside the block of the indent guides above it.
+  actions.dataset["settingsSearch"] = "section-row"
   const resetAll = document.createElement("button")
   resetAll.type = "button"
   resetAll.className = "x-settings-button x-page-setup-reset-all"

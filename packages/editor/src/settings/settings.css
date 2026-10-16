@@ -49,6 +49,62 @@
   font-weight: 600;
 }
 
+/* Unit 32C: the search box, between the header and the body. WHY 1rem (16
+   px) for the text: the iPad zooms the page when a box with a smaller font
+   gets the focus. */
+.x-settings-search {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--x-border-color, #d0d0d0);
+}
+
+.x-settings-search-input {
+  display: block;
+  box-sizing: border-box;
+  flex: 1;
+  min-width: 0;
+  height: 2.1rem;
+  padding: 0 0.6rem;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 4px;
+  background: var(--x-bg-color, #ffffff);
+  color: inherit;
+  font: inherit;
+  font-size: 1rem;
+}
+
+/* The Clear button takes the place of the cross of the browser. */
+.x-settings-search-input::-webkit-search-cancel-button {
+  display: none;
+  appearance: none;
+}
+
+.x-settings-search-clear {
+  height: 2.1rem;
+}
+
+.x-settings-search-clear[hidden] {
+  display: none;
+}
+
+.x-settings-search-input:focus-visible {
+  outline: 2px solid var(--x-accent-color, #1e6fd9);
+  outline-offset: 1px;
+}
+
+/* The one hide mechanism of the search (`settings-search.ts`). It never uses
+   the `hidden` attribute, which other code sets on purpose. */
+.x-settings-search-hidden {
+  display: none !important;
+}
+
+.x-settings-search-empty[hidden] {
+  display: none;
+}
+
 .x-settings-body {
   display: flex;
   min-height: 0;
