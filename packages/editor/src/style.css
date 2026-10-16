@@ -606,6 +606,30 @@ body {
   margin-block: 2.33em;
 }
 
+/* Unit 32C: the divider (`---`) has twice the space above and below. Crepe
+   gives the `hr` a line of 1 px, 6 px of padding on both sides (the box is
+   13 px high), and no margin, and an `hr` in a quote has a 16 px margin below
+   it. The space is in px in Crepe, the same in every theme, so the new space
+   is in px too: 12 px of padding on both sides, and 32 px of margin below an
+   `hr` in a quote (16 px + 6 px doubled, less the padding). The padding keeps
+   the line itself the same: 1 px, the colour and the width of Crepe. WHY the
+   `::before` rule: the box of a selected divider shows a band of the old
+   13 px, so the band stays at its size. `scripts/verify-page-browser.mjs`
+   measures the space. */
+#editor-root .milkdown .ProseMirror hr {
+  padding: 12px 0;
+  height: 25px;
+}
+
+#editor-root .milkdown .ProseMirror blockquote hr {
+  margin-bottom: 32px;
+}
+
+#editor-root .milkdown .ProseMirror hr.ProseMirror-selectednode::before {
+  top: 6px;
+  bottom: 6px;
+}
+
 /* Unit 30A: the list markers. Crepe draws each marker in a box 24 px wide
    and 32 px high, and centres the marker in it, 10 px left of the text.
    With a fixed box, the marker leaves its line at every other font size
