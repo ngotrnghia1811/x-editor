@@ -162,8 +162,8 @@ Settings holds the hub connection, the theme, the offline copy, File
 storage, the keyboard shortcuts, and About.
 
 1. Click the gear (⚙) at the top of the document list, or press `Mod+,`, or run **Open settings** from the palette.
-2. Click a section in the list on the left.
-3. Click **Close**, or press Escape, to close the dialog.
+2. Click a section in the list on the left. Or type in the **Search settings** box at the top, for example `font size`. Settings then lists the sections and the rows that match.
+3. Press Escape to empty the box. Click **Close**, or press Escape again, to close the dialog.
 
 In the desktop app, the app menu also has **Settings…** (`Cmd+,` on macOS,
 `Ctrl+,` on Ubuntu).
@@ -786,8 +786,11 @@ A theme that another machine chooses while the picker is open moves the
 ### Settings
 
 - The gear, `Mod+,`, the palette command **Open settings**, and the desktop app menu item **Settings…** open the same dialog.
-- Settings is modal. Tab and Shift+Tab stay inside it. Escape closes it, and the focus goes back to where it was.
+- Settings is modal. Tab and Shift+Tab stay inside it, also in Safari. Escape closes it, and the focus goes back to where it was.
 - A plain open shows the section that showed last.
+- The **Search settings** box filters every section while you type. Type several words in any order. The case and the accents do not count. A row shows when every word is in its label, its hint, an option of its list, or the name or the keys of a shortcut. A match on a section title shows the whole section.
+- With text in the box, Escape and **Clear** empty it. With an empty box, Escape closes Settings. `Mod+F` puts the caret in the box. A close of Settings empties the box.
+- When no row matches, Settings shows the line `No setting matches "your words".`
 - **Keyboard shortcuts** shows the keys of the toolbar buttons and of the app commands, in the form of this machine, for example `Cmd+B` on macOS and `Ctrl+B` on Ubuntu.
 - In a window narrower than 576 pixels, the list of sections goes above the section.
 

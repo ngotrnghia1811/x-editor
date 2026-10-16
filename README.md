@@ -16,6 +16,7 @@ Version 1.2.1. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
 - Editor
   - Markdown editor (Milkdown Crepe) with a toolbar and Markdown shortcuts.
   - Headings, lists, task lists, quotes, code blocks, tables, links, and web images.
+  - A divider (`---`, `Mod+Alt+R`) with room above and below it.
   - 14 themes for each document, with a picker that shows a live preview.
   - Find and replace, a word count, a document outline, and line numbers next to the text, with a Normal or a Minimal left margin.
   - Three view modes: Editor, Source (an editable Markdown source), and Side by side. Type Markdown in the source, and the editor follows after a short pause.
@@ -37,7 +38,7 @@ Version 1.2.1. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
   - Tags: type `#tag` in the text. Each tag shows as a chip, `Mod+P` then `#` lists the tags, and `Mod+click` on a tag lists the documents with it.
   - One list for everything on `Mod+P`: every command, the documents by title, and the text matches of every document. When a title matches, the documents come first. Type `>` first for commands only, or press `Mod+Shift+P`. Each command shows its key.
   - The **Search and commands** row at the top of the document list opens the same list, for a touch screen.
-  - One Settings dialog for the hub connection, the theme, Page setup, the offline copy, File storage, Spelling (in the desktop app), the keyboard shortcuts, and About. Open it with the gear (⚙) at the top of the document list, or with `Mod+,`.
+  - One Settings dialog for the hub connection, the theme, Page setup, the offline copy, File storage, Spelling (in the desktop app), the keyboard shortcuts, and About. Open it with the gear (⚙) at the top of the document list, or with `Mod+,`. A search box at the top filters the rows of every section while you type.
   - Import and export of `.md` files.
   - **Export as PDF**: the desktop app saves a PDF file of the document. A browser and the iPad web app open the print sheet, where you can save a PDF.
 - Sync and hub
@@ -404,6 +405,28 @@ the toggle blocks and the lists, like Notion.
   </details>
   ```
 
+## Settings
+
+Settings holds the hub connection, the theme, Page setup, the offline copy, File
+storage, Spelling (in the desktop app), the keyboard shortcuts, and About. Open
+it with the gear (⚙) at the top of the document list, with `Mod+,`, or with the
+palette command **Open settings**.
+
+![The Settings window with the keyboard shortcuts and the search box](docs/images/settings.png)
+
+The **search box** at the top filters the rows of every section while you type.
+
+- With no text in the box, Settings shows one section at a time, as before.
+- With text, Settings shows every section that has a match, in one list. The list of sections on the left shows only those sections, and a click on one takes you to it. The box keeps its text while you click.
+- Type several words, in any order. A row shows when every word is in its label, in its hint, in an option of its list, or, for a shortcut, in its name or its keys. The case and the accents do not count. For example, `size font`, `FONT SIZE`, and `fönt sïze` find the same rows.
+- A row shows with its hint and its label, for example **Page width** with **Full width**. The title of its section and the heading above it count as words of the row, so `page size` finds **Font size** in **Page setup**.
+- A match on the title of a section shows the whole section. A match on a heading, for example **Indent guides**, or on the hint of a block, shows the whole block.
+- When no row matches, the line `No setting matches "your words".` shows.
+- **Clear** (or Escape) empties the box, and Settings shows the section of before. A second Escape closes Settings. Close and open Settings again, and the box is empty.
+- `Mod+F` puts the caret in the box while Settings is open. The find of the editor and the find of the browser stay closed.
+- A row that the app hides on purpose stays hidden, for example **Language** in Spelling on macOS. The search does not find it.
+- On the iPad, the box has a text size of 16 px, so the page does not zoom when you tap it.
+
 ## Page setup and indent guides
 
 **Page setup** in Settings sets how the page looks on this machine, for every
@@ -566,6 +589,7 @@ The desktop app checks the spelling of the document as you type.
 | Search commands only (the same list with `>`) | Mod+Shift+P |
 | Open today's note | Mod+Shift+D |
 | Find and replace | Mod+F |
+| Search in Settings, while Settings is open | Mod+F |
 | Export Markdown | Mod+S |
 | Import Markdown | Mod+O |
 | Paste as plain text | Mod+Shift+V |
@@ -617,6 +641,8 @@ heading, `- ` for a list, `> ` for a quote, or `**text**` for bold.
 - When a color and a format overlap and neither holds the other, the saved Markdown splits the color span in two, for example `<span style="color: red">a</span> **<span style="color: red">b</span> c**`. Inside a word, for example a bold and colored second letter, the format goes inside the span and can split. The look and the text stay the same.
 - The print sheet of a browser leaves out background colors when its option for backgrounds is off.
 - A background color of a whole block is a span around its text, so it covers the text and not the full width of the block. A toggle box covers the full width.
+- The space around a divider has no setting. It is 12 px above and 12 px below the line, and 12 px above and 44 px below in a quote, twice the space of 1.2.1, in px for every theme and every font size.
+- The search of Settings finds the text that a row shows in this build. It does not find a setting by another name, and it does not search the text of a section that the app does not show, for example Spelling in a browser.
 - Shift+Enter in a toggle title has no rule of its own. It adds two spaces to the title and shows an error in the browser console, the same as in 1.2.1.
 - In a very long document, a change of the mode puts the cursor at the same share of the text and not on the same word. The limit is about 150,000 characters of Markdown when you change from **Source**, and about 400,000 characters when you change from **Editor**. A test document of 10,000 lines (183,892 characters) landed on the same word, but a document with other markup can land a few lines away.
 

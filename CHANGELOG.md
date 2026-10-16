@@ -10,6 +10,10 @@ Unit 32B, from the choices of the user on 2026-10-15. The Markdown source keeps
 what you type while the cursor is in it, and a change of the view mode keeps the
 cursor and the scroll position.
 
+Unit 32C, from the choices of the user on 2026-10-15 and 2026-10-12. Settings
+has a search box, a divider has twice the space, and the line numbers of a code
+block and of the Markdown source stay on their lines after a style change.
+
 ### Editor
 
 - Change (user choice "Go to existing first line"): Enter in a toggle title goes into the toggle. The cursor goes to the start of the first body line, and a closed toggle opens. Enter adds no new line. If the body is one empty line, the cursor goes into that line, and no second empty line shows. The text after the cursor moves to a new first line of the body, in front of the old body, or into the empty first line. Before, Enter made a new line after the whole toggle. A heading, a list item, and every other block keep their Enter. Enter on an empty last line of a toggle body still leaves the toggle.
@@ -19,6 +23,8 @@ cursor and the scroll position.
 - New (user choice "Details tag plus text span"): a toggle with a color saves as `<details style="background-color: yellow">`, with the same 9 names. A block with a color saves one `<span style="background-color: yellow">` around all its text. Typora and Obsidian can show these colors. A `<details>` with any other attribute or style loads as a toggle with no color, as before.
 - A box inside a colored toggle, and a colored span inside it, show the tint over the page and not over the tint around them. Two tints stacked gave the default text 3.09:1 on Nord. The lowest ratio of the default text on a box is 4.63:1, the same as on a tint.
 - Not changed: Shift+Enter in a toggle title has no new rule. It adds two spaces to the title and shows an error in the browser console, the same as in 1.2.1.
+- Change (user choice "divider space doubled"): a divider (`---`) has twice the space above and below. The space is 12 px above and 12 px below the line, where it was 6 px and 6 px. In a quote it is 12 px above and 44 px below, where it was 6 px and 22 px. The line itself stays the same: 1 px, the same color, the same width. A selected divider shows the same band. The space has no setting. It is in px, so it is the same in every theme and at every font size and line spacing. It shows in the editor, in Side by side, in a print, and on the iPad. A comparison with the build of 1.2.1 shows 0 differences outside the dividers, in 26 cases (14 themes, and 3 themes at the ends of the Page setup sliders).
+- Fix (user choice "line numbers re-measure"): the line numbers of a code block and of the Markdown source stay on their lines after a change of the theme, the Text font, the Code font, the font size, or the line spacing, with no resize and no reload. Before, they kept the old heights, up to 67.19 px off at the fifth line of a code block in the checks, also while the code block had the focus. In the source of 17 lines at 24 px, the last number was 184 px off, and a resize did not fix it. The cause: CodeMirror measures its lines at a draw, a key, a scroll, and a resize, and not after a change of CSS only. The source has a fixed height, so CodeMirror did not measure its line height again at all. The app now makes every CodeMirror editor measure again one frame after such a change.
 
 ### View modes and the Markdown source
 
@@ -28,11 +34,22 @@ cursor and the scroll position.
 - New (user choice "keep the cursor and the scroll position"): a change between **Editor**, **Source**, and **Side by side** keeps the cursor, the selection, and the scroll position, in all six directions. The cursor lands on the same text, and the page keeps the same line at the same height (within 5 px in the browser checks). A cursor in a tag, in the delimiter row of a table, in a code fence, or in the front matter lands on the nearest text. A fold that hides the cursor opens. In a long document the cost of one change is 9 ms to 34 ms at 1,000 lines and 97 ms to 308 ms at 10,000 lines. Over about 150,000 characters of Markdown from **Source**, the cursor lands at the same share of the text, not on the same word.
 - Tests changed on purpose: the rows of the browser checks and the unit tests that said the source takes the standard form after the pause now say that it takes it when the focus leaves.
 
+### Settings
+
+- New (user choice "search bar"): Settings has a **Search settings** box at the top. It filters the rows of every section while you type: Theme, Page setup (with **Fonts and colors** and **Indent guides**), Spelling, File storage, Hub connection, Offline copy, the keyboard shortcuts, and About. A section with no match hides, with its heading.
+- The match: type several words in any order. A row shows when every word is in its label, its hint, an option of its list, or, for a shortcut, in its name or its keys. The case and the accents do not count, so `fönt SIZE` finds **Font size**. A row shows with its hint and its label. The title of the section and the heading above the row count as words of the row, so `page size` finds **Font size**. A match on a title shows the whole section. A match on a heading, for example **Indent guides**, shows its whole block.
+- With text in the box, Settings shows every section that has a match in one list, and the list of sections on the left shows only those sections. A click on a section takes you to it, and the box keeps its text. With no match, the line `No setting matches "your words".` shows.
+- Escape empties the box and keeps Settings open. With an empty box, Escape closes Settings, as before. **Clear** does the same as the first Escape, and it works with a tap on the iPad. A close of Settings, and an open at a named section, empty the box. `Mod+F` (Ctrl+F on Ubuntu) puts the caret in the box while Settings is open, and the find of the editor and the browser stay closed.
+- A row that other code hides stays hidden under every query, for example **Language** in Spelling on macOS, and the toolbar theme list while a machine Color theme hides it. The search hides rows with its own class, and an empty box gives back every row as it was.
+- The box has the label `Search settings`, and a text size of 16 px, so the iPad does not zoom. Typing in it runs no shortcut of the editor.
+- Change: Tab and Shift+Tab always stay inside Settings. Before, Tab from the last text field left the dialog in Safari, because Safari skips buttons.
+
 ### Tooling
 
 - `verify-source-browser` (new, 26 rows): the slow space in 7 shapes, Side by side, the blur, an edit in the editor pane, the six switch directions, a selection, the hard cases, a fold, the cost at 1,000, 5,000, and 10,000 lines, and the WebKit iPad profile. `verify-view-modes-browser` changes the row of the standard form (23 rows). `verify-desktop` has 2 new rows and 2 changed rows (160 rows).
 - `verify-blocks-browser` has new rows for Enter into a closed toggle, an open toggle, an empty body, the text after the cursor with one undo step, and Enter in a heading and a list item (33 rows). `verify-colors-browser` has new rows for the whole-block background, the hint of the menu, a toggle closed, open, and nested, Export, the source, a reload, a second client, replace and Default, `Mod+Shift+H`, print, the contrast in 14 themes, and a tap on the iPad (38 rows). `verify-desktop` has a row for a whole-block color and a toggle color, and the row of the typed toggle follows the new Enter (158 rows). `capture-docs-screenshots` makes `block-colors.png` (62 results).
-- The unit tests: 1572 (sync 24, editor 1011, hub 357, desktop 180).
+- Unit 32C: `verify-settings-browser` has 28 new rows for the search, in Chromium and in WebKit with the iPad Pro 11 profile (41 rows). `verify-page-browser` has 5 new rows (43 rows): 39 style changes with the line numbers of a code block and of the source (the row of 31A does not fire a `resize` event any more), the doubled divider space in 14 themes and at the ends of the sliders, in print and in Side by side, and in WebKit. `verify-desktop` has a row for the search in the Electron app (161 rows). `capture-docs-screenshots` shows the search box in 7 images (62 results).
+- The unit tests: 1609 (sync 24, editor 1048, hub 357, desktop 180). Unit 32C adds 37 tests for the search rules and for the remeasure, and changes the 3 tests of the Tab rule.
 
 ## 1.2.1 - 2026-10-09
 
