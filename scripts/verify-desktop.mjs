@@ -3717,6 +3717,81 @@ async function runSettingsAboutCheck(rows, page, hubUrl) {
   )
 }
 
+// Unit 32C: the search box of Settings in the Electron app. The desktop app
+// has the Spelling section, and on macOS its Language row is hidden on
+// purpose. The search must show the section, leave that row hidden, and
+// give Cmd+F (Ctrl+F on Linux) to its box and not to the find of the editor.
+async function runSettingsSearchCheck(rows, page) {
+  const label = "Settings: the search box filters the sections of the desktop app, keeps a row that the app hides on purpose hidden, takes Cmd+F or Ctrl+F, and Escape clears it and then closes the dialog"
+  await closeSettings(page)
+  await page.locator(".x-sidebar-header").getByRole("button", { name: "Settings", exact: true }).click()
+  await page.getByRole("dialog", { name: "Settings" }).waitFor({ state: "visible", timeout: 5000 })
+  const box = page.getByRole("searchbox", { name: "Search settings" })
+  // A build with no search box (before unit 32C) fails this row, and the run goes on.
+  if ((await page.locator(".x-settings-search-input").count()) === 0) {
+    addResult(rows, label, false, "the Settings dialog has no search box in this build")
+    await page.keyboard.press("Escape")
+    return
+  }
+  const facts = () =>
+    page.evaluate(() => {
+      const vis = (element) => element !== null && element.getClientRects().length > 0
+      const empty = document.querySelector(".x-settings-search-empty")
+      return {
+        box: document.querySelector(".x-settings-search-input")?.value ?? null,
+        sections: [...document.querySelectorAll(".x-settings-panel")].filter((panel) => !panel.hidden && vis(panel)).map((panel) => panel.dataset.section),
+        nav: [...document.querySelectorAll(".x-settings-nav-item")].filter(vis).map((button) => button.dataset.section),
+        languageRow: vis(document.querySelector(".x-settings-spelling-language-row")),
+        languageRowHiddenAttr: document.querySelector(".x-settings-spelling-language-row")?.hidden ?? null,
+        empty: empty && !empty.hidden ? empty.textContent : null,
+      }
+    })
+  const query = async (text) => {
+    await box.fill(text)
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    return facts()
+  }
+  const start = await facts()
+  const spelling = await query("spelling")
+  const language = await query("language")
+  const none = await query("zzzz")
+  const storage = await query("google")
+  await query("")
+  const afterClear = await facts()
+  await page.locator(".x-settings-close").focus()
+  await page.keyboard.press(`${MOD_KEY}+f`)
+  const findKey = await page.evaluate(() => ({ inBox: document.activeElement?.classList.contains("x-settings-search-input") ?? false, find: !(document.querySelector(".x-find-replace")?.hidden ?? true) }))
+  await box.fill("spelling")
+  await page.keyboard.press("Escape")
+  const afterEscape = { facts: await facts(), open: await page.locator(".x-settings-backdrop").isVisible() }
+  await page.keyboard.press("Escape")
+  const closed = await page.locator(".x-settings-backdrop").isHidden()
+  const mac = process.platform === "darwin"
+  addResult(
+    rows,
+    label,
+    start.nav.length >= 7 &&
+      start.nav.includes("spelling") &&
+      spelling.sections.includes("spelling") &&
+      language.sections.includes("spelling") &&
+      spelling.languageRow === !mac &&
+      language.languageRow === !mac &&
+      (!mac || (spelling.languageRowHiddenAttr === true && language.languageRowHiddenAttr === true)) &&
+      none.empty === 'No setting matches "zzzz".' &&
+      none.sections.length === 0 &&
+      storage.sections.includes("file-storage") &&
+      afterClear.sections.length === 1 &&
+      afterClear.languageRowHiddenAttr === start.languageRowHiddenAttr &&
+      afterClear.languageRow === start.languageRow &&
+      findKey.inBox &&
+      !findKey.find &&
+      afterEscape.facts.box === "" &&
+      afterEscape.open &&
+      closed,
+    `sections in the list=${JSON.stringify(start.nav)}, "spelling" shows ${JSON.stringify(spelling.sections)} with the Language row shown=${spelling.languageRow}, "language" shows ${JSON.stringify(language.sections)} with the Language row shown=${language.languageRow} (want ${!mac}), the app sets hidden on the row=${spelling.languageRowHiddenAttr}, "zzzz" line="${none.empty}", "google" shows ${JSON.stringify(storage.sections)}, after the clear the sections=${JSON.stringify(afterClear.sections)}, ${MOD_KEY}+F puts the caret in the box=${findKey.inBox} with the find panel open=${findKey.find}, first Escape: box="${afterEscape.facts.box}", dialog open=${afterEscape.open}, second Escape closed it=${closed}`,
+  )
+}
+
 // Round 20, C1 item 1: `Mod-k` opens the inline link form in place of
 // `window.prompt`. This selects a typed word, adds a link through the form,
 // and checks that focus returns to the editor.
@@ -6047,6 +6122,8 @@ async function main() {
     await runSettingsKeyCheck(rows, page)
     await runSettingsMenuCheck(rows, page, electronApp)
     await runSettingsAboutCheck(rows, page, hub.hubUrl)
+    // Unit 32C: the search box of Settings.
+    await runSettingsSearchCheck(rows, page)
     await runPastePlainTextCheck(rows, page, electronApp)
     // Unit 28D: open a Markdown file, Export as PDF, and the spellchecker.
     const openFileContext = { electronExecutablePath, userDataDir: electronUserDataDir, extraElectronArgs, filesDir }

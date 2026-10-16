@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { createSettingsDialogState, settingsKeyAction, trapFocusIndex } from "../src/settings/settings-dialog-logic"
+import { createSettingsDialogState, nextFocusIndex, settingsKeyAction } from "../src/settings/settings-dialog-logic"
 import { createSettingsRegistry, type SettingsSection } from "../src/settings/settings-registry"
 
 // Plain strings stand in for the DOM content of a section.
@@ -106,20 +106,23 @@ describe("settingsKeyAction (unit 26A)", () => {
   })
 })
 
-describe("trapFocusIndex (unit 26A)", () => {
+describe("nextFocusIndex (unit 26A, changed in unit 32C)", () => {
   it("wraps from the last element to the first, and from the first to the last", () => {
-    expect(trapFocusIndex(4, 3, false)).toBe(0)
-    expect(trapFocusIndex(4, 0, true)).toBe(3)
+    expect(nextFocusIndex(4, 3, false)).toBe(0)
+    expect(nextFocusIndex(4, 0, true)).toBe(3)
   })
 
-  it("lets the browser move the focus inside the list", () => {
-    expect(trapFocusIndex(4, 1, false)).toBeNull()
-    expect(trapFocusIndex(4, 2, true)).toBeNull()
+  it("moves the focus one element inside the list, so Safari cannot skip a button", () => {
+    expect(nextFocusIndex(4, 1, false)).toBe(2)
+    expect(nextFocusIndex(4, 2, true)).toBe(1)
+    expect(nextFocusIndex(1, 0, false)).toBe(0)
+    expect(nextFocusIndex(1, 0, true)).toBe(0)
   })
 
   it("brings a focus from outside the dialog back in", () => {
-    expect(trapFocusIndex(4, -1, false)).toBe(0)
-    expect(trapFocusIndex(4, -1, true)).toBe(3)
-    expect(trapFocusIndex(0, -1, false)).toBeNull()
+    expect(nextFocusIndex(4, -1, false)).toBe(0)
+    expect(nextFocusIndex(4, -1, true)).toBe(3)
+    expect(nextFocusIndex(4, 9, false)).toBe(0)
+    expect(nextFocusIndex(0, -1, false)).toBeNull()
   })
 })

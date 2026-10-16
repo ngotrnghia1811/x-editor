@@ -585,16 +585,13 @@ function codeBlockFacts() {
 
 // Unit 31A: waits up to 3 s until the line numbers of the first code block
 // have the heights of their lines, and gives the wait in ms, or null.
-// CodeMirror sets the height of each number at its next measure of the
-// lines. WHY the resize event: while the editor has the focus, a change of
-// the theme in the toolbar does not start that measure, so the numbers keep
-// the heights of the theme before (the same in the build of 0efdb9a, which
-// had plain monospace). The next resize, scroll, or key starts it. The
-// event asks for that measure, so the row checks the place of the numbers
-// in the new font.
+// Unit 32C: the first version of this wait fired a `resize` event, because
+// CodeMirror kept the old heights of the numbers after a change of the theme
+// while the editor had the focus. The app measures its lines again now
+// (`code-block/code-mirror-remeasure.ts`), so the wait fires no event, and the
+// rows check the fix and not a workaround.
 async function settleCodeNumbers(page) {
   const start = Date.now()
-  await page.evaluate(() => window.dispatchEvent(new Event("resize")))
   try {
     await page.waitForFunction(
       () => {
@@ -610,6 +607,86 @@ async function settleCodeNumbers(page) {
   } catch {
     return null
   }
+}
+
+// Runs in the page: each line number of a CodeMirror editor against its line,
+// for the first code block (`scope` "code") or the Markdown source
+// ("source"). Unit 32C. `top` and `height` are the offset of the number from
+// the line in px, 0 when the number sits on its line.
+function lineNumberFacts(scope) {
+  const round = (value) => Math.round(value * 100) / 100
+  const rootSelector = scope === "source" ? ".x-source" : "#editor-root .milkdown-code-block"
+  const root = document.querySelector(rootSelector)
+  if (!root) return null
+  const lines = [...root.querySelectorAll(".cm-line")]
+  const numbers = [...root.querySelectorAll(".cm-lineNumbers .cm-gutterElement")].filter((element) => element.textContent.trim() !== "" && element.getBoundingClientRect().height > 0)
+  const active = document.activeElement
+  const pairs = lines.map((line, index) => {
+    const number = numbers[index]
+    if (!number) return null
+    const a = line.getBoundingClientRect()
+    const b = number.getBoundingClientRect()
+    return { top: round(b.top - a.top), height: round(b.height - a.height) }
+  })
+  const present = pairs.filter((pair) => pair !== null)
+  return {
+    lines: lines.length,
+    numbers: numbers.length,
+    focused: active !== null && active !== document.body && active.closest(rootSelector) !== null,
+    missing: pairs.length - present.length,
+    worst: present.length === 0 ? null : round(Math.max(...present.map((pair) => Math.max(Math.abs(pair.top), Math.abs(pair.height))))),
+  }
+}
+
+// Unit 32C: a document with dividers, one in a quote. The toggle at the end
+// lets `importDocument` see the page ready.
+const DIVIDER_MD = ["paragraph before", "", "---", "", "paragraph after", "", "> quote", ">", "> ---", ">", "> quote two", "", "- item", "", "---", "", "end", "", "<details>", "<summary>t</summary>", "", "b", "", "</details>", ""].join("\n")
+
+// What Crepe gave a divider before 1.2.2, in px: 6 of padding above and below
+// the line of 1 px, and no margin, and 16 px of margin below a divider in a
+// quote. The user chose twice the space on 2026-10-15.
+const DIVIDER_BEFORE = { above: 6, below: 6, quoteBelow: 22 }
+
+// Runs in the page: the space around each divider that shows, and its line.
+// `above` and `below` are the margin and the padding of the divider (its own
+// space), and `gapAbove` and `gapBelow` are the distance to the block next to
+// it. `line` is the height of the line itself: 1 px.
+function dividerFacts() {
+  const round = (value) => Math.round(value * 100) / 100
+  return [...document.querySelectorAll("#editor-root .ProseMirror hr")]
+    .filter((hr) => hr.getBoundingClientRect().height > 0)
+    .map((hr) => {
+      const style = getComputedStyle(hr)
+      const px = (name) => Number.parseFloat(style.getPropertyValue(name))
+      const rect = hr.getBoundingClientRect()
+      const previous = hr.previousElementSibling?.getBoundingClientRect()
+      const next = hr.nextElementSibling?.getBoundingClientRect()
+      const band = hr.classList.contains("ProseMirror-selectednode") ? getComputedStyle(hr, "::before") : null
+      return {
+        inQuote: hr.closest("blockquote") !== null,
+        above: px("margin-top") + px("padding-top"),
+        below: px("margin-bottom") + px("padding-bottom"),
+        line: round(rect.height - px("padding-top") - px("padding-bottom")),
+        // The line has the width of the blocks next to it.
+        widthDiff: previous ? round(rect.width - previous.width) : null,
+        clip: style.backgroundClip,
+        gapAbove: previous ? round(rect.top - previous.bottom) : null,
+        gapBelow: next ? round(next.top - rect.bottom) : null,
+        band: band ? { height: band.height, top: band.top, bottom: band.bottom } : null,
+      }
+    })
+}
+
+// True when every divider has twice its old space and the same line.
+function dividerOk(facts) {
+  return (
+    facts.length === 3 &&
+    facts.filter((fact) => fact.inQuote).length === 1 &&
+    facts.every((fact) => {
+      const wantBelow = 2 * (fact.inQuote ? DIVIDER_BEFORE.quoteBelow : DIVIDER_BEFORE.below)
+      return fact.above === 2 * DIVIDER_BEFORE.above && fact.below === wantBelow && fact.line === 1 && fact.widthDiff === 0 && fact.clip === "content-box"
+    })
+  )
 }
 
 // Two font stacks name the same fonts in the same order.
@@ -1374,6 +1451,166 @@ async function main() {
       JSON.stringify(pickedCode),
     )
 
+    // 25b. Unit 32C: after a change of the theme, the Code font, the font size,
+    // or the line height, the line numbers line up with their lines with no
+    // resize and no reload, with the code block focused and not focused, in
+    // the code block and in the Markdown source. CodeMirror measures its line
+    // heights at a draw, a key, a scroll, and a resize, and not after a change
+    // of CSS only. The build of 9957f09 left the numbers up to 8.41 px off.
+    await page.evaluate(() => localStorage.setItem("x-editor.line-numbers", "1"))
+    await page.reload()
+    await editor(page).waitFor({ timeout: TIMEOUT_MS })
+    await page.locator("#editor-root .milkdown-code-block .cm-line").first().waitFor({ timeout: TIMEOUT_MS })
+    await sleep(500)
+    const numberRuns = []
+    const runNumbers = async (scope, focus, steps) => {
+      const focusTarget = scope === "source" ? ".x-source .cm-content" : "#editor-root .milkdown-code-block .cm-content"
+      const blurTarget = "#editor-root .milkdown .ProseMirror > p"
+      for (const [name, change] of steps) {
+        if (focus) await page.locator(focusTarget).click()
+        else await page.locator(blurTarget).first().click()
+        await change()
+        await sleep(450)
+        const facts = await page.evaluate(lineNumberFacts, scope)
+        numberRuns.push({ scope, focus, name, ...facts })
+      }
+    }
+    const setCodeFont = (value) =>
+      page.evaluate((font) => {
+        if (font === null) document.documentElement.style.removeProperty("--x-font-family-code")
+        else document.documentElement.style.setProperty("--x-font-family-code", font)
+      }, value)
+    const setAttrTheme = (name) => page.evaluate((theme) => document.documentElement.setAttribute("data-x-theme", theme), name)
+    const sizeSteps = [
+      ["font size 24 px", () => setSize(page, 24, null)],
+      ["font size 12 px", () => setSize(page, 12, null)],
+      ["font size theme", () => setSize(page, null, null)],
+      ["line height 2.4", () => setSize(page, null, 2.4)],
+      ["line height 1.0", () => setSize(page, null, 1)],
+      ["line height theme", () => setSize(page, null, null)],
+    ]
+    // Not focused, through the controls of the app: the theme list of the
+    // toolbar and the Code font list of Page setup.
+    await runNumbers("code", false, [
+      ["theme compact-dense (toolbar list)", () => themeList.selectOption("compact-dense")],
+      ["theme generous-legible (toolbar list)", () => themeList.selectOption("generous-legible")],
+      ["theme default (toolbar list)", () => themeList.selectOption("default")],
+      [
+        "Code font Liberation Mono (Page setup)",
+        async () => {
+          await openPageSetup(page)
+          await page.locator("#x-theme-choice-codeFont").selectOption("liberation-mono")
+          await closeSettings(page)
+        },
+      ],
+      [
+        "Code font Document theme (Page setup)",
+        async () => {
+          await openPageSetup(page)
+          await page.locator("#x-theme-choice-codeFont").selectOption("document")
+          await closeSettings(page)
+        },
+      ],
+      ...sizeSteps,
+    ])
+    // Focused, through the same attribute and properties that the app sets,
+    // so the focus stays in the code block.
+    await runNumbers("code", true, [
+      ["theme compact-dense", () => setAttrTheme("compact-dense")],
+      ["theme generous-legible", () => setAttrTheme("generous-legible")],
+      ["theme default", () => setAttrTheme("default")],
+      ["Code font Times New Roman", () => setCodeFont("'Times New Roman', serif")],
+      ["Code font Menlo", () => setCodeFont("Menlo, monospace")],
+      ["Code font theme", () => setCodeFont(null)],
+      ...sizeSteps,
+    ])
+    // The Markdown source (Side by side), with the line numbers on.
+    await page.getByRole("radio", { name: "Side by side" }).click()
+    await page.locator(".x-source .cm-lineNumbers .cm-gutterElement").nth(2).waitFor({ timeout: 5000 })
+    await sleep(400)
+    const sourceSteps = [
+      ["theme compact-dense", () => setAttrTheme("compact-dense")],
+      ["theme default", () => setAttrTheme("default")],
+      ["Code font Times New Roman", () => setCodeFont("'Times New Roman', serif")],
+      ["Code font theme", () => setCodeFont(null)],
+      ["font size 24 px", () => setSize(page, 24, null)],
+      ["font size theme", () => setSize(page, null, null)],
+      ["line height 2.4", () => setSize(page, null, 2.4)],
+      ["line height theme", () => setSize(page, null, null)],
+    ]
+    await runNumbers("source", false, sourceSteps)
+    await runNumbers("source", true, sourceSteps)
+    await page.getByRole("radio", { name: "Editor" }).click()
+    await sleep(300)
+    await page.evaluate(() => localStorage.removeItem("x-editor.line-numbers"))
+    const numberBad = numberRuns.filter((run) => run.worst === null || run.worst > 0.5 || run.missing > 0 || run.lines < 5 || run.numbers !== run.lines || run.focused !== run.focus)
+    for (const scope of ["code", "source"]) {
+      for (const focus of [false, true]) {
+        const part = numberRuns.filter((run) => run.scope === scope && run.focus === focus)
+        console.log(`MEASURE line numbers ${scope} ${focus ? "focused" : "not focused"} | ${part.length} changes | worst offset of a number from its line ${Math.max(...part.map((run) => run.worst ?? 99))} px | ${part.map((run) => `${run.name}: ${run.worst}`).join(" | ")}`)
+      }
+    }
+    add(
+      "Unit 32C: after a change of the theme, the Code font, the font size, or the line height, with no resize event and no reload, each line number of a code block and of the Markdown source sits on its line (top and height within 0.5 px), with the editor focused and not focused",
+      numberRuns.length === 11 + 12 + 8 + 8 && numberBad.length === 0,
+      `changes ${numberRuns.length}, worst offset ${Math.max(...numberRuns.map((run) => run.worst ?? 99))} px, off ${JSON.stringify(numberBad.slice(0, 4))}`,
+    )
+
+    // 25c. Unit 32C: a divider (`---`) has twice the space above and below,
+    // in px: 12 above and 12 below (6 and 6 before), and 12 above and 44 below
+    // in a quote (6 and 22 before). The line, 1 px with the width of the text,
+    // stays the same. The space is the same in every theme and at every font
+    // size and line spacing, because Crepe gives it in px.
+    await importDocument(page, "Divider check.md", DIVIDER_MD)
+    const dividerDefault = await page.evaluate(dividerFacts)
+    await page.locator("#editor-root .ProseMirror hr").first().click({ position: { x: 100, y: 12 } })
+    await sleep(150)
+    const dividerSelected = (await page.evaluate(dividerFacts)).find((fact) => fact.band !== null)
+    await docShot("divider-default.png")
+    console.log(`MEASURE divider default theme and default Page setup | before ${JSON.stringify(DIVIDER_BEFORE)} | after ${JSON.stringify(dividerDefault.map((fact) => ({ quote: fact.inQuote, above: fact.above, below: fact.below, line: fact.line, gapAbove: fact.gapAbove, gapBelow: fact.gapBelow })))}`)
+    add(
+      "Unit 32C: at the default theme and the default Page setup, each divider has 12 px of space above and below (6 px before) and a quote divider has 12 above and 44 below (6 and 22 before), the line is 1 px with the whole width of the text, and a selected divider shows the same 13 px band",
+      dividerOk(dividerDefault) && dividerSelected?.band?.height === "13px" && dividerSelected.band.top === "6px" && dividerSelected.band.bottom === "6px",
+      `dividers ${JSON.stringify(dividerDefault)}, selected band ${JSON.stringify(dividerSelected?.band)}`,
+    )
+    const dividerThemes = []
+    for (const theme of themes) {
+      await setAttrTheme(theme)
+      for (const [size, spacing] of [
+        [null, null],
+        [12, 1],
+        [24, 2.4],
+      ]) {
+        await setSize(page, size, spacing)
+        dividerThemes.push({ theme, size: size ?? "theme", spacing: spacing ?? "theme", facts: await page.evaluate(dividerFacts) })
+      }
+    }
+    await setAttrTheme("default")
+    await setSize(page, null, null)
+    const dividerThemeBad = dividerThemes.filter((row) => !dividerOk(row.facts))
+    for (const row of dividerThemes.filter((entry) => entry.size === "theme").slice(0, 14)) console.log(`MEASURE divider ${row.theme} | above ${row.facts[0]?.above} px, below ${row.facts[0]?.below} px | gap to the block above ${row.facts[0]?.gapAbove} px, below ${row.facts[0]?.gapBelow} px`)
+    add(
+      "Unit 32C: in each of the 14 themes, at its own size, at 12 px with spacing 1.00, and at 24 px with spacing 2.40 (the ends of the Page setup sliders), each divider keeps the doubled space and the same 1 px line",
+      themes.length === 14 && dividerThemes.length === 42 && dividerThemeBad.length === 0,
+      `themes ${themes.length}, cases ${dividerThemes.length}, off ${JSON.stringify(dividerThemeBad.slice(0, 3))}`,
+    )
+    await page.emulateMedia({ media: "print" })
+    await sleep(150)
+    const dividerPrint = await page.evaluate(dividerFacts)
+    await page.emulateMedia({ media: "screen" })
+    await page.getByRole("radio", { name: "Side by side" }).click()
+    await page.locator(".x-source .cm-content").waitFor({ timeout: 5000 })
+    await sleep(400)
+    const dividerSide = await page.evaluate(dividerFacts)
+    await docShot("divider-side-by-side.png")
+    await page.getByRole("radio", { name: "Editor" }).click()
+    await sleep(300)
+    add(
+      "Unit 32C: in print and in Side by side, each divider keeps the doubled space and the same 1 px line",
+      dividerOk(dividerPrint) && dividerOk(dividerSide),
+      `print ${JSON.stringify(dividerPrint.map((fact) => [fact.above, fact.below, fact.line]))}, side by side ${JSON.stringify(dividerSide.map((fact) => [fact.above, fact.below, fact.line]))}`,
+    )
+
     // 13. Unit 30C: the Color theme, the Text font, and the Code font of
     // Page setup. Every list starts with "Document theme", and at that value
     // the page gets no attribute and no property.
@@ -1745,6 +1982,59 @@ async function main() {
         tabletCode.every((row) => row.same && row.pairs && row.marks) &&
         tabletErrors.length === 0,
       `gap ${tabletGapValue}, markers ${tabletGapRows.length} off ${JSON.stringify(badRows(tabletGapRows).slice(0, 3))}, after reload off ${JSON.stringify(badRows(tabletGapReloaded).slice(0, 3))}, arrows ${JSON.stringify(tabletGapArrows)}, code ${JSON.stringify(tabletCode)}, console errors ${JSON.stringify(tabletErrors.slice(0, 5))}`,
+    )
+
+    // 27. Unit 32C in WebKit (iPad Pro 11): the doubled space of the dividers,
+    // and the line numbers after a change of the theme and of the font size,
+    // with no resize event.
+    await importDocument(tablet, "Divider check.md", DIVIDER_MD)
+    const tabletDividers = []
+    for (const theme of ["default", "nord", "compact-dense"]) {
+      await tablet.evaluate((name) => document.documentElement.setAttribute("data-x-theme", name), theme)
+      for (const [size, spacing] of [
+        [null, null],
+        [12, 1],
+        [24, 2.4],
+      ]) {
+        await setSize(tablet, size, spacing)
+        tabletDividers.push({ theme, size: size ?? "theme", facts: await tablet.evaluate(dividerFacts) })
+      }
+    }
+    await setSize(tablet, null, null)
+    await tablet.evaluate(() => document.documentElement.setAttribute("data-x-theme", "default"))
+    await tablet.screenshot({ path: path.join(outDir, "divider-webkit-ipad.png") })
+    await importDocument(tablet, "Code font check.md", CODE_MD + "\n<details>\n<summary>t</summary>\n\nb\n\n</details>\n")
+    await tablet.evaluate(() => localStorage.setItem("x-editor.line-numbers", "1"))
+    await tablet.reload()
+    await editor(tablet).waitFor({ timeout: TIMEOUT_MS })
+    await tablet.locator("#editor-root .milkdown-code-block .cm-line").first().waitFor({ timeout: TIMEOUT_MS })
+    await sleep(500)
+    const tabletNumbers = []
+    for (const focus of [false, true]) {
+      for (const [name, change] of [
+        ["theme compact-dense", () => tablet.evaluate(() => document.documentElement.setAttribute("data-x-theme", "compact-dense"))],
+        ["font size 24 px", () => setSize(tablet, 24, null)],
+        ["line height 2.4", () => setSize(tablet, null, 2.4)],
+        ["font size and line height theme", () => setSize(tablet, null, null)],
+        ["theme default", () => tablet.evaluate(() => document.documentElement.setAttribute("data-x-theme", "default"))],
+      ]) {
+        if (focus) await tablet.locator("#editor-root .milkdown-code-block .cm-content").click()
+        else await tablet.locator("#editor-root .milkdown .ProseMirror > p").first().click()
+        await change()
+        await sleep(450)
+        tabletNumbers.push({ focus, name, ...(await tablet.evaluate(lineNumberFacts, "code")) })
+      }
+    }
+    await tablet.evaluate(() => localStorage.removeItem("x-editor.line-numbers"))
+    const tabletNumberBad = tabletNumbers.filter((run) => run.worst === null || run.worst > 0.5 || run.missing > 0 || run.numbers !== run.lines)
+    add(
+      "WebKit (iPad Pro 11), Unit 32C: each divider has twice the space and the same line in 3 themes at the default, at the smallest, and at the largest size and spacing, each line number of a code block stays on its line after a change of the theme, the font size, and the line spacing with the block focused and not focused, and the page has no console error",
+      tabletDividers.length === 9 &&
+        tabletDividers.every((row) => dividerOk(row.facts)) &&
+        tabletNumbers.length === 10 &&
+        tabletNumberBad.length === 0 &&
+        tabletErrors.length === 0,
+      `dividers off ${JSON.stringify(tabletDividers.filter((row) => !dividerOk(row.facts)).slice(0, 2))}, default ${JSON.stringify(tabletDividers[0]?.facts.map((fact) => [fact.above, fact.below, fact.line]))}, line numbers worst ${Math.max(...tabletNumbers.map((run) => run.worst ?? 99))} px over ${tabletNumbers.length} changes, off ${JSON.stringify(tabletNumberBad.slice(0, 3))}, console errors ${JSON.stringify(tabletErrors.slice(0, 5))}`,
     )
   } finally {
     for (const browser of browsers) await browser.close().catch(() => {})
