@@ -9,7 +9,7 @@
 // - `vite preview` of the editor on a loopback origin for Chromium.
 // Chromium rows, two pages on the same hub: the switch, its keys, the
 // palette commands, the key that cycles the modes, the mode after a reload,
-// typing in the source, the standard form with the caret kept, an editor
+// typing in the source, no rewrite while the caret is in it, an editor
 // edit in the source with the scroll kept, a remote edit during source
 // typing, the undo of each side, the notice for dropped Markdown, the
 // toolbar in Source mode, the search and Go to heading, the line numbers,
@@ -169,6 +169,8 @@ function sourceFacts(page) {
       focused: view.hasFocus,
       scrollTop: scroller.scrollTop,
       topLine: view.state.doc.lineAt(top.from).text,
+      // The distance of the top line from the top of the visible text, in pixels.
+      topLineOffset: view.lineBlockAt(top.from).top - scroller.scrollTop,
       applyMs: Number(document.querySelector(".x-source")?.getAttribute("data-apply-ms") ?? "NaN"),
       applyCount: Number(document.querySelector(".x-source")?.getAttribute("data-apply-count") ?? "0"),
     }
@@ -501,25 +503,40 @@ async function main() {
       `h2 after 150 ms ${h2Early}, h2 shown after ${h2} ms`,
     )
 
-    // 8. The standard form keeps the caret.
+    // 8. Unit 32B: no rewrite while the caret is in the source. The document
+    // takes the typed text after the pause, the source keeps it as typed, and
+    // the standard form goes into the source when the focus leaves it.
     await page.keyboard.press("Enter")
     await page.keyboard.press("Enter")
     await page.keyboard.type("+   plus item")
-    const rewritten = await waitUntil(async () => {
-      const facts = await sourceFacts(page)
-      return facts && facts.text.includes("* plus item") && !facts.text.includes("+   plus item") ? facts : null
-    }, 8000)
+    const listItemEarly = await waitUntil(async () => ((await page.locator("#editor-root .ProseMirror li", { hasText: "plus item" }).count()) > 0 ? true : null), 8000)
+    await sleep(PAUSE_MS + 400)
+    const held = await sourceFacts(page)
     await page.keyboard.type(" and more")
     const afterMore = await sourceTextWith(page, "and more")
     const listItem = await waitUntil(async () => ((await page.locator("#editor-root .ProseMirror li", { hasText: "plus item and more" }).count()) > 0 ? true : null), 8000)
+    const typedHead = await sourceFacts(page)
+    await editor(page).locator("p", { hasText: "First paragraph." }).click()
+    const rewritten = await waitUntil(async () => {
+      const facts = await sourceFacts(page)
+      return facts && facts.text.includes("* plus item and more") && !facts.text.includes("+   plus item") ? facts : null
+    }, 8000)
     add(
-      'After the pause, the source takes the standard form only where it differs ("+   plus item" becomes "* plus item"), the caret stays at the end of the item, and typing goes on there',
-      rewritten !== null && rewritten.headLine === "* plus item" && rewritten.headColumn === "* plus item".length && afterMore?.text.includes("* plus item and more") === true && listItem === true,
-      `rewritten ${JSON.stringify(rewritten && { headLine: rewritten.headLine, headColumn: rewritten.headColumn })}, after typing ${JSON.stringify(afterMore?.headLine)}, list item in the editor ${listItem}`,
+      'While the caret is in the source, the source keeps what the user typed ("+   plus item" stays after the pause, and typing goes on), the editor shows the list item, and the source takes the standard form ("* plus item and more") when the focus leaves it',
+      listItemEarly === true &&
+        held?.headLine === "+   plus item" &&
+        held?.focused === true &&
+        afterMore?.text.includes("+   plus item and more") === true &&
+        listItem === true &&
+        typedHead?.headLine === "+   plus item and more" &&
+        rewritten !== null,
+      `held ${JSON.stringify(held && { headLine: held.headLine, focused: held.focused })}, after typing ${JSON.stringify(afterMore?.headLine)}, list item in the editor ${listItem}, after the blur ${JSON.stringify(rewritten && rewritten.text.split("\n").filter((line) => line.includes("plus item")))}`,
     )
 
     // 9. An editor edit shows in the source, and the source keeps its scroll
-    // and its caret.
+    // and its caret. The caret goes back into the source first, because row 8
+    // ended with a click in the editor.
+    await page.locator(".x-source .cm-content").click()
     const longLines = Array.from({ length: 160 }, (_, index) => `Long line ${index + 1} of the document.`).join("\n\n")
     await page.keyboard.press(`${MOD}+End`)
     await page.keyboard.press("Enter")
@@ -550,11 +567,14 @@ async function main() {
       afterEdit !== null &&
         beforeEdit !== null &&
         afterEditFacts !== null &&
-        Math.abs(afterEditFacts.scrollTop - beforeEdit.scrollTop) <= 2 &&
+        // Unit 32B: the standard form can remove a line above, when the focus
+        // leaves the source, so the check compares the place of the top line
+        // on the screen and not the raw scroll offset.
+        Math.abs(afterEditFacts.topLineOffset - beforeEdit.topLineOffset) <= 2 &&
         afterEditFacts.topLine === beforeEdit.topLine &&
         afterEditFacts.headLine === "Long line 120 of the document." &&
         afterEditFacts.headColumn === beforeEdit.headColumn,
-      `before ${JSON.stringify(beforeEdit && { scrollTop: beforeEdit.scrollTop, topLine: beforeEdit.topLine, headLine: beforeEdit.headLine })}, after ${JSON.stringify(afterEditFacts && { scrollTop: afterEditFacts.scrollTop, topLine: afterEditFacts.topLine, headLine: afterEditFacts.headLine, headColumn: afterEditFacts.headColumn })}`,
+      `before ${JSON.stringify(beforeEdit && { scrollTop: beforeEdit.scrollTop, topLineOffset: beforeEdit.topLineOffset, topLine: beforeEdit.topLine, headLine: beforeEdit.headLine })}, after ${JSON.stringify(afterEditFacts && { scrollTop: afterEditFacts.scrollTop, topLineOffset: afterEditFacts.topLineOffset, topLine: afterEditFacts.topLine, headLine: afterEditFacts.headLine, headColumn: afterEditFacts.headColumn })}`,
     )
 
     // 10. A remote edit during source typing keeps both texts.
@@ -730,8 +750,13 @@ async function main() {
     // 17. The narrow window: Side by side puts the source above the editor.
     await page.getByRole("radio", { name: "Side by side" }).click()
     await waitForMode(page, "side")
+    // Unit 32B: the switch keeps the scroll position for about 2 seconds
+    // (`view-mode/switch-position.ts`), also when the window changes size. The
+    // check waits for that to end before it moves the page by itself.
+    await sleep(2500)
     await page.setViewportSize({ width: 860, height: 900 })
     await waitUntil(async () => ((await layoutFacts(page)).stacked ? true : null), 5000)
+    await sleep(1000)
     // The source sticks below the toolbar while the page scrolls, so the
     // check reads the places at the top of the page.
     await page.evaluate(() => {
@@ -859,17 +884,27 @@ async function main() {
     )
     await ipadPage.getByRole("radio", { name: "Side by side" }).tap()
     const ipadSide = await waitForMode(ipadPage, "side")
+    // Unit 32B: the switch keeps the scroll position. The source sticks below the
+    // toolbar, so the check reads the places at the top of the page, after the
+    // switch stopped moving the page.
+    await sleep(2500)
+    await ipadPage.evaluate(() => {
+      const main = document.querySelector("#main-root")
+      if (main) main.scrollTop = 0
+    })
+    await sleep(300)
+    const ipadSideTop = await layoutFacts(ipadPage)
     const ipadMainWidth = await ipadPage.evaluate(() => document.querySelector("#main-root")?.clientWidth ?? 0)
     await ipadPage.screenshot({ path: path.join(outDir, "view-modes-side-ipad.png") })
     const ipadExpectStacked = ipadMainWidth < 680
-    const ipadLayoutRight = ipadSide !== null && ipadSide.sourceShown && ipadSide.editorShown && ipadSide.stacked === ipadExpectStacked && (ipadExpectStacked ? (ipadSide.source?.bottom ?? 1e9) <= (ipadSide.column?.top ?? 0) + 1 : (ipadSide.source?.right ?? 1e9) <= (ipadSide.column?.left ?? 0) + 1)
+    const ipadLayoutRight = ipadSide !== null && ipadSide.sourceShown && ipadSide.editorShown && ipadSideTop.stacked === ipadExpectStacked && (ipadExpectStacked ? (ipadSideTop.source?.bottom ?? 1e9) <= (ipadSideTop.column?.top ?? 0) + 1 : (ipadSideTop.source?.right ?? 1e9) <= (ipadSideTop.column?.left ?? 0) + 1)
     await ipadPage.reload()
     await ipadPage.waitForSelector(".milkdown .ProseMirror", { state: "attached", timeout: TIMEOUT_MS })
     const ipadReload = await waitForMode(ipadPage, "side")
     add(
       `WebKit iPad in portrait: Side by side with a main column of ${ipadMainWidth} px puts the source ${ipadExpectStacked ? "above" : "beside"} the editor, and the mode stays after a reload`,
       ipadLayoutRight && ipadReload !== null,
-      `side ${JSON.stringify(ipadSide && { stacked: ipadSide.stacked, source: ipadSide.source, column: ipadSide.column })}, after the reload ${ipadReload?.mode}`,
+      `side ${JSON.stringify(ipadSideTop && { stacked: ipadSideTop.stacked, source: ipadSideTop.source, column: ipadSideTop.column })}, after the reload ${ipadReload?.mode}`,
     )
     // The same rule as `verify-links-browser.mjs`: this listener has no
     // Files routes, so /files/status answers 404, and WebKit logs one

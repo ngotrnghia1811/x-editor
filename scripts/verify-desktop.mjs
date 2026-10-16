@@ -2666,6 +2666,24 @@ function readViewMode(page) {
   })
 }
 
+// Unit 32B: the three characters before and after the caret of the editor.
+function readEditorCaretAround(page) {
+  return page.evaluate(() => {
+    const dom = document.querySelector("#editor-root .ProseMirror")
+    const selection = getSelection()
+    const node = selection?.focusNode ?? null
+    if (!dom || !node || !dom.contains(node)) return null
+    const element = node.nodeType === Node.TEXT_NODE ? node.parentElement : node
+    const owner = element?.closest("p, h1, h2, h3, li, td, th") ?? element
+    const range = document.createRange()
+    range.selectNodeContents(owner)
+    range.setEnd(node, selection.focusOffset)
+    const before = range.toString()
+    const total = owner.textContent ?? ""
+    return { beforeTail: before.slice(Math.max(0, before.length - 3)), afterHead: total.slice(before.length, before.length + 3) }
+  })
+}
+
 async function waitForViewMode(page, mode) {
   let facts = null
   await waitForAsync(async () => {
@@ -2774,32 +2792,36 @@ async function runViewModeChecks(rows, page, hub) {
     `level-2 headings after 150 ms=${earlyHeading}, the heading in the document after ${headingAfter} ms`,
   )
 
-  // 5. The standard form after the pause keeps the caret.
+  // 5. Unit 32B: no rewrite while the caret is in the source. The document
+  // takes the typed text after the pause, and the source keeps it as typed.
   await page.keyboard.press("Enter")
   await page.keyboard.press("Enter")
   await page.keyboard.type("+   desktop item")
-  const rewritten = await waitForSourceText(page, (text) => text.includes("* desktop item") && !text.includes("+   desktop item"))
+  const listedEarly = await waitForAsync(async () => (await page.locator("#editor-root .ProseMirror li", { hasText: "desktop item" }).count()) > 0, 8000)
+  await new Promise((resolve) => setTimeout(resolve, 900))
+  const held = await readSourceFacts(page)
   await page.keyboard.type(" more")
-  const continued = await waitForSourceText(page, (text) => text.includes("* desktop item more"))
+  const continued = await waitForSourceText(page, (text) => text.includes("+   desktop item more"))
   const listed = await waitForAsync(async () => (await page.locator("#editor-root .ProseMirror li", { hasText: "desktop item more" }).count()) > 0, 8000)
   addResult(
     rows,
-    'View modes: after the pause, the source takes the standard form only where it differs ("+   desktop item" becomes "* desktop item"), and the caret stays at the end of the item',
-    rewritten?.headLine === "* desktop item" && rewritten?.headColumn === "* desktop item".length && continued?.text.includes("* desktop item more") === true && listed,
-    `caret line after the rewrite=${JSON.stringify(rewritten?.headLine)}, column=${rewritten?.headColumn}, after typing=${JSON.stringify(continued?.headLine)}, list item in the document=${listed}`,
+    'View modes: while the caret is in the source, the source keeps what the user typed ("+   desktop item" stays after the pause, and typing goes on) and the document shows the list item',
+    listedEarly && held?.headLine === "+   desktop item" && held?.focused === true && continued?.headLine === "+   desktop item more" && listed,
+    `list item before the rewrite=${listedEarly}, caret line after 900 ms=${JSON.stringify(held?.headLine)}, focus in the source=${held?.focused}, after typing=${JSON.stringify(continued?.headLine)}, list item in the document=${listed}`,
   )
 
-  // 6. An edit in the editor shows in the source, in Side by side.
+  // 6. The standard form comes when the focus leaves the source, and an edit
+  // in the editor shows in the source, in Side by side.
   await page.getByRole("radio", { name: "Side by side" }).click()
   await waitForViewMode(page, "side")
   await page.locator("#editor-root .ProseMirror p", { hasText: "Alpha paragraph." }).first().click()
   await page.keyboard.press("End")
-  await page.keyboard.type(" EditorDesk")
-  const followed = await waitForSourceText(page, (text) => text.includes("Alpha paragraph. EditorDesk"))
+  await page.keyboard.type(" EditorDesk", { delay: 40 })
+  const followed = await waitForSourceText(page, (text) => text.includes("Alpha paragraph. EditorDesk") && text.includes("* desktop item more") && !text.includes("+   desktop item"))
   addResult(
     rows,
-    "View modes: in Side by side, an edit in the editor shows in the source",
-    followed?.text.includes("Alpha paragraph. EditorDesk") === true,
+    "View modes: when the focus leaves the source, it takes the standard form (* desktop item more), and in Side by side an edit in the editor shows in the source with no text lost",
+    followed?.text.includes("Alpha paragraph. EditorDesk") === true && followed?.text.includes("* desktop item more") === true && followed?.text.includes("Beta paragraph.") === true && followed?.text.includes("Gamma paragraph.") === true,
     `source=${JSON.stringify(followed?.text ?? null)}`,
   )
 
@@ -2846,6 +2868,69 @@ async function runViewModeChecks(rows, page, hub) {
     "View modes: a remote edit that arrives while the user types in the source keeps both texts, in the source, in the document, and on the hub",
     synced && remoteSent && midType?.text.includes("from another machine") === true && both && onHub && sourceBoth?.text.includes("Beta paragraph. typed in the source") === true && sourceBoth?.text.includes("Gamma paragraph. from another machine") === true,
     `synced=${synced}, remote edit sent=${remoteSent}, source during the typing=${JSON.stringify(midType?.text ?? null)}, document=${JSON.stringify(documentText.slice(0, 200))}, hub=${JSON.stringify(hubText.slice(0, 260))}`,
+  )
+
+  // 7b. Unit 32B: a slow typist keeps the space, and a change of the mode
+  // keeps the caret.
+  await page.getByRole("radio", { name: "Source" }).click()
+  await waitForViewMode(page, "source")
+  await page.locator(".x-source .cm-content").click()
+  await page.keyboard.press(`${MOD_KEY}+End`)
+  await page.keyboard.press("Enter")
+  await page.keyboard.press("Enter")
+  await page.keyboard.type("slow ")
+  await new Promise((resolve) => setTimeout(resolve, 900))
+  await page.keyboard.type("word")
+  await new Promise((resolve) => setTimeout(resolve, 900))
+  const slow = await readSourceFacts(page)
+  addResult(
+    rows,
+    'View modes: in Source, typing "slow ", a real pause of 900 ms, and "word" gives "slow word" (the space stays)',
+    slow?.headLine === "slow word",
+    `caret line=${JSON.stringify(slow?.headLine)}`,
+  )
+
+  await page.getByRole("radio", { name: "Editor" }).click()
+  await waitForViewMode(page, "editor")
+  await page.evaluate(() => {
+    const dom = document.querySelector("#editor-root .ProseMirror")
+    dom.focus({ preventScroll: true })
+    const walker = document.createTreeWalker(dom, NodeFilter.SHOW_TEXT)
+    while (walker.nextNode()) {
+      const node = walker.currentNode
+      const index = (node.textContent ?? "").indexOf("Gamma paragraph.")
+      if (index < 0) continue
+      getSelection().collapse(node, index + 3)
+      return
+    }
+  })
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  const editorBefore = await readEditorCaretAround(page)
+  await page.getByRole("radio", { name: "Source" }).click()
+  await waitForViewMode(page, "source")
+  await new Promise((resolve) => setTimeout(resolve, 500))
+  const inSource = await page.evaluate(() => {
+    const content = document.querySelector(".x-source .cm-content")
+    const view = content?.cmTile?.root?.view ?? content?.cmView?.rootView?.view ?? null
+    if (!view) return null
+    const head = view.state.selection.main.head
+    const text = view.state.doc.toString()
+    return { beforeTail: text.slice(head - 3, head), afterHead: text.slice(head, head + 3), focused: view.hasFocus }
+  })
+  await page.getByRole("radio", { name: "Editor" }).click()
+  await waitForViewMode(page, "editor")
+  await new Promise((resolve) => setTimeout(resolve, 500))
+  const editorAfter = await readEditorCaretAround(page)
+  addResult(
+    rows,
+    "View modes: Editor to Source and back keeps the caret on the same text (in Gamma paragraph.)",
+    editorBefore?.beforeTail === "Gam" &&
+      editorBefore?.afterHead === "ma " &&
+      inSource?.beforeTail === "Gam" &&
+      inSource?.afterHead === "ma " &&
+      editorAfter?.beforeTail === "Gam" &&
+      editorAfter?.afterHead === "ma ",
+    `editor before=${JSON.stringify(editorBefore)}, source=${JSON.stringify(inSource)}, editor after=${JSON.stringify(editorAfter)}`,
   )
 
   // 8. The read-only source pane is gone, and the palette coverage test of
