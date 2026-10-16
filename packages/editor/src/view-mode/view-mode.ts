@@ -22,6 +22,10 @@ export interface ViewModeController {
   cycle(): void
   // Calls `listener` after each change of the mode.
   subscribe(listener: (mode: ViewMode, how: { focus: boolean }) => void): () => void
+  // Unit 32B: calls `listener` with the old and the new mode before the page
+  // shows the new mode, so a listener can read the caret and the scroll
+  // position of the old mode.
+  subscribeBefore(listener: (from: ViewMode, to: ViewMode) => void): () => void
   // The three-part switch. The session moves it into its toolbar.
   readonly switchElement: HTMLElement
 }
@@ -50,6 +54,7 @@ function writeStored(mode: ViewMode): void {
 // `root` gets `data-view-mode`, which `view-mode.css` reads.
 export function createViewMode(root: HTMLElement): ViewModeController {
   const listeners = new Set<(mode: ViewMode, how: { focus: boolean }) => void>()
+  const beforeListeners = new Set<(from: ViewMode, to: ViewMode) => void>()
   let mode = readStored()
 
   // A radio group: one Tab stop, the arrow keys move and choose, the same
@@ -102,6 +107,7 @@ export function createViewMode(root: HTMLElement): ViewModeController {
       for (const listener of listeners) listener(mode, { focus })
       return
     }
+    for (const listener of beforeListeners) listener(mode, next)
     mode = next
     writeStored(mode)
     paint()
@@ -117,6 +123,10 @@ export function createViewMode(root: HTMLElement): ViewModeController {
     subscribe(listener) {
       listeners.add(listener)
       return () => listeners.delete(listener)
+    },
+    subscribeBefore(listener) {
+      beforeListeners.add(listener)
+      return () => beforeListeners.delete(listener)
     },
     switchElement: group,
   }

@@ -129,6 +129,23 @@ export interface SourceView {
   focus(): void
   focusAtStart(): void
   select(from: number, to: number): void
+  // Unit 32B: the selection of the source, and a change of it with no focus
+  // and no scroll. The change of the view mode uses both.
+  selection(): { anchor: number; head: number }
+  setSelection(anchor: number, head: number): void
+  // The part of the screen where the text of the source shows, in pixels:
+  // the scroll box without the part outside the window.
+  paneRegion(): { top: number; bottom: number }
+  // The top of the line of the caret in screen pixels, or null when that
+  // line is out of the visible text.
+  caretTop(): number | null
+  // The character at the top of the visible text: its offset and the top of
+  // its line in screen pixels.
+  topLine(): { offset: number; top: number }
+  // Scrolls so that the character at `offset` has its top at `top` screen
+  // pixels. Returns the distance in pixels that it was off before the scroll,
+  // or infinity while CodeMirror has not drawn that character.
+  scrollPositionTo(offset: number, top: number): number
   insertAtCaret(text: string): void
   setLineNumbers(on: boolean): void
   undo(): boolean
@@ -252,6 +269,11 @@ export function createSourceView(options: SourceViewOptions): SourceView {
 
   copyButton.addEventListener("click", () => void copy())
 
+  function paneRegion(): { top: number; bottom: number } {
+    const rect = view.scrollDOM.getBoundingClientRect()
+    return { top: Math.max(rect.top, 0), bottom: Math.min(rect.bottom, window.innerHeight) }
+  }
+
   return {
     element: region,
     readText: () => view.state.doc.toString(),
@@ -282,6 +304,56 @@ export function createSourceView(options: SourceViewOptions): SourceView {
       const length = view.state.doc.length
       view.dispatch({ selection: EditorSelection.range(Math.min(from, length), Math.min(to, length)), scrollIntoView: true })
       view.focus()
+    },
+    selection() {
+      const main = view.state.selection.main
+      return { anchor: main.anchor, head: main.head }
+    },
+    setSelection(anchor, head) {
+      const length = view.state.doc.length
+      view.dispatch({ selection: EditorSelection.single(Math.min(anchor, length), Math.min(head, length)) })
+    },
+    paneRegion,
+    caretTop() {
+      const coords = view.coordsAtPos(view.state.selection.main.head)
+      const region = paneRegion()
+      if (!coords || coords.bottom < region.top || coords.top > region.bottom) return null
+      return coords.top
+    },
+    topLine() {
+      // The character at the top of the visible text, in the middle of the
+      // line. WHY a character and not the start of the line: a line of
+      // Markdown is a whole paragraph, and its start can be far above the
+      // screen.
+      const rect = view.scrollDOM.getBoundingClientRect()
+      const region = paneRegion()
+      let offset = view.posAtCoords({ x: rect.left + rect.width / 2, y: region.top + 12 }, false)
+      // A blank line between two blocks has no text to keep: the next line
+      // with text is the line to keep.
+      const doc = view.state.doc
+      let line = doc.lineAt(offset)
+      const found = line
+      while (line.text.trim() === "" && line.number < doc.lines) line = doc.line(line.number + 1)
+      if (line.number !== found.number && line.text.trim() !== "") offset = line.from
+      const top = view.coordsAtPos(offset)?.top ?? region.top
+      return { offset, top }
+    },
+    scrollPositionTo(offset, top) {
+      const at = Math.min(offset, view.state.doc.length)
+      const coords = view.coordsAtPos(at)
+      if (coords) {
+        const error = coords.top - top
+        if (Math.abs(error) >= 1) view.scrollDOM.scrollTop += error
+        return error
+      }
+      // CodeMirror has not drawn that character: the scroll uses the
+      // estimated height of its line, measured from the top of the scroll
+      // box, and CodeMirror draws the line after the scroll. The result says
+      // that the place is still off, so the caller measures again.
+      view.requestMeasure()
+      const box = view.scrollDOM.getBoundingClientRect()
+      view.scrollDOM.scrollTop = Math.max(0, view.lineBlockAt(at).top + view.documentPadding.top - (top - box.top))
+      return Number.POSITIVE_INFINITY
     },
     insertAtCaret(text) {
       view.dispatch(view.state.replaceSelection(text), { scrollIntoView: true, userEvent: "input.paste" })

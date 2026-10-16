@@ -52,6 +52,7 @@ import { COLOR_LABELS, COLOR_NAMES, type ColorKind, type ColorName } from "../ma
 import { buildToolbarItems, type ToolbarContext } from "../toolbar/toolbar-items"
 import { createWordCountBar } from "../word-count/word-count-bar"
 import { createSourceSession } from "../view-mode/source-session"
+import { createSwitchPosition } from "../view-mode/switch-position"
 import { indentBlocks, outdentBlocks } from "../toggle/nest-commands"
 import { ownUndoStep } from "../collab/undo-boundary"
 import { FOLD_LOADED_META, foldAllHeadings, hasFolds, hasFoldTargets, toggleBlockAtCursor, toggleFoldAtCursor, unfoldAll } from "../folding/fold-plugin"
@@ -479,12 +480,31 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
   // The toolbar shows the buttons that work in the mode of now. A switch
   // with the pointer, the palette, or the key puts the focus into the text
   // of the new mode.
+  // Unit 32B: the caret and the scroll position stay when the mode changes.
+  // The capture runs before the page shows the new mode. The restore runs
+  // after the source took the document text and the focus moved.
+  const switchPosition = createSwitchPosition({
+    ctx: crepe.editor.ctx,
+    themeState,
+    meta,
+    source: source.view,
+    sync: source.sync,
+    toolbarRoot,
+    sourceRoot: options.sourceRoot,
+    editorRoot,
+  })
+  const unsubscribeViewModeBefore = options.viewMode.subscribeBefore((from, to) => {
+    if (!destroyed) switchPosition.capture(from, to)
+  })
   const unsubscribeViewMode = options.viewMode.subscribe((mode, how) => {
     toolbar.refresh()
-    if (!how.focus || destroyed) return
-    if (mode === "source") source?.view.focus()
-    else if (mode === "editor") crepe.editor.ctx.get(editorViewCtx).focus()
-    else focusSessionEditor()
+    if (destroyed) return
+    if (how.focus) {
+      if (mode === "source") source?.view.focus()
+      else if (mode === "editor") crepe.editor.ctx.get(editorViewCtx).focus()
+      else focusSessionEditor()
+    }
+    switchPosition.restore()
   })
   toolbar.refresh()
   // Unit 28B: in Source mode, a jump to a heading goes to its line in the
@@ -802,6 +822,8 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
       source?.destroy()
       options.outlinePanel.setJumpHandler(null)
       unsubscribeViewMode()
+      unsubscribeViewModeBefore()
+      switchPosition.destroy()
       documentIndex.cancelBodyChange(room)
       window.removeEventListener("keydown", onPastePlainKeydown)
       disconnectCopyButtonWatcher()
