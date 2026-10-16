@@ -8,6 +8,7 @@ import { Annotation, Compartment, EditorSelection, EditorState, Transaction } fr
 import { drawSelection, EditorView, keymap, lineNumbers } from "@codemirror/view"
 import { tags } from "@lezer/highlight"
 import { copyText } from "../clipboard/copy-text"
+import { remeasureExtension } from "../code-block/code-mirror-remeasure"
 import { indentGuidesExtension } from "../indent-guides/indent-guides"
 import type { SourceWriteOrigin } from "./source-sync"
 import type { TextChange } from "./text-merge"
@@ -228,6 +229,8 @@ export function createSourceView(options: SourceViewOptions): SourceView {
         syntaxHighlighting(sourceHighlight),
         // Unit 28C: the indent guides of the page, at every step of spaces.
         indentGuidesExtension(),
+        // Unit 32C: the line numbers follow a change of the font or the line height.
+        remeasureExtension(),
         search({ top: true }),
         keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap]),
         sourceTheme,

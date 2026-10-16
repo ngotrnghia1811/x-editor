@@ -62,6 +62,7 @@ import type { ImportedDocumentSeed } from "./file-transfer/file-transfer-control
 import { getHostOpenFileBridge, readHostOpenFileMessage, type HostOpenFileMessage } from "./file-transfer/host-open-file-bridge"
 import { deriveImportTitle, parseImportedMarkdown } from "./file-transfer/import-content"
 import { decideOpenedFile, openedFileNotice, OPENED_FILES_STORAGE_KEY, parseOpenedFiles, rememberOpenedFile } from "./file-transfer/opened-files"
+import { watchCodeMirrorMeasure } from "./code-block/code-mirror-remeasure"
 import { getHostPrintBridge } from "./print/host-print-bridge"
 import { createPrintDocument } from "./print/print-document"
 import { getHostSpellingBridge, readContextMenuCommand } from "./spelling/host-spelling-bridge"
@@ -852,6 +853,10 @@ async function main(): Promise<void> {
   // its live preview. Both are created once for the whole page, like the
   // palette. Each session gives its committed theme to the display.
   const themeDisplay = createThemeDisplay(applyThemeToDocument)
+  // Unit 32C: a change of the theme, a font, the font size, or the line
+  // height makes CodeMirror measure its lines again, so the line numbers of a
+  // code block and of the Markdown source stay on their lines.
+  watchCodeMirrorMeasure()
   // Unit 30C: the Color theme, the Text font, and the Code font of this
   // machine (`x-editor.theme-choice`), in the Page setup section. It applies
   // to the page at once, before the first document opens, and wins over the

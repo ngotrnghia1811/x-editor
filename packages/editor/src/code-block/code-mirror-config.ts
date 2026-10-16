@@ -4,6 +4,7 @@ import { keymap } from "@codemirror/view"
 import type { CodeMirrorFeatureConfig } from "@milkdown/crepe/feature/code-mirror"
 import { runYjsRedo, runYjsUndo } from "../collab/yjs-undo-bridge"
 import { indentGuidesExtension } from "../indent-guides/indent-guides"
+import { remeasureExtension } from "./code-mirror-remeasure"
 
 // WHY: this is the undo-hazard fix the sync round requires. Crepe's own
 // CodeMirror node view
@@ -45,5 +46,7 @@ const yjsAwareUndoRedoKeymap = Prec.highest(
 export const codeMirrorFeatureConfig: CodeMirrorFeatureConfig = {
   languages,
   // Unit 28C: the indent guides of the page, at every step of spaces.
-  extensions: [yjsAwareUndoRedoKeymap, indentGuidesExtension()],
+  // Unit 32C: `remeasureExtension` lets the app make the code block measure
+  // its lines again after a change of the theme, a font, or the line height.
+  extensions: [yjsAwareUndoRedoKeymap, indentGuidesExtension(), remeasureExtension()],
 }
