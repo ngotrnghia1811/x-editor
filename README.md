@@ -9,7 +9,7 @@ an extra copy of the hub data, but only when you turn it on.
 
 ![The editor with a document, the document list, and the toolbar](docs/images/first-document.png)
 
-Version 1.2.1. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
+Version 1.2.2. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
 
 ## Features
 

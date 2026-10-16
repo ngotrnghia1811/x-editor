@@ -1,18 +1,14 @@
 # Changelog
 
-## Unreleased
+## 1.2.2 - 2026-10-15
 
-Unit 32A, from the choices of the user on 2026-10-15. Enter in a toggle title
-goes into the toggle, and a background color with nothing selected colors the
-whole block.
-
-Unit 32B, from the choices of the user on 2026-10-15. The Markdown source keeps
-what you type while the cursor is in it, and a change of the view mode keeps the
-cursor and the scroll position.
-
-Unit 32C, from the choices of the user on 2026-10-15 and 2026-10-12. Settings
-has a search box, a divider has twice the space, and the line numbers of a code
-block and of the Markdown source stay on their lines after a style change.
+A release of units 32A, 32B, and 32C, from the choices of the user on 2026-10-15
+and 2026-10-12. Enter in a toggle title goes into the toggle, and a background
+color with nothing selected colors the whole block. The Markdown source keeps
+what you type, and a change of the view mode keeps the cursor and the scroll
+position. Settings has a search box. A divider has twice the space, and the
+line numbers of a code block and of the source stay on their lines after a
+style change.
 
 ### Editor
 
@@ -46,9 +42,9 @@ block and of the Markdown source stay on their lines after a style change.
 
 ### Tooling
 
-- `verify-source-browser` (new, 26 rows): the slow space in 7 shapes, Side by side, the blur, an edit in the editor pane, the six switch directions, a selection, the hard cases, a fold, the cost at 1,000, 5,000, and 10,000 lines, and the WebKit iPad profile. `verify-view-modes-browser` changes the row of the standard form (23 rows). `verify-desktop` has 2 new rows and 2 changed rows (160 rows).
-- `verify-blocks-browser` has new rows for Enter into a closed toggle, an open toggle, an empty body, the text after the cursor with one undo step, and Enter in a heading and a list item (33 rows). `verify-colors-browser` has new rows for the whole-block background, the hint of the menu, a toggle closed, open, and nested, Export, the source, a reload, a second client, replace and Default, `Mod+Shift+H`, print, the contrast in 14 themes, and a tap on the iPad (38 rows). `verify-desktop` has a row for a whole-block color and a toggle color, and the row of the typed toggle follows the new Enter (158 rows). `capture-docs-screenshots` makes `block-colors.png` (62 results).
-- Unit 32C: `verify-settings-browser` has 28 new rows for the search, in Chromium and in WebKit with the iPad Pro 11 profile (41 rows). `verify-page-browser` has 5 new rows (43 rows): 39 style changes with the line numbers of a code block and of the source (the row of 31A does not fire a `resize` event any more), the doubled divider space in 14 themes and at the ends of the sliders, in print and in Side by side, and in WebKit. `verify-desktop` has a row for the search in the Electron app (161 rows). `capture-docs-screenshots` shows the search box in 7 images (62 results).
+- `verify-source-browser` (new, 26 rows): the slow space in 7 shapes, Side by side, the blur, an edit in the editor pane, the six switch directions, a selection, the hard cases, a fold, the cost at 1,000, 5,000, and 10,000 lines, and the WebKit iPad profile. `verify-view-modes-browser` changes the row of the standard form (23 rows). `verify-desktop` has 2 new rows and 2 changed rows.
+- `verify-blocks-browser` has new rows for Enter into a closed toggle, an open toggle, an empty body, the text after the cursor with one undo step, and Enter in a heading and a list item (33 rows). `verify-colors-browser` has new rows for the whole-block background, the hint of the menu, a toggle closed, open, and nested, Export, the source, a reload, a second client, replace and Default, `Mod+Shift+H`, print, the contrast in 14 themes, and a tap on the iPad (38 rows). `verify-desktop` has a row for a whole-block color and a toggle color, and the row of the typed toggle follows the new Enter. `capture-docs-screenshots` makes `block-colors.png` (62 results).
+- Unit 32C: `verify-settings-browser` has 28 new rows for the search, in Chromium and in WebKit with the iPad Pro 11 profile (41 rows). `verify-page-browser` has 5 new rows (43 rows): 39 style changes with the line numbers of a code block and of the source (the row of 31A does not fire a `resize` event any more), the doubled divider space in 14 themes and at the ends of the sliders, in print and in Side by side, and in WebKit. `verify-desktop` has a row for the search in the Electron app, and 161 rows in all. `capture-docs-screenshots` shows the search box in 7 images (62 results).
 - The unit tests: 1609 (sync 24, editor 1048, hub 357, desktop 180). Unit 32C adds 37 tests for the search rules and for the remeasure, and changes the 3 tests of the Tab rule.
 
 ## 1.2.1 - 2026-10-09

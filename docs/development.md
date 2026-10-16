@@ -9,7 +9,7 @@ records the architecture decisions.
 ## Workspace
 
 x-editor is a pnpm workspace with TypeScript and Vite 8. Every package has
-the version 1.2.1. The root `package.json` has no version. The About test
+the version 1.2.2. The root `package.json` has no version. The About test
 and the About rows of the checks read the version from the package files,
 so a release changes only the four `package.json` files.
 
@@ -737,9 +737,9 @@ A search box sits between the header and the body of the dialog (user choice, 20
 - `settings/settings-search.ts` reads the DOM and applies the result. It walks the content of each section: a `div` with no control of its own and no class that ends in `-row` is a wrapper, and its children are walked. Each other child is an entry. It reads the kind from the attribute `data-settings-search` (`text`, `note`, `row`, `section-row`, or `skip`), then from the tag (`h1` to `h6` is a heading, `tr` is a row), then from the controls inside (a control means a row). The text of an entry is its text, the `aria-label` of its parts, and every option of a select. It leaves out an element that has no box and an element with `aria-hidden`.
   - The search hides a row with one class, `x-settings-search-hidden` (`display: none !important`). It never reads or writes `hidden` and `style` of a row. Other code hides rows with those two (the Language row of Spelling on macOS, the buttons of File storage, the warning of the hub toggle). A row that other code hides has no box, so it gets `skip`. Each run first takes the class off every row, then reads the rows, then puts the class on the rows with no match. So a clear gives back every row exactly as it was.
   - A `MutationObserver` on the content of each section runs the search again when a row changes while a query is active (the Language row after the spelling state arrives, the hub controls after a document switch). The observer does not watch `class`, so the class of the search starts no loop.
-  - `settings-dialog.ts` owns the `hidden` attribute of each panel (`paint`). With a query, a panel shows when its section has a match, and the list of sections shows only those sections. `onShow` runs only when a section starts to show, because `onShow` changes text and the observer would run the search again.
+  - `settings-dialog.ts` owns the `hidden` attribute of each panel (`paint`). With a query, a panel shows when its section has a match, and the list of sections shows only those sections. `onShow` runs only when a section starts to show, because `onShow` changes text, and the observer then runs the search again.
   - Where the dialog needed marks: the "Full width" label (`text`), "Reset all" (`section-row`), and the hints of **Fonts and colors** and **Indent guides** (`note`).
-- The box is `type="search"` with `aria-label="Search settings"` and a text size of 16 px, so the iPad does not zoom. WebKit gives its own cross a Tab stop that the page cannot reach, so the box has a **Clear** button, and the cross is off.
+- The box is `type="search"` with `aria-label="Search settings"` and a text size of 16 px, so the iPad does not zoom. WebKit gives its own cross a Tab stop that the page does not reach, so the box has a **Clear** button, and the cross is off.
 - Escape clears a box with text, and closes the dialog when the box is empty. A close of the dialog, and an open at a named section, empty the box. A click in the list of sections keeps the text and takes you to the section.
 - Cmd+F (Ctrl+F) is a capture listener on the document, so it runs before the find of the editor (a `window` listener) and the find of the browser.
 - Tab: `nextFocusIndex` moves the focus on every Tab (it replaces `trapFocusIndex` of unit 26A). Safari does not stop on buttons, so the old rule left the dialog from the last text field, in the build of `9957f09` too.
