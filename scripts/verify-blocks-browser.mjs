@@ -18,6 +18,9 @@
 // setup (values, reload, Reset all, toolbar one row at 1200 px, no
 // sideways scroll), print, and no console error. Unit 30C: a Tab and a
 // Shift+Tab right after typing, with no pause, are undo steps of their own.
+// Unit 33A: Shift+Enter in a toggle title does nothing (a closed, an open,
+// an empty, and a nested title, with no console error and no undo step), and
+// Shift+Enter elsewhere still makes a hard break.
 // WebKit rows, iPad Pro 11 profile over https: a fold and a toggle by tap
 // (a toggle from another client starts closed),
 // the arrows on a touch screen, Page setup at the widest values with no
@@ -920,8 +923,8 @@ async function main() {
       `before ${JSON.stringify(splitBefore)}, after Enter ${JSON.stringify(enterSplit)}, after one Cmd+Z ${JSON.stringify(afterUndo)}`,
     )
 
-    // Headings, list items, and paragraphs keep their own Enter, and
-    // Shift+Enter in a title is unchanged (no new binding).
+    // Headings, list items, and paragraphs keep their own Enter. Unit 33A
+    // moved the Shift+Enter check of this row to the three rows of 9c-2.
     await placeCaret(page, "Head")
     await press(page, "Enter")
     const afterHeading = await docShape(page)
@@ -931,25 +934,200 @@ async function main() {
     await page.keyboard.type("item two")
     await sleep(250)
     const afterItem = await docShape(page)
-    await placeCaret(page, "Closed one")
-    const shiftBefore = { shape: await docShape(page), state: await toggleState(page, "Closed one") }
-    // WHY the errors leave the shared list: Shift+Enter in a title throws a
-    // RangeError in the page of 1.2.1 too (Milkdown, `setNodeMarkup` in an
-    // `appendTransaction`). The user said "ignore this" for Shift+Enter in
-    // Unit 32A, so the key stays as it is, and the error shows as evidence
-    // of this row only.
-    const errorsBeforeShift = consoleErrors.length
-    await press(page, "Shift+Enter")
-    const shiftErrors = consoleErrors.splice(errorsBeforeShift).map((text) => text.slice(0, 90))
-    const shiftAfter = { shape: await docShape(page), state: await toggleState(page, "Closed one"), caret: await caretFacts(page) }
     add(
-      "Enter in a heading and in a list item keeps its own action (a new paragraph under the heading, a new item), and Shift+Enter in a toggle title is not bound by this unit: it adds no block and no body line, and the caret stays in the title",
-      afterHeading.includes("h1:Head p:") &&
-        afterItem.includes("li[p:item] li[p:item two]") &&
-        shiftAfter.shape.replace(/Closed one\s+p:first/, "Closed one p:first") === shiftBefore.shape &&
-        shiftAfter.caret.inToggle &&
-        shiftAfter.caret.text?.startsWith("Closed one"),
-      `after Enter in the heading ${JSON.stringify(afterHeading)}, in the item ${JSON.stringify(afterItem)}, Shift+Enter in a title ${JSON.stringify({ shiftBefore, shiftAfter, shiftErrors })}`,
+      "Enter in a heading and in a list item keeps its own action (a new paragraph under the heading, a new item)",
+      afterHeading.includes("h1:Head p:") && afterItem.includes("li[p:item] li[p:item two]"),
+      `after Enter in the heading ${JSON.stringify(afterHeading)}, in the item ${JSON.stringify(afterItem)}`,
+    )
+
+    // 9c-2. Unit 33A (user choice "option 1", 2026-10-16): Shift+Enter in a
+    // toggle title does nothing. Before this unit, Milkdown's hard break
+    // split the title and threw the RangeError "No node at given position",
+    // and the browser then added two spaces to the title. These three rows
+    // press the real key in a real page and read the console, the Markdown
+    // of the Export, and the ProseMirror document. Nothing here removes an
+    // error from the shared list, so the last row of the script fails too
+    // if an error shows.
+    const SHIFT_MD = [
+      "<details>",
+      "<summary>Closed one</summary>",
+      "",
+      "first line",
+      "",
+      "</details>",
+      "",
+      "<details>",
+      "<summary>Outer</summary>",
+      "",
+      "<details>",
+      "<summary>Inner</summary>",
+      "",
+      "deep body",
+      "",
+      "</details>",
+      "",
+      "</details>",
+      "",
+      "plain paragraph",
+      "",
+      "# Head",
+      "",
+      "* item",
+      "",
+    ].join("\n")
+    await importDocument(page, "ShiftEnter.md", SHIFT_MD)
+    const shiftStart = { shape: await docShape(page), markdown: await captureExport(page), state: await toggleState(page, "Closed one") }
+    const shiftErrorsFrom = consoleErrors.length
+    // WHY not `placeCaret`: it needs the exact text of the title. On a build
+    // before Unit 33A, Shift+Enter adds two spaces to the title, and the
+    // rows must then fail with that evidence and not stop the script. So
+    // the helper takes the place of the title in the document: 0 is
+    // "Closed one", and 1 is "Outer".
+    const placeInTitle = async (index, where = "end") => {
+      await editor(page).locator(".x-toggle-title").nth(index).click()
+      await page.keyboard.press(where === "end" ? "End" : "Home")
+      await sleep(250)
+    }
+    // The facts of the page after one Shift+Enter, to compare with the start.
+    const shiftFacts = async () => ({ shape: await docShape(page), markdown: await captureExport(page), state: await toggleState(page, "Closed one"), caret: await caretFacts(page) })
+    const shiftCases = []
+    for (const how of ["end", "start", "middle", "selection"]) {
+      await placeInTitle(0, how === "start" ? "start" : "end")
+      for (let index = 0; index < 4; index += 1) {
+        if (how === "middle") await page.keyboard.press("ArrowLeft")
+        else if (how === "selection") await page.keyboard.press("Shift+ArrowLeft")
+      }
+      await sleep(250)
+      await press(page, "Shift+Enter")
+      shiftCases.push({ how, ...(await shiftFacts()) })
+    }
+    // Two presses in a row change nothing either.
+    await placeInTitle(0)
+    await page.keyboard.press("Shift+Enter")
+    await press(page, "Shift+Enter")
+    shiftCases.push({ how: "twice", ...(await shiftFacts()) })
+    const closedErrors = consoleErrors.slice(shiftErrorsFrom).map((text) => text.slice(0, 120))
+    add(
+      "Shift+Enter in the title of a closed toggle does nothing, with the caret at the end, at the start, and in the middle of the title, with 4 characters selected in the title, and pressed twice: the document, the Markdown of the Export, and the closed state stay as they were, the title keeps its text with no added space, the caret stays in the title, and the console shows no error",
+      shiftStart.state === "closed" &&
+        shiftCases.length === 5 &&
+        shiftCases.every(
+          (result) =>
+            result.shape === shiftStart.shape &&
+            result.markdown === shiftStart.markdown &&
+            result.state === "closed" &&
+            result.caret.inToggle &&
+            result.caret.focus &&
+            result.caret.text === "Closed one",
+        ) &&
+        shiftStart.markdown.includes("<summary>Closed one</summary>") &&
+        closedErrors.length === 0,
+      `start ${JSON.stringify(shiftStart)}, cases ${JSON.stringify(shiftCases.map((result) => ({ how: result.how, same: result.shape === shiftStart.shape && result.markdown === shiftStart.markdown, state: result.state, caret: result.caret })))}, console errors ${JSON.stringify(closedErrors)}`,
+    )
+
+    // An open toggle, one undo step, an empty title, and nested toggles.
+    await placeInTitle(0)
+    await press(page, `${MOD}+Enter`)
+    const openState = await toggleState(page, "Closed one")
+    await press(page, "Shift+Enter")
+    const openFacts = await shiftFacts()
+    // One undo step: "X" typed in the title, then Shift+Enter, then one
+    // Cmd+Z (Ctrl+Z) takes the "X" away. A Shift+Enter that made a step of
+    // its own would leave the "X".
+    await placeInTitle(0)
+    await page.keyboard.type("X")
+    await sleep(250)
+    const typedShape = await docShape(page)
+    await press(page, "Shift+Enter")
+    const afterShift = await docShape(page)
+    await page.keyboard.press(`${MOD}+z`)
+    await sleep(500)
+    const afterUndoShift = await docShape(page)
+    // An empty title: select the whole title and remove it.
+    await placeInTitle(0)
+    await page.keyboard.press("Shift+Home")
+    await page.keyboard.press("Backspace")
+    await sleep(250)
+    const emptyShape = await docShape(page)
+    const emptyMarkdown = await captureExport(page)
+    await press(page, "Shift+Enter")
+    const emptyAfter = { shape: await docShape(page), markdown: await captureExport(page), caret: await caretFacts(page) }
+    // Nested toggles: the outer title, then Enter into the inner title.
+    await placeInTitle(1)
+    const nestedBefore = { shape: await docShape(page), markdown: await captureExport(page) }
+    await press(page, "Shift+Enter")
+    const outerAfter = { shape: await docShape(page), markdown: await captureExport(page), caret: await caretFacts(page) }
+    await press(page, "Enter")
+    const intoInner = await caretFacts(page)
+    await press(page, "Shift+Enter")
+    const innerAfter = { shape: await docShape(page), markdown: await captureExport(page), caret: await caretFacts(page) }
+    const shiftOtherErrors = consoleErrors.slice(shiftErrorsFrom + closedErrors.length).map((text) => text.slice(0, 120))
+    add(
+      "Shift+Enter in the title of an open toggle, in an empty title, in the title of an outer toggle, and in the title of an inner toggle does nothing, adds no undo step (one Cmd+Z takes back the X typed before it), and shows no console error",
+      openState === "open" &&
+        openFacts.shape === shiftStart.shape &&
+        openFacts.markdown === shiftStart.markdown &&
+        openFacts.state === "open" &&
+        openFacts.caret.text === "Closed one" &&
+        typedShape.includes("title:Closed oneX") &&
+        afterShift === typedShape &&
+        afterUndoShift === shiftStart.shape &&
+        emptyShape.includes("toggle[title: p:first line]") &&
+        emptyAfter.shape === emptyShape &&
+        emptyAfter.markdown === emptyMarkdown &&
+        emptyAfter.caret.inToggle &&
+        emptyAfter.caret.text === "" &&
+        outerAfter.shape === nestedBefore.shape &&
+        outerAfter.markdown === nestedBefore.markdown &&
+        outerAfter.caret.text === "Outer" &&
+        intoInner.text === "Inner" &&
+        innerAfter.shape === nestedBefore.shape &&
+        innerAfter.markdown === nestedBefore.markdown &&
+        innerAfter.caret.text === "Inner" &&
+        shiftOtherErrors.length === 0,
+      `open ${openState} ${JSON.stringify({ same: openFacts.shape === shiftStart.shape, markdownSame: openFacts.markdown === shiftStart.markdown, caret: openFacts.caret })}, typed ${JSON.stringify(typedShape)}, after Shift+Enter ${JSON.stringify(afterShift)}, after one Cmd+Z ${JSON.stringify(afterUndoShift)}, empty title ${JSON.stringify({ emptyShape, emptyAfter: emptyAfter.shape, same: emptyAfter.markdown === emptyMarkdown, caret: emptyAfter.caret })}, outer ${JSON.stringify({ same: outerAfter.shape === nestedBefore.shape, markdownSame: outerAfter.markdown === nestedBefore.markdown, caret: outerAfter.caret })}, Enter into the inner title ${JSON.stringify(intoInner)}, inner ${JSON.stringify({ same: innerAfter.shape === nestedBefore.shape, markdownSame: innerAfter.markdown === nestedBefore.markdown, caret: innerAfter.caret })}, console errors ${JSON.stringify(shiftOtherErrors)}`,
+    )
+
+    // Shift+Enter elsewhere keeps its hard break: in a paragraph, a heading,
+    // a list item, and a line of a toggle body. The caret is inside the
+    // text, because a break at the end of a block is not kept in the
+    // Markdown (`markdown/normalize-trailing-break.ts`).
+    const hardBreaks = () =>
+      page.evaluate(() => {
+        const doc = document.querySelector("#editor-root .ProseMirror")?.pmViewDesc?.node
+        let count = 0
+        doc?.descendants((node) => {
+          if (node.type.name === "hardbreak") count += 1
+          return true
+        })
+        return count
+      })
+    // WHY the key: a fold finds its block again by the text of the title
+    // (`folding/fold-logic.ts`), so the toggle with the emptied title is
+    // closed again, and Cmd+Enter (Ctrl+Enter) opens it.
+    await placeInTitle(0)
+    await press(page, `${MOD}+Enter`)
+    const bodyOpen = await toggleState(page, "")
+    const breaksBefore = await hardBreaks()
+    const breakSteps = []
+    for (const [text, rights] of [
+      ["plain paragraph", 5],
+      ["Head", 2],
+      ["item", 2],
+      ["first line", 5],
+    ]) {
+      await placeCaret(page, text, "start")
+      for (let index = 0; index < rights; index += 1) await page.keyboard.press("ArrowRight")
+      await sleep(200)
+      const before = await hardBreaks()
+      await press(page, "Shift+Enter")
+      breakSteps.push({ text, before, after: await hardBreaks(), caret: (await caretFacts(page)).inToggle })
+    }
+    const breakErrors = consoleErrors.slice(shiftErrorsFrom + closedErrors.length + shiftOtherErrors.length).map((text) => text.slice(0, 120))
+    add(
+      "Shift+Enter outside a toggle title still makes a hard break, one in a paragraph, a heading, a list item, and a line of a toggle body, and shows no console error",
+      bodyOpen === "open" && breaksBefore === 0 && breakSteps.length === 4 && breakSteps.every((step, index) => step.after === step.before + 1 && step.before === index) && breakErrors.length === 0,
+      `toggle ${bodyOpen}, hard breaks at the start ${breaksBefore}, steps ${JSON.stringify(breakSteps)}, console errors ${JSON.stringify(breakErrors)}`,
     )
 
     // 9d. Unit 30B: Tab moves a block into the toggle or the list item

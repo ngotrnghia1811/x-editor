@@ -17,7 +17,10 @@
 //    WebKit iPad Pro 11 profile (the filter of every section, the rules of
 //    the match, Escape, Cmd+F, the line with no result, the rows that other
 //    code hides, the Page setup slider while a query is active, the focus
-//    order, and a screenshot with a query).
+//    order, and a screenshot with a query),
+// 8. Unit 33A: the Keyboard shortcuts row "Enter in a toggle title: go into
+//    the toggle", and the search that finds it by the words toggle and
+//    enter, in Chromium and in the WebKit iPad Pro 11 profile.
 //
 // Usage: node scripts/verify-settings-browser.mjs [--skip-build] [--out <dir>]
 // Prints one line per check and a RESULT line. Exit code 1 on a failure.
@@ -280,6 +283,27 @@ async function searchChecks(page, env) {
       anyOrder.rows >= 1 &&
       anyOrder.rowTexts.every((text) => /toggle/i.test(text) && /enter/i.test(text)),
     `rows with no query=${total}, shortcut rows=${shortcutTotal}, "keyboard" rows=${keyboard.rows}, "${keyWord}+enter" rows=${JSON.stringify(keys.rowTexts)}, "BOLD" rows=${JSON.stringify(bold.rowTexts)}, "enter ${keyWord} toggle" rows=${JSON.stringify(anyOrder.rowTexts)}`,
+  )
+
+  // 5b. Unit 33A (user choice "Settings row for Enter"): the row for Enter
+  // in a toggle title is in the list, and the words toggle and enter find
+  // it in any order, on this machine and on the iPad profile.
+  // The text of a row is its two cells with no space between them.
+  const toggleRowText = "Enter in a toggle title: go into the toggleEnter"
+  const toggleEnter = await typeQuery(page, "toggle enter")
+  const enterToggle = await typeQuery(page, "ENTER Toggle")
+  const toggleTitle = await typeQuery(page, "toggle title")
+  const goInto = await typeQuery(page, "go into")
+  record(
+    `${label}Search: "toggle enter" and "ENTER Toggle" find the row "Enter in a toggle title: go into the toggle" with the key Enter, in the Keyboard shortcuts section only, "toggle title" finds that row alone, and "go into" finds it too`,
+    JSON.stringify(toggleEnter.sections) === '["shortcuts"]' &&
+      toggleEnter.rowTexts.includes(toggleRowText) &&
+      JSON.stringify(enterToggle.sections) === '["shortcuts"]' &&
+      enterToggle.rowTexts.includes(toggleRowText) &&
+      JSON.stringify(toggleEnter.rowTexts) === JSON.stringify(enterToggle.rowTexts) &&
+      JSON.stringify(toggleTitle.rowTexts) === JSON.stringify([toggleRowText]) &&
+      goInto.rowTexts.includes(toggleRowText),
+    `"toggle enter" sections=${JSON.stringify(toggleEnter.sections)} rows=${JSON.stringify(toggleEnter.rowTexts)}, "ENTER Toggle" rows=${JSON.stringify(enterToggle.rowTexts)}, "toggle title" sections=${JSON.stringify(toggleTitle.sections)} rows=${JSON.stringify(toggleTitle.rowTexts)}, "go into" rows=${JSON.stringify(goInto.rowTexts)}`,
   )
 
   // 6. No result.
@@ -689,6 +713,14 @@ async function main() {
       "The Keyboard shortcuts section lists the bindings, with the keys of this machine",
       shortcutRows.length >= 20 && settingsRow?.[1] === keyText && boldRow?.[1] === (isMac ? "Cmd+B" : "Ctrl+B"),
       `rows=${shortcutRows.length}, Open settings=${JSON.stringify(settingsRow)}, Bold=${JSON.stringify(boldRow)}`,
+    )
+    // Unit 33A: the row for Enter in a toggle title, with the same key text
+    // on every machine.
+    const toggleEnterRow = shortcutRows.filter((row) => row[0] === "Enter in a toggle title: go into the toggle")
+    record(
+      'The Keyboard shortcuts section lists the row "Enter in a toggle title: go into the toggle" once, with the key Enter',
+      toggleEnterRow.length === 1 && toggleEnterRow[0]?.[1] === "Enter",
+      `rows named so=${JSON.stringify(toggleEnterRow)}`,
     )
 
     // The focus trap: Tab many times, and Shift+Tab from the first control.

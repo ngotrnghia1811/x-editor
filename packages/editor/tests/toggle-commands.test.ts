@@ -1,7 +1,8 @@
+import { chainCommands } from "@milkdown/kit/prose/commands"
 import type { Node as PMNode } from "@milkdown/kit/prose/model"
 import { EditorState, TextSelection, type Transaction } from "@milkdown/kit/prose/state"
 import { describe, expect, it } from "vitest"
-import { insertToggle, toggleTitleBackspace, toggleTitleEnter } from "../src/toggle/toggle-commands"
+import { insertToggle, toggleTitleBackspace, toggleTitleEnter, toggleTitleShiftEnter } from "../src/toggle/toggle-commands"
 import { blocksSchema, code, docOf, h, li, p, shape, startOf, toggle, ul } from "./blocks-test-schema"
 
 // Unit 28C: the editing rules of the toggle block (`toggle/toggle-commands.ts`).
@@ -139,6 +140,102 @@ describe("Enter in the title", () => {
   it("makes no reveal meta, because the fold plugin opens a toggle from the selection", () => {
     const doc = docOf(toggle("Title", p("body")))
     expect(run(doc, startOf(doc, "Title") + 5, toggleTitleEnter).tr?.getMeta("x-editor-fold-reveal")).toBeUndefined()
+  })
+})
+
+// Unit 33A (user choice "option 1", 2026-10-16): Shift+Enter in a toggle
+// title does nothing. Milkdown binds Shift-Enter to a hard break, and the
+// title takes plain text only, so the hard break split the title and then
+// threw a RangeError in `hardbreakClearMarkPlugin`.
+describe("Shift+Enter in the title", () => {
+  const filled = docOf(toggle("Title", p("body")))
+  const empty = docOf(toggle("", p("body")))
+
+  it("returns true and makes no transaction, with the caret at the start, in the middle, and at the end of the title", () => {
+    for (const offset of [0, 2, 5]) {
+      const result = run(filled, startOf(filled, "Title") + offset, toggleTitleShiftEnter)
+      expect(result.ran, `offset ${offset}`).toBe(true)
+      expect(result.tr, `offset ${offset}`).toBeNull()
+      expect(result.state.doc.eq(filled), `offset ${offset}`).toBe(true)
+    }
+  })
+
+  it("returns true with an empty title, and changes nothing", () => {
+    const result = run(empty, startOf(empty, ""), toggleTitleShiftEnter)
+    expect(result.ran).toBe(true)
+    expect(result.tr).toBeNull()
+    expect(shape(result.state.doc)).toBe("toggle[title: p:body]")
+  })
+
+  it("answers true to a check with no dispatch, so a menu or a test can ask", () => {
+    const state = EditorState.create({ doc: filled, selection: TextSelection.create(filled, startOf(filled, "Title") + 1) })
+    expect(toggleTitleShiftEnter(state, undefined)).toBe(true)
+  })
+
+  it("does nothing with a selection inside the title", () => {
+    const at = startOf(filled, "Title")
+    const state = EditorState.create({ doc: filled, selection: TextSelection.create(filled, at + 1, at + 4) })
+    let applied: Transaction | null = null
+    expect(toggleTitleShiftEnter(state, (tr) => (applied = tr))).toBe(true)
+    expect(applied).toBeNull()
+    expect(state.selection.from).toBe(at + 1)
+    expect(state.selection.to).toBe(at + 4)
+  })
+
+  it("does nothing with a selection that starts in the title and ends in the body", () => {
+    const from = startOf(filled, "Title") + 2
+    const to = startOf(filled, "body") + 2
+    const state = EditorState.create({ doc: filled, selection: TextSelection.create(filled, from, to) })
+    let applied: Transaction | null = null
+    expect(toggleTitleShiftEnter(state, (tr) => (applied = tr))).toBe(true)
+    expect(applied).toBeNull()
+  })
+
+  it("does nothing in a nested toggle, in the outer title and in the inner title", () => {
+    const doc = docOf(toggle("Outer", toggle("Inner", p("deep"))))
+    for (const text of ["Outer", "Inner"]) {
+      const result = run(doc, startOf(doc, text) + 3, toggleTitleShiftEnter)
+      expect(result.ran, text).toBe(true)
+      expect(result.tr, text).toBeNull()
+    }
+  })
+
+  it("does nothing in a toggle inside a list item", () => {
+    const doc = docOf(ul(li(p("item"), toggle("Inner", p("body")))))
+    const result = run(doc, startOf(doc, "Inner") + 2, toggleTitleShiftEnter)
+    expect(result.ran).toBe(true)
+    expect(result.tr).toBeNull()
+  })
+
+  it("leaves a paragraph, a heading, a list item, a code block, and the body of a toggle to their own Shift+Enter", () => {
+    const doc = docOf(p("plain"), h(1, "Head"), ul(li(p("item"))), code("let a"), toggle("Title", p("body")))
+    for (const text of ["plain", "Head", "item", "let a", "body"]) {
+      const result = run(doc, startOf(doc, text) + 1, toggleTitleShiftEnter)
+      expect(result.ran, text).toBe(false)
+      expect(result.tr, text).toBeNull()
+    }
+  })
+
+  it("leaves a selection that ends in a title, and starts in a paragraph, to the hard break", () => {
+    const doc = docOf(p("plain"), toggle("Title", p("body")))
+    const state = EditorState.create({ doc, selection: TextSelection.create(doc, startOf(doc, "plain") + 2, startOf(doc, "Title") + 2) })
+    expect(toggleTitleShiftEnter(state, () => undefined)).toBe(false)
+  })
+
+  it("stops the chain in a title, and passes a paragraph and a body line on to the hard break", () => {
+    const doc = docOf(p("plain"), toggle("Title", p("body")))
+    let hardBreaks = 0
+    const hardBreak = (): boolean => {
+      hardBreaks += 1
+      return true
+    }
+    const key = chainCommands(toggleTitleShiftEnter, hardBreak)
+    for (const [text, expected] of [["Title", 0], ["plain", 1], ["body", 1]] as const) {
+      hardBreaks = 0
+      const state = EditorState.create({ doc, selection: TextSelection.create(doc, startOf(doc, text) + 1) })
+      expect(key(state, () => undefined), text).toBe(true)
+      expect(hardBreaks, text).toBe(expected)
+    }
   })
 })
 
