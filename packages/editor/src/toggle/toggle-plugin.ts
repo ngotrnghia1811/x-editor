@@ -8,7 +8,7 @@ import { NEST_BLOCK_SHORTCUT, UNNEST_BLOCK_SHORTCUT } from "../editor/shortcuts"
 import { ownUndoStep } from "../collab/undo-boundary"
 import { linkPickerKey } from "../links/document-links-plugin"
 import { exitToggleBody, indentBlocks, outdentBlocks, outdentEmptyLine } from "./nest-commands"
-import { insertToggle, toggleTitleBackspace, toggleTitleEnter, typedToggle } from "./toggle-commands"
+import { insertToggle, toggleTitleBackspace, toggleTitleEnter, toggleTitleShiftEnter, typedToggle } from "./toggle-commands"
 import { toggleDropPlugin } from "./toggle-drop"
 import { toggleSchemaPlugins } from "./toggle-schema"
 
@@ -19,14 +19,15 @@ import { toggleSchemaPlugins } from "./toggle-schema"
 // only, so Tab adds four spaces there, as before this unit.
 const unlessPicker = (command: Command): Command => (state, dispatch) => (linkPickerKey.getState(state) ? false : command(state, dispatch))
 
-// WHY priority 60: Enter, Backspace, Tab, and Shift-Tab of Milkdown have
-// the default priority 50, and these rules must run first. The Enter and
-// Backspace rules return false outside their case, so the keys work as
-// before everywhere else. `editor/shortcuts.ts` holds the reasons of Tab
-// and Shift-Tab. WHY one entry for each key with `chainCommands`:
-// `$useKeymap` keeps one command for each key of one keymap, so a second
-// entry with the same key replaces the first. Unit 30C: `ownUndoStep`
-// gives each move an undo step of its own (`collab/undo-boundary.ts`).
+// WHY priority 60: Enter, Shift-Enter, Backspace, Tab, and Shift-Tab of
+// Milkdown have the default priority 50, and these rules must run first.
+// The Enter, Shift-Enter, and Backspace rules return false outside their
+// case, so the keys work as before everywhere else. `editor/shortcuts.ts`
+// holds the reasons of Tab and Shift-Tab. WHY one entry for each key with
+// `chainCommands`: `$useKeymap` keeps one command for each key of one
+// keymap, so a second entry with the same key replaces the first. Unit 30C:
+// `ownUndoStep` gives each move an undo step of its own
+// (`collab/undo-boundary.ts`).
 export const toggleKeymap = $useKeymap("xEditorToggleKeymap", {
   ToggleEnter: {
     shortcuts: "Enter",
@@ -37,6 +38,14 @@ export const toggleKeymap = $useKeymap("xEditorToggleKeymap", {
     shortcuts: "Backspace",
     priority: 60,
     command: () => ownUndoStep(chainCommands(toggleTitleBackspace, outdentEmptyLine)),
+  },
+  // Unit 33A: no `ownUndoStep`, because the command never changes the
+  // document. It returns false outside a toggle title, so the hard break of
+  // Milkdown (priority 50) runs there as before.
+  ToggleShiftEnter: {
+    shortcuts: "Shift-Enter",
+    priority: 60,
+    command: () => chainCommands(toggleTitleShiftEnter),
   },
   NestBlock: {
     shortcuts: NEST_BLOCK_SHORTCUT,

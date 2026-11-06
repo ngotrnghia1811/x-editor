@@ -59,6 +59,14 @@ export const WINDOW_SHORTCUT_ROWS: readonly ShortcutRow[] = [
   { label: "Open or close the toggle, fold or unfold, or tick the task at the cursor", shortcut: TOGGLE_BLOCK_SHORTCUT },
   { label: "Move the block into the toggle or the list item above", shortcut: NEST_BLOCK_SHORTCUT },
   { label: "Move the block out one level", shortcut: UNNEST_BLOCK_SHORTCUT },
+  // Unit 33A (user choice "Settings row for Enter", 2026-10-16): Enter in a
+  // toggle title goes into the toggle (Unit 32A, `toggle/toggle-commands.ts`).
+  // WHY the literal "Enter": `editor/shortcuts.ts` has no constant for the
+  // plain Enter, because the toggle keymap binds it as a literal too
+  // (`toggle/toggle-plugin.ts`, `ToggleEnter`, priority 60). Every other
+  // block keeps its own Enter. The words "toggle" and "Enter" are both in
+  // the row, so the search of Settings finds it by either word.
+  { label: "Enter in a toggle title: go into the toggle", shortcut: "Enter" },
   // Unit 30D: a key of a ProseMirror keymap. The colour button of the
   // toolbar opens a menu and has no key of its own.
   { label: "Apply the last color again", shortcut: APPLY_LAST_COLOR_SHORTCUT },

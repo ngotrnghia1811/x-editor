@@ -114,6 +114,26 @@ export function toggleTitleEnter(state: EditorState, dispatch: Dispatch): boolea
   return true
 }
 
+// Unit 33A (user choice "option 1", 2026-10-16): Shift+Enter in a toggle
+// title does nothing. WHY a rule of its own: Milkdown binds Shift-Enter to a
+// hard break (`InsertHardbreak` of `@milkdown/preset-commonmark`). The title
+// takes plain text only (`toggle-spec.ts`, content `text*`), so the hard
+// break cannot sit in it. ProseMirror then splits the title and puts the hard
+// break in a new paragraph, and `hardbreakClearMarkPlugin` throws a
+// RangeError ("No node at given position") on the split. The title also
+// got two spaces in Chromium. The cause is probably the throw, which leaves
+// the key to the browser, and the real-browser check proves the fix.
+// - The rule covers a caret or a selection that starts in a toggle title:
+//   a filled or an empty title, an open or a closed toggle, a nested toggle.
+// - It returns true with no transaction, so the document keeps its text and
+//   its undo history, and the hard break of Milkdown never runs.
+// - It returns false everywhere else, so a paragraph, a heading, a list
+//   item, a code block, and a body line keep their own Shift+Enter.
+export function toggleTitleShiftEnter(state: EditorState, _dispatch?: Dispatch): boolean {
+  const { $from } = state.selection
+  return $from.parent.type.name === TOGGLE_TITLE_NAME && $from.depth >= 1 && $from.node($from.depth - 1).type.name === TOGGLE_BLOCK_NAME
+}
+
 // Backspace at the start of the title takes the toggle away and keeps its
 // body as normal blocks in its place. A title with text becomes a
 // paragraph above the body, so no text goes away. The caret goes to the
