@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+Unit 33A, from the choices of the user on 2026-10-16. The version stays 1.2.2
+until the user asks for a release.
+
+### Editor
+
+- Fix (user choice "option 1"): Shift+Enter in a toggle title does nothing. Before, it added two spaces to the title and showed the error `No node at given position` in the browser console. Now the title keeps its text, the document and the undo history do not change, and the console shows no error. This holds with the cursor at any place in the title, with a selection in the title, in an empty title, in an open and a closed toggle, and in a nested toggle. The cause: Milkdown binds Shift+Enter to a hard break, a title takes plain text only, so the hard break split the title and then threw the error. Shift+Enter in a paragraph, a heading, a list item, a code block, and a toggle body keeps its hard break.
+
+### Settings
+
+- New (user choice "Settings row for Enter"): **Keyboard shortcuts** has the row `Enter in a toggle title: go into the toggle`, with the key `Enter` on macOS and on Ubuntu. The search of Settings finds it with the words `toggle` and `enter`.
+
+### Tooling
+
+- `verify-blocks-browser` has 3 new rows (36 rows): Shift+Enter in a closed, an open, an empty, and a nested toggle title, with no change of the Markdown, one undo step, and no console error, and the hard break that Shift+Enter still makes in a paragraph, a heading, a list item, and a toggle body. `verify-settings-browser` has 3 new rows (44 rows): the new shortcut row, and its search in Chromium and in WebKit with the iPad Pro 11 profile.
+- The unit tests: 1623 (sync 24, editor 1062, hub 357, desktop 180). Unit 33A adds 14 tests: 10 for the Shift+Enter command and 4 for the new shortcut row and its search.
+
 ## 1.2.2 - 2026-10-15
 
 A release of units 32A, 32B, and 32C, from the choices of the user on 2026-10-15
@@ -18,7 +36,6 @@ style change.
 - New: the **A** menu ends its **Background color** column with a hint: `Colors the whole block`, `Colors the whole toggle`, `Colors the selected text`, or `Colors the text typed next`. `Mod+Shift+H` follows the same rules.
 - New (user choice "Details tag plus text span"): a toggle with a color saves as `<details style="background-color: yellow">`, with the same 9 names. A block with a color saves one `<span style="background-color: yellow">` around all its text. Typora and Obsidian can show these colors. A `<details>` with any other attribute or style loads as a toggle with no color, as before.
 - A box inside a colored toggle, and a colored span inside it, show the tint over the page and not over the tint around them. Two tints stacked gave the default text 3.09:1 on Nord. The lowest ratio of the default text on a box is 4.63:1, the same as on a tint.
-- Not changed: Shift+Enter in a toggle title has no new rule. It adds two spaces to the title and shows an error in the browser console, the same as in 1.2.1.
 - Change (user choice "divider space doubled"): a divider (`---`) has twice the space above and below. The space is 12 px above and 12 px below the line, where it was 6 px and 6 px. In a quote it is 12 px above and 44 px below, where it was 6 px and 22 px. The line itself stays the same: 1 px, the same color, the same width. A selected divider shows the same band. The space has no setting. It is in px, so it is the same in every theme and at every font size and line spacing. It shows in the editor, in Side by side, in a print, and on the iPad. A comparison with the build of 1.2.1 shows 0 differences outside the dividers, in 26 cases (14 themes, and 3 themes at the ends of the Page setup sliders).
 - Fix (user choice "line numbers re-measure"): the line numbers of a code block and of the Markdown source stay on their lines after a change of the theme, the Text font, the Code font, the font size, or the line spacing, with no resize and no reload. Before, they kept the old heights, up to 67.19 px off at the fifth line of a code block in the checks, also while the code block had the focus. In the source of 17 lines at 24 px, the last number was 184 px off, and a resize did not fix it. The cause: CodeMirror measures its lines at a draw, a key, a scroll, and a resize, and not after a change of CSS only. The source has a fixed height, so CodeMirror did not measure its line height again at all. The app now makes every CodeMirror editor measure again one frame after such a change.
 

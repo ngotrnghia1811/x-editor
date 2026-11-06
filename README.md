@@ -376,6 +376,7 @@ the document, in the export, and on the other machines.
 - To add a toggle block, type `/` and pick **Toggle** (the **+** of the block handle opens the same menu), type `>> ` at the start of an empty line, or use the palette command **Insert toggle block**.
 - Enter in the title goes into the toggle. The cursor goes to the start of the first body line, and a closed toggle opens. Enter adds no new line. If the body is one empty line, the cursor goes into that line.
 - The text after the cursor moves with Enter. It becomes a new first line of the body, in front of the old body. If the first body line is empty, the text goes into that line. No text is lost. At the start of the title, the whole title moves down, and the title is empty.
+- Shift+Enter in the title does nothing. It adds no space and no line, and the console shows no error. In every other block, Shift+Enter keeps its hard break.
 - Enter in a heading, in a list item, and in every other block keeps its own action. Backspace at the start of an empty title takes the toggle away and keeps the body as normal blocks.
 - Enter on an empty last line of a toggle body moves the line out, after the toggle, the same as Enter on an empty last item of a list.
 - Drag a block with the block handle onto the title of a closed toggle. The title gets a frame, and the block goes to the end of the body. The toggle stays closed. In an open toggle, drop the block at a place in the body.
@@ -596,6 +597,7 @@ The desktop app checks the spelling of the document as you type.
 | Next view mode (Editor, Source, Side by side) | Mod+Shift+E |
 | Focus mode | Mod+Shift+Enter |
 | Fold or unfold the block at the cursor | Mod+Alt+Enter |
+| Enter in a toggle title: go into the toggle | Enter |
 | Undo, redo | Mod+Z, Mod+Y |
 | Bold, italic, inline code | Mod+B, Mod+I, Mod+E |
 | Strikethrough, highlight | Mod+Alt+X, Mod+Alt+H |
@@ -643,7 +645,6 @@ heading, `- ` for a list, `> ` for a quote, or `**text**` for bold.
 - A background color of a whole block is a span around its text, so it covers the text and not the full width of the block. A toggle box covers the full width.
 - The space around a divider has no setting. It is 12 px above and 12 px below the line, and 12 px above and 44 px below in a quote, twice the space of 1.2.1, in px for every theme and every font size.
 - The search of Settings finds the text that a row shows in this build. It does not find a setting by another name, and it does not search the text of a section that the app does not show, for example Spelling in a browser.
-- Shift+Enter in a toggle title has no rule of its own. It adds two spaces to the title and shows an error in the browser console, the same as in 1.2.1.
 - In a very long document, a change of the mode puts the cursor at the same share of the text and not on the same word. The limit is about 150,000 characters of Markdown when you change from **Source**, and about 400,000 characters when you change from **Editor**. A test document of 10,000 lines (183,892 characters) landed on the same word, but a document with other markup can land a few lines away.
 
 ## More documentation
