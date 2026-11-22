@@ -162,7 +162,15 @@
 }
 
 /* A collapsed group that holds the open document says so with the accent
-   colour, because its row does not show. */
+   colour, because its row does not show. Unit 34A: the header also gets an
+   accent bar of 5 px on its left edge, the same bar as the open row. WHY an
+   inset shadow: it adds no border, so the header keeps its size. The
+   `is-folded` part keeps the bar off an open group, where the row itself
+   shows the open document. */
+.x-sidebar-section.is-folded.has-current > .x-sidebar-section-header {
+  box-shadow: inset 5px 0 0 var(--x-accent-color, #1e6fd9);
+}
+
 .x-sidebar-section.has-current .x-sidebar-section-toggle {
   color: var(--x-accent-color, #1e6fd9);
 }
@@ -228,13 +236,14 @@
 }
 
 /* Unit 28A: the drag of a group header. A line in the accent colour shows
-   where the group lands, above or below the group under the pointer. */
+   where the group lands, above or below the group under the pointer.
+   Unit 34A: the line is 5 px thick, so it shows in every theme. */
 .x-sidebar-section.is-group-drop-before {
-  box-shadow: inset 0 3px 0 var(--x-accent-color, #1e6fd9);
+  box-shadow: inset 0 5px 0 var(--x-accent-color, #1e6fd9);
 }
 
 .x-sidebar-section.is-group-drop-after {
-  box-shadow: inset 0 -3px 0 var(--x-accent-color, #1e6fd9);
+  box-shadow: inset 0 -5px 0 var(--x-accent-color, #1e6fd9);
 }
 
 .x-sidebar-section.is-group .x-sidebar-section-header[draggable="true"] {
@@ -245,10 +254,13 @@
   opacity: 0.5;
 }
 
-/* A drag of a row over a section that takes it. */
+/* A drag of a row over a section that takes it. Unit 34A: the ring is 4 px
+   thick and the tint is stronger. The first `background` is the fallback
+   for a browser with no `color-mix`. */
 .x-sidebar-section.is-drop-target {
   background: var(--x-chrome-selected-color, rgba(30, 111, 217, 0.12));
-  box-shadow: inset 0 0 0 2px var(--x-accent-color, #1e6fd9);
+  background: color-mix(in srgb, var(--x-accent-color, #1e6fd9) 24%, transparent);
+  box-shadow: inset 0 0 0 4px var(--x-accent-color, #1e6fd9);
 }
 
 .x-sidebar-item.is-dragging {
@@ -287,14 +299,28 @@
   border-bottom: 1px solid var(--x-chrome-hover-color, rgba(0, 0, 0, 0.06));
 }
 
+/* Unit 34A: the open document has a stronger tint and an accent bar of 5 px
+   on its left edge. The first `background` is the fallback for a browser
+   with no `color-mix`. WHY the same shadow as a pinned row: a row that is
+   open and pinned has one bar and not two, because the later rule replaces
+   the shadow of the earlier one and does not add to it. */
 .x-sidebar-item.is-current {
   background: var(--x-chrome-selected-color, rgba(30, 111, 217, 0.12));
+  background: color-mix(in srgb, var(--x-accent-color, #1e6fd9) 22%, transparent);
+  box-shadow: inset 5px 0 0 var(--x-accent-color, #1e6fd9);
 }
 
 /* Unit 24A, O2: a pinned row has an accent bar on its left edge. The
-   "Unpin" text of its button names the state for a screen reader. */
+   "Unpin" text of its button names the state for a screen reader. Unit
+   34A: the bar is 5 px thick. */
 .x-sidebar-item.is-pinned {
-  box-shadow: inset 3px 0 0 var(--x-accent-color, #1e6fd9);
+  box-shadow: inset 5px 0 0 var(--x-accent-color, #1e6fd9);
+}
+
+/* In the Files view no row shows as the open one (`files/files.css`), so
+   its bar goes too. A pinned row keeps its own bar. */
+.x-sidebar.is-files-view .x-sidebar-item.is-current:not(.is-pinned) {
+  box-shadow: none;
 }
 
 /* Unit 27D: the title and the time share the first line, and the actions

@@ -128,7 +128,8 @@ import { setUpWebAppMode } from "./web-app/web-app-mode"
 import { createDeleteUndo } from "./workspace/delete-undo"
 import { createHubDeleteQueue, HUB_DELETE_RETRY_MS, summaryOfQueuedDelete } from "./workspace/hub-delete-queue"
 import { deleteRoomOnHub, roomDeleteMetadata } from "./workspace/hub-http"
-import { nextDocumentIdAfter, startDocumentId } from "./workspace/start-document"
+import { nextDocumentIdAfter } from "./workspace/start-document"
+import { resolveStartRoom } from "./workspace/start-wait"
 import { listTrashOnHub, restoreTrashOnHub, type TrashListItem } from "./workspace/hub-trash"
 import { listVersionsOnHub, readVersionOnHub, saveVersionOnHub, type VersionContent } from "./workspace/hub-versions"
 import { captureRoomState, SEED_HUB_WAIT_MS, seedRoomState } from "./workspace/room-state"
@@ -1363,11 +1364,21 @@ async function main(): Promise<void> {
 
   // Unit 24B: `startDocumentId` holds the rule, so a unit test covers it.
   // A pinned document opens first, because it is the first row of the list.
-  function resolveInitialRoom(): string {
-    return startDocumentId(getRoomParamFromUrl(), documentIndex.list()) ?? documentIndex.createDocument()
+  // Unit 34A, P12 gap 1: with an empty list and a hub address, the start
+  // waits up to 3 s for the index of the hub before it makes a document
+  // (`workspace/start-wait.ts`). WHY: the iPad web app has the hub address at
+  // once, and the list of the hub arrives a moment after the local copy.
+  function resolveInitialRoom(): Promise<string> {
+    return resolveStartRoom({
+      urlRoom: getRoomParamFromUrl(),
+      list: () => documentIndex.list(),
+      hubUrl: () => documentIndex.syncClient.getHubUrl(),
+      connection: indexConnection,
+      createDocument: () => documentIndex.createDocument(),
+    })
   }
 
-  const initialRoom = resolveInitialRoom()
+  const initialRoom = await resolveInitialRoom()
   await openDocument(initialRoom, false)
   // Unit 24C, S1: the first pass starts after the first document opened,
   // so it never delays the first render.
