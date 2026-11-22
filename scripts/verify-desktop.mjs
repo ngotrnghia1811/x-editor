@@ -2410,6 +2410,13 @@ function noteAppLife(text) {
   appLife.push(`${new Date().toISOString()} ${text}`)
 }
 
+// Unit 34A: the main process also reports its own events, and the log prints
+// them with the rest only after a FATAL, so a run that passes stays quiet.
+// The main process writes one tagged line for each event, and the app
+// `console` event of Playwright gives the line here. The same line goes to
+// the output of the main process, which the exit event above keeps.
+const APP_LIFE_TAG = "[verify-app-life] "
+
 function watchAppLife(electronApp, name) {
   const child = electronApp.process()
   const tail = []
@@ -2420,13 +2427,37 @@ function watchAppLife(electronApp, name) {
   child.stdout?.on("data", keep)
   child.stderr?.on("data", keep)
   child.on("exit", (code, signal) => noteAppLife(`${name}: the main process exited, code ${code}, signal ${signal}, last output ${JSON.stringify(tail.join(" / ").slice(-600))}`))
+  electronApp.on("close", () => noteAppLife(`${name}: the Electron app closed`))
+  electronApp.on("console", (message) => {
+    const text = message.text()
+    if (text.startsWith(APP_LIFE_TAG)) noteAppLife(`${name}: main process: ${text.slice(APP_LIFE_TAG.length)}`)
+  })
+  electronApp
+    .evaluate(({ app, BrowserWindow }, tag) => {
+      const watchWindow = (win) => {
+        const id = win.id
+        win.on("closed", () => console.log(`${tag}window ${id} closed`))
+      }
+      app.on("render-process-gone", (_event, contents, details) => console.log(`${tag}render process gone, reason ${details.reason}, exit code ${details.exitCode}, url ${contents.getURL()}`))
+      app.on("browser-window-created", (_event, win) => watchWindow(win))
+      for (const win of BrowserWindow.getAllWindows()) watchWindow(win)
+    }, APP_LIFE_TAG)
+    .catch((error) => noteAppLife(`${name}: the events of the main process are not watched: ${String(error).split("\n")[0]}`))
 }
 
+// Unit 34A: when the page closes during the click or the wait, the app life
+// log gets the room, the address of the page, and the error, before the
+// error goes on. The log prints after a FATAL only.
 async function reopenRoom(page, room) {
   if (!room || (await currentRoom(page)) === room) return
-  await page.locator(`.x-sidebar-item[data-document-id="${room}"] .x-sidebar-item-title`).click()
-  await page.waitForFunction((want) => new URL(location.href).searchParams.get("room") === want, room, { timeout: SYNC_TIMEOUT_MS }).catch(() => {})
-  await page.locator("#editor-root .milkdown").first().waitFor({ timeout: WINDOW_READY_TIMEOUT_MS })
+  try {
+    await page.locator(`.x-sidebar-item[data-document-id="${room}"] .x-sidebar-item-title`).click()
+    await page.waitForFunction((want) => new URL(location.href).searchParams.get("room") === want, room, { timeout: SYNC_TIMEOUT_MS }).catch(() => {})
+    await page.locator("#editor-root .milkdown").first().waitFor({ timeout: WINDOW_READY_TIMEOUT_MS })
+  } catch (error) {
+    noteAppLife(`reopenRoom(${room}) failed, page url ${page.url()}, page closed ${page.isClosed()}: ${String(error).split("\n")[0]}`)
+    throw error
+  }
 }
 
 // Round 19, I1: `Mod-Shift-p` opens the palette, a typed filter narrows
@@ -3385,9 +3416,16 @@ async function setPageSetupBeforeRestart(page) {
 // background, the key applies the last colour again, and Export writes the
 // spans. The selection is a DOM range on the word, the same as a double
 // click.
+// Unit 34A: the helper waits until the selection of the page is the word and
+// stays the word for 300 ms, for at most 5 seconds, and throws a clear
+// error after that. WHY: ProseMirror reads a selection that a script sets on
+// the next `selectionchange` event. After a cold restart that event can come
+// later than the old fixed wait of 150 ms, and the key `Mod+Shift+H` then saw
+// a caret and coloured the whole block (the flaky row "Colored text:
+// last colour"). The row of the Spelling check waits the same way.
 async function selectWordInEditor(page, word) {
   await page.locator("#editor-root .ProseMirror").first().focus()
-  await page.evaluate((needle) => {
+  const found = await page.evaluate((needle) => {
     const root = document.querySelector("#editor-root .ProseMirror")
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -3398,10 +3436,21 @@ async function selectWordInEditor(page, word) {
       range.setEnd(node, at + needle.length)
       window.getSelection().removeAllRanges()
       window.getSelection().addRange(range)
-      return
+      return true
     }
+    return false
   }, word)
-  await new Promise((resolve) => setTimeout(resolve, 150))
+  const started = Date.now()
+  let stableSince = null
+  let selected = null
+  while (Date.now() - started < 5000) {
+    selected = await page.evaluate(() => window.getSelection()?.toString() ?? null)
+    if (selected === word) stableSince ??= Date.now()
+    else stableSince = null
+    if (stableSince !== null && Date.now() - stableSince >= 300) return
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+  throw new Error(`selectWordInEditor: the selection did not stay "${word}" for 300 ms within 5 s (word found in the document: ${found}, last selection: ${JSON.stringify(selected)}, focus on: ${await describeActiveElement(page)})`)
 }
 
 async function runColorChecks(rows, page) {
@@ -4711,34 +4760,50 @@ async function runRetryNowCheck(rows, page, hub) {
   // Google libraries at startup, so an automatic attempt often reconnected
   // before the click and hid the button. The check counts the failed
   // attempts, and restarts the hub only when the next one is 6.4 s away.
+  // Unit 34A: one automatic attempt can still land between the restart and
+  // the read of the label. Then the label is "Connected" or "Synced" and the
+  // button is hidden, and no click on "Retry now" is possible. That is a race
+  // of the check, not a fault of the app. A round is the stop of the hub,
+  // the count of the failed attempts, the restart, and the read of the label
+  // and the button. A round that raced runs again, at most 3 rounds in all.
+  // The check opens Settings before the hub stops, so the time between the
+  // 6th failed attempt and the restart holds no UI step.
+  const RETRY_ATTEMPTS_BEFORE_RESTART = 6
+  const MAX_ROUNDS = 3
   let failedAttempts = 0
   const onWebSocket = (socket) => {
     if (socket.url().includes(`:${hub.port}`)) socket.on("close", () => (failedAttempts += 1))
   }
-  await stopHubProcess(hub.child)
-  page.on("websocket", onWebSocket)
-  const retryShown = await page
-    .waitForFunction(
-      () => {
-        const button = document.querySelector(".x-connection-retry")
-        return button instanceof HTMLElement && !button.hidden
-      },
-      null,
-      { timeout: SYNC_TIMEOUT_MS },
-    )
-    .then(
-      () => true,
-      () => false,
-    )
-  const stateLabel = (await page.locator(".x-connection-label").textContent()) ?? ""
-  const detail = (await page.locator(".x-connection-detail").textContent()) ?? ""
-  const RETRY_ATTEMPTS_BEFORE_RESTART = 6
-  const attemptsSeen = await waitForCondition(() => failedAttempts >= RETRY_ATTEMPTS_BEFORE_RESTART, 3 * SYNC_TIMEOUT_MS)
-  page.off("websocket", onWebSocket)
-
-  await openConnectionSettings(page)
-  await restartTestHub(hub)
-  const labelBeforeClick = (await page.locator(".x-connection-label").textContent()) ?? ""
+  const runRound = async () => {
+    failedAttempts = 0
+    await openConnectionSettings(page)
+    await stopHubProcess(hub.child)
+    page.on("websocket", onWebSocket)
+    const shown = await page
+      .waitForFunction(
+        () => {
+          const button = document.querySelector(".x-connection-retry")
+          return button instanceof HTMLElement && !button.hidden
+        },
+        null,
+        { timeout: SYNC_TIMEOUT_MS },
+      )
+      .then(
+        () => true,
+        () => false,
+      )
+    const stateLabel = (await page.locator(".x-connection-label").textContent()) ?? ""
+    const detail = (await page.locator(".x-connection-detail").textContent()) ?? ""
+    const attemptsSeen = await waitForCondition(() => failedAttempts >= RETRY_ATTEMPTS_BEFORE_RESTART, 3 * SYNC_TIMEOUT_MS)
+    page.off("websocket", onWebSocket)
+    const failedBeforeRestart = failedAttempts
+    await restartTestHub(hub)
+    const labelAfterRestart = (await page.locator(".x-connection-label").textContent()) ?? ""
+    const buttonHidden = await page.locator(".x-connection-retry").isHidden()
+    // Any label other than "Connecting" and any hidden button is a race: an
+    // automatic attempt reached the new hub first.
+    return { shown, stateLabel, detail, attemptsSeen, failedBeforeRestart, labelAfterRestart, buttonHidden, raced: labelAfterRestart !== "Connecting" || buttonHidden }
+  }
   // Unit 28C: one run on this Mac failed the click with "<select
   // class="x-discovered-hubs"> intercepts pointer events", after the hub
   // discovery found the real hub. The check now scrolls the button into
@@ -4747,7 +4812,6 @@ async function runRetryNowCheck(rows, page, hub) {
   // the button and of the list each time. A list box that covers the button
   // is a real layout bug, so the row fails then and names both boxes.
   const retryButton = page.getByRole("button", { name: "Retry now", exact: true })
-  await retryButton.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => {})
   const readRetryLayout = () =>
     page.evaluate(() => {
       const button = document.querySelector(".x-settings-panel[data-section='hub'] .x-connection-retry")
@@ -4772,9 +4836,10 @@ async function runRetryNowCheck(rows, page, hub) {
   // found hubs sat 9 px below the button), and the click still failed. An
   // automatic attempt reached the restarted hub first and hid the button, so
   // the list moved up under the place of the click. That is a race of the
-  // check, not a layout bug. The check then stops the hub again and tries
-  // once more, at most twice. Any other failure of the click fails the row.
+  // check, not a layout bug. The check then runs another round. Any other
+  // failure of the click fails the row.
   const tryClick = async () => {
+    await retryButton.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => {})
     const start = Date.now()
     let ready = false
     while (Date.now() - start < 5000) {
@@ -4787,34 +4852,41 @@ async function runRetryNowCheck(rows, page, hub) {
         break
       }
     }
-    if (!ready) return { clicked: false, reason: "the button was not the top element at its centre for 5 seconds", raced: false }
+    // Unit 34A: a hidden button or a label other than "Connecting" is a race
+    // here too, whatever the reason that the button was not clear.
+    const hiddenNow = await page.locator(".x-connection-retry").isHidden()
+    const labelNow = (await page.locator(".x-connection-label").textContent()) ?? ""
+    const racedNow = hiddenNow || labelNow !== "Connecting"
+    if (!ready) return { clicked: false, reason: "the button was not the top element at its centre for 5 seconds", raced: racedNow, labelNow, hiddenNow }
     try {
       await retryButton.click({ timeout: 3000 })
-      return { clicked: true, reason: "", raced: false }
+      return { clicked: true, reason: "", raced: false, labelNow, hiddenNow }
     } catch (error) {
       const text = String(error)
       const why = text.split("\n").filter((line) => /intercepts|visible|hidden|detached|stable/.test(line)).slice(0, 2).join(" / ")
-      const hiddenNow = await page.locator(".x-connection-retry").isHidden()
-      const labelNow = (await page.locator(".x-connection-label").textContent()) ?? ""
-      return { clicked: false, reason: `${text.split("\n")[0]} ${why}`.trim(), raced: hiddenNow && labelNow === "Synced" }
+      const hiddenAfterError = await page.locator(".x-connection-retry").isHidden()
+      const labelAfterError = (await page.locator(".x-connection-label").textContent()) ?? ""
+      return { clicked: false, reason: `${text.split("\n")[0]} ${why}`.trim(), raced: hiddenAfterError || labelAfterError !== "Connecting", labelNow: labelAfterError, hiddenNow: hiddenAfterError }
     }
   }
-  const tries = [await tryClick()]
-  for (let round = 0; round < 2 && !tries.at(-1).clicked && tries.at(-1).raced; round += 1) {
-    failedAttempts = 0
-    await stopHubProcess(hub.child)
-    page.on("websocket", onWebSocket)
-    await page.waitForFunction(() => document.querySelector(".x-connection-retry") instanceof HTMLElement && !document.querySelector(".x-connection-retry").hidden, null, { timeout: SYNC_TIMEOUT_MS }).catch(() => {})
-    await waitForCondition(() => failedAttempts >= RETRY_ATTEMPTS_BEFORE_RESTART, 3 * SYNC_TIMEOUT_MS)
-    page.off("websocket", onWebSocket)
-    await openConnectionSettings(page)
-    await restartTestHub(hub)
-    tries.push(await tryClick())
+  const rounds = []
+  const tries = []
+  for (let roundNumber = 0; roundNumber < MAX_ROUNDS; roundNumber += 1) {
+    const round = await runRound()
+    rounds.push(round)
+    if (round.raced) continue
+    const tried = await tryClick()
+    tries.push(tried)
+    if (tried.clicked || !tried.raced) break
   }
+  const finalRound = rounds.at(-1)
+  const { shown: retryShown, stateLabel, detail, attemptsSeen, labelAfterRestart: labelBeforeClick } = finalRound
+  failedAttempts = finalRound.failedBeforeRestart
   const layoutReady = layoutSamples.some((sample) => sample.clear)
   const lastLayout = layoutSamples.at(-1) ?? null
   const coveredBySelect = layoutSamples.some((sample) => sample.overlap)
-  const clickError = tries.at(-1).clicked ? "" : tries.at(-1).reason
+  const lastTry = tries.at(-1) ?? null
+  const clickError = lastTry === null ? `no round reached the click, every one of ${rounds.length} rounds raced` : lastTry.clicked ? "" : lastTry.reason
   const syncedAfter = await waitForConnectionLabel(page, "Synced", SYNC_TIMEOUT_MS)
   const retryHiddenAfter = await page.locator(".x-connection-retry").isHidden()
   // Unit 26A: the hidden "Retry now" button gives the focus to Connect, in
@@ -4837,7 +4909,7 @@ async function runRetryNowCheck(rows, page, hub) {
       syncedAfter &&
       retryHiddenAfter &&
       focusAfterRetry.includes("x-connection-button"),
-    `synced before=${syncedBefore}, "Retry now" shown after the hub stopped=${retryShown}, label="${stateLabel}", explanation="${detail}", failed automatic attempts before the restart=${failedAttempts} (want ${RETRY_ATTEMPTS_BEFORE_RESTART}), label before the click="${labelBeforeClick}", button clear for the click=${layoutReady} after ${layoutSamples.length} reads, list box over the button=${coveredBySelect}, last layout=${JSON.stringify(lastLayout)}, tries of the click=${JSON.stringify(tries)}, click error="${clickError}", synced after restart and click=${syncedAfter}, "Retry now" hidden again=${retryHiddenAfter}, focus after="${focusAfterRetry}"`,
+    `synced before=${syncedBefore}, "Retry now" shown after the hub stopped=${retryShown}, label="${stateLabel}", explanation="${detail}", failed automatic attempts before the restart=${failedAttempts} (want ${RETRY_ATTEMPTS_BEFORE_RESTART}), label before the click="${labelBeforeClick}", button clear for the click=${layoutReady} after ${layoutSamples.length} reads, list box over the button=${coveredBySelect}, last layout=${JSON.stringify(lastLayout)}, rounds=${JSON.stringify(rounds.map((round) => ({ shown: round.shown, failed: round.failedBeforeRestart, labelAfterRestart: round.labelAfterRestart, buttonHidden: round.buttonHidden, raced: round.raced })))}, tries of the click=${JSON.stringify(tries)}, click error="${clickError}", synced after restart and click=${syncedAfter}, "Retry now" hidden again=${retryHiddenAfter}, focus after="${focusAfterRetry}"`,
   )
 }
 
@@ -5895,8 +5967,13 @@ async function runSpellcheckChecks(rows, page, electronApp) {
   let selectedBefore = null
   let settleMs = null
   let selectedAfter = null
+  let first = null
+  // Unit 34A: when the word is still there after 3 seconds, the evidence
+  // shows the paragraph, the selection, and the focus at that time. There is
+  // no retry, so the next failure shows the real case.
+  let lateFacts = ""
   if (menu?.word === "wrongg" && menu.suggestions > 0) {
-    const first = menu.labels[0]
+    first = menu.labels[0]
     const started = Date.now()
     let stableSince = null
     while (Date.now() - started < 3000) {
@@ -5914,12 +5991,28 @@ async function runSpellcheckChecks(rows, page, electronApp) {
       return !text.includes("wrongg") && text.includes(first)
     }, 3000)
     selectedAfter = await page.evaluate(() => window.getSelection()?.toString() ?? null)
+    if (!replaced) {
+      const late = await page.evaluate(() => {
+        const selection = window.getSelection()
+        const range = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null
+        const active = document.activeElement
+        return {
+          paragraph: document.querySelector("#editor-root .ProseMirror > p")?.textContent ?? null,
+          selection: selection?.toString() ?? null,
+          collapsed: selection?.isCollapsed ?? null,
+          anchorText: range?.startContainer.textContent?.slice(0, 80) ?? null,
+          offsets: range ? [range.startOffset, range.endOffset] : null,
+          focus: active ? `${active.tagName.toLowerCase()}.${String(active.className).trim().split(/\s+/).join(".")}` : "(none)",
+        }
+      })
+      lateFacts = `, STILL "wrongg" after 3 s, clicked item ${JSON.stringify(first)}, page state then ${JSON.stringify(late)}`
+    }
   }
   addResult(
     rows,
     "Spelling: a click on the first suggestion replaces the word in the document",
     replaced,
-    `paragraph ${JSON.stringify(await paragraph.textContent())}, selection before the click ${JSON.stringify(selectedBefore)} after ${settleMs} ms of wait, selection after the click ${JSON.stringify(selectedAfter)}`,
+    `paragraph ${JSON.stringify(await paragraph.textContent())}, selection before the click ${JSON.stringify(selectedBefore)} after ${settleMs} ms of wait, selection after the click ${JSON.stringify(selectedAfter)}${lateFacts}`,
   )
 
   const codeLine = page.locator("#editor-root .ProseMirror .cm-content").first()
@@ -5979,6 +6072,8 @@ async function main() {
 
   let hub
   let electronApp
+  // Unit 34A: the first window, for the log of a FATAL.
+  let firstPage = null
   let electronUserDataDir
   let inProcessHubDataDir
   let webAppTlsParent
@@ -6072,6 +6167,7 @@ async function main() {
 
     const consoleErrors = []
     const page = await electronApp.firstWindow()
+    firstPage = page
     page.on("close", () => noteAppLife("first app: the page closed"))
     page.on("crash", () => noteAppLife("first app: the page crashed"))
     page.on("console", (msg) => {
@@ -6193,6 +6289,17 @@ async function main() {
     // like the one of run 4 of 30C, where the page closed after the open
     // file rows.
     print(`App life before the FATAL: ${appLife.length > 0 ? appLife.join(" | ") : "no exit, close, or crash event"}`)
+    // Unit 34A: the address of each page when the page, the context, or the
+    // browser closed under a step. The address of a closed page stays.
+    if (error instanceof Error && error.message.includes("Target page, context or browser has been closed")) {
+      let current = "(no window)"
+      try {
+        current = JSON.stringify(electronApp ? electronApp.windows().map((win) => win.url()) : [])
+      } catch (windowsError) {
+        current = `(not readable: ${String(windowsError).split("\n")[0]})`
+      }
+      print(`Page address at the FATAL: first window ${firstPage ? JSON.stringify(firstPage.url()) : "(none yet)"}, closed ${firstPage ? firstPage.isClosed() : "n/a"}, windows of the current app ${current}`)
+    }
     print(formatTable(rows))
     const passed = rows.filter((row) => row.result === "PASS").length
     const failed = rows.filter((row) => row.result === "FAIL").length + 1

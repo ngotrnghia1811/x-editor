@@ -22,6 +22,10 @@
 // only the trust of that one certificate. The page still runs over TLS, in
 // a secure context, with a real service worker.
 //
+// Unit 34A: one row opens a fresh profile of the web app, in WebKit with the
+// iPad profile and in Chromium, against a hub that holds documents, and
+// checks that the page makes no extra "Untitled" document.
+//
 // Usage: node scripts/verify-ipad-browser.mjs [--skip-build] [--headed]
 // Prints one line per check and a RESULT line. Exit code 1 on a failure.
 import { execFileSync, spawnSync } from "node:child_process"
@@ -33,7 +37,7 @@ import os from "node:os"
 import path from "node:path"
 import tls from "node:tls"
 import { fileURLToPath } from "node:url"
-import { devices, webkit } from "playwright"
+import { chromium, devices, webkit } from "playwright"
 import { startFakeDriveServer } from "./lib/fake-drive-server.mjs"
 import { createRemoteDocuments, editRoom, readRemoteFileRows } from "./lib/remote-documents.mjs"
 
@@ -88,6 +92,15 @@ function tlsHandshake(port, ca) {
   })
 }
 
+// Unit 34A: the documents of the index room of the hub, read as a client
+// does, with no change sent back that matters (an empty edit).
+function readHubDocuments(hubUrl) {
+  let entries = []
+  return editRoom(hubUrl, "__index", (doc) => {
+    entries = [...doc.getMap("documents").entries()].map(([id, entry]) => ({ id, title: entry.get("title") ?? "" }))
+  }).then(() => entries)
+}
+
 function readDocumentText(hubUrl, room) {
   let text = ""
   return editRoom(hubUrl, room, (doc) => {
@@ -124,6 +137,7 @@ async function main() {
   let hub = null
   let fakeDrive = null
   let browser = null
+  let chromiumBrowser = null
   try {
     // 1. The certificate, from the real mkcert with a temporary CAROOT.
     const caroot = path.join(work, "caroot")
@@ -420,6 +434,64 @@ async function main() {
       .then((handle) => handle.jsonValue())
       .catch(() => null)
 
+    // Unit 34A, P12 gap 1: a fresh profile of the web app against a hub that
+    // already holds documents. The hub address is stored before the first
+    // sync client (`web-app-mode.ts`), so the index connects at once, and its
+    // list arrives a moment after the empty local copy. Before this unit the
+    // page made one extra "Untitled" document in that moment, and the hub
+    // kept it. Now the start waits for the index of the hub (3 s at most).
+    // The row runs in WebKit with the iPad profile and in Chromium, with a
+    // fresh context each, and the hub list must have the same documents
+    // before and after.
+    chromiumBrowser = await chromium.launch({ headless: !process.argv.includes("--headed") })
+    const hubBefore = await readHubDocuments(plainHubUrl)
+    const freshStarts = []
+    for (const [name, launcher, profile] of [
+      [`WebKit ${DEVICE}`, browser, devices[DEVICE]],
+      ["Chromium", chromiumBrowser, {}],
+    ]) {
+      const fresh = await launcher.newContext({ ...profile, ignoreHTTPSErrors: true })
+      const freshPage = await fresh.newPage()
+      await freshPage.goto(`${origin}/`, { timeout: TIMEOUT_MS })
+      await freshPage.waitForSelector(".milkdown .ProseMirror", { timeout: TIMEOUT_MS })
+      const arrived = await freshPage
+        .waitForFunction(
+          () => {
+            const titles = [...document.querySelectorAll(".x-sidebar-item-title")].map((node) => node.textContent ?? "")
+            return titles.includes("Written on the Mac") && document.querySelector(".x-connection-label")?.textContent === "Synced" ? titles : null
+          },
+          undefined,
+          { timeout: TIMEOUT_MS, polling: 100 },
+        )
+        .then((handle) => handle.jsonValue())
+        .catch(() => null)
+      // WHY one short wait: no event tells that a document did NOT appear. A
+      // document that the page made by itself reaches the hub within this
+      // time, as the first sync of a new document does.
+      await sleep(1500)
+      const titlesNow = await freshPage.evaluate(() => [...document.querySelectorAll(".x-sidebar-item-title")].map((node) => node.textContent ?? ""))
+      const startRoom = await freshPage.evaluate(() => new URL(location.href).searchParams.get("room"))
+      const hubAfter = await readHubDocuments(plainHubUrl)
+      freshStarts.push({
+        name,
+        arrived: arrived !== null,
+        rows: titlesNow.length,
+        untitledRows: titlesNow.filter((title) => title === "Untitled").length,
+        startRoomOnHub: hubBefore.some((entry) => entry.id === startRoom),
+        hubDocuments: hubAfter.length,
+        newOnHub: hubAfter.filter((entry) => !hubBefore.some((before) => before.id === entry.id)).map((entry) => entry.title),
+      })
+      await fresh.close()
+    }
+    const untitledOnHub = hubBefore.filter((entry) => entry.title === "Untitled").length
+    add(
+      "A fresh profile of the web app against a hub that holds documents makes no extra Untitled document: the list shows the documents of the hub only, the start document is one of them, and the hub gets no new document (WebKit iPad and Chromium)",
+      hubBefore.length >= 2 &&
+        freshStarts.length === 2 &&
+        freshStarts.every((fact) => fact.arrived && fact.rows === hubBefore.length && fact.untitledRows === untitledOnHub && fact.startRoomOnHub && fact.hubDocuments === hubBefore.length && fact.newOnHub.length === 0),
+      `hub before ${JSON.stringify(hubBefore.map((entry) => entry.title))}, fresh starts ${JSON.stringify(freshStarts)}`,
+    )
+
     const errorsBeforeStop = [...consoleErrors]
     const failedBeforeStop = [...failedResponses]
 
@@ -480,6 +552,7 @@ async function main() {
     )
     await context.close()
   } finally {
+    await chromiumBrowser?.close().catch(() => {})
     await browser?.close().catch(() => {})
     await hub?.close().catch(() => {})
     await fakeDrive?.close().catch(() => {})

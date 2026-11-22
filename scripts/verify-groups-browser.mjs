@@ -16,8 +16,10 @@
 // the palette on the second page (one note, the same id), the "Daily"
 // template text, Unit 28A: a drag of a group header with its drop line, the
 // confirmation dialog of a group delete (Escape keeps the group, "Delete
-// group" keeps every document), the same dialog from the palette, and no
-// console error.
+// group" keeps every document), the same dialog from the palette, Unit 34A:
+// the computed style of the five sidebar highlights (pinned bar, open row,
+// folded group with the open document, drop ring, group drag line) in three
+// themes, and no console error.
 // WebKit rows, iPad Pro 11 profile over https: the groups of the hub, the
 // group actions with no hover, a move by a tap on the row action, the same
 // daily note, a template fill, and no console error.
@@ -203,6 +205,45 @@ async function openPaletteAndRun(page, text, { tap = false, pick } = {}) {
     await page.keyboard.press("Enter")
   }
   return { label, labels }
+}
+
+// Unit 34A: the box shadows of a computed style, as numbers. Chromium writes
+// each one as "rgb(30, 111, 217) 5px 0px 0px 0px inset".
+function parseShadows(text) {
+  const pattern = /(rgba?\([^)]*\)|color\([^)]*\))\s+(-?[\d.]+)px\s+(-?[\d.]+)px\s+(-?[\d.]+)px\s+(-?[\d.]+)px(\s+inset)?/g
+  return [...text.matchAll(pattern)].map((match) => ({ color: match[1], x: Number(match[2]), y: Number(match[3]), blur: Number(match[4]), spread: Number(match[5]), inset: match[6] !== undefined }))
+}
+
+// The alpha of a computed colour. `color-mix` gives "color(srgb 0.1 0.4 0.8 / 0.22)".
+function alphaOf(color) {
+  const slash = /\/\s*([\d.]+)(%?)\s*\)/.exec(color)
+  if (slash) return Number(slash[1]) / (slash[2] === "%" ? 100 : 1)
+  const comma = /^rgba\([^)]*,\s*([\d.]+)\)$/.exec(color)
+  if (comma) return Number(comma[1])
+  return color === "transparent" ? 0 : 1
+}
+
+// The look of the first element that matches: its shadows, its background
+// alpha, its height, and the accent colour of the theme as a computed colour.
+function lookOf(page, selector) {
+  return page.evaluate((query) => {
+    const element = document.querySelector(query)
+    if (!element) return null
+    const style = getComputedStyle(element)
+    const probe = document.createElement("span")
+    probe.style.color = "var(--x-accent-color)"
+    document.body.append(probe)
+    const accent = getComputedStyle(probe).color
+    probe.remove()
+    const sidebar = document.querySelector(".x-sidebar")
+    return {
+      shadow: style.boxShadow,
+      background: style.backgroundColor,
+      height: element.getBoundingClientRect().height,
+      accent,
+      surface: sidebar ? getComputedStyle(sidebar).backgroundColor : "",
+    }
+  }, selector)
 }
 
 // The formats of the open document, read from the editor DOM.
@@ -619,6 +660,8 @@ async function main() {
         dropLine[0].name === "Personal" &&
         dropLine[0].before &&
         dropLine[0].shadow !== "none" &&
+        // Unit 34A: the line is 5 px thick.
+        parseShadows(dropLine[0].shadow)[0]?.y === 5 &&
         JSON.stringify(afterDrag) === JSON.stringify(["Later", "Personal", "Work"]) &&
         linesAfterDrop === 0 &&
         dragOnB !== null &&
@@ -693,6 +736,138 @@ async function main() {
       'Unit 28A: the palette command "Delete group: <name>" opens the same dialog, and Cancel keeps the group and puts the focus back in the document',
       fromPalette.shown && fromPalette.title === 'Delete the group "Later"?' && fromPalette.focus === "Cancel" && laterKept && focusAfterCancel.includes("ProseMirror"),
       `dialog ${JSON.stringify(fromPalette)}, Later kept=${laterKept}, focus "${focusAfterCancel}"`,
+    )
+    // 14. Unit 34A: the highlights of the sidebar are thicker. Each state
+    // reads its computed style from the real page, so a CSS change that
+    // brings a thin bar back fails here. The three themes are the default
+    // (light), Solarized dark, and High contrast. The screenshots go to
+    // `outDir`: the pinned row, the open row, and the ring of a drag in one,
+    // and the folded group that holds the open document in the other.
+    const bar5 = (look) => {
+      const shadows = look ? parseShadows(look.shadow) : []
+      return shadows.length === 1 && shadows[0].inset && shadows[0].x === 5 && shadows[0].y === 0 && shadows[0].blur === 0 && shadows[0].spread === 0
+    }
+    const noShadow = (look) => look !== null && parseShadows(look.shadow).length === 0
+    const setTheme = async (theme) => {
+      await page.locator('.x-toolbar-select[aria-label="Document theme"]').selectOption(theme)
+      await page.waitForFunction((want) => document.documentElement.dataset.xTheme === want, theme, { timeout: 5000 })
+    }
+    const sidebarShot = (name) => page.locator(".x-sidebar").screenshot({ path: path.join(outDir, name) })
+    // Hold a drag of a row over the group "Later" to read its ring, and
+    // drop the row on Ungrouped, where it is already, so nothing moves.
+    // WHY a second move to the same point: Playwright sends `dragenter` on
+    // the first move onto an element and `dragover` only on the next move,
+    // and the class `is-drop-target` comes from `dragover`.
+    const holdRing = async (shotName) => {
+      await rowLocator(page, gamma).scrollIntoViewIfNeeded()
+      // WHY the centre of the row, as `dragTo` does: a drag that starts on
+      // the title button does not start in Chromium.
+      const from = await rowLocator(page, gamma).boundingBox()
+      const to = await sectionLocator(page, "Later").locator(".x-sidebar-section-header").boundingBox()
+      const home = await page.locator(".x-sidebar-section.is-ungrouped > .x-sidebar-section-header").boundingBox()
+      await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
+      await page.mouse.down()
+      await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 10 })
+      await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2)
+      const ring = await waitUntil(() => lookOf(page, ".x-sidebar-section.is-drop-target"), 3000)
+      await sidebarShot(shotName)
+      await page.mouse.move(home.x + home.width / 2, home.y + home.height / 2, { steps: 10 })
+      await page.mouse.move(home.x + home.width / 2, home.y + home.height / 2)
+      await page.mouse.up()
+      await sleep(150)
+      return ring
+    }
+    const themes34a = [
+      ["light", "default"],
+      ["dark", "solarized-dark"],
+      ["high-contrast", "high-contrast"],
+    ]
+    await openRoomFromSidebar(page, alpha)
+    await rowLocator(page, alpha).locator(".x-sidebar-item-pin").click()
+    const openAndPinned = await lookOf(page, `.x-sidebar-item.is-current.is-pinned[data-document-id="${alpha}"]`)
+    await openRoomFromSidebar(page, beta)
+    const plainRow = await lookOf(page, ".x-sidebar-item:not(.is-current):not(.is-pinned)")
+    const looks = {}
+    for (const [name, theme] of themes34a) {
+      await setTheme(theme)
+      looks[name] = {
+        pinned: await lookOf(page, `.x-sidebar-item.is-pinned:not(.is-current)[data-document-id="${alpha}"]`),
+        open: await lookOf(page, `.x-sidebar-item.is-current:not(.is-pinned)[data-document-id="${beta}"]`),
+        ring: await holdRing(`sidebar-${name}.png`),
+      }
+    }
+    await setTheme("default")
+    const lightLook = looks["light"]
+    add(
+      "Unit 34A: in the default theme the pinned row has an inset accent bar of 5 px, the open row has the same bar and a tint of about 22 percent, a row that is open and pinned has one bar of 5 px and not two, a plain row has none, and the drop ring of a group during a row drag is 4 px with a tint of about 24 percent",
+      bar5(lightLook.pinned) &&
+        alphaOf(lightLook.pinned.background) === 0 &&
+        bar5(lightLook.open) &&
+        Math.abs(alphaOf(lightLook.open.background) - 0.22) < 0.02 &&
+        bar5(openAndPinned) &&
+        Math.abs(alphaOf(openAndPinned.background) - 0.22) < 0.02 &&
+        noShadow(plainRow) &&
+        alphaOf(plainRow.background) === 0 &&
+        lightLook.ring !== null &&
+        parseShadows(lightLook.ring.shadow).length === 1 &&
+        JSON.stringify(parseShadows(lightLook.ring.shadow).map((s) => [s.inset, s.x, s.y, s.blur, s.spread])) === JSON.stringify([[true, 0, 0, 0, 4]]) &&
+        Math.abs(alphaOf(lightLook.ring.background) - 0.24) < 0.02,
+      `pinned ${JSON.stringify(lightLook.pinned)}, open ${JSON.stringify(lightLook.open)}, open and pinned ${JSON.stringify(openAndPinned)}, plain ${JSON.stringify(plainRow)}, ring ${JSON.stringify(lightLook.ring)}`,
+    )
+
+    // The folded group that holds the open document gets the bar, an open
+    // group and a folded group with no open document do not, and the header
+    // keeps its height.
+    await openPaletteAndRun(page, "Move to group: Personal")
+    await waitUntil(async () => (sectionByName(await sidebarFacts(page), "Personal")?.rows.includes(beta) ? true : null), 5000)
+    const personalToggle = sectionLocator(page, "Personal").locator(".x-sidebar-section-toggle")
+    const laterToggle = sectionLocator(page, "Later").locator(".x-sidebar-section-toggle")
+    const openGroupHolds = await lookOf(page, ".x-sidebar-section.is-group:not(.is-folded) > .x-sidebar-section-header")
+    await personalToggle.click()
+    await laterToggle.click()
+    const foldedLooks = {}
+    for (const [name, theme] of [...themes34a].reverse()) {
+      await setTheme(theme)
+      foldedLooks[name] = await lookOf(page, ".x-sidebar-section.is-folded.has-current > .x-sidebar-section-header")
+      await sidebarShot(`sidebar-${name}-folded.png`)
+    }
+    const foldedNoDoc = await lookOf(page, ".x-sidebar-section.is-folded:not(.has-current) > .x-sidebar-section-header")
+    await personalToggle.click()
+    await laterToggle.click()
+    const openGroupAfter = await lookOf(page, ".x-sidebar-section.is-group:not(.is-folded) > .x-sidebar-section-header")
+    await openPaletteAndRun(page, "Move out of group")
+    await rowLocator(page, alpha).locator(".x-sidebar-item-pin").click()
+    const lightFolded = foldedLooks["light"]
+    add(
+      "Unit 34A: a folded group that holds the open document has an inset accent bar of 5 px on its header, an open group and a folded group with no open document have none, and the header keeps its height",
+      bar5(lightFolded) &&
+        noShadow(openGroupHolds) &&
+        noShadow(openGroupAfter) &&
+        noShadow(foldedNoDoc) &&
+        lightFolded.height === foldedNoDoc.height,
+      `folded ${JSON.stringify(lightFolded)}, folded with no document ${JSON.stringify(foldedNoDoc)}, open group ${JSON.stringify(openGroupHolds)}`,
+    )
+    // In each theme the bar and the ring use the accent colour, which is
+    // not the colour of the sidebar, and the tint shows.
+    const themeFacts = themes34a.map(([name]) => {
+      const set = looks[name]
+      const bars = [set.pinned, set.open, foldedLooks[name]].map((look) => parseShadows(look?.shadow ?? "")[0]?.color)
+      const ringColor = parseShadows(set.ring?.shadow ?? "")[0]?.color
+      const accent = set.pinned?.accent
+      return {
+        name,
+        accent,
+        surface: set.pinned?.surface,
+        bars,
+        ringColor,
+        tint: alphaOf(set.open?.background ?? ""),
+        ok: Boolean(accent) && bars.every((color) => color === accent) && ringColor === accent && accent !== set.pinned?.surface && alphaOf(set.open?.background ?? "") > 0.15 && alphaOf(set.ring?.background ?? "") > 0.18,
+      }
+    })
+    add(
+      "Unit 34A: in the default, Solarized dark, and High contrast themes the bars and the ring use the accent colour of the theme, which differs from the colour of the sidebar, and the tint of the open row shows",
+      themeFacts.every((fact) => fact.ok),
+      JSON.stringify(themeFacts),
     )
     add("No console error in the two Chromium pages", consoleErrors.length === 0, consoleErrors.length === 0 ? "none" : JSON.stringify(consoleErrors))
     await contextA.close()
