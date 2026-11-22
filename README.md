@@ -305,6 +305,12 @@ machine and the iPad.
 - ✕ asks first, in a dialog that names the group and the number of its documents. **Cancel** has the focus, and Escape keeps the group. **Delete group** removes the group, and its documents go to **Ungrouped**. No document is deleted.
 - **Move** under a document opens a list of the places: **Ungrouped**, each group, and **Templates**. You can also drag a document onto a group header.
 - A pinned document shows in **Pinned** only, with the name of its group. **Unpin** puts it back in its group.
+- The list uses the accent color of the theme to mark five states. Each mark is thick enough to see in every theme.
+  - A pinned document has a bar of 5 px on its left edge.
+  - The open document has the same bar and a stronger tint.
+  - A folded group that holds the open document has the bar on its header.
+  - A group shows a ring of 4 px while you drag a document onto it.
+  - A line of 5 px shows where a dragged group lands.
 - The collapse of a group belongs to this machine. It stays after a restart.
 - A new document goes to **Ungrouped**.
 
@@ -624,7 +630,9 @@ heading, `- ` for a list, `> ` for a quote, or `**text**` for bold.
 - Drive compaction assumes that one hub writes to Drive at a time.
 - The macOS app is not signed or notarized. The Ubuntu AppImage is not signed.
 - No auto-update. Use `pnpm install-fleet`, or build again.
-- A new machine adds one empty `Untitled` document to the shared list at its first start.
+- A new desktop machine adds one empty `Untitled` document to the shared list at its first start. It has no hub address yet.
+  - The iPad web app adds no `Untitled` document when the hub has documents. It waits up to 3 seconds for the list of the hub before it makes a first document.
+  - A hub that stays silent for 3 seconds, or a hub with no documents, still gives the first `Untitled` document.
 - The version history needs a connection to the hub. A restore changes the text of the document only. The title stays, unless the title comes from the first heading. The theme stays.
 - The **Linked from** panel lists the documents that this machine has in its offline copy. A document that the offline copy did not read yet shows after its first read.
 - A link keeps the title of the time you inserted it. A rename of the target does not change the link text.
@@ -636,7 +644,7 @@ heading, `- ` for a list, `> ` for a quote, or `**text**` for bold.
 - A fold finds its block again by the text of the block and its place among the blocks with the same text. A fold of a heading that another machine renamed opens.
 - The title of a toggle block is plain text, with no bold, link, or other format.
 - An older build of the app does not know the toggle block. Update every machine and reload the iPad web app before you use toggle blocks.
-- A Markdown file that opens on a new machine with no document also leaves the empty `Untitled` document of the first start.
+- A Markdown file that opens on a new desktop machine with no document also leaves the empty `Untitled` document of the first start.
 - On Ubuntu, the spellcheck needs one download of the dictionary from Google. With no network at the first use, the red lines show after the next start with a network.
 - The print sheet of a browser can add its own header and footer. Turn them off in the print sheet.
 - GitHub and other tools with no HTML show colored text as plain text.

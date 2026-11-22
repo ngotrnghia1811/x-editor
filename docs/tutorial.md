@@ -104,7 +104,7 @@ through the Files table.
 ## 5. Pin a document
 
 Click **Pin** under a document in the list. The document moves to the top,
-with a bar on its left edge. Click **Unpin** to put it back in time order.
+with a bar of 5 px on its left edge. Click **Unpin** to put it back in time order.
 The pin syncs to every machine.
 
 ![A pinned document at the top of the list](images/sidebar-pinned.png)
@@ -248,8 +248,11 @@ on the other at once, with the cursor of the other machine and its name.
 
 ![The second machine with the same document and the cursor of the first machine](images/second-machine.png)
 
-The second machine adds one empty `Untitled` document at its first start.
-Delete it if you do not need it.
+A second desktop machine adds one empty `Untitled` document at its first
+start. It has no hub address yet. Delete it if you do not need it.
+
+The iPad web app adds no `Untitled` document when the hub has documents. At
+its first start it waits up to 3 seconds for the list of the hub.
 
 The desktop app also lists the hubs that it finds on the network, above
 the address field. A click on a found hub only fills the field. Click
@@ -488,6 +491,8 @@ group at most.
 - **Pinned**, **Templates**, and **Ungrouped** keep their places. A drag moves only the custom groups.
 - The palette command **Delete group: <name>** opens the same dialog.
 - A pinned document shows in **Pinned** only. **Unpin** puts it back in its group.
+- The open document has a tinted row and a bar of 5 px on its left edge. A folded group that holds the open document shows the same bar on its header.
+- While you drag a document onto a group, the group shows a ring of 4 px. While you drag a group, a line of 5 px shows where it lands.
 - The groups sync to every machine and the iPad. The collapse of a group belongs to this machine.
 - On the iPad, tap **Move**, then tap a group. The buttons of a group header always show there. Use ↑ and ↓ to reorder the groups.
 - With the keyboard, press Tab to reach a group header and its buttons, and press Enter. `Mod+P` has **New group**, **Move to group: <name>**, **Move out of group**, and the other group commands.

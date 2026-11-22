@@ -333,6 +333,11 @@
   - Upload path: the iPad has no Google login. It sends each file to the hub on 17018, and the desktop main process uploads it with its own Drive client of Decision 10: the same folder `x-editor files`, the same limit of 100 MB, and the same row in the `__files` room, with the machine name `iPad`. Download and the inline images go through the same client and its cache (`packages/desktop/src/main/web-app/hub-file-routes.ts`).
   - Unit 27A, 2026-10-06, Remove on the iPad: `POST /files/remove/<id>` and `POST /files/restore/<id>` of the hub move the Drive file to the Drive trash and back, through the same client. The Undo of the iPad restores the file from the Drive trash, the same as the desktop. WHY not a request held back until the toast ends: Safari can stop a Home Screen app at any time, and a held request then never runs.
   - Unit 27A, 2026-10-06: `scripts/ipad-cert.mjs` refuses a CAROOT inside the repository, so the CA key cannot reach a commit. The CA stays in `~/Library/Application Support/mkcert` on this Mac (user choice).
+  - Amendment, 2026-11-22 (Unit 34A, user choice "Fix 1 and 2" of sync gap 1): the start of the page waits for the index of the hub before it makes a first document.
+    - The rule: the local list is empty, a hub address is set, and the index connection is `connecting` or `connected`. Then the start waits for `synced`, for 3 s at most, reads the list again, and makes a new document only when the list is still empty (`workspace/start-wait.ts`, `resolveStartRoom`).
+    - WHY: the web app stores the hub address before the first sync client exists, so the index connects at once. A fresh profile has an empty local copy, and the list of the hub arrives a moment after the first read. The page made one extra `Untitled` document in that moment, and the hub kept it.
+    - A silent hub holds the start for 3 s at most. A desktop app on a new machine has no hub address at its first start, so it does not wait, and its first `Untitled` document stays by design (Decision 18, Consequences).
+    - `scripts/verify-ipad-browser.mjs` has a row for it in WebKit with the iPad profile and in Chromium.
 - **Reasons:**
   - The user asked for an iPad option that connects only on the home Wi-Fi, works offline away from home, and syncs later. A Home Screen web app does all of this with no Apple account.
   - The iPad cannot trust the TLS listener before it has the CA, so the first step uses plain HTTP on the port that already exists. The CA certificate is public, so plain HTTP exposes no secret.
@@ -596,7 +601,7 @@
   - Hunspell in JavaScript in the page: a new dependency, and red lines that Chromium does not draw.
 - **Consequences:**
   - A file that changed becomes a new document. An old copy stays in the list until the user deletes it.
-  - A Markdown file that opens at the first start of a new profile also leaves the empty `Untitled` document of that start.
+  - A Markdown file that opens at the first start of a new desktop profile also leaves the empty `Untitled` document of that start. The desktop app has no hub address then, so it does not wait for a hub (Decision 11, amendment of Unit 34A).
   - On Linux, the first use of a language makes one request to a Google address for its dictionary.
   - The print shows dark text on white in every theme, and code with no token colour.
   - The launch probe of `install-fleet` and `verify-appimage` listens only after the first load, so the Electron errors of the initial empty document do not count.
