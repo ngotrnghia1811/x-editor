@@ -2,10 +2,11 @@ import * as Y from "yjs"
 import { createSyncClient, type SyncClient } from "@x-editor/sync"
 import { INDEX_ROOM_NAME } from "../collab/room"
 import { UNTITLED } from "./derive-title"
-import { createGroupEntry, deleteGroupEntry, GROUPS_MAP_NAME, listGroups, moveGroupEntry, renameGroupEntry, type GroupsMap, type GroupSummary } from "./document-groups"
-import { isDailyDate, isGroupId } from "./index-fields"
+import type { ColorName } from "../markdown/color-logic"
+import { createGroupEntry, deleteGroupEntry, GROUPS_MAP_NAME, listGroups, moveGroupEntry, renameGroupEntry, setGroupColorTagEntry, type GroupsMap, type GroupSummary } from "./document-groups"
+import { isColorTag, isDailyDate, isGroupId } from "./index-fields"
 
-export { isDailyDate, isGroupId }
+export { isColorTag, isDailyDate, isGroupId }
 
 // Section 2.2 of the brief: the document index is its own Yjs document, in
 // the reserved `__index` room, holding one `documents` map keyed by
@@ -49,6 +50,11 @@ export interface DocumentSummary {
   // a day is the entry with this field, not the entry with the title, so a
   // rename never makes a second note for the same day.
   dailyDate?: string
+  // Unit 34B: the color tag of the row, one of the 9 color names. Absent for
+  // a document with no tag. The sidebar tints the row with it. The field
+  // lives in the synced index entry, so a tag reaches every machine and the
+  // iPad. An older build reads named fields only, so it ignores this one.
+  colorTag?: ColorName
 }
 
 // Unit 27C: the most former ids that one entry keeps. WHY a limit: each
@@ -70,6 +76,7 @@ function readSummary(id: string, entry: DocumentEntry): DocumentSummary {
   const updatedAt = entry.get("updatedAt")
   const groupId = entry.get("groupId")
   const dailyDate = entry.get("dailyDate")
+  const colorTag = entry.get("colorTag")
   return {
     id,
     title: typeof title === "string" && title.length > 0 ? title : UNTITLED,
@@ -83,6 +90,7 @@ function readSummary(id: string, entry: DocumentEntry): DocumentSummary {
     ...(isGroupId(groupId) ? { groupId } : {}),
     ...(entry.get("template") === true ? { template: true } : {}),
     ...(isDailyDate(dailyDate) ? { dailyDate } : {}),
+    ...(isColorTag(colorTag) ? { colorTag } : {}),
   }
 }
 
@@ -194,6 +202,25 @@ export function setDocumentTemplateEntry(documents: DocumentsMap, id: string, te
   return true
 }
 
+// Unit 34B: sets or clears the color tag of one document. The same rules as
+// the pin: no `updatedAt` change, a delete for "no tag", and `false` when
+// nothing changed. A name that is not one of the 9 colors changes nothing.
+// WHY a per-field `set` on the entry: an older build that renames the same
+// document writes its own fields only, so the tag stays.
+export function setDocumentColorTagEntry(documents: DocumentsMap, id: string, color: ColorName | null): boolean {
+  const entry = documents.get(id)
+  if (!entry) return false
+  const now = entry.get("colorTag")
+  if (color === null) {
+    if (now === undefined) return false
+    entry.delete("colorTag")
+    return true
+  }
+  if (!isColorTag(color) || now === color) return false
+  entry.set("colorTag", color)
+  return true
+}
+
 // Unit 27D: puts one document into a custom group, or into no group with
 // `groupId` null. The group keeps no list of its documents. Each entry
 // names its group, so a document is in one group at most, and two machines
@@ -270,6 +297,8 @@ export function restoreDocumentEntry(
   if (isGroupId(snapshot.groupId) && hasGroup(snapshot.groupId)) entry.set("groupId", snapshot.groupId)
   if (snapshot.template === true) entry.set("template", true)
   if (isDailyDate(snapshot.dailyDate)) entry.set("dailyDate", snapshot.dailyDate)
+  // Unit 34B: the color tag stays.
+  if (isColorTag(snapshot.colorTag)) entry.set("colorTag", snapshot.colorTag)
   documents.set(id, entry)
   return id
 }
@@ -391,6 +420,10 @@ export interface DocumentIndexClient {
   // Unit 27D: the template mark, the group of a document, and the groups.
   setDocumentTemplate(id: string, template: boolean): boolean
   setDocumentGroup(id: string, groupId: string | null): boolean
+  // Unit 34B: the color tag of a document and of a custom group, or null for
+  // no tag.
+  setDocumentColorTag(id: string, color: ColorName | null): boolean
+  setGroupColorTag(id: string, color: ColorName | null): boolean
   createGroup(name: string): string | null
   renameGroup(id: string, name: string): boolean
   deleteGroup(id: string): boolean
@@ -486,6 +519,14 @@ export function createDocumentIndexClient(): DocumentIndexClient {
       // deleted does nothing.
       if (groupId !== null && !groups.has(groupId)) return false
       return setDocumentGroupEntry(documents, id, groupId)
+    },
+
+    setDocumentColorTag(id, color) {
+      return setDocumentColorTagEntry(documents, id, color)
+    },
+
+    setGroupColorTag(id, color) {
+      return setGroupColorTagEntry(groups, id, color)
     },
 
     createGroup(name) {

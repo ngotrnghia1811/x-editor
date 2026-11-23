@@ -112,10 +112,15 @@
   align-items: center;
   gap: 0.15rem;
   min-height: 1.7rem;
-  padding: 0.15rem 0.3rem 0.15rem 0.5rem;
+  padding: 0.15rem 0.3rem 0.15rem 0.75rem;
   color: var(--x-chrome-muted-color, #666666);
   font-size: 0.75rem;
   font-weight: 600;
+  /* Unit 34B: a long press on a header opens its menu, so a header takes no
+     callout and no text selection. The rename field below sets its own. */
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .x-sidebar-section-title {
@@ -163,12 +168,12 @@
 
 /* A collapsed group that holds the open document says so with the accent
    colour, because its row does not show. Unit 34A: the header also gets an
-   accent bar of 5 px on its left edge, the same bar as the open row. WHY an
-   inset shadow: it adds no border, so the header keeps its size. The
-   `is-folded` part keeps the bar off an open group, where the row itself
-   shows the open document. */
+   accent bar on its left edge, the same bar as the open row. Unit 34B: the
+   bar is 8 px thick (1.5 times the 5 px of Unit 34A). WHY an inset shadow: it
+   adds no border, so the header keeps its size. The `is-folded` part keeps
+   the bar off an open group, where the row itself shows the open document. */
 .x-sidebar-section.is-folded.has-current > .x-sidebar-section-header {
-  box-shadow: inset 5px 0 0 var(--x-accent-color, #1e6fd9);
+  box-shadow: inset 8px 0 0 var(--x-accent-color, #1e6fd9);
 }
 
 .x-sidebar-section.has-current .x-sidebar-section-toggle {
@@ -222,10 +227,12 @@
     position: relative;
   }
 
+  /* Unit 34B: the "..." button keeps the right end, so the icons end to the
+     left of it. */
   .x-sidebar-group-actions {
     position: absolute;
     top: 50%;
-    right: 0.3rem;
+    right: 2.1rem;
     transform: translateY(-50%);
     background: var(--x-surface-color, #ffffff);
   }
@@ -233,17 +240,24 @@
   .x-sidebar-section-header:not(:hover):not(:focus-within) .x-sidebar-group-actions {
     opacity: 0;
   }
+
+  /* Unit 34B: on a tinted header the icons keep the look of the header, so
+     the tint goes over the plain background of the icons. */
+  .x-sidebar-section-header[data-tint] .x-sidebar-group-actions {
+    background-image: linear-gradient(var(--x-row-tint), var(--x-row-tint));
+  }
 }
 
 /* Unit 28A: the drag of a group header. A line in the accent colour shows
    where the group lands, above or below the group under the pointer.
-   Unit 34A: the line is 5 px thick, so it shows in every theme. */
+   Unit 34A: the line is 5 px thick. Unit 34B: 8 px, so it shows in every
+   theme. */
 .x-sidebar-section.is-group-drop-before {
-  box-shadow: inset 0 5px 0 var(--x-accent-color, #1e6fd9);
+  box-shadow: inset 0 8px 0 var(--x-accent-color, #1e6fd9);
 }
 
 .x-sidebar-section.is-group-drop-after {
-  box-shadow: inset 0 -5px 0 var(--x-accent-color, #1e6fd9);
+  box-shadow: inset 0 -8px 0 var(--x-accent-color, #1e6fd9);
 }
 
 .x-sidebar-section.is-group .x-sidebar-section-header[draggable="true"] {
@@ -255,12 +269,12 @@
 }
 
 /* A drag of a row over a section that takes it. Unit 34A: the ring is 4 px
-   thick and the tint is stronger. The first `background` is the fallback
-   for a browser with no `color-mix`. */
+   thick and the tint is stronger. Unit 34B: the ring is 6 px thick. The
+   first `background` is the fallback for a browser with no `color-mix`. */
 .x-sidebar-section.is-drop-target {
   background: var(--x-chrome-selected-color, rgba(30, 111, 217, 0.12));
   background: color-mix(in srgb, var(--x-accent-color, #1e6fd9) 24%, transparent);
-  box-shadow: inset 0 0 0 4px var(--x-accent-color, #1e6fd9);
+  box-shadow: inset 0 0 0 6px var(--x-accent-color, #1e6fd9);
 }
 
 .x-sidebar-item.is-dragging {
@@ -286,35 +300,62 @@
   background: var(--x-chrome-hover-color, rgba(0, 0, 0, 0.06));
 }
 
-/* v1.0: the title takes the whole first line of a row, and the time and
-   the Pin, Rename, and Delete buttons go on a second line. Before, the
-   four items shared one line, and at the default sidebar width of 240
-   pixels the title showed only two or three letters. */
+/* Unit 34B: one line for each row: the title, the time, and the "..." button
+   (the actions are in the menu). Before, the time and the buttons went on a
+   second line. The left padding of 0.75rem keeps the text off the bar of 8 px
+   of a pinned row and of the open row. A long press on a row opens its menu,
+   so a row takes no callout and no text selection (the editor keeps its own,
+   because this rule is for the row only). */
 .x-sidebar-item {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 0.1rem 0.3rem;
-  padding: 0.4rem 0.5rem;
+  padding: 0.3rem 0.3rem 0.3rem 0.75rem;
   border-bottom: 1px solid var(--x-chrome-hover-color, rgba(0, 0, 0, 0.06));
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
-/* Unit 34A: the open document has a stronger tint and an accent bar of 5 px
-   on its left edge. The first `background` is the fallback for a browser
-   with no `color-mix`. WHY the same shadow as a pinned row: a row that is
-   open and pinned has one bar and not two, because the later rule replaces
-   the shadow of the earlier one and does not add to it. */
+/* Unit 34B: the color tag of a document, or of its group (Q-A 6.5). The
+   color comes from `--x-row-tint`, set by `sidebar.ts` to one of the nine
+   `--x-color-bg-<name>` of `markdown/colors.css`. The tag of the document
+   wins over the tag of the group, because the row gets its own color only. */
+.x-sidebar-item[data-tint],
+.x-sidebar-section-header[data-tint] {
+  background-color: var(--x-row-tint);
+}
+
+/* Unit 34A: the open document has a stronger tint and an accent bar on its
+   left edge. Unit 34B: the tint is 33% and the bar is 8 px thick (1.5 times).
+   The first `background` is the fallback for a browser with no `color-mix`.
+   WHY the same shadow as a pinned row: a row that is open and pinned has one
+   bar and not two, because the later rule replaces the shadow of the earlier
+   one and does not add to it. */
 .x-sidebar-item.is-current {
   background: var(--x-chrome-selected-color, rgba(30, 111, 217, 0.12));
-  background: color-mix(in srgb, var(--x-accent-color, #1e6fd9) 22%, transparent);
-  box-shadow: inset 5px 0 0 var(--x-accent-color, #1e6fd9);
+  background: color-mix(in srgb, var(--x-accent-color, #1e6fd9) 33%, transparent);
+  box-shadow: inset 8px 0 0 var(--x-accent-color, #1e6fd9);
+}
+
+/* Unit 34B: an open row with a color tag. WHY no accent tint over the tag
+   tint: two tints over each other give the text of nord, gruvbox-dark, and
+   high-contrast-dark less than 4.5:1 (2.92:1 at the lowest, measured by
+   `tests/sidebar-tint-css.test.ts`). So the box keeps the color of the tag,
+   and the open state shows as the bar of 8 px and a ring of 2 px in the
+   accent color. */
+.x-sidebar-item.is-current[data-tint] {
+  background: var(--x-row-tint);
+  box-shadow:
+    inset 8px 0 0 var(--x-accent-color, #1e6fd9),
+    inset 0 0 0 2px var(--x-accent-color, #1e6fd9);
 }
 
 /* Unit 24A, O2: a pinned row has an accent bar on its left edge. The
-   "Unpin" text of its button names the state for a screen reader. Unit
-   34A: the bar is 5 px thick. */
+   "Unpin" item of its menu names the state for a screen reader. Unit 34A: the
+   bar is 5 px thick. Unit 34B: 8 px. */
 .x-sidebar-item.is-pinned {
-  box-shadow: inset 5px 0 0 var(--x-accent-color, #1e6fd9);
+  box-shadow: inset 8px 0 0 var(--x-accent-color, #1e6fd9);
 }
 
 /* In the Files view no row shows as the open one (`files/files.css`), so
@@ -323,8 +364,7 @@
   box-shadow: none;
 }
 
-/* Unit 27D: the title and the time share the first line, and the actions
-   take the second line (`.x-sidebar-item-actions`). */
+/* Unit 27D: the title and the time share the line. */
 .x-sidebar-item-title {
   flex: 1 1 0;
   min-width: 0;
@@ -343,8 +383,11 @@
 /* Round 20, C1 item 1: the inline rename field (`sidebar.ts`). It takes
    the place of the row title while a rename is in progress. */
 .x-sidebar-rename-input {
-  /* Unit 27D: on the first line, beside the time. */
+  /* Unit 27D: on the line of the row, beside the time. */
   flex: 1 1 0;
+  /* Unit 34B: a row takes no text selection, but the field must. */
+  -webkit-user-select: text;
+  user-select: text;
   box-sizing: border-box;
   min-width: 0;
   height: 1.5rem;
@@ -380,32 +423,150 @@
   font-size: 0.7rem;
 }
 
-.x-sidebar-item-actions {
-  display: flex;
-  flex: 1 0 100%;
-  flex-wrap: wrap;
-  gap: 0.1rem;
-  margin-left: -0.2rem;
-}
-
-.x-sidebar-item-action {
+/* Unit 34B: the "..." button, always visible at the right end of a document
+   row and of a custom group header. A finger needs more room than a mouse,
+   so a touch screen gets a larger button. */
+.x-sidebar-menu-button {
   flex: none;
+  min-width: 1.5rem;
+  height: 1.4rem;
+  padding: 0 0.2rem;
   border: 1px solid transparent;
   border-radius: 4px;
   background: transparent;
+  color: var(--x-chrome-muted-color, #666666);
   cursor: pointer;
-  /* Unit 27D: less room on each side, for the Template and Move buttons. */
-  padding: 0.1rem 0.2rem;
-  font-size: 0.7rem;
+  font-size: 0.95rem;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.05em;
+}
+
+.x-sidebar-menu-button:hover,
+.x-sidebar-menu-button[aria-expanded="true"] {
+  background: var(--x-chrome-hover-color, rgba(0, 0, 0, 0.06));
+  color: var(--x-chrome-text-color, #1a1a1a);
+}
+
+/* On a tinted row the muted color can get too little contrast, so the
+   button and the time take the text color of the chrome
+   (`tests/sidebar-tint-css.test.ts` measures it). */
+.x-sidebar-item[data-tint] .x-sidebar-menu-button,
+.x-sidebar-item[data-tint] .x-sidebar-item-time,
+.x-sidebar-section-header[data-tint] {
+  color: var(--x-chrome-text-color, #1a1a1a);
+}
+
+/* The focus ring of the other controls of the chrome (`style.css`). */
+.x-sidebar-menu-button:focus-visible {
+  outline: 2px solid var(--x-accent-color, #1e6fd9);
+  outline-offset: 2px;
+}
+
+@media (pointer: coarse) {
+  .x-sidebar-menu-button {
+    min-width: 2.2rem;
+    height: 2rem;
+    font-size: 1.15rem;
+  }
+}
+
+/* Unit 34B: the menu, drawn by the page (`row-menu.ts`). It sits above the
+   sidebar and below the dialogs, because a dialog closes it. */
+.x-row-menu {
+  position: fixed;
+  z-index: 60;
+  min-width: 10rem;
+  max-width: min(18rem, calc(100vw - 8px));
+  max-height: calc(100vh - 8px);
+  overflow-y: auto;
+  padding: 0.25rem;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 6px;
+  background: var(--x-surface-color, #ffffff);
+  color: var(--x-chrome-text-color, #1a1a1a);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.22);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  font-size: 0.85rem;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.x-row-menu:focus {
+  outline: none;
+}
+
+.x-row-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  min-height: 1.9rem;
+  padding: 0.25rem 0.5rem;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+
+@media (pointer: coarse) {
+  .x-row-menu-item {
+    min-height: 2.75rem;
+  }
+}
+
+.x-row-menu-item:hover:not(:disabled),
+.x-row-menu-item:focus-visible,
+.x-row-menu-item:focus {
+  background: var(--x-chrome-hover-color, rgba(0, 0, 0, 0.06));
+  outline: none;
+}
+
+.x-row-menu-item:focus-visible {
+  outline: 2px solid var(--x-accent-color, #1e6fd9);
+  outline-offset: -2px;
+}
+
+.x-row-menu-item:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+.x-row-menu-item.is-danger {
+  color: var(--x-danger-color, #b3261e);
+}
+
+.x-row-menu-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.x-row-menu-chevron,
+.x-row-menu-check {
+  flex: none;
   color: var(--x-chrome-muted-color, #666666);
 }
 
-.x-sidebar-item-action:hover {
-  background: var(--x-chrome-hover-color, rgba(0, 0, 0, 0.06));
+.x-row-menu-swatch {
+  flex: none;
+  box-sizing: border-box;
+  width: 0.9rem;
+  height: 0.9rem;
+  border-radius: 50%;
+  background: var(--x-swatch, transparent);
 }
 
-.x-sidebar-item-delete:hover {
-  color: var(--x-danger-color, #b3261e);
+/* "No color": an empty ring. */
+.x-row-menu-swatch.is-none {
+  border: 2px solid var(--x-chrome-muted-color, #666666);
+  background: transparent;
 }
 
 /* Collapsed: only the header's collapse toggle stays visible, per section

@@ -1,6 +1,7 @@
 import * as Y from "yjs"
+import type { ColorName } from "../markdown/color-logic"
 import type { DocumentsMap } from "./document-index"
-import { isGroupId } from "./index-fields"
+import { isColorTag, isGroupId } from "./index-fields"
 
 // Unit 27D, W2: the custom groups of the sidebar. They live in the same
 // `__index` Yjs document as the document list, in one more map, `groups`,
@@ -29,15 +30,21 @@ export interface GroupSummary {
   name: string
   // The place of the group in the sidebar, smallest first.
   order: number
+  // Unit 34B: the color tag of the group, one of the 9 color names. The
+  // sidebar tints the header and the rows of the group with it. Absent for a
+  // group with no tag.
+  colorTag?: ColorName
 }
 
 function readGroup(id: string, entry: GroupEntry): GroupSummary {
   const name = entry.get("name")
   const order = entry.get("order")
+  const colorTag = entry.get("colorTag")
   return {
     id,
     name: typeof name === "string" && name.trim().length > 0 ? name : "Group",
     order: typeof order === "number" && Number.isFinite(order) ? order : 0,
+    ...(isColorTag(colorTag) ? { colorTag } : {}),
   }
 }
 
@@ -79,12 +86,31 @@ export function renameGroupEntry(groups: GroupsMap, id: string, name: string): b
   return true
 }
 
-// Removes the group, and moves each of its documents to the list with no
-// group. Never deletes a document. The caller runs this inside one Yjs
-// transaction, so every machine sees the group and its members change
-// together. A document that another machine moved into the group at the
-// same time keeps an id that names no group, and the sidebar shows it with
-// no group (`effectiveGroupId`).
+// Sets or clears the color tag of one group. The same rules as the tag of a
+// document (`setDocumentColorTagEntry`): `false` when nothing changed.
+export function setGroupColorTagEntry(groups: GroupsMap, id: string, color: ColorName | null): boolean {
+  const entry = groups.get(id)
+  if (!entry) return false
+  const now = entry.get("colorTag")
+  if (color === null) {
+    if (now === undefined) return false
+    entry.delete("colorTag")
+    return true
+  }
+  if (!isColorTag(color) || now === color) return false
+  entry.set("colorTag", color)
+  return true
+}
+
+// Removes the group, and moves each of its documents that is still here to
+// the list with no group. Never deletes a document. The caller runs this
+// inside one Yjs transaction, so every machine sees the group and its
+// members change together. A document that another machine moved into the
+// group at the same time keeps an id that names no group, and the sidebar
+// shows it with no group (`effectiveGroupId`).
+// Unit 34B: the delete of a group from the sidebar first sends each of its
+// documents to the Trash (`main.ts`), and calls this after that. So the
+// documents that this call moves are the ones that a failed delete left.
 export function deleteGroupEntry(groups: GroupsMap, documents: DocumentsMap, id: string): boolean {
   if (!groups.has(id)) return false
   documents.forEach((entry) => {

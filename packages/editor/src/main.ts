@@ -48,6 +48,7 @@ import { isDiagnosticsRequested } from "./diagnostics/diagnostics-flag"
 import { UNTITLED } from "./documents/derive-title"
 import { dailyNoteTitle, findDailyTemplate, listTemplates, localDateKey, placeholderValues, titleFromTemplate } from "./documents/daily-note"
 import { createDocumentIndexClient, type CreateDocumentOptions, type DocumentSummary } from "./documents/document-index"
+import { deleteGroupWithDocuments } from "./documents/group-delete"
 import { documentStateFromTemplate } from "./documents/template-copy"
 import { formatRelativeTime } from "./documents/relative-time"
 import {
@@ -109,7 +110,7 @@ import { shortcutRows } from "./settings/shortcut-list"
 import { createShortcutsSection } from "./settings/shortcuts-section"
 import { createThemeSection } from "./settings/theme-section"
 import { createSidebar } from "./sidebar/sidebar"
-import { currentTarget, groupDeleteMessage, sameTarget, TEMPLATES_SECTION_NAME, UNGROUPED_SECTION_NAME, type MoveTarget } from "./sidebar/sidebar-sections"
+import { currentTarget, groupDeletedNotice, groupDeleteMessage, groupDeleteTitle, sameTarget, TEMPLATES_SECTION_NAME, UNGROUPED_SECTION_NAME, type MoveTarget } from "./sidebar/sidebar-sections"
 import { createSidebarResizer } from "./sidebar/sidebar-resizer"
 import { createViewMode } from "./view-mode/view-mode"
 import { sideBySideLayout } from "./view-mode/view-mode-logic"
@@ -551,6 +552,12 @@ async function main(): Promise<void> {
   // focus, because the focused row leaves the list.
   const keyboardDeletes = new Set<string>()
 
+  // Unit 34B: a group delete sends each document of the group to the Trash
+  // (`documents/group-delete.ts`). The toast of each single delete would
+  // replace the one before it, so this flag keeps them off, and one toast
+  // shows at the end.
+  let groupDeleteRunning = false
+
   // Round 22: a delete runs at once and shows a toast with Undo.
   // `workspace/delete-undo.ts` holds the order of the steps and why.
   const deleteUndo = createDeleteUndo({
@@ -588,6 +595,8 @@ async function main(): Promise<void> {
     onDeleted: (snapshot) => {
       // Unit 26B: this toast replaces the toast of a file Remove.
       filesWorkspace.forgetRemove()
+      // Unit 34B: a group delete shows one toast at its end.
+      if (groupDeleteRunning) return
       undoToast.show({
         message: `Deleted ${snapshot.title}`,
         actionLabel: "Undo",
@@ -752,9 +761,46 @@ async function main(): Promise<void> {
   // Unit 28A: the user chose "Confirm before a group delete". One dialog for
   // the whole page, for the delete button of a group header and for the
   // palette command "Delete group". The dialog names the group and the
-  // number of documents that move to Ungrouped. Cancel has the focus first.
+  // number of documents that go to Trash (Unit 34B, Q-A 6.4). Cancel has the
+  // focus first.
   const confirmDialog = createConfirmDialog()
   document.body.appendChild(confirmDialog.element)
+
+  // Never rejects: a failure shows in the alert.
+  async function runGroupDelete(group: { id: string; name: string }, from: { index: number; opener: HTMLElement } | null): Promise<void> {
+    groupDeleteRunning = true
+    let result: { deleted: number; failed: number } | null = null
+    try {
+      result = await deleteGroupWithDocuments(
+        {
+          list: () => documentIndex.list(),
+          openRoom: () => currentSession?.room ?? null,
+          deleteDocument: (id) => deleteDocument(id),
+          discardUndo: () => deleteUndo.discard(),
+          deleteGroup: (groupId) => documentIndex.deleteGroup(groupId),
+        },
+        group.id,
+      )
+    } catch (error) {
+      appAlert.show(`The group delete failed. ${describeError(error)}`)
+      console.error(`[x-editor] failed to delete group "${group.id}": ${describeError(error)}`)
+    } finally {
+      groupDeleteRunning = false
+    }
+    if (result !== null && result.deleted > 0) {
+      undoToast.show({
+        message: groupDeletedNotice(group.name, result.deleted),
+        actionLabel: "Open Trash",
+        onAction: () => trashPanel.open(),
+        onExpire: () => undefined,
+      })
+    }
+    if (result !== null && result.failed > 0) {
+      appAlert.show(`${result.failed} ${result.failed === 1 ? "document stayed" : "documents stayed"} in the list, in Ungrouped, because the delete failed.`)
+    }
+    if (from) sidebar.focusAfterGroupDelete(from.index)
+    else focusAfterDialog()
+  }
 
   // `from` is the header button that started the delete, with the place of
   // the group, or null for the palette.
@@ -763,15 +809,16 @@ async function main(): Promise<void> {
     if (!group) return
     const count = documentIndex.list().filter((summary) => summary.groupId === groupId).length
     confirmDialog.open({
-      title: `Delete the group "${group.name}"?`,
+      title: groupDeleteTitle(group.name, count),
       message: groupDeleteMessage(group.name, count),
       confirmLabel: "Delete group",
       onConfirm: () => {
-        documentIndex.deleteGroup(groupId)
+        void runGroupDelete({ id: group.id, name: group.name }, from)
       },
       onClose: (confirmed) => {
-        if (from && confirmed) sidebar.focusAfterGroupDelete(from.index)
-        else if (from && from.opener.isConnected) from.opener.focus()
+        // After a confirm, `runGroupDelete` moves the focus when it ends.
+        if (confirmed) return
+        if (from && from.opener.isConnected) from.opener.focus()
         else focusAfterDialog()
       },
     })
@@ -797,8 +844,8 @@ async function main(): Promise<void> {
     onOpenPalette: () => openPalette(false),
     paletteShortcutText: formatShortcut(QUICK_OPEN_SHORTCUT, isMac),
     // Unit 27D, W2: the picker of the places, with the focus back on the
-    // "Move" button of the row when it closes.
-    onMoveDocument: (id) => openMovePicker(id, () => sidebar.focusRowAction(id, "move")),
+    // "..." button of the row when it closes (Unit 34B).
+    onMoveDocument: (id) => openMovePicker(id, () => sidebar.focusRowAction(id, "menu")),
     // Unit 28A: the delete of a group asks first.
     onDeleteGroup: (group, opener) => confirmGroupDelete(group.id, { index: group.index, opener }),
   })

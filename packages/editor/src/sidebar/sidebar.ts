@@ -1,6 +1,9 @@
 import type { DocumentIndexClient, DocumentSummary } from "../documents/document-index"
 import { formatRelativeTime } from "../documents/relative-time"
 import { createInlineEditSession, inlineEditBlurAction, inlineEditKeyAction, resolveRenameTitle } from "../editor/inline-edit-logic"
+import type { ColorName } from "../markdown/color-logic"
+import { bindLongPress, createRowMenu } from "./row-menu"
+import { documentMenuItems, groupMenuItems, tintOf, type DocumentMenuAction, type GroupMenuAction, type Rect } from "./row-menu-logic"
 import {
   COLLAPSED_SECTIONS_STORAGE_KEY,
   dropPlaceAt,
@@ -65,15 +68,13 @@ const DOCUMENT_DRAG_TYPE = "application/x-x-editor-document"
 // the groups by drag.
 const GROUP_DRAG_TYPE = "application/x-x-editor-group"
 
-// The row buttons that `focusRowAction` can focus.
-export type SidebarRowAction = "pin" | "template" | "rename" | "move" | "delete" | "title"
+// The row buttons that `focusRowAction` can focus. Unit 34B: the actions of
+// a row (Pin, Template, Rename, Move, Delete) moved into the menu of the
+// "..." button, so the row has two buttons, the title and the menu.
+export type SidebarRowAction = "menu" | "title"
 
 const ROW_ACTION_SELECTORS: Record<SidebarRowAction, string> = {
-  pin: ".x-sidebar-item-pin",
-  template: ".x-sidebar-item-template",
-  rename: ".x-sidebar-item-rename",
-  move: ".x-sidebar-item-move",
-  delete: ".x-sidebar-item-delete",
+  menu: ".x-sidebar-item-menu",
   title: ".x-sidebar-item-title",
 }
 
@@ -101,12 +102,15 @@ export interface SidebarOptions {
   onOpenPalette: () => void
   // The key of that list for this machine, for example "Cmd+P".
   paletteShortcutText: string
-  // Unit 27D, W2: the "Move" button of a row. `main.ts` opens the picker of
-  // the places, and puts the focus back on the button when it closes.
+  // Unit 27D, W2: the "Move to group" item of the menu of a row. `main.ts`
+  // opens the picker of the places, and puts the focus back on the "..."
+  // button of the row when it closes.
   onMoveDocument: (id: string) => void
-  // Unit 28A: the delete button of a group header. `main.ts` asks first
-  // (`workspace/confirm-dialog.ts`), then deletes the group and calls
-  // `focusAfterGroupDelete`, or puts the focus back on `opener`.
+  // Unit 28A: the delete button of a group header, and Unit 34B: the Delete
+  // item of the group menu. `main.ts` asks first
+  // (`workspace/confirm-dialog.ts`), then sends the documents of the group
+  // to the Trash and deletes the group, and calls `focusAfterGroupDelete`, or
+  // puts the focus back on `opener`.
   onDeleteGroup: (group: { id: string; name: string; index: number }, opener: HTMLElement) => void
 }
 
@@ -254,6 +258,8 @@ export function createSidebar(options: SidebarOptions): Sidebar {
   let renamingId: string | null = null
   // Unit 27D: the section keys that are collapsed on this machine.
   const collapsedSections = readCollapsedSections()
+  // Unit 34B: the one menu of the sidebar (`row-menu.ts`).
+  const rowMenu = createRowMenu()
 
   function applyCollapsed(collapsed: boolean): void {
     root.classList.toggle("is-collapsed", collapsed)
@@ -292,8 +298,10 @@ export function createSidebar(options: SidebarOptions): Sidebar {
     rowElement(id)?.querySelector<HTMLButtonElement>(selector)?.focus()
   }
 
+  // Unit 34B: after a rename, the focus goes to the "..." button of the row,
+  // the button that opened the menu with the Rename item.
   function focusRenameButton(id: string): void {
-    focusRowButton(id, ".x-sidebar-item-rename")
+    focusRowButton(id, ".x-sidebar-item-menu")
   }
 
   function sectionElement(key: string): HTMLElement | null {
@@ -419,26 +427,182 @@ export function createSidebar(options: SidebarOptions): Sidebar {
     return group ? `${group} \u00b7 ${time}` : time
   }
 
-  function rowButton(className: string, text: string, label: string, onClick: (event: MouseEvent) => void): HTMLButtonElement {
+  // Unit 34B: the menu of a row or of a group header (`row-menu.ts`). One for
+  // the whole sidebar. `menuTarget` names the row or the group of the open
+  // menu, so a render can give the new "..." button to the menu.
+  type MenuTarget = { kind: "document" | "group"; id: string }
+  let menuTarget: MenuTarget | null = null
+
+  function menuButtonOf(target: MenuTarget): HTMLElement | null {
+    if (target.kind === "document") return rowElement(target.id)?.querySelector<HTMLElement>(".x-sidebar-item-menu") ?? null
+    return sectionElement(groupKey(target.id))?.querySelector<HTMLElement>(".x-sidebar-group-menu") ?? null
+  }
+
+  function focusMenuButton(target: MenuTarget): void {
+    menuButtonOf(target)?.focus()
+  }
+
+  function pointRect(x: number, y: number): Rect {
+    return { left: x, top: y, right: x, bottom: y }
+  }
+
+  // The place of a right click. A click that the keyboard made (the menu
+  // key) has no place, so the menu opens at the "..." button.
+  function anchorOfContextMenu(event: MouseEvent, fallback: HTMLElement): Rect {
+    if (event.clientX === 0 && event.clientY === 0) {
+      const box = fallback.getBoundingClientRect()
+      return { left: box.left, top: box.top, right: box.right, bottom: box.bottom }
+    }
+    return pointRect(event.clientX, event.clientY)
+  }
+
+  function buttonRect(button: HTMLElement): Rect {
+    const box = button.getBoundingClientRect()
+    return { left: box.left, top: box.top, right: box.right, bottom: box.bottom }
+  }
+
+  function runDocumentAction(summary: DocumentSummary, action: DocumentMenuAction, byKeyboard: boolean): void {
+    const id = summary.id
+    const target: MenuTarget = { kind: "document", id }
+    // Unit 24A, O2: a pinned document stays at the top of the list. The
+    // index change renders the list again, and the focus goes to the "..."
+    // button of the same row.
+    if (action === "pin") {
+      documentIndex.setDocumentPinned(id, !summary.pinned)
+      focusMenuButton(target)
+    } else if (action === "template") {
+      // Unit 27D, W2: the template mark, set and cleared like the pin.
+      documentIndex.setDocumentTemplate(id, summary.template !== true)
+      focusMenuButton(target)
+    } else if (action === "rename") {
+      // Section 2.3: "Use inline editing or a prompt. Keep it simple."
+      const fresh = documentIndex.snapshotDocument(id)
+      const titleButton = rowElement(id)?.querySelector<HTMLButtonElement>(".x-sidebar-item-title")
+      if (fresh && titleButton) startRename(fresh, titleButton)
+    } else if (action === "move") {
+      // Unit 27D: the picker of the places (`main.ts`), which works with a
+      // finger on the iPad.
+      options.onMoveDocument(id)
+    } else if (action === "delete") {
+      // Round 22: the delete runs at once, with no confirmation. A toast
+      // offers Undo instead (`main.ts`). WHY `byKeyboard`: Enter or Space on
+      // the item gives a click with no click count.
+      onDelete(id, { byKeyboard })
+    }
+  }
+
+  function openDocumentMenu(id: string, anchor: Rect, opener: HTMLElement | null): void {
+    if (renamingId !== null) return
+    const summary = documentIndex.snapshotDocument(id)
+    if (!summary) return
+    const target: MenuTarget = { kind: "document", id }
+    menuTarget = target
+    rowMenu.open({
+      label: `Actions for ${summary.title}`,
+      items: documentMenuItems({ pinned: summary.pinned, template: summary.template === true, hasGroups: documentIndex.listGroups().length > 0 }),
+      currentColor: summary.colorTag ?? null,
+      anchor,
+      opener,
+      onAction: (action, byKeyboard) => runDocumentAction(summary, action as DocumentMenuAction, byKeyboard),
+      onColor: (color) => {
+        documentIndex.setDocumentColorTag(id, color)
+        focusMenuButton(target)
+      },
+      onClose: (reason) => {
+        if (menuTarget === target) menuTarget = null
+        if (reason === "escape") focusMenuButton(target)
+      },
+    })
+  }
+
+  function groupFacts(groupId: string): { name: string; index: number; count: number; colorTag: ColorName | null } | null {
+    const groups = documentIndex.listGroups()
+    const index = groups.findIndex((group) => group.id === groupId)
+    const group = groups[index]
+    if (!group) return null
+    return { name: group.name, index, count: groups.length, colorTag: group.colorTag ?? null }
+  }
+
+  function runGroupAction(groupId: string, action: GroupMenuAction): void {
+    const target: MenuTarget = { kind: "group", id: groupId }
+    const facts = groupFacts(groupId)
+    if (!facts) return
+    if (action === "rename") {
+      const toggle = sectionElement(groupKey(groupId))?.querySelector<HTMLElement>(".x-sidebar-section-toggle")
+      if (toggle) startGroupRename(groupId, facts.name, toggle, ".x-sidebar-group-menu")
+    } else if (action === "up" || action === "down") {
+      documentIndex.moveGroup(groupId, facts.index + (action === "up" ? -1 : 1))
+      focusMenuButton(target)
+    } else if (action === "delete") {
+      const opener = menuButtonOf(target)
+      if (opener) options.onDeleteGroup({ id: groupId, name: facts.name, index: facts.index }, opener)
+    }
+  }
+
+  function openGroupMenu(groupId: string, anchor: Rect, opener: HTMLElement | null): void {
+    if (renamingId !== null) return
+    const facts = groupFacts(groupId)
+    if (!facts) return
+    const target: MenuTarget = { kind: "group", id: groupId }
+    menuTarget = target
+    rowMenu.open({
+      label: `Actions for the group ${facts.name}`,
+      items: groupMenuItems({ index: facts.index, count: facts.count }),
+      currentColor: facts.colorTag,
+      anchor,
+      opener,
+      onAction: (action) => runGroupAction(groupId, action as GroupMenuAction),
+      onColor: (color) => {
+        documentIndex.setGroupColorTag(groupId, color)
+        focusMenuButton(target)
+      },
+      onClose: (reason) => {
+        if (menuTarget === target) menuTarget = null
+        if (reason === "escape") focusMenuButton(target)
+      },
+    })
+  }
+
+  // The "..." button, always visible at the right end of a row or a group
+  // header. A second press closes the menu that it opened.
+  function menuButton(className: string, label: string, open: (button: HTMLButtonElement) => void): HTMLButtonElement {
     const button = document.createElement("button")
     button.type = "button"
-    button.className = `x-sidebar-item-action ${className}`
-    button.textContent = text
+    button.className = `x-sidebar-menu-button ${className}`
+    button.textContent = "\u22ef"
     button.setAttribute("aria-label", label)
+    button.setAttribute("aria-haspopup", "menu")
+    button.setAttribute("aria-expanded", "false")
+    button.title = label
     button.addEventListener("click", (event) => {
       event.stopPropagation()
-      onClick(event)
+      if (rowMenu.isOpen() && rowMenu.opener() === button) {
+        rowMenu.close("escape")
+        return
+      }
+      open(button)
     })
     return button
   }
 
-  function renderRow(summary: DocumentSummary, groupNames: ReadonlyMap<string, string>, hasGroups: boolean): HTMLLIElement {
+  // Unit 34B: the tint of a row or a header. A custom property carries the
+  // color, so the style sheet needs one rule for the nine colors.
+  function applyTint(element: HTMLElement, color: ColorName | null, source: "own" | "group"): void {
+    if (color === null) return
+    element.dataset["tint"] = color
+    element.dataset["tintSource"] = source
+    element.style.setProperty("--x-row-tint", `var(--x-color-bg-${color})`)
+  }
+
+  function renderRow(summary: DocumentSummary, groupNames: ReadonlyMap<string, string>, groupTint: ColorName | null): HTMLLIElement {
     const item = document.createElement("li")
     item.className = "x-sidebar-item"
     item.dataset["documentId"] = summary.id
     if (summary.id === currentId) item.classList.add("is-current")
     if (summary.pinned) item.classList.add("is-pinned")
     if (summary.template === true) item.classList.add("is-template")
+    // The tag of the document wins over the tag of its group.
+    applyTint(item, tintOf(summary.colorTag, groupTint), summary.colorTag ? "own" : "group")
 
     // Unit 27D: a row can be dragged onto a group section.
     item.draggable = true
@@ -464,61 +628,25 @@ export function createSidebar(options: SidebarOptions): Sidebar {
     time.className = "x-sidebar-item-time"
     time.textContent = rowDetail(summary, groupNames)
 
-    // Unit 24A, O2: a pinned document stays at the top of the list. The
-    // index change renders the list again, and the focus stays on this
-    // button of the same row, which now reads the other action.
-    const pinButton = rowButton("x-sidebar-item-pin", summary.pinned ? "Unpin" : "Pin", `${summary.pinned ? "Unpin" : "Pin"} ${summary.title}`, () => {
-      if (renamingId !== null) return
-      documentIndex.setDocumentPinned(summary.id, !summary.pinned)
-      focusRowButton(summary.id, ".x-sidebar-item-pin")
-    })
-
-    // Unit 27D, W2: the template mark, set and cleared like the pin. The
-    // short text "Unmark" fits the row, and the accessible name says what
-    // it unmarks.
-    const isTemplate = summary.template === true
-    const templateButton = rowButton(
-      "x-sidebar-item-template",
-      isTemplate ? "Unmark" : "Template",
-      `${isTemplate ? "Unmark as template" : "Mark as template"}: ${summary.title}`,
-      () => {
-        if (renamingId !== null) return
-        documentIndex.setDocumentTemplate(summary.id, !isTemplate)
-        focusRowButton(summary.id, ".x-sidebar-item-template")
-      },
+    // Unit 34B: one line for each row. The actions are in the menu.
+    const moreButton = menuButton("x-sidebar-item-menu", `Actions for ${summary.title}`, (button) =>
+      openDocumentMenu(summary.id, buttonRect(button), button),
     )
-    templateButton.title = isTemplate ? "Unmark as template" : "Mark as template"
 
-    const renameButton = rowButton("x-sidebar-item-rename", "Rename", `Rename ${summary.title}`, () => {
-      // Section 2.3: "Use inline editing or a prompt. Keep it simple."
-      if (renamingId !== null) return
-      startRename(summary, titleButton)
+    // A right click opens the menu at the pointer, and no menu of the
+    // system shows. A right click in the rename field keeps its own menu.
+    item.addEventListener("contextmenu", (event) => {
+      if (renamingId !== null || (event.target instanceof Element && event.target.closest("input") !== null)) return
+      event.preventDefault()
+      openDocumentMenu(summary.id, anchorOfContextMenu(event, moreButton), moreButton)
+    })
+    // A touch of 0.5 s on the iPad.
+    bindLongPress(item, {
+      allowed: (event) => renamingId === null && !(event.target instanceof Element && event.target.closest("input, .x-sidebar-item-menu") !== null),
+      onLongPress: (point) => openDocumentMenu(summary.id, pointRect(point.x, point.y), moreButton),
     })
 
-    // Round 22: the delete runs at once, with no confirmation. A toast
-    // offers Undo instead (`main.ts`). WHY `detail === 0`: a click that the
-    // keyboard made (Enter or Space) has no click count.
-    const deleteButton = rowButton("x-sidebar-item-delete", "Delete", `Delete ${summary.title}`, (event) => {
-      onDelete(summary.id, { byKeyboard: event.detail === 0 })
-    })
-
-    // Unit 27D: the time goes on the line of the title, and the actions get
-    // the second line, so five actions fit the default sidebar width.
-    const actions = document.createElement("div")
-    actions.className = "x-sidebar-item-actions"
-    actions.append(pinButton, templateButton, renameButton)
-    // Unit 27D: "Move" shows once a custom group exists. It opens the picker
-    // of the places (`main.ts`), which works with a finger on the iPad.
-    if (hasGroups) {
-      const moveButton = rowButton("x-sidebar-item-move", "Move", `Move ${summary.title} to a group`, () => {
-        if (renamingId !== null) return
-        options.onMoveDocument(summary.id)
-      })
-      moveButton.setAttribute("aria-haspopup", "dialog")
-      actions.append(moveButton)
-    }
-    actions.append(deleteButton)
-    item.append(titleButton, time, actions)
+    item.append(titleButton, time, moreButton)
     return item
   }
 
@@ -568,9 +696,10 @@ export function createSidebar(options: SidebarOptions): Sidebar {
   function bindGroupDrag(head: HTMLElement, groupId: string): void {
     head.draggable = true
     head.addEventListener("dragstart", (event) => {
-      // A drag that starts on an action button or in the name field of the
-      // header is no move. A drag on the name of the group is one.
-      const fromAction = event.target instanceof Element && event.target.closest(".x-sidebar-group-actions, input") !== null
+      // A drag that starts on an action button, on the "..." button, or in
+      // the name field of the header is no move. A drag on the name of the
+      // group is one.
+      const fromAction = event.target instanceof Element && event.target.closest(".x-sidebar-group-actions, .x-sidebar-group-menu, input") !== null
       if (renamingId !== null || !event.dataTransfer || fromAction) {
         event.preventDefault()
         return
@@ -652,7 +781,10 @@ export function createSidebar(options: SidebarOptions): Sidebar {
   }
 
   // Unit 27D: the rename of a group, in place of its toggle button.
-  function startGroupRename(groupId: string, name: string, toggle: HTMLElement): void {
+  // Unit 34B: `focusSelector` is the button that started the rename. The
+  // icon of the header and the Rename item of the menu (its "..." button)
+  // both start it.
+  function startGroupRename(groupId: string, name: string, toggle: HTMLElement, focusSelector: string = ".x-sidebar-group-rename"): void {
     startInlineEdit({
       key: groupKey(groupId),
       initial: name,
@@ -661,7 +793,7 @@ export function createSidebar(options: SidebarOptions): Sidebar {
       onCommit: (draft) => {
         documentIndex.renameGroup(groupId, draft)
       },
-      focusAfter: () => focusSectionButton(groupKey(groupId), ".x-sidebar-group-rename"),
+      focusAfter: () => focusSectionButton(groupKey(groupId), focusSelector),
     })
   }
 
@@ -729,9 +861,10 @@ export function createSidebar(options: SidebarOptions): Sidebar {
       )
       up.disabled = index === 0
       down.disabled = index >= groupCount - 1
-      // A group delete keeps every document: they go to Ungrouped. Unit
-      // 28A: `main.ts` asks first, with the dialog of `onDeleteGroup`.
-      const remove = headerButton("x-sidebar-group-delete", "\u2715", `Delete the group ${section.name}. Its documents move to Ungrouped.`, () => {
+      // Unit 28A: `main.ts` asks first, with the dialog of `onDeleteGroup`.
+      // Unit 34B: a group delete sends the documents of the group to the
+      // Trash, and the label says so.
+      const remove = headerButton("x-sidebar-group-delete", "\u2715", `Delete the group ${section.name}. Its documents go to Trash.`, () => {
         options.onDeleteGroup({ id: groupId, name: section.name, index }, remove)
       })
       remove.setAttribute("aria-haspopup", "dialog")
@@ -739,7 +872,22 @@ export function createSidebar(options: SidebarOptions): Sidebar {
       const actions = document.createElement("span")
       actions.className = "x-sidebar-group-actions"
       actions.append(rename, up, down, remove)
-      head.append(actions)
+      // Unit 34B: the "..." button stays visible, also with a mouse. The four
+      // icons stay as they were, and show on hover.
+      const moreButton = menuButton("x-sidebar-group-menu", `Actions for the group ${section.name}`, (button) =>
+        openGroupMenu(groupId, buttonRect(button), button),
+      )
+      head.append(actions, moreButton)
+      applyTint(head, section.colorTag ?? null, "own")
+      head.addEventListener("contextmenu", (event) => {
+        if (renamingId !== null || (event.target instanceof Element && event.target.closest("input") !== null)) return
+        event.preventDefault()
+        openGroupMenu(groupId, anchorOfContextMenu(event, moreButton), moreButton)
+      })
+      bindLongPress(head, {
+        allowed: (event) => renamingId === null && !(event.target instanceof Element && event.target.closest("input, .x-sidebar-group-menu, .x-sidebar-group-action") !== null),
+        onLongPress: (point) => openGroupMenu(groupId, pointRect(point.x, point.y), moreButton),
+      })
     }
     return head
   }
@@ -752,15 +900,15 @@ export function createSidebar(options: SidebarOptions): Sidebar {
     if (renamingId !== null) return
     const groups = documentIndex.listGroups()
     const groupNames = new Map(groups.map((group) => [group.id, group.name]))
-    const hasGroups = groups.length > 0
     const layout = sidebarLayout(documentIndex.list(), groups)
     if (!layout.showHeaders) {
       const ul = document.createElement("ul")
       ul.className = "x-sidebar-section-list"
       ul.setAttribute("aria-label", "Documents")
-      ul.append(...layout.sections.flatMap((section) => section.rows.map((row) => renderRow(row, groupNames, hasGroups))))
+      ul.append(...layout.sections.flatMap((section) => section.rows.map((row) => renderRow(row, groupNames, null))))
       list.classList.remove("has-sections")
       list.replaceChildren(ul)
+      syncMenuAfterRender()
       return
     }
     list.classList.add("has-sections")
@@ -777,7 +925,9 @@ export function createSidebar(options: SidebarOptions): Sidebar {
       ul.id = listId
       ul.setAttribute("aria-label", section.name)
       ul.hidden = isCollapsed
-      ul.append(...section.rows.map((row) => renderRow(row, groupNames, hasGroups)))
+      // Unit 34B: a group tints its rows. A pinned row shows in Pinned, so it
+      // shows no tint of its group.
+      ul.append(...section.rows.map((row) => renderRow(row, groupNames, section.kind === "group" ? (section.colorTag ?? null) : null)))
       element.append(renderSectionHeader(section, listId, isCollapsed, groups.length), ul)
       const target = targetOfSection(section)
       if (target) bindDrop(element, target)
@@ -785,6 +935,14 @@ export function createSidebar(options: SidebarOptions): Sidebar {
       return element
     })
     list.replaceChildren(...elements)
+    syncMenuAfterRender()
+  }
+
+  // Unit 34B: a render builds every row again. The open menu gets the new
+  // "..." button of its row, or closes when the row is gone.
+  function syncMenuAfterRender(): void {
+    if (!rowMenu.isOpen() || menuTarget === null) return
+    rowMenu.retarget(menuButtonOf(menuTarget))
   }
 
   // Unit 27D: a new group gets a name field at once.
@@ -859,6 +1017,7 @@ export function createSidebar(options: SidebarOptions): Sidebar {
     },
 
     destroy(): void {
+      rowMenu.close("outside")
       unsubscribe()
     },
   }

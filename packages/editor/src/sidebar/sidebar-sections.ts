@@ -1,5 +1,6 @@
 import { effectiveGroupId, type GroupSummary } from "../documents/document-groups"
 import type { DocumentSummary } from "../documents/document-index"
+import type { ColorName } from "../markdown/color-logic"
 
 // Unit 27D, W2: the sections of the sidebar list. No DOM code, so
 // `tests/sidebar-sections.test.ts` checks each rule under plain Node.
@@ -27,6 +28,9 @@ export interface SidebarSection {
   // For a custom group: its id, and its place among the groups.
   groupId?: string
   groupIndex?: number
+  // Unit 34B: the color tag of a custom group. It tints the header and the
+  // rows of the section.
+  colorTag?: ColorName
 }
 
 export interface SidebarLayout {
@@ -63,7 +67,15 @@ export function sidebarLayout(list: readonly DocumentSummary[], groups: readonly
   const sections: SidebarSection[] = []
   if (pinned.length > 0) sections.push({ kind: "pinned", key: "pinned", name: PINNED_SECTION_NAME, rows: pinned })
   groups.forEach((group, index) => {
-    sections.push({ kind: "group", key: groupKey(group.id), name: group.name, rows: byGroup.get(group.id) ?? [], groupId: group.id, groupIndex: index })
+    sections.push({
+      kind: "group",
+      key: groupKey(group.id),
+      name: group.name,
+      rows: byGroup.get(group.id) ?? [],
+      groupId: group.id,
+      groupIndex: index,
+      ...(group.colorTag ? { colorTag: group.colorTag } : {}),
+    })
   })
   if (templates.length > 0) sections.push({ kind: "templates", key: TEMPLATES_KEY, name: TEMPLATES_SECTION_NAME, rows: templates })
   if (ungrouped.length > 0 || showHeaders) sections.push({ kind: "ungrouped", key: "ungrouped", name: UNGROUPED_SECTION_NAME, rows: ungrouped })
@@ -153,11 +165,23 @@ export function dropPlaceAt(y: number, top: number, bottom: number): DropPlace {
   return y < top + (bottom - top) / 2 ? "before" : "after"
 }
 
-// Unit 28A: the text of the confirmation before a group delete. The user
-// chose "Confirm before a group delete". The delete still keeps every
-// document: they move to Ungrouped.
+// Unit 28A: the confirmation before a group delete. The user chose "Confirm
+// before a group delete".
+// Unit 34B: the delete sends every document of the group to the Trash, where
+// it stays for 30 days (Q-A 6.4). `count` is the number of documents of the
+// group, pinned, template, and daily-note documents too.
+export function groupDeleteTitle(name: string, count: number): string {
+  if (count === 0) return `Delete the group "${name}"?`
+  return `Delete the group "${name}" and its ${count === 1 ? "1 document" : `${count} documents`}?`
+}
+
 export function groupDeleteMessage(name: string, count: number): string {
-  if (count === 0) return `The group "${name}" has no documents. No document changes.`
-  const documents = count === 1 ? "1 document moves" : `${count} documents move`
-  return `${documents} from "${name}" to Ungrouped. No document is deleted.`
+  if (count === 0) return `The group "${name}" is empty. No document changes.`
+  return `${count === 1 ? "The document goes" : "The documents go"} to Trash for 30 days. You can restore ${count === 1 ? "it" : "them"} from Trash.`
+}
+
+// The text of the toast after a group delete.
+export function groupDeletedNotice(name: string, count: number): string {
+  if (count === 0) return `Deleted the group "${name}"`
+  return `Deleted the group "${name}" and ${count === 1 ? "1 document" : `${count} documents`}. ${count === 1 ? "It is" : "They are"} in Trash.`
 }
