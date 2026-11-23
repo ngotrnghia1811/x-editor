@@ -39,7 +39,8 @@ Version 1.2.2. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
   - Tags: type `#tag` in the text. Each tag shows as a chip, `Mod+P` then `#` lists the tags, and `Mod+click` on a tag lists the documents with it.
   - One list for everything on `Mod+P`: every command, the documents by title, and the text matches of every document. When a title matches, the documents come first. Type `>` first for commands only, or press `Mod+Shift+P`. Each command shows its key.
   - The **Search and commands** row at the top of the document list opens the same list, for a touch screen.
-  - One Settings dialog for the hub connection, the theme, Page setup, the offline copy, File storage, Spelling (in the desktop app), the keyboard shortcuts, and About. Open it with the gear (⚙) at the top of the document list, or with `Mod+,`. A search box at the top filters the rows of every section while you type.
+  - One Settings dialog for the hub connection, the theme, Page setup, the offline copy, File storage, Spelling (in the desktop app), Visual issues, the keyboard shortcuts, and About. Open it with the gear (⚙) at the top of the document list, or with `Mod+,`. A search box at the top filters the rows of every section while you type.
+  - A visual issue tool: a round button at the bottom right reports a problem with a picture of the screen, a red pen, and a comment. The hub stores each report, and Settings lists them with **Mark resolved**.
   - Import and export of `.md` files.
   - **Export as PDF**: the desktop app saves a PDF file of the document. A browser and the iPad web app open the print sheet, where you can save a PDF.
 - Sync and hub
@@ -437,7 +438,7 @@ the toggle blocks and the lists, like Notion.
 ## Settings
 
 Settings holds the hub connection, the theme, Page setup, the offline copy, File
-storage, Spelling (in the desktop app), the keyboard shortcuts, and About. Open
+storage, Spelling (in the desktop app), Visual issues, the keyboard shortcuts, and About. Open
 it with the gear (⚙) at the top of the document list, with `Mod+,`, or with the
 palette command **Open settings**.
 
@@ -455,6 +456,30 @@ The **search box** at the top filters the rows of every section while you type.
 - `Mod+F` puts the caret in the box while Settings is open. The find of the editor and the find of the browser stay closed.
 - A row that the app hides on purpose stays hidden, for example **Language** in Spelling on macOS. The search does not find it.
 - On the iPad, the box has a text size of 16 px, so the page does not zoom when you tap it.
+
+## Report a visual issue
+
+A round button at the bottom right of the window, with the label **Report a
+visual issue**, sends a report about what you see. The report holds a picture of
+the part of the screen that you choose, your drawing on it, and a comment. The
+hub stores the report. The desktop app, a browser tab, and the iPad web app all
+show the button.
+
+1. Click the round button. The page dims.
+2. Drag over the part of the screen with the issue. Press Esc to drop the drag. Press Esc again to stop. An area under 16 x 16 pixels takes no picture.
+3. Draw on the picture with the red pen. **Undo** removes the last stroke. **Clear** removes all strokes.
+4. Write a comment of 1 to 5000 characters. The comment is required.
+5. Click **Send issue**. The toast says `Issue sent. Thank you.`
+
+If the send fails, the editor stays open with your drawing and your comment. Click **Send issue** again.
+
+- The report needs a connection to the hub. With no hub, **Send issue** shows an error and keeps the drawing.
+- The hub keeps each report in a folder `visual-issues/<id>/` of its data folder, with `report.json` and `picture.png`.
+- The report also names the screen (for example editor or settings), the window size, the theme, the open document, and the view mode.
+- Focus mode, print, and **Export as PDF** hide the button. Settings has no switch to hide it.
+- Settings, **Visual issues** lists the reports. Open reports come first, then resolved reports, with the newest first in each group. The section shows the count of open reports. An open report has a field for a note and the button **Mark resolved**. A resolved report stays on the list with its note.
+
+The guide for developers is [docs/visual-issues.md](docs/visual-issues.md).
 
 ## Page setup and indent guides
 
@@ -676,6 +701,10 @@ heading, `- ` for a list, `> ` for a quote, or `**text**` for bold.
 - The print sheet of a browser leaves out background colors when its option for backgrounds is off.
 - A background color of a whole block is a span around its text, so it covers the text and not the full width of the block. A toggle box covers the full width.
 - The space around a divider has no setting. It is 12 px above and 12 px below the line, and 12 px above and 44 px below in a quote, twice the space of 1.2.1, in px for every theme and every font size.
+- The visual issue tool has no pairing on port 17018. Any device on the same Wi-Fi that reaches the port can send reports and read reports and pictures. The hub accepts a write only from an allowed origin.
+- Reports of the visual issue tool need the hub. With no hub connection, nothing waits in a queue. **Send issue** shows an error, and you send again later.
+- A web image that the page cannot read shows blank in the picture of a visual issue.
+- The area selection of the visual issue tool is tested with a simulated mouse in WebKit with the iPad profile. A real finger on an iPad is not tested.
 - The search of Settings finds the text that a row shows in this build. It does not find a setting by another name, and it does not search the text of a section that the app does not show, for example Spelling in a browser.
 - In a very long document, a change of the mode puts the cursor at the same share of the text and not on the same word. The limit is about 150,000 characters of Markdown when you change from **Source**, and about 400,000 characters when you change from **Editor**. A test document of 10,000 lines (183,892 characters) landed on the same word, but a document with other markup can land a few lines away.
 
@@ -683,6 +712,7 @@ heading, `- ` for a list, `> ` for a quote, or `**text**` for bold.
 
 - [docs/tutorial.md](docs/tutorial.md): a step-by-step tutorial with screenshots.
 - [docs/development.md](docs/development.md): the workspace, the commands, the checks, and the machine setup.
+- [docs/visual-issues.md](docs/visual-issues.md): the visual issue tool, its storage, its routes, its tests, and the review commands.
 - [docs/adr/0001-x-editor-architecture.md](docs/adr/0001-x-editor-architecture.md): the architecture decisions.
 - [CHANGELOG.md](CHANGELOG.md): the changes in each version, and the roadmap.
 

@@ -31,3 +31,4 @@
 - `docs/adr/0001-x-editor-architecture.md`: architecture decisions 1 to 18, sync, Yjs, Drive, editor, Markdown fidelity contract, risks. Code: `packages/sync`, `packages/editor`.
 - `docs/tutorial.md`: user steps for each feature. Code: `packages/editor`.
 - `README.md`: features, install, sync, iPad, shortcuts, known limits. Code: `packages/editor`, `packages/desktop`.
+- `docs/visual-issues.md`: the visual issue tool, its storage, hub routes, tests, and the review commands. Code: `packages/editor/src/visual-issues`, `packages/hub/src/visual-issues.ts`, `packages/desktop/src/main/hub-visual-issues.ts`.

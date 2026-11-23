@@ -192,6 +192,7 @@ In the desktop app, the app menu also has **Settings…** (`Cmd+,` on macOS,
 - **Theme** sets the theme of the open document, the same as the toolbar list. It also holds **Left margin** of this machine (see "Left margin" in the reference).
 - **Offline copy** shows the same count as the line under the document list.
 - **File storage** holds the Google login of the Files table (step 17).
+- **Visual issues** lists the reports of the round button, with **Mark resolved** (step 31).
 - **Keyboard shortcuts** lists every key of the app.
 - **About** shows the version and the state of the hub.
 
@@ -721,6 +722,25 @@ The desktop app shows a red line below a misspelled word.
 - A right-click outside a misspelled word shows the edit commands only. A right-click on a link adds **Open link** and **Copy link address**.
 - The iPad web app keeps the spellcheck of iPadOS.
 
+## 31. Report a visual issue
+
+Use the round button to report what looks wrong. The hub stores the report with a picture.
+
+1. Look for the round button at the bottom right of the window. Its label is **Report a visual issue**.
+2. Click the button. The page dims.
+3. Drag over the part of the screen with the problem. A box shows the area. Press Esc to drop the drag. Press Esc again to stop.
+4. Draw on the picture with the red pen. Click **Undo** to remove the last stroke. Click **Clear** to remove all strokes.
+5. Write what is wrong in the **Comment (required)** box.
+6. Click **Send issue**. The toast says `Issue sent. Thank you.`
+7. Press `Mod+,`, then click **Visual issues**. The report shows with its picture. The count of open reports is at the top.
+8. Type a note in **Resolution note (optional)**, then click **Mark resolved**. The report moves below the open reports and keeps its note.
+
+- An area under 16 x 16 pixels takes no picture.
+- If the send fails, the editor stays open with your drawing and your comment. Click **Send issue** again.
+- The report needs a connection to the hub. With no hub, **Send issue** shows an error and keeps the drawing.
+- Focus mode, print, and **Export as PDF** hide the button.
+- On the iPad, the button sits at the bottom right in the same way.
+
 ## Reference
 
 ### Title field
@@ -833,6 +853,7 @@ A theme that another machine chooses while the picker is open moves the
 - With text in the box, Escape and **Clear** empty it. With an empty box, Escape closes Settings. `Mod+F` puts the caret in the box. A close of Settings empties the box.
 - When no row matches, Settings shows the line `No setting matches "your words".`
 - **Keyboard shortcuts** shows the keys of the toolbar buttons and of the app commands, in the form of this machine, for example `Cmd+B` on macOS and `Ctrl+B` on Ubuntu.
+- **Visual issues** lists the reports of the round button. Open reports come first, then resolved reports, with the newest first in each group. See step 31.
 - In a window narrower than 576 pixels, the list of sections goes above the section.
 
 ### Window
