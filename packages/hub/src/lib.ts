@@ -40,5 +40,9 @@ export { isTrashId } from "./trash"
 // name and a version id from the renderer with the hub's own rules before it
 // asks the hub for a version.
 export { isVersionId, isVersionRoom } from "./versions"
+// Exported for `packages/desktop` (Unit 34E): its main process checks a
+// report id from the renderer with the hub's own rule, and keeps the size
+// limits of the hub.
+export { isVisualIssueId, VISUAL_ISSUE_BODY_LIMIT, VISUAL_ISSUE_PICTURE_LIMIT } from "./visual-issues"
 export { startAnnouncing, type Announcer, type AnnouncePayload } from "./discovery"
 export type { DriveTierCredentials } from "./drive/drive-tier-runtime"

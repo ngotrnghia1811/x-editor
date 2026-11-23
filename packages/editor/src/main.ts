@@ -40,6 +40,7 @@ import "./folding/folding.css"
 import "./page-setup/page-setup.css"
 import "./indent-guides/indent-guides.css"
 import "./print/print.css"
+import "./visual-issues/visual-issues.css"
 
 import { clearLocalRoomData, replicateRoom, waitForConnectionState } from "@x-editor/sync"
 import { APP_VERSION } from "./about/about"
@@ -95,6 +96,10 @@ import { createFileStorageSection, FILE_STORAGE_SECTION_ID } from "./settings/fi
 import { getHostMenuBridge } from "./settings/host-menu-bridge"
 import { createHubSection, HUB_SECTION_ID } from "./settings/hub-section"
 import { createOfflineSection } from "./settings/offline-section"
+import { createVisualIssuesSection } from "./settings/visual-issues-section"
+import { screenOf } from "./visual-issues/visual-issue-logic"
+import { createIssueReporter } from "./visual-issues/visual-issue-reporter"
+import { createIssueToast } from "./visual-issues/visual-issue-toast"
 import { createPageSetupSection } from "./settings/page-setup-section"
 import { createPageSetupSetting } from "./page-setup/page-setup"
 import { createThemeChoiceSetting } from "./page-setup/theme-choice"
@@ -113,7 +118,7 @@ import { createSidebar } from "./sidebar/sidebar"
 import { currentTarget, groupDeletedNotice, groupDeleteMessage, groupDeleteTitle, sameTarget, TEMPLATES_SECTION_NAME, UNGROUPED_SECTION_NAME, type MoveTarget } from "./sidebar/sidebar-sections"
 import { createSidebarResizer } from "./sidebar/sidebar-resizer"
 import { createViewMode } from "./view-mode/view-mode"
-import { sideBySideLayout } from "./view-mode/view-mode-logic"
+import { sideBySideLayout, VIEW_MODE_LABELS } from "./view-mode/view-mode-logic"
 import { createThemePicker } from "./theme-picker/theme-picker"
 import { createThemeDisplay } from "./theme-picker/theme-picker-logic"
 import { applyThemeToDocument, type ThemeName } from "./themes"
@@ -949,6 +954,8 @@ async function main(): Promise<void> {
   const spellingBridge = getHostSpellingBridge()
   const spelling: SpellingSetting | null = spellingBridge ? createSpellingSetting(spellingBridge) : null
   if (spelling) settingsRegistry.register(createSpellingSection(spelling))
+  // Unit 34E: the reports of the visual issue tool, read from the hub.
+  settingsRegistry.register(createVisualIssuesSection({ hubUrl: () => documentIndex.syncClient.getHubUrl() }))
   settingsRegistry.register(createShortcutsSection(shortcutRows(buildToolbarItems()), isMac))
   settingsRegistry.register(
     createAboutSection({
@@ -964,6 +971,26 @@ async function main(): Promise<void> {
     onCloseWithoutOpener: () => focusOpenView(),
   })
   document.body.appendChild(settingsDialog.element)
+  // Unit 34E (Q-A 10.5): the round "Report a visual issue" button at the
+  // bottom right of the page, on the desktop app, the browser page, and the
+  // iPad web app. Focus mode and print hide it by CSS.
+  const issueToast = createIssueToast()
+  document.body.appendChild(issueToast.element)
+  createIssueReporter({
+    toast: issueToast,
+    hubUrl: () => documentIndex.syncClient.getHubUrl(),
+    page: () => ({
+      screen: screenOf({
+        palette: palette.isOpen(),
+        trash: trashPanel.isOpen(),
+        history: historyPanel.isOpen(),
+        settings: settingsDialog.isOpen(),
+        files: filesWorkspace.isOpen(),
+      }),
+      document: currentSession ? (documentIndex.snapshotDocument(currentSession.room)?.title ?? UNTITLED) : null,
+      viewMode: currentSession ? VIEW_MODE_LABELS[viewMode.get()] : null,
+    }),
+  })
   // Unit 26A: the desktop app menu item "Settings…".
   getHostMenuBridge()?.onOpenSettings(() => settingsDialog.open())
   // Unit 28D: the File menu item "Export as PDF…", and the items of the

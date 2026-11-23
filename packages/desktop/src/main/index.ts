@@ -12,6 +12,12 @@ import { resolveHubAutoStart, type HubAutoStartOutcome } from "./hub-auto-start"
 import { deleteRoomFromMain, type HubStatusAnswer } from "./hub-room-delete"
 import { listTrashFromMain, restoreTrashFromMain, type HubJsonAnswer } from "./hub-trash"
 import { listVersionsFromMain, readVersionFromMain, saveVersionFromMain } from "./hub-versions"
+import {
+  listVisualIssuesFromMain,
+  readVisualIssuePictureFromMain,
+  resolveVisualIssueFromMain,
+  sendVisualIssueFromMain,
+} from "./hub-visual-issues"
 import { loadHubSettings, saveHubSettings } from "./hub-settings"
 import { InProcessHubController, type HubToggleState, type StartInProcessHubOptions } from "./in-process-hub"
 import { createHubFileRoutes } from "./web-app/hub-file-routes"
@@ -20,6 +26,7 @@ import { boundsToSave, canSetWindowPosition, loadWindowBounds, resolveInitialWin
 import { startOpenFileHandling } from "./open-file-electron"
 import { startPdfExport } from "./print-electron"
 import { startSpelling } from "./spelling-electron"
+import { handleTrusted } from "./trusted-ipc"
 import {
   IPC_CLIPBOARD_READ_TEXT,
   IPC_CLIPBOARD_WRITE_TEXT,
@@ -32,6 +39,10 @@ import {
   IPC_HUB_LIST_VERSIONS,
   IPC_HUB_READ_VERSION,
   IPC_HUB_SAVE_VERSION,
+  IPC_HUB_LIST_VISUAL_ISSUES,
+  IPC_HUB_READ_VISUAL_ISSUE_PICTURE,
+  IPC_HUB_RESOLVE_VISUAL_ISSUE,
+  IPC_HUB_SEND_VISUAL_ISSUE,
   IPC_HUB_SET_ENABLED,
   IPC_HUB_STATE_CHANGED,
   IPC_MENU_EXPORT_PDF,
@@ -140,6 +151,29 @@ ipcMain.handle(IPC_HUB_READ_VERSION, (_event, hubUrl: unknown, room: unknown, id
 ipcMain.handle(IPC_HUB_SAVE_VERSION, (_event, hubUrl: unknown, room: unknown): Promise<HubJsonAnswer | null> => {
   return saveVersionFromMain(hubUrl, room)
 })
+
+// Unit 34E: the visual issue reports reach the hub through here. A report
+// holds a picture of the screen, so each handler answers the app page only
+// (`handleTrusted`). Each function checks its values and never throws.
+const VISUAL_ISSUE_REFUSED = "x-editor refused a visual issue request from a frame that is not the app page."
+handleTrusted(IPC_HUB_LIST_VISUAL_ISSUES, () => mainWindow, VISUAL_ISSUE_REFUSED, (_event, hubUrl: unknown, status: unknown): Promise<HubJsonAnswer | null> => {
+  return listVisualIssuesFromMain(hubUrl, status)
+})
+handleTrusted(IPC_HUB_SEND_VISUAL_ISSUE, () => mainWindow, VISUAL_ISSUE_REFUSED, (_event, hubUrl: unknown, report: unknown): Promise<HubJsonAnswer | null> => {
+  return sendVisualIssueFromMain(hubUrl, report)
+})
+handleTrusted(
+  IPC_HUB_RESOLVE_VISUAL_ISSUE,
+  () => mainWindow,
+  VISUAL_ISSUE_REFUSED,
+  (_event, hubUrl: unknown, id: unknown, note: unknown): Promise<HubJsonAnswer | null> => resolveVisualIssueFromMain(hubUrl, id, note),
+)
+handleTrusted(
+  IPC_HUB_READ_VISUAL_ISSUE_PICTURE,
+  () => mainWindow,
+  VISUAL_ISSUE_REFUSED,
+  (_event, hubUrl: unknown, id: unknown): Promise<HubJsonAnswer | null> => readVisualIssuePictureFromMain(hubUrl, id),
+)
 
 // `X_EDITOR_HUB_PORT` and `X_EDITOR_HUB_DATA_DIR` reuse the exact env var
 // names `packages/hub/src/hub-config.ts` and `data-dir.ts` already

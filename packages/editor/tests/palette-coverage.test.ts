@@ -51,7 +51,7 @@ describe("every feature has a palette command (unit 27A)", () => {
 
   it("opens each Settings section with its own command, with the ids of the section modules", () => {
     const sections = Object.values(SETTINGS_COMMANDS).flatMap((spec) => ("section" in spec ? [spec.section] : []))
-    expect(sections).toEqual([HUB_SECTION_ID, THEME_SECTION_ID, PAGE_SETUP_SECTION_ID, "offline", "file-storage", SPELLING_SECTION_ID, "shortcuts", ABOUT_SECTION_ID])
+    expect(sections).toEqual([HUB_SECTION_ID, THEME_SECTION_ID, PAGE_SETUP_SECTION_ID, "offline", "file-storage", SPELLING_SECTION_ID, "visual-issues", "shortcuts", ABOUT_SECTION_ID])
   })
 })
 

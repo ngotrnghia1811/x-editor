@@ -105,6 +105,8 @@ export const SETTINGS_COMMANDS = {
   // Unit 28D, D2: the desktop app only. A page with no such section leaves
   // the command out (`settings/settings-commands.ts`).
   "app:settings-spelling": { label: "Settings: Spelling", section: "spelling" },
+  // Unit 34E: the list of the visual issue reports that the hub holds.
+  "app:settings-visual-issues": { label: "Settings: Visual issues", section: "visual-issues" },
   "app:settings-shortcuts": { label: "Settings: Keyboard shortcuts", section: "shortcuts" },
   "app:about": { label: "About x-editor", section: "about" },
 } as const satisfies Record<string, CommandSpec & { section?: string }>

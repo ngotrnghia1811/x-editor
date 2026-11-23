@@ -17,11 +17,12 @@ describe("settingsPaletteCommands (unit 26A, unit 27A)", () => {
       ["app:settings-offline", "Settings: Offline copy", undefined],
       ["app:settings-file-storage", "Settings: File storage", undefined],
       ["app:settings-spelling", "Settings: Spelling", undefined],
+      ["app:settings-visual-issues", "Settings: Visual issues", undefined],
       ["app:settings-shortcuts", "Settings: Keyboard shortcuts", undefined],
       ["app:about", "About x-editor", undefined],
     ])
     for (const command of commands) command.run()
-    expect(open.mock.calls).toEqual([[], ["hub"], ["theme"], ["page-setup"], ["offline"], ["file-storage"], ["spelling"], ["shortcuts"], ["about"]])
+    expect(open.mock.calls).toEqual([[], ["hub"], ["theme"], ["page-setup"], ["offline"], ["file-storage"], ["spelling"], ["visual-issues"], ["shortcuts"], ["about"]])
   })
 
   it("leaves out the command of a section that the page does not have, for example Spelling in a browser (unit 28D)", () => {

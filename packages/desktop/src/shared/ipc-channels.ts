@@ -24,6 +24,11 @@ export const IPC_HUB_RESTORE_TRASH = "hub:restore-trash"
 export const IPC_HUB_LIST_VERSIONS = "hub:list-versions"
 export const IPC_HUB_READ_VERSION = "hub:read-version"
 export const IPC_HUB_SAVE_VERSION = "hub:save-version"
+// Unit 34E: the visual issue reports of the hub. See `../main/hub-visual-issues.ts`.
+export const IPC_HUB_LIST_VISUAL_ISSUES = "hub:list-visual-issues"
+export const IPC_HUB_SEND_VISUAL_ISSUE = "hub:send-visual-issue"
+export const IPC_HUB_RESOLVE_VISUAL_ISSUE = "hub:resolve-visual-issue"
+export const IPC_HUB_READ_VISUAL_ISSUE_PICTURE = "hub:read-visual-issue-picture"
 // Unit 26A: the app menu item "Settings…" asks the page to open Settings.
 // See `../main/app-menu.ts`.
 export const IPC_MENU_OPEN_SETTINGS = "menu:open-settings"

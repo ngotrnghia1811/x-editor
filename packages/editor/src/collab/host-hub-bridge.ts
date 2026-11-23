@@ -65,6 +65,15 @@ export interface HostHubBridge {
   listVersions?: (hubUrl: string, room: string) => Promise<unknown>
   readVersion?: (hubUrl: string, room: string, id: string) => Promise<unknown>
   saveVersion?: (hubUrl: string, room: string) => Promise<unknown>
+  // Unit 34E: the visual issue reports of the hub, from the desktop main
+  // process (`packages/desktop/src/main/hub-visual-issues.ts`). Each resolves
+  // to `{ status, body }`, or null when the request did not run. A picture
+  // read answers `{ dataUrl }`. `workspace/hub-visual-issues.ts` checks the
+  // value.
+  listVisualIssues?: (hubUrl: string, status: string | null) => Promise<unknown>
+  sendVisualIssue?: (hubUrl: string, report: unknown) => Promise<unknown>
+  resolveVisualIssue?: (hubUrl: string, id: string, note: string) => Promise<unknown>
+  readVisualIssuePicture?: (hubUrl: string, id: string) => Promise<unknown>
 }
 
 declare global {

@@ -1,0 +1,394 @@
+/* Unit 34E: the visual issue tool (`visual-issue-reporter.ts`,
+   `visual-issue-editor.ts`, `visual-issue-toast.ts`) and the Visual issues
+   section of Settings (`../settings/visual-issues-section.ts`). The tool uses
+   the chrome colours of the theme, so it matches every theme.
+
+   Stacking: the round button sits above every dialog of the page (the
+   highest is the confirm dialog at 110), because a report can name the
+   Settings dialog or the Trash. The selection layer sits above the button. */
+
+.x-visual-issue-button {
+  position: fixed;
+  right: 16px;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 50%;
+  background: var(--x-surface-color, #ffffff);
+  color: var(--x-chrome-text-color, #1a1a1a);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+  cursor: pointer;
+}
+
+.x-visual-issue-button:hover {
+  background: var(--x-chrome-hover-color, #ececec);
+}
+
+.x-visual-issue-button:focus-visible {
+  outline: 2px solid var(--x-accent-color, #2563eb);
+  outline-offset: 2px;
+}
+
+/* Focus mode shows the page alone. */
+body.x-focus-mode .x-visual-issue-button {
+  display: none;
+}
+
+.x-visual-issue-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  /* The page dims until a drag starts. */
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.x-visual-issue-layer[hidden] {
+  display: none;
+}
+
+/* The selection leaves its inside clear and dims the rest of the page with
+   one large shadow. */
+.x-visual-issue-selection {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid #ffffff;
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.6),
+    0 0 0 100vmax rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+
+.x-visual-issue-selection[hidden] {
+  display: none;
+}
+
+.x-visual-issue-layer:has(.x-visual-issue-selection:not([hidden])) {
+  background: transparent;
+}
+
+.x-visual-issue-hint {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  max-width: calc(100vw - 2rem);
+  padding: 0.5rem 0.75rem;
+  border-radius: 8px;
+  background: rgba(20, 20, 20, 0.9);
+  color: #ffffff;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  font-size: 0.85rem;
+  transform: translateX(-50%);
+  cursor: default;
+}
+
+.x-visual-issue-hint-cancel {
+  padding: 0.2rem 0.6rem;
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.x-visual-issue-hint-cancel[hidden] {
+  display: none;
+}
+
+.x-visual-issue-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483001;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 4vh 1rem 1rem;
+  overflow-y: auto;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.x-visual-issue-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  box-sizing: border-box;
+  width: min(44rem, 100%);
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 8px;
+  background: var(--x-surface-color, #ffffff);
+  color: var(--x-chrome-text-color, #1a1a1a);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.25);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  font-size: 0.85rem;
+}
+
+.x-visual-issue-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.x-visual-issue-description {
+  margin: 0;
+  color: var(--x-chrome-muted-color, #666666);
+  font-size: 0.8rem;
+}
+
+.x-visual-issue-tools {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.x-visual-issue-tool,
+.x-visual-issue-cancel,
+.x-visual-issue-send,
+.x-visual-issue-resolve {
+  padding: 0.3rem 0.8rem;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 6px;
+  background: var(--x-surface-color, #ffffff);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.x-visual-issue-tool:hover:not(:disabled),
+.x-visual-issue-cancel:hover,
+.x-visual-issue-resolve:hover:not(:disabled) {
+  background: var(--x-chrome-hover-color, #ececec);
+}
+
+.x-visual-issue-tool:disabled,
+.x-visual-issue-send:disabled,
+.x-visual-issue-resolve:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.x-visual-issue-send {
+  border-color: var(--x-accent-color, #2563eb);
+  background: var(--x-accent-color, #2563eb);
+  color: var(--x-bg-color, #ffffff);
+}
+
+.x-visual-issue-canvas {
+  display: block;
+  max-width: 100%;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.x-visual-issue-label {
+  font-weight: 600;
+}
+
+.x-visual-issue-comment {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0.4rem 0.5rem;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 6px;
+  background: var(--x-bg-color, #ffffff);
+  color: var(--x-text-color, #1a1a1a);
+  font-family: inherit;
+  resize: vertical;
+}
+
+.x-visual-issue-counter {
+  align-self: flex-end;
+  color: var(--x-chrome-muted-color, #666666);
+  font-size: 0.75rem;
+}
+
+.x-visual-issue-error {
+  margin: 0;
+  color: var(--x-danger-color, #b91c1c);
+}
+
+.x-visual-issue-error[hidden] {
+  display: none;
+}
+
+.x-visual-issue-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.x-visual-issue-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(1.5rem + env(safe-area-inset-bottom, 0px));
+  z-index: 2147483002;
+  max-width: calc(100vw - 7rem);
+  padding: 0.5rem 0.9rem;
+  border-radius: 8px;
+  background: rgba(20, 20, 20, 0.92);
+  color: #ffffff;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  font-size: 0.85rem;
+  transform: translateX(-50%);
+}
+
+.x-visual-issue-toast[hidden] {
+  display: none;
+}
+
+.x-visual-issue-toast[data-tone="error"] {
+  background: var(--x-danger-color, #b91c1c);
+}
+
+/* The tool never prints and never exports to PDF. */
+@media print {
+  .x-visual-issue-button,
+  .x-visual-issue-layer,
+  .x-visual-issue-backdrop,
+  .x-visual-issue-toast {
+    display: none !important;
+  }
+}
+
+/* ---- The Visual issues section of Settings ---- */
+
+.x-visual-issues-summary {
+  margin: 0 0 0.5rem;
+}
+
+.x-visual-issues-status {
+  margin: 0.2rem 0;
+  color: var(--x-chrome-muted-color, #666666);
+  font-size: 0.8rem;
+}
+
+.x-visual-issues-status[hidden] {
+  display: none;
+}
+
+.x-visual-issues-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.x-visual-issues-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 8px;
+}
+
+.x-visual-issues-item[data-status="Resolved"] {
+  opacity: 0.8;
+}
+
+.x-visual-issues-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.75rem;
+  color: var(--x-chrome-muted-color, #666666);
+}
+
+.x-visual-issues-badge {
+  padding: 0.05rem 0.45rem;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 999px;
+  font-weight: 600;
+}
+
+.x-visual-issues-item[data-status="Open"] .x-visual-issues-badge {
+  color: var(--x-chrome-text-color, #1a1a1a);
+}
+
+.x-visual-issues-comment {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.x-visual-issues-facts {
+  margin: 0;
+  color: var(--x-chrome-muted-color, #666666);
+  font-size: 0.75rem;
+}
+
+.x-visual-issues-picture {
+  align-self: flex-start;
+  padding: 0;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  background: none;
+  cursor: zoom-in;
+}
+
+.x-visual-issues-picture img {
+  display: block;
+  max-width: min(14rem, 100%);
+  max-height: 9rem;
+}
+
+.x-visual-issues-picture.is-full {
+  cursor: zoom-out;
+}
+
+.x-visual-issues-picture.is-full img {
+  max-width: 100%;
+  max-height: none;
+}
+
+.x-visual-issues-note {
+  margin: 0;
+  font-size: 0.8rem;
+}
+
+.x-visual-issues-resolve-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.x-visual-issues-resolve-row label {
+  font-size: 0.8rem;
+}
+
+.x-visual-issues-resolve-row input {
+  flex: 1;
+  min-width: 10rem;
+  padding: 0.3rem 0.45rem;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 6px;
+  background: var(--x-bg-color, #ffffff);
+  color: var(--x-text-color, #1a1a1a);
+  /* 16 px stops the zoom of the iPad on a focus. */
+  font-size: 16px;
+}
+
+.x-visual-issues-error {
+  margin: 0;
+  color: var(--x-danger-color, #b91c1c);
+  font-size: 0.8rem;
+}
+
+.x-visual-issues-error[hidden] {
+  display: none;
+}

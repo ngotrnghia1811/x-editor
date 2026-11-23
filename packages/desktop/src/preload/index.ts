@@ -30,6 +30,10 @@ const IPC_HUB_RESTORE_TRASH = "hub:restore-trash"
 const IPC_HUB_LIST_VERSIONS = "hub:list-versions"
 const IPC_HUB_READ_VERSION = "hub:read-version"
 const IPC_HUB_SAVE_VERSION = "hub:save-version"
+const IPC_HUB_LIST_VISUAL_ISSUES = "hub:list-visual-issues"
+const IPC_HUB_SEND_VISUAL_ISSUE = "hub:send-visual-issue"
+const IPC_HUB_RESOLVE_VISUAL_ISSUE = "hub:resolve-visual-issue"
+const IPC_HUB_READ_VISUAL_ISSUE_PICTURE = "hub:read-visual-issue-picture"
 const IPC_MENU_OPEN_SETTINGS = "menu:open-settings"
 const IPC_FILES_GET_STATUS = "files:get-status"
 const IPC_FILES_STATUS_CHANGED = "files:status-changed"
@@ -112,6 +116,14 @@ contextBridge.exposeInMainWorld("xEditorHostHub", {
   listVersions: (hubUrl: string, room: string): Promise<unknown> => ipcRenderer.invoke(IPC_HUB_LIST_VERSIONS, hubUrl, room),
   readVersion: (hubUrl: string, room: string, id: string): Promise<unknown> => ipcRenderer.invoke(IPC_HUB_READ_VERSION, hubUrl, room, id),
   saveVersion: (hubUrl: string, room: string): Promise<unknown> => ipcRenderer.invoke(IPC_HUB_SAVE_VERSION, hubUrl, room),
+  // Unit 34E: the visual issue reports of the hub, through the main process
+  // for the same reason (`../main/hub-visual-issues.ts`). Each call resolves
+  // to the HTTP status and the JSON body, or null.
+  listVisualIssues: (hubUrl: string, status: string | null): Promise<unknown> => ipcRenderer.invoke(IPC_HUB_LIST_VISUAL_ISSUES, hubUrl, status),
+  sendVisualIssue: (hubUrl: string, report: unknown): Promise<unknown> => ipcRenderer.invoke(IPC_HUB_SEND_VISUAL_ISSUE, hubUrl, report),
+  resolveVisualIssue: (hubUrl: string, id: string, note: string): Promise<unknown> =>
+    ipcRenderer.invoke(IPC_HUB_RESOLVE_VISUAL_ISSUE, hubUrl, id, note),
+  readVisualIssuePicture: (hubUrl: string, id: string): Promise<unknown> => ipcRenderer.invoke(IPC_HUB_READ_VISUAL_ISSUE_PICTURE, hubUrl, id),
 })
 
 // Unit 26A: the app menu item "Settings…" (`../main/app-menu.ts`) opens the

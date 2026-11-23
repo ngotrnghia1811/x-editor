@@ -93,6 +93,7 @@ export const FEATURES: readonly FeatureEntry[] = [
   { feature: "Settings: Page setup, Indent guides On or Off", reach: { command: "app:toggle-indent-guides" } },
   { feature: "Settings: Page setup, Guide step and Guides in nested lists", reach: { command: "app:settings-page-setup" } },
   { feature: "Settings: File storage (Log in, Log out, Clear cache)", reach: { command: "app:settings-file-storage" } },
+  { feature: "Settings: Visual issues (the reports, the open count, Mark resolved)", reach: { command: "app:settings-visual-issues" } },
   { feature: "Settings: Keyboard shortcuts section", reach: { command: "app:settings-shortcuts" } },
   { feature: "Settings: About section", reach: { command: "app:about" } },
   { feature: "Desktop app menu: Settings…", reach: { command: "app:open-settings" } },

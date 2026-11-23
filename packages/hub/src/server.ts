@@ -45,6 +45,14 @@ import {
   type VersionEntry,
   type VersionReason,
 } from "./versions"
+import {
+  createVisualIssueStore,
+  isVisualIssueId,
+  VISUAL_ISSUE_BODY_LIMIT,
+  VISUAL_ISSUE_NOTE_BODY_LIMIT,
+  type VisualIssueAnswer,
+  type VisualIssueStore,
+} from "./visual-issues"
 
 // Wire framing matches `y-websocket`'s client exactly
 // (`node_modules/y-websocket/src/y-websocket.js`, `messageSync` /
@@ -364,6 +372,61 @@ function isVersionsPath(url: string | undefined): boolean {
   return pathname === "/versions" || pathname.startsWith("/versions/")
 }
 
+// Unit 34E: the visual issue routes send pictures of the screen and the
+// text of a comment, so they follow the same rule as the trash routes: an
+// allowed origin only, for every method.
+function isVisualIssuesPath(url: string | undefined): boolean {
+  const pathname = pathnameOf(url)
+  return pathname === "/visual-issues" || pathname.startsWith("/visual-issues/")
+}
+
+const VISUAL_ISSUE_ONE_PATH = /^\/visual-issues\/([^/]+)$/
+const VISUAL_ISSUE_PICTURE_PATH = /^\/visual-issues\/([^/]+)\/picture\.png$/
+const VISUAL_ISSUE_RESOLVE_PATH = /^\/visual-issues\/([^/]+)\/resolve$/
+
+type LimitedBody = { kind: "ok"; value: unknown } | { kind: "too-large" } | { kind: "bad-json" }
+
+// Unit 34E: reads a JSON body of at most `limit` bytes. WHY its own limit:
+// a report carries a PNG picture of up to 4 MB, and the delete body limit
+// is 1 MiB. A body over the limit stops at once (the declared length) or
+// while it streams. An empty body is `{}`. Never rejects.
+function readLimitedJsonBody(request: IncomingMessage, limit: number): Promise<LimitedBody> {
+  return new Promise((resolve) => {
+    if (Number(request.headers["content-length"] ?? 0) > limit) {
+      request.resume()
+      resolve({ kind: "too-large" })
+      return
+    }
+    const chunks: Buffer[] = []
+    let size = 0
+    let stopped = false
+    request.on("data", (chunk: Buffer) => {
+      if (stopped) return
+      size += chunk.length
+      if (size > limit) {
+        stopped = true
+        chunks.length = 0
+        resolve({ kind: "too-large" })
+        return
+      }
+      chunks.push(chunk)
+    })
+    request.on("error", () => {
+      if (!stopped) resolve({ kind: "bad-json" })
+      stopped = true
+    })
+    request.on("end", () => {
+      if (stopped) return
+      const text = Buffer.concat(chunks).toString("utf-8")
+      try {
+        resolve({ kind: "ok", value: text.trim() ? (JSON.parse(text) as unknown) : {} })
+      } catch {
+        resolve({ kind: "bad-json" })
+      }
+    })
+  })
+}
+
 const VERSION_LIST_PATH = /^\/versions\/([^/]+)$/
 const VERSION_ITEM_PATH = /^\/versions\/([^/]+)\/([^/]+)$/
 
@@ -391,6 +454,8 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   const unloadGraceMs = options.roomUnloadGraceMs ?? ROOM_UNLOAD_GRACE_MS
   const versionGapMs = options.versionGapMs ?? readVersionGapMs(VERSION_GAP_MS)
   const versionCapBytes = options.versionCapBytes ?? VERSION_CAP_BYTES
+  // Unit 34E: the visual issue reports, in `<dataDir>/visual-issues/`.
+  const visualIssues: VisualIssueStore = createVisualIssueStore(options.dataDir, now)
   let closing = false
 
   // Unit 25A: every room name that this hub deleted: the names in
@@ -1078,6 +1143,95 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     return false
   }
 
+  // Unit 34E: the visual issue routes (`visual-issues.ts`). Both listeners
+  // run this handler, because `handleHttp` is shared. The origin rule ran
+  // before it (a foreign origin gets 403 for every method).
+  //   GET  /visual-issues[?status=open|resolved]  counts and reports
+  //   GET  /visual-issues/:id                      one report
+  //   GET  /visual-issues/:id/picture.png          the picture
+  //   POST /visual-issues                          a new report, 201
+  //   POST /visual-issues/:id/resolve              { note }, 200, or 409
+  // No route deletes or reopens a report.
+  function handleVisualIssueRequest(request: IncomingMessage, response: ServerResponse): boolean {
+    if (!isVisualIssuesPath(request.url)) return false
+    const pathname = pathnameOf(request.url)
+    const method = request.method
+    const answer = (result: VisualIssueAnswer): void => {
+      response.writeHead(result.status, { "content-type": "application/json", "cache-control": "no-store" })
+      response.end(`${JSON.stringify(result.body)}\n`)
+    }
+    const fail = (error: unknown): void => {
+      console.error(`[hub] a visual issue request failed: ${describeError(error)}`)
+      if (!response.headersSent) sendJson(response, 500, { error: "The hub could not read or write the reports." })
+    }
+    const notAllowed = (): boolean => {
+      sendJson(response, 405, { error: "This method is not allowed here." })
+      return true
+    }
+    // The body, then the action. A body over the limit gets 413.
+    const withBody = (limit: number, tooLarge: string, action: (value: unknown) => Promise<VisualIssueAnswer>): boolean => {
+      void (async () => {
+        const body = await readLimitedJsonBody(request, limit)
+        if (body.kind === "too-large") return answer({ status: 413, body: { error: tooLarge } })
+        if (body.kind === "bad-json") return answer({ status: 400, body: { error: "The body is not valid JSON." } })
+        answer(await action(body.value))
+      })().catch(fail)
+      return true
+    }
+
+    if (pathname === "/visual-issues") {
+      if (method === "POST") {
+        return withBody(VISUAL_ISSUE_BODY_LIMIT, "The picture is larger than 4 MB. Select a smaller area.", async (value) => {
+          const result = await visualIssues.create(value)
+          if (result.status === 201) console.log(`[hub] visual issue ${(result.body as { id: string }).id} sent`)
+          return result
+        })
+      }
+      if (method !== "GET") return notAllowed()
+      const status = new URL(request.url ?? "/", "http://hub").searchParams.get("status")
+      visualIssues.list(status).then(answer, fail)
+      return true
+    }
+    const resolve = VISUAL_ISSUE_RESOLVE_PATH.exec(pathname)
+    if (resolve) {
+      if (method !== "POST") return notAllowed()
+      const id = decodeSegment(resolve[1]) ?? ""
+      return withBody(VISUAL_ISSUE_NOTE_BODY_LIMIT, "The resolution note is too long.", async (value) => {
+        const result = await visualIssues.resolve(id, value)
+        if (result.status === 200) console.log(`[hub] visual issue ${id} resolved`)
+        return result
+      })
+    }
+    const picture = VISUAL_ISSUE_PICTURE_PATH.exec(pathname)
+    if (picture) {
+      if (method !== "GET") return notAllowed()
+      const id = decodeSegment(picture[1]) ?? ""
+      visualIssues.picture(id).then((result) => {
+        if (result.bytes) {
+          response.writeHead(200, { "content-type": "image/png", "cache-control": "no-store", "x-content-type-options": "nosniff" })
+          response.end(result.bytes)
+          return
+        }
+        answer({ status: result.status, body: result.body })
+      }, fail)
+      return true
+    }
+    const one = VISUAL_ISSUE_ONE_PATH.exec(pathname)
+    if (one) {
+      if (method !== "GET") return notAllowed()
+      const id = decodeSegment(one[1]) ?? ""
+      // An id with the wrong form is a missing report, not a path error.
+      if (!isVisualIssueId(id)) {
+        answer({ status: 404, body: { error: "No report has this id." } })
+        return true
+      }
+      visualIssues.read(id).then(answer, fail)
+      return true
+    }
+    sendJson(response, 404, { error: "Not found." })
+    return true
+  }
+
   // Unit 26C-1: the rules of one listener. The plain listener allows the
   // origins of `origin-policy.ts`. The TLS listener of the web app also
   // allows the page origins of the web app, and serves the app shell and
@@ -1158,7 +1312,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     // web page could restore a trash item. The trash routes also refuse a
     // `GET` from a disallowed origin, because the list names documents.
     const refusedMethod = req.method === "DELETE" || req.method === "OPTIONS" || req.method === "POST"
-    if (!originAllowed && (refusedMethod || isTrashPath(req.url) || isVersionsPath(req.url))) {
+    if (!originAllowed && (refusedMethod || isTrashPath(req.url) || isVersionsPath(req.url) || isVisualIssuesPath(req.url))) {
       logRefusedOrigin(`an HTTP ${req.method} request`, origin)
       res.writeHead(403, { "content-type": "text/plain" })
       res.end("Forbidden origin\n")
@@ -1184,6 +1338,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     }
     if (handleTrashRequest(req, res)) return
     if (handleVersionRequest(req, res)) return
+    if (handleVisualIssueRequest(req, res)) return
     if (handleSetupRequest(req, res)) return
     const web = policy.web
     if (web) {
