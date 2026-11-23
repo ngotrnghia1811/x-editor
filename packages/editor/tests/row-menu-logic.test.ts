@@ -11,8 +11,11 @@ import {
   movedTooFar,
   nextEnabledIndex,
   NO_COLOR_LABEL,
+  openerMoved,
   placeMenu,
+  SCROLL_CLOSE_TOLERANCE_PX,
   tintOf,
+  type Rect,
 } from "../src/sidebar/row-menu-logic"
 
 // Unit 34B: the rules of the row menu, with no DOM.
@@ -149,6 +152,44 @@ describe("the keys of the menu", () => {
   it("finds the first and the last enabled item", () => {
     expect(firstEnabledIndex([true, false, false, true])).toBe(1)
     expect(lastEnabledIndex([true, false, false, true])).toBe(2)
+  })
+})
+
+describe("the close on a scroll", () => {
+  const button: Rect = { left: 200, top: 113, right: 224, bottom: 137 }
+  const shifted = (dx: number, dy: number): Rect => ({ left: button.left + dx, top: button.top + dy, right: button.right + dx, bottom: button.bottom + dy })
+
+  // The cause found in the full run of verify-desktop (Unit 34B fix): the
+  // list scrolled the open row into view just before the click, and the
+  // `scroll` event came 2 ms after the menu opened. The button had not moved
+  // since the open, so the menu must stay.
+  it("keeps the menu for a scroll event that moved the button by nothing", () => {
+    expect(openerMoved(button, { ...button })).toBe(false)
+  })
+
+  it("keeps the menu for a scroll of the editor or of another box that does not hold the button", () => {
+    // The same box before and after, because the scroll moved other things.
+    expect(openerMoved(button, shifted(0, 0))).toBe(false)
+  })
+
+  it("keeps the menu for a move of less than 1 px, and closes it from 1 px", () => {
+    expect(SCROLL_CLOSE_TOLERANCE_PX).toBe(1)
+    expect(openerMoved(button, shifted(0, 0.5))).toBe(false)
+    expect(openerMoved(button, shifted(-0.9, 0.9))).toBe(false)
+    expect(openerMoved(button, shifted(0, 1))).toBe(true)
+    expect(openerMoved(button, shifted(0, -1))).toBe(true)
+    expect(openerMoved(button, shifted(1, 0))).toBe(true)
+  })
+
+  it("closes the menu for a scroll of the sidebar list that moves the button", () => {
+    expect(openerMoved(button, shifted(0, -125.5))).toBe(true)
+    expect(openerMoved(button, shifted(0, 40))).toBe(true)
+  })
+
+  it("closes the menu when the button left the page, or when no button was known", () => {
+    expect(openerMoved(button, null)).toBe(true)
+    expect(openerMoved(null, button)).toBe(true)
+    expect(openerMoved(null, null)).toBe(true)
   })
 })
 

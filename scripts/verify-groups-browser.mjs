@@ -1112,10 +1112,19 @@ async function main() {
     await page.locator(MENU).waitFor({ timeout: 5000 })
     await page.mouse.click(900, 500)
     const closedByOutside = (await menuCount(page)) === 0
+    // Unit 34B fix: a scroll closes the menu when it moves the "..." button.
+    // This is a real scroll of the list (an `Event("scroll")` that moves
+    // nothing does not close the menu any more, see row 16b). The window is
+    // 420 px high, so that the list has room to scroll.
+    await page.setViewportSize({ width: 1280, height: 420 })
     await menuButton.click()
     await page.locator(MENU).waitFor({ timeout: 5000 })
-    await page.locator(".x-sidebar-list").evaluate((element) => element.dispatchEvent(new Event("scroll")))
-    const closedByScroll = (await menuCount(page)) === 0
+    const listScroll = await page.locator(".x-sidebar-list").evaluate((element) => {
+      const before = element.scrollTop
+      element.scrollTop = before > 60 ? before - 60 : before + 60
+      return { before, after: element.scrollTop, room: element.scrollHeight - element.clientHeight }
+    })
+    const closedByScroll = (await waitUntil(async () => ((await menuCount(page)) === 0 ? true : null), 3000)) === true
     await menuButton.click()
     await page.locator(MENU).waitFor({ timeout: 5000 })
     await menuButton.click()
@@ -1130,7 +1139,7 @@ async function main() {
     await page.setViewportSize({ width: 1280, height: 900 })
     await page.locator(".x-sidebar-list").evaluate((element) => element.scrollTo(0, 0))
     add(
-      'Unit 34B: the "..." button of a row has the label "Actions for <title>", aria-haspopup "menu", and aria-expanded; Space and Enter open the menu with the focus on Pin; Down, End, and Home move the focus; Escape closes the menu and puts the focus back on the button; a click outside, a scroll of the sidebar, and a second click on the button close it; the menu stays inside a window that is 420 px high',
+      'Unit 34B: the "..." button of a row has the label "Actions for <title>", aria-haspopup "menu", and aria-expanded; Space and Enter open the menu with the focus on Pin; Down, End, and Home move the focus; Escape closes the menu and puts the focus back on the button; a click outside, a scroll of the sidebar list that moves the button, and a second click on the button close it; the menu stays inside a window that is 420 px high',
       buttonFacts.label === "Actions for Groups Alpha" &&
         buttonFacts.popup === "menu" &&
         buttonFacts.expanded === "false" &&
@@ -1144,10 +1153,107 @@ async function main() {
         focusAfterEscapeMenu.includes("x-sidebar-item-menu") &&
         focusAfterEscapeMenu.includes("Groups Alpha") &&
         closedByOutside &&
+        listScroll.after !== listScroll.before &&
         closedByScroll &&
         closedByButton &&
         shortWindow?.inside === true,
-      `button ${JSON.stringify(buttonFacts)}, expanded ${expandedOpen}/${expandedClosed}, focus after Space+Escape "${focusAfterSpace}", Down "${secondFocus}", End "${lastFocus}", Home "${firstFocus}", after Escape "${focusAfterEscapeMenu}", closed by outside ${closedByOutside}, scroll ${closedByScroll}, button ${closedByButton}, short window ${JSON.stringify(shortWindow)}`,
+      `button ${JSON.stringify(buttonFacts)}, expanded ${expandedOpen}/${expandedClosed}, focus after Space+Escape "${focusAfterSpace}", Down "${secondFocus}", End "${lastFocus}", Home "${firstFocus}", after Escape "${focusAfterEscapeMenu}", closed by outside ${closedByOutside}, list scroll ${JSON.stringify(listScroll)} closed ${closedByScroll}, button ${closedByButton}, short window ${JSON.stringify(shortWindow)}`,
+    )
+
+    // 16b. Unit 34B fix, the full run of verify-desktop: the menu closed 2 ms
+    // after it opened, because a `scroll` event came for a scroll before the
+    // open (the list scrolled the open row into view for a click). A scroll
+    // closes the menu only when it moves the "..." button. This row proves:
+    //  (a) a scroll event that comes after the open, for a scroll before it,
+    //      keeps the menu;
+    //  (b) a scroll of a box that does not hold the button keeps it (a plain
+    //      box with its own scroll, and the editor when it scrolls);
+    //  (c) a scroll of the list that moves the button closes it;
+    //  (d) a resize closes it, and so does the loss of focus of the window.
+    await page.setViewportSize({ width: 1280, height: 420 })
+    const sidebarList = page.locator(".x-sidebar-list")
+    await sidebarList.evaluate((element) => element.scrollTo(0, 0))
+    await page.waitForTimeout(150)
+    // (a) The scroll and the open happen in one task, so the event of the
+    // scroll comes one frame after the menu opened, as in the desktop run.
+    const lateFacts = await page.evaluate((room) => {
+      const list = document.querySelector(".x-sidebar-list")
+      const button = document.querySelector(`.x-sidebar-item[data-document-id="${room}"] .x-sidebar-item-menu`)
+      if (!(list instanceof HTMLElement) || !(button instanceof HTMLElement)) return { error: "no list or button" }
+      const before = list.scrollTop
+      list.scrollTop = before + 50
+      button.click()
+      return { before, after: list.scrollTop, openedAtOnce: document.querySelector(".x-row-menu") !== null }
+    }, alpha)
+    await page.waitForTimeout(500)
+    const lateStays = (await menuCount(page)) === 1
+    // (b) Boxes that do not hold the button.
+    const plainBox = await page.evaluate(() => {
+      const box = document.createElement("div")
+      box.id = "x-verify-unrelated-scroller"
+      box.style.cssText = "position:fixed;right:8px;bottom:8px;width:120px;height:60px;overflow:auto;z-index:1"
+      box.innerHTML = '<div style="height:600px">other box</div>'
+      document.body.appendChild(box)
+      box.scrollTop = 200
+      return { scrolled: box.scrollTop }
+    })
+    await page.waitForTimeout(400)
+    const plainBoxStays = (await menuCount(page)) === 1
+    await page.evaluate(() => document.getElementById("x-verify-unrelated-scroller")?.remove())
+    // The editor box gets a height of 20 px for this check, so that its text
+    // has room to scroll. The editor itself scrolls, and its `scroll` event
+    // reaches the capture listener of the menu.
+    const editorScroll = await page.evaluate(() => {
+      const root = document.querySelector("#editor-root")
+      if (!(root instanceof HTMLElement)) return null
+      root.dataset["verifyStyle"] = root.getAttribute("style") ?? ""
+      root.style.maxHeight = "20px"
+      root.style.overflowY = "auto"
+      const before = root.scrollTop
+      root.scrollTop = before + 10
+      return { room: root.scrollHeight - root.clientHeight, moved: root.scrollTop - before }
+    })
+    await page.waitForTimeout(400)
+    const editorStays = (await menuCount(page)) === 1
+    await page.evaluate(() => {
+      const root = document.querySelector("#editor-root")
+      if (!(root instanceof HTMLElement)) return
+      const saved = root.dataset["verifyStyle"] ?? ""
+      if (saved === "") root.removeAttribute("style")
+      else root.setAttribute("style", saved)
+      delete root.dataset["verifyStyle"]
+    })
+    // (c) The list scrolls back to the top, so the button moves.
+    await sidebarList.evaluate((element) => {
+      element.scrollTop = 0
+    })
+    const closedByMove = (await waitUntil(async () => ((await menuCount(page)) === 0 ? true : null), 3000)) === true
+    // (d) A resize, and the loss of focus of the window.
+    await menuButton.click()
+    await page.locator(MENU).waitFor({ timeout: 5000 })
+    await page.setViewportSize({ width: 1280, height: 430 })
+    const closedByResize = (await waitUntil(async () => ((await menuCount(page)) === 0 ? true : null), 3000)) === true
+    await menuButton.click()
+    await page.locator(MENU).waitFor({ timeout: 5000 })
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")))
+    const closedByBlur = (await waitUntil(async () => ((await menuCount(page)) === 0 ? true : null), 3000)) === true
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await sidebarList.evaluate((element) => element.scrollTo(0, 0))
+    add(
+      "Unit 34B fix: a scroll closes the row menu only when it moves the \"...\" button: a scroll event that comes after the open for an earlier scroll keeps the menu, so does a scroll of a box that does not hold the button, a scroll of the list that moves the button closes it, and so do a resize and the loss of focus of the window",
+      !("error" in lateFacts) &&
+        lateFacts.openedAtOnce === true &&
+        lateFacts.after !== lateFacts.before &&
+        lateStays &&
+        plainBox.scrolled > 0 &&
+        plainBoxStays &&
+        editorScroll !== null &&
+        editorScroll.moved > 0 &&
+        editorStays &&
+        closedByMove &&
+        closedByResize &&
+        closedByBlur,
+      `late scroll ${JSON.stringify(lateFacts)} menu stays ${lateStays}, plain box ${JSON.stringify(plainBox)} stays ${plainBoxStays}, editor scroll ${JSON.stringify(editorScroll)} stays ${editorStays}, closed by a list scroll that moves the button ${closedByMove}, by a resize ${closedByResize}, by blur ${closedByBlur}`,
     )
 
     // 17. Unit 34B: the group menu. A right click on the header of a custom
