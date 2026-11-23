@@ -16,12 +16,14 @@
 // the palette on the second page (one note, the same id), the "Daily"
 // template text, Unit 28A: a drag of a group header with its drop line, the
 // confirmation dialog of a group delete (Escape keeps the group, "Delete
-// group" keeps every document), the same dialog from the palette, Unit 34A:
-// the computed style of the five sidebar highlights (pinned bar, open row,
-// folded group with the open document, drop ring, group drag line) in three
-// themes, and no console error.
+// group" sends its documents to Trash), the same dialog from the palette,
+// Unit 34A and 34B: the computed style of the five sidebar highlights
+// (pinned bar, open row, folded group with the open document, drop ring,
+// group drag line) in three themes, Unit 34B: the row menu by a right click
+// and by the "..." button, the keys of the menu, the colour tag of a
+// document and of a group, and no console error.
 // WebKit rows, iPad Pro 11 profile over https: the groups of the hub, the
-// group actions with no hover, a move by a tap on the row action, the same
+// group actions with no hover, a move by a tap on the row menu, the same
 // daily note, a template fill, and no console error.
 //
 // WHY `ignoreHTTPSErrors` in WebKit: the same reason as
@@ -31,7 +33,8 @@
 // Usage: node scripts/verify-groups-browser.mjs [--skip-build] [--out <dir>]
 // Prints one line per check and a RESULT line. Exit code 1 on a failure.
 import { spawn, spawnSync } from "node:child_process"
-import { mkdir, mkdtemp, rm } from "node:fs/promises"
+import { existsSync } from "node:fs"
+import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises"
 import { createRequire } from "node:module"
 import net from "node:net"
 import os from "node:os"
@@ -114,6 +117,22 @@ async function waitUntil(check, timeoutMs = TIMEOUT_MS) {
 
 const roomOf = (page) => page.evaluate(() => new URL(location.href).searchParams.get("room"))
 
+// Unit 34B: the titles in the trash folder of the test hub.
+async function hubTrashTitles(dataDir) {
+  const dir = path.join(dataDir, "trash")
+  if (!existsSync(dir)) return []
+  const titles = []
+  for (const name of (await readdir(dir)).filter((entry) => entry.endsWith(".json"))) {
+    try {
+      const item = JSON.parse(await readFile(path.join(dir, name), "utf-8"))
+      if (typeof item.title === "string") titles.push(item.title)
+    } catch {
+      // A file that the hub writes at this moment.
+    }
+  }
+  return titles
+}
+
 function editor(page) {
   return page.locator("#editor-root .milkdown .ProseMirror").first()
 }
@@ -180,6 +199,75 @@ function rowLocator(page, room) {
 
 function sectionLocator(page, name) {
   return page.locator(".x-sidebar-section", { has: page.locator(".x-sidebar-section-name", { hasText: name }) }).first()
+}
+
+// Unit 34B: the row buttons moved into the row menu. These helpers open the
+// menu of a document row with its "..." button, press one item, and read the
+// open menu. The menu leaves the page when it closes, so a count of 0 means
+// closed.
+const MENU = ".x-row-menu"
+
+async function openRowMenu(page, room, { tap = false } = {}) {
+  const button = rowLocator(page, room).locator(".x-sidebar-item-menu")
+  if (tap) await button.tap()
+  else await button.click()
+  await page.locator(MENU).waitFor({ timeout: 5000 })
+}
+
+async function rowMenuAction(page, room, action, { tap = false } = {}) {
+  await openRowMenu(page, room, { tap })
+  const item = page.locator(`${MENU} .x-row-menu-item[data-action="${action}"]`)
+  if (tap) await item.tap()
+  else await item.click()
+}
+
+// The menu now: its role, its label, each item with its action or colour,
+// its text, its state, and its box inside the window.
+function menuFacts(page) {
+  return page.evaluate(() => {
+    const menu = document.querySelector(".x-row-menu")
+    if (!menu) return null
+    const box = menu.getBoundingClientRect()
+    return {
+      role: menu.getAttribute("role"),
+      label: menu.getAttribute("aria-label"),
+      items: [...menu.querySelectorAll(".x-row-menu-item")].map((item) => ({
+        key: item.getAttribute("data-action") ?? item.getAttribute("data-color"),
+        text: item.querySelector(".x-row-menu-label")?.textContent ?? "",
+        disabled: item.disabled,
+        checked: item.getAttribute("aria-checked"),
+      })),
+      inside: box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight,
+    }
+  })
+}
+
+async function menuCount(page) {
+  return page.locator(MENU).count()
+}
+
+// The computed colour of a CSS variable, as the browser writes it. One probe
+// element gives the colour that a tinted row must show.
+function variableColor(page, name) {
+  return page.evaluate((variable) => {
+    const probe = document.createElement("span")
+    probe.style.backgroundColor = `var(${variable})`
+    document.body.append(probe)
+    const color = getComputedStyle(probe).backgroundColor
+    probe.remove()
+    return color
+  }, name)
+}
+
+// The tint facts of a row or a header: its tag, its source, its computed
+// background, and its box shadow.
+function tintOf(page, selector) {
+  return page.evaluate((query) => {
+    const element = document.querySelector(query)
+    if (!element) return null
+    const style = getComputedStyle(element)
+    return { tint: element.getAttribute("data-tint"), source: element.getAttribute("data-tint-source"), background: style.backgroundColor, shadow: style.boxShadow }
+  }, selector)
 }
 
 async function focusDescription(page) {
@@ -282,6 +370,7 @@ async function main() {
 
   const { startHub } = hubRequire("./dist/lib.js")
   const work = await mkdtemp(path.join(os.tmpdir(), "x-editor-verify-groups-"))
+  const hubDataDir = path.join(work, "hub-data")
   const tls = createTestTls({ names: ["localhost", "127.0.0.1"] })
   let hub = null
   let preview = null
@@ -290,7 +379,7 @@ async function main() {
     const hubPort = await freePort()
     const webPort = await freePort()
     const previewPort = await freePort()
-    hub = await startHub({ host: "127.0.0.1", port: hubPort, dataDir: path.join(work, "hub-data"), drive: null, allowedOrigins: [] })
+    hub = await startHub({ host: "127.0.0.1", port: hubPort, dataDir: hubDataDir, drive: null, allowedOrigins: [] })
     const webOrigin = `https://localhost:${webPort}`
     await hub.startWebApp({ port: webPort, host: "127.0.0.1", key: tls.keyPem, cert: tls.certPem, staticDir: path.join(EDITOR_DIR, "dist"), origins: [webOrigin] })
     const hubUrl = `ws://127.0.0.1:${hubPort}`
@@ -350,8 +439,15 @@ async function main() {
       `synced ${syncedA}/${syncedB}, sections before ${plainLayout.hasSections}, field ${fieldShown}, page A ${JSON.stringify(groupsA)}, page B ${JSON.stringify(groupsB)}, focus "${focusAfterName}"`,
     )
 
-    // 2. A move with the row action and the picker, by the keyboard.
-    await rowLocator(page, alpha).locator(".x-sidebar-item-move").focus()
+    // 2. A move with the row menu and the picker, by the keyboard. Unit 34B:
+    // Enter on the "..." button opens the menu with the focus on Pin, three
+    // Down keys reach "Move to group", and Enter opens the picker.
+    await rowLocator(page, alpha).locator(".x-sidebar-item-menu").focus()
+    await page.keyboard.press("Enter")
+    await page.locator(MENU).waitFor({ timeout: 5000 })
+    const menuFirstFocus = await focusDescription(page)
+    for (let step = 0; step < 3; step += 1) await page.keyboard.press("ArrowDown")
+    const moveItemFocus = await focusDescription(page)
     await page.keyboard.press("Enter")
     await page.locator(".x-palette-backdrop:not([hidden])").waitFor({ timeout: 5000 })
     const pickerTitle = await page.locator(".x-palette-title").textContent()
@@ -363,15 +459,18 @@ async function main() {
     const movedA = await waitUntil(async () => (sectionByName(await sidebarFacts(page), "Work")?.rows.includes(alpha) ? true : null), 5000)
     const movedB = await waitUntil(async () => (sectionByName(await sidebarFacts(pageB), "Work")?.rows.includes(alpha) ? true : null))
     add(
-      'The row action "Move" opens a picker of Ungrouped, each group, and Templates, with "Here now" on the place of now; Enter on a group moves the document, the focus goes back to the "Move" button, and the second page shows the move',
-      pickerTitle === "Move Groups Alpha" &&
+      'The row menu item "Move to group" opens a picker of Ungrouped, each group, and Templates, with "Here now" on the place of now; Enter on a group moves the document, the focus goes back to the "..." button of the row, and the second page shows the move',
+      menuFirstFocus.includes("x-row-menu-item") &&
+        menuFirstFocus.includes("Pin") &&
+        moveItemFocus.includes("Move to group") &&
+        pickerTitle === "Move Groups Alpha" &&
         JSON.stringify(pickerLabels) === JSON.stringify(["Ungrouped", "Work", "Home", "Templates"]) &&
         hereNow === "Here now" &&
         movedA === true &&
         movedB === true &&
-        focusAfterMove.includes("x-sidebar-item-move") &&
+        focusAfterMove.includes("x-sidebar-item-menu") &&
         focusAfterMove.includes("Groups Alpha"),
-      `title "${pickerTitle}", labels ${JSON.stringify(pickerLabels)}, detail "${hereNow}", moved A ${movedA}, moved B ${movedB}, focus "${focusAfterMove}"`,
+      `first focus "${menuFirstFocus}", after 3 Down "${moveItemFocus}", title "${pickerTitle}", labels ${JSON.stringify(pickerLabels)}, detail "${hereNow}", moved A ${movedA}, moved B ${movedB}, focus "${focusAfterMove}"`,
     )
 
     // 3. A drag of a row onto a group.
@@ -439,20 +538,26 @@ async function main() {
     await sectionLocator(page, "Work").locator(".x-sidebar-section-toggle").click()
 
     // 6. A pin hides the row in its group, and Unpin returns it.
-    await rowLocator(page, alpha).locator(".x-sidebar-item-pin").click()
+    await openRowMenu(page, alpha)
+    const pinLabelBefore = await page.locator(`${MENU} .x-row-menu-item[data-action="pin"] .x-row-menu-label`).textContent()
+    await page.locator(`${MENU} .x-row-menu-item[data-action="pin"]`).click()
     const pinnedFacts = await sidebarFacts(page)
     const pinnedDetail = await rowLocator(page, alpha).locator(".x-sidebar-item-time").textContent()
-    await rowLocator(page, alpha).locator(".x-sidebar-item-pin").click()
+    await openRowMenu(page, alpha)
+    const pinLabelAfter = await page.locator(`${MENU} .x-row-menu-item[data-action="pin"] .x-row-menu-label`).textContent()
+    await page.locator(`${MENU} .x-row-menu-item[data-action="pin"]`).click()
     const unpinnedFacts = await sidebarFacts(page)
     add(
-      "A pin puts the row in Pinned on top only, with its group name on the row, and hides it in its group; Unpin returns the row to its group",
-      sectionByName(pinnedFacts, "Pinned")?.rows.includes(alpha) === true &&
+      'The row menu item "Pin" puts the row in Pinned on top only, with its group name on the row, and hides it in its group, the item then reads "Unpin"; Unpin returns the row to its group',
+      pinLabelBefore === "Pin" &&
+        pinLabelAfter === "Unpin" &&
+        sectionByName(pinnedFacts, "Pinned")?.rows.includes(alpha) === true &&
         pinnedFacts.sections[0]?.name === "Pinned" &&
         sectionByName(pinnedFacts, "Work")?.rows.includes(alpha) === false &&
         (pinnedDetail ?? "").startsWith("Work") &&
         sectionByName(unpinnedFacts, "Pinned") === null &&
         sectionByName(unpinnedFacts, "Work")?.rows.includes(alpha) === true,
-      `pinned ${JSON.stringify(pinnedFacts.sections.map((section) => [section.name, section.rows.length]))}, row text "${pinnedDetail}", after unpin ${JSON.stringify(unpinnedFacts.sections.map((section) => [section.name, section.rows.length]))}`,
+      `labels "${pinLabelBefore}" then "${pinLabelAfter}", pinned ${JSON.stringify(pinnedFacts.sections.map((section) => [section.name, section.rows.length]))}, row text "${pinnedDetail}", after unpin ${JSON.stringify(unpinnedFacts.sections.map((section) => [section.name, section.rows.length]))}`,
     )
 
     // 7. Templates: the mark puts a document in Templates.
@@ -483,20 +588,25 @@ async function main() {
     await typeAndWait("const day = '{{date}}'", (facts) => facts.code[0] === "const day = '{{date}}'")
     const templateFormats = await formatFacts(page)
     await sleep(300)
-    await rowLocator(page, template).locator(".x-sidebar-item-template").click()
+    await openRowMenu(page, template)
+    const markLabel = await page.locator(`${MENU} .x-row-menu-item[data-action="template"] .x-row-menu-label`).textContent()
+    await page.locator(`${MENU} .x-row-menu-item[data-action="template"]`).click()
     const templateFacts = await sidebarFacts(page)
-    const unmarkLabel = await rowLocator(page, template).locator(".x-sidebar-item-template").textContent()
+    await openRowMenu(page, template)
+    const unmarkLabel = await page.locator(`${MENU} .x-row-menu-item[data-action="template"] .x-row-menu-label`).textContent()
+    await page.keyboard.press("Escape")
     const templateOnB = await waitUntil(async () => (sectionByName(await sidebarFacts(pageB), "Templates")?.rows.includes(template) ? true : null))
     add(
-      'The row action "Template" puts the document in the built-in Templates section, the button then reads "Unmark", and the second page shows it in Templates',
-      sectionByName(templateFacts, "Templates")?.rows.includes(template) === true &&
-        unmarkLabel === "Unmark" &&
+      'The row menu item "Mark as template" puts the document in the built-in Templates section, the item then reads "Unmark as template", and the second page shows it in Templates',
+      markLabel === "Mark as template" &&
+        sectionByName(templateFacts, "Templates")?.rows.includes(template) === true &&
+        unmarkLabel === "Unmark as template" &&
         templateOnB === true &&
         templateFormats.h1 === "Meeting {{date}}" &&
         templateFormats.items[0] === "Notes for {{title}}" &&
         templateFormats.docLinks.length === 1 &&
         templateFormats.code[0] === "const day = '{{date}}'",
-      `sections ${JSON.stringify(templateFacts.sections.map((section) => [section.name, section.titles]))}, button "${unmarkLabel}", page B ${templateOnB}, template formats ${JSON.stringify(templateFormats)}`,
+      `sections ${JSON.stringify(templateFacts.sections.map((section) => [section.name, section.titles]))}, items "${markLabel}" then "${unmarkLabel}", page B ${templateOnB}, template formats ${JSON.stringify(templateFormats)}`,
     )
 
     // 8. New from template: placeholders filled, formats kept.
@@ -660,8 +770,8 @@ async function main() {
         dropLine[0].name === "Personal" &&
         dropLine[0].before &&
         dropLine[0].shadow !== "none" &&
-        // Unit 34A: the line is 5 px thick.
-        parseShadows(dropLine[0].shadow)[0]?.y === 5 &&
+        // Unit 34B: the line is 8 px thick (5 px in Unit 34A).
+        parseShadows(dropLine[0].shadow)[0]?.y === 8 &&
         JSON.stringify(afterDrag) === JSON.stringify(["Later", "Personal", "Work"]) &&
         linesAfterDrop === 0 &&
         dragOnB !== null &&
@@ -671,8 +781,10 @@ async function main() {
       `before ${JSON.stringify(orderBeforeDrag)}, drop line ${JSON.stringify(dropLine)}, after the drop ${JSON.stringify(afterDrag)} (lines left ${linesAfterDrop}), page B ${JSON.stringify(dragOnB)}, after the reload ${JSON.stringify(afterDragReload)}, after the drag to the end ${JSON.stringify(afterSecondDrag)}, sections ${JSON.stringify(sectionKinds)}`,
     )
 
-    // 12. Unit 28A: a group delete asks first. Escape keeps the group, and
-    // Delete group keeps every document.
+    // 12. Unit 28A and Unit 34B: a group delete asks first. Escape keeps the
+    // group. "Delete group" sends every document of the group to Trash for 30
+    // days (Q-A 6.4), then removes the group. WHY a new group "Scratch" with
+    // two new documents: the later rows use the documents of "Work".
     const dialogFacts = () =>
       page.evaluate(() => {
         const backdrop = document.querySelector(".x-confirm-backdrop")
@@ -684,46 +796,97 @@ async function main() {
           focus: document.activeElement?.textContent ?? "",
         }
       })
+    await page.locator(".x-sidebar-new-group").click()
+    await nameField.fill("Scratch")
+    await nameField.press("Enter")
+    const delta = await newDocument(page, "Groups Delta", "Delta body.")
+    const epsilon = await newDocument(page, "Groups Epsilon", "Epsilon body.")
+    for (const room of [delta, epsilon]) {
+      await rowMenuAction(page, room, "move")
+      await page.locator(".x-palette-backdrop:not([hidden])").waitFor({ timeout: 5000 })
+      await page.locator(".x-palette-input").fill("Scratch")
+      await page.keyboard.press("Enter")
+      await waitUntil(async () => (sectionByName(await sidebarFacts(page), "Scratch")?.rows.includes(room) ? true : null), 5000)
+    }
+    // A pinned document of the group goes to Trash too.
+    await rowMenuAction(page, delta, "pin")
+    await waitUntil(async () => (sectionByName(await sidebarFacts(page), "Pinned")?.rows.includes(delta) ? true : null), 5000)
+    // The hub keeps both documents in its index before the delete.
+    await waitUntil(async () => (sectionByName(await sidebarFacts(pageB), "Scratch")?.rows.includes(epsilon) ? true : null))
     const countBefore = await page.locator(".x-sidebar-item").count()
-    const workSection = sectionLocator(page, "Work")
-    await workSection.locator(".x-sidebar-section-header").hover()
-    await workSection.locator(".x-sidebar-group-delete").click()
+    const scratchSection = sectionLocator(page, "Scratch")
+    await scratchSection.locator(".x-sidebar-section-header").hover()
+    await scratchSection.locator(".x-sidebar-group-delete").click()
     const asked = await dialogFacts()
     await page.screenshot({ path: path.join(outDir, "groups-delete-dialog-chromium.png") })
     await page.keyboard.press("Escape")
     const afterEscape = await dialogFacts()
     const focusAfterEscape = await focusDescription(page)
-    const keptWork = groupNames(await sidebarFacts(page)).includes("Work")
-    await workSection.locator(".x-sidebar-section-header").hover()
-    await workSection.locator(".x-sidebar-group-delete").click()
+    const keptScratch = groupNames(await sidebarFacts(page)).includes("Scratch")
+    await scratchSection.locator(".x-sidebar-section-header").hover()
+    await scratchSection.locator(".x-sidebar-group-delete").click()
     await page.keyboard.press("Tab")
     const focusOnDelete = await focusDescription(page)
     await page.keyboard.press("Enter")
-    const afterDelete = await sidebarFacts(page)
+    const goneFromList = await waitUntil(async () => {
+      const facts = await sidebarFacts(page)
+      return !groupNames(facts).includes("Scratch") && !facts.sections.some((section) => section.rows.includes(delta) || section.rows.includes(epsilon)) ? facts : null
+    }, 10000)
     const countAfter = await page.locator(".x-sidebar-item").count()
-    const ungroupedNow = sectionByName(afterDelete, "Ungrouped")?.rows ?? []
+    const toastText = (await page.locator(".x-undo-toast-text").textContent().catch(() => "")) ?? ""
+    const inHubTrash = await waitUntil(async () => {
+      const titles = await hubTrashTitles(hubDataDir)
+      return titles.includes("Groups Delta") && titles.includes("Groups Epsilon") ? titles : null
+    }, 10000)
     const deletedOnB = await waitUntil(async () => {
       const facts = await sidebarFacts(pageB)
-      return !groupNames(facts).includes("Work") && sectionByName(facts, "Ungrouped")?.rows.includes(alpha) ? true : null
+      return !groupNames(facts).includes("Scratch") && !facts.sections.some((section) => section.rows.includes(delta) || section.rows.includes(epsilon)) ? true : null
     })
+    const workStill = sectionByName(await sidebarFacts(page), "Work")?.rows ?? []
     await page.screenshot({ path: path.join(outDir, "groups-chromium.png") })
     add(
-      'Unit 28A: Delete on a group header opens a dialog that names the group and the number of documents that move to Ungrouped, with the focus on Cancel; Escape closes it, keeps the group, and puts the focus back on Delete; "Delete group" removes the group, moves its documents to Ungrouped, deletes no document, and the second page shows the same',
+      'Unit 34B: Delete on a group header opens a dialog that names the group and the number of documents that go to Trash, with the focus on Cancel; Escape closes it, keeps the group, and puts the focus back on Delete; "Delete group" removes the group and sends every document of it, the pinned one too, to the hub trash, a notice names the count, the rows leave the list, and the second page shows the same',
       asked.shown &&
         asked.role === "alertdialog" &&
-        asked.title === 'Delete the group "Work"?' &&
-        asked.message === '2 documents move from "Work" to Ungrouped. No document is deleted.' &&
+        asked.title === 'Delete the group "Scratch" and its 2 documents?' &&
+        asked.message === "The documents go to Trash for 30 days. You can restore them from Trash." &&
         asked.focus === "Cancel" &&
         !afterEscape.shown &&
-        keptWork &&
+        keptScratch &&
         focusAfterEscape.includes("x-sidebar-group-delete") &&
         focusOnDelete.includes("Delete group") &&
-        !groupNames(afterDelete).includes("Work") &&
-        ungroupedNow.includes(alpha) &&
-        ungroupedNow.includes(beta) &&
-        countAfter === countBefore &&
+        goneFromList !== null &&
+        countAfter === countBefore - 2 &&
+        toastText === 'Deleted the group "Scratch" and 2 documents. They are in Trash.' &&
+        inHubTrash !== null &&
+        workStill.includes(alpha) &&
+        workStill.includes(beta) &&
         deletedOnB === true,
-      `dialog ${JSON.stringify(asked)}, after Escape ${JSON.stringify(afterEscape)} with Work kept=${keptWork} and focus "${focusAfterEscape}", Tab to "${focusOnDelete}", groups ${JSON.stringify(groupNames(afterDelete))}, ungrouped ${JSON.stringify(ungroupedNow)}, rows ${countBefore} -> ${countAfter}, page B ${deletedOnB}`,
+      `dialog ${JSON.stringify(asked)}, after Escape ${JSON.stringify(afterEscape)} with Scratch kept=${keptScratch} and focus "${focusAfterEscape}", Tab to "${focusOnDelete}", gone from the list ${goneFromList !== null}, rows ${countBefore} -> ${countAfter}, notice "${toastText}", hub trash ${JSON.stringify(inHubTrash)}, Work rows ${JSON.stringify(workStill)}, page B ${deletedOnB}`,
+    )
+
+    // 12b. Unit 34B: a document restored from Trash after its group is gone
+    // shows in Ungrouped, with no group header for it.
+    await page.getByRole("button", { name: "Trash", exact: true }).click()
+    const trashRow = page.locator(".x-trash-item", { hasText: "Groups Epsilon" }).first()
+    const trashListed = await trashRow.waitFor({ timeout: TIMEOUT_MS }).then(
+      () => true,
+      () => false,
+    )
+    const roomBeforeRestore = await roomOf(page)
+    if (trashListed) await trashRow.getByRole("button", { name: "Restore Groups Epsilon", exact: true }).click()
+    const restoredRoom = await waitUntil(async () => {
+      const room = await roomOf(page)
+      return room !== roomBeforeRestore ? room : null
+    }, 10000)
+    const restoredFacts = restoredRoom ? await waitUntil(async () => {
+      const facts = await sidebarFacts(page)
+      return sectionByName(facts, "Ungrouped")?.rows.includes(restoredRoom) ? facts : null
+    }, 10000) : null
+    add(
+      "Unit 34B: a document restored from Trash after its group was deleted shows in Ungrouped, and the group does not come back",
+      trashListed && restoredRoom !== null && restoredFacts !== null && !groupNames(restoredFacts).includes("Scratch"),
+      `trash row listed ${trashListed}, restored room ${restoredRoom}, in Ungrouped ${restoredFacts !== null}, groups ${JSON.stringify(restoredFacts ? groupNames(restoredFacts) : null)}`,
     )
 
     // 13. Unit 28A: the palette command "Delete group" opens the same dialog.
@@ -743,9 +906,9 @@ async function main() {
     // (light), Solarized dark, and High contrast. The screenshots go to
     // `outDir`: the pinned row, the open row, and the ring of a drag in one,
     // and the folded group that holds the open document in the other.
-    const bar5 = (look) => {
+    const bar8 = (look) => {
       const shadows = look ? parseShadows(look.shadow) : []
-      return shadows.length === 1 && shadows[0].inset && shadows[0].x === 5 && shadows[0].y === 0 && shadows[0].blur === 0 && shadows[0].spread === 0
+      return shadows.length === 1 && shadows[0].inset && shadows[0].x === 8 && shadows[0].y === 0 && shadows[0].blur === 0 && shadows[0].spread === 0
     }
     const noShadow = (look) => look !== null && parseShadows(look.shadow).length === 0
     const setTheme = async (theme) => {
@@ -783,7 +946,7 @@ async function main() {
       ["high-contrast", "high-contrast"],
     ]
     await openRoomFromSidebar(page, alpha)
-    await rowLocator(page, alpha).locator(".x-sidebar-item-pin").click()
+    await rowMenuAction(page, alpha, "pin")
     const openAndPinned = await lookOf(page, `.x-sidebar-item.is-current.is-pinned[data-document-id="${alpha}"]`)
     await openRoomFromSidebar(page, beta)
     const plainRow = await lookOf(page, ".x-sidebar-item:not(.is-current):not(.is-pinned)")
@@ -799,18 +962,18 @@ async function main() {
     await setTheme("default")
     const lightLook = looks["light"]
     add(
-      "Unit 34A: in the default theme the pinned row has an inset accent bar of 5 px, the open row has the same bar and a tint of about 22 percent, a row that is open and pinned has one bar of 5 px and not two, a plain row has none, and the drop ring of a group during a row drag is 4 px with a tint of about 24 percent",
-      bar5(lightLook.pinned) &&
+      "Unit 34B: in the default theme the pinned row has an inset accent bar of 8 px, the open row has the same bar and a tint of about 33 percent, a row that is open and pinned has one bar of 8 px and not two, a plain row has none, and the drop ring of a group during a row drag is 6 px with a tint of about 24 percent",
+      bar8(lightLook.pinned) &&
         alphaOf(lightLook.pinned.background) === 0 &&
-        bar5(lightLook.open) &&
-        Math.abs(alphaOf(lightLook.open.background) - 0.22) < 0.02 &&
-        bar5(openAndPinned) &&
-        Math.abs(alphaOf(openAndPinned.background) - 0.22) < 0.02 &&
+        bar8(lightLook.open) &&
+        Math.abs(alphaOf(lightLook.open.background) - 0.33) < 0.02 &&
+        bar8(openAndPinned) &&
+        Math.abs(alphaOf(openAndPinned.background) - 0.33) < 0.02 &&
         noShadow(plainRow) &&
         alphaOf(plainRow.background) === 0 &&
         lightLook.ring !== null &&
         parseShadows(lightLook.ring.shadow).length === 1 &&
-        JSON.stringify(parseShadows(lightLook.ring.shadow).map((s) => [s.inset, s.x, s.y, s.blur, s.spread])) === JSON.stringify([[true, 0, 0, 0, 4]]) &&
+        JSON.stringify(parseShadows(lightLook.ring.shadow).map((s) => [s.inset, s.x, s.y, s.blur, s.spread])) === JSON.stringify([[true, 0, 0, 0, 6]]) &&
         Math.abs(alphaOf(lightLook.ring.background) - 0.24) < 0.02,
       `pinned ${JSON.stringify(lightLook.pinned)}, open ${JSON.stringify(lightLook.open)}, open and pinned ${JSON.stringify(openAndPinned)}, plain ${JSON.stringify(plainRow)}, ring ${JSON.stringify(lightLook.ring)}`,
     )
@@ -836,11 +999,11 @@ async function main() {
     await laterToggle.click()
     const openGroupAfter = await lookOf(page, ".x-sidebar-section.is-group:not(.is-folded) > .x-sidebar-section-header")
     await openPaletteAndRun(page, "Move out of group")
-    await rowLocator(page, alpha).locator(".x-sidebar-item-pin").click()
+    await rowMenuAction(page, alpha, "pin")
     const lightFolded = foldedLooks["light"]
     add(
-      "Unit 34A: a folded group that holds the open document has an inset accent bar of 5 px on its header, an open group and a folded group with no open document have none, and the header keeps its height",
-      bar5(lightFolded) &&
+      "Unit 34B: a folded group that holds the open document has an inset accent bar of 8 px on its header, an open group and a folded group with no open document have none, and the header keeps its height",
+      bar8(lightFolded) &&
         noShadow(openGroupHolds) &&
         noShadow(openGroupAfter) &&
         noShadow(foldedNoDoc) &&
@@ -861,14 +1024,299 @@ async function main() {
         bars,
         ringColor,
         tint: alphaOf(set.open?.background ?? ""),
-        ok: Boolean(accent) && bars.every((color) => color === accent) && ringColor === accent && accent !== set.pinned?.surface && alphaOf(set.open?.background ?? "") > 0.15 && alphaOf(set.ring?.background ?? "") > 0.18,
+        ok: Boolean(accent) && bars.every((color) => color === accent) && ringColor === accent && accent !== set.pinned?.surface && alphaOf(set.open?.background ?? "") > 0.25 && alphaOf(set.ring?.background ?? "") > 0.18,
       }
     })
     add(
-      "Unit 34A: in the default, Solarized dark, and High contrast themes the bars and the ring use the accent colour of the theme, which differs from the colour of the sidebar, and the tint of the open row shows",
+      "Unit 34B: in the default, Solarized dark, and High contrast themes the bars and the ring use the accent colour of the theme, which differs from the colour of the sidebar, and the tint of the open row shows",
       themeFacts.every((fact) => fact.ok),
       JSON.stringify(themeFacts),
     )
+    // 15. Unit 34B: a right click on a document row opens the row menu. The
+    // contextmenu event is prevented, so the page shows its own menu only
+    // (the Electron menu of the main process does not come: the page stops
+    // the event first). Each row is one line, and the "..." button sits at
+    // the right end.
+    await page.mouse.move(900, 600)
+    await page.evaluate(() => {
+      window.__contextPrevented = []
+      window.addEventListener("contextmenu", (event) => window.__contextPrevented.push(event.defaultPrevented))
+    })
+    await rowLocator(page, alpha).click({ button: "right" })
+    await page.locator(MENU).waitFor({ timeout: 5000 })
+    const rightFacts = await menuFacts(page)
+    const prevented = await page.evaluate(() => window.__contextPrevented.at(-1) ?? null)
+    await page.screenshot({ path: path.join(outDir, "menu-document-light.png"), clip: { x: 0, y: 0, width: 760, height: 900 } })
+    await page.keyboard.press("Escape")
+    const closedByEscape = (await menuCount(page)) === 0
+    const lineFacts = await page.evaluate((id) => {
+      const row = document.querySelector(`.x-sidebar-item[data-document-id="${id}"]`)
+      const center = (element) => {
+        const box = element.getBoundingClientRect()
+        return (box.top + box.bottom) / 2
+      }
+      const rowBox = row.getBoundingClientRect()
+      const button = row.querySelector(".x-sidebar-item-menu").getBoundingClientRect()
+      return {
+        oldButtons: row.querySelectorAll(".x-sidebar-item-pin, .x-sidebar-item-rename, .x-sidebar-item-delete, .x-sidebar-item-move, .x-sidebar-item-template, .x-sidebar-item-actions").length,
+        titleDelta: Math.abs(center(row.querySelector(".x-sidebar-item-title")) - center(row.querySelector(".x-sidebar-item-menu"))),
+        timeDelta: Math.abs(center(row.querySelector(".x-sidebar-item-time")) - center(row.querySelector(".x-sidebar-item-menu"))),
+        rowHeight: rowBox.height,
+        buttonHeight: button.height,
+        gapRight: rowBox.right - button.right,
+      }
+    }, alpha)
+    const documentKeys = (rightFacts?.items ?? []).map((item) => item.key)
+    add(
+      'Unit 34B: a right click on a document row opens the row menu (role "menu", label "Actions for <title>") with Pin, Mark as template, Rename, Move to group, Color tag, Delete in this order, the contextmenu event is prevented, Escape closes it, and each row is one line with no old row buttons and the "..." button at its right end',
+      rightFacts !== null &&
+        rightFacts.role === "menu" &&
+        rightFacts.label === "Actions for Groups Alpha" &&
+        JSON.stringify(documentKeys) === JSON.stringify(["pin", "template", "rename", "move", "color", "delete"]) &&
+        JSON.stringify(rightFacts.items.map((item) => item.text)) === JSON.stringify(["Pin", "Mark as template", "Rename", "Move to group", "Color tag", "Delete"]) &&
+        rightFacts.inside &&
+        prevented === true &&
+        closedByEscape &&
+        lineFacts.oldButtons === 0 &&
+        lineFacts.titleDelta < 6 &&
+        lineFacts.timeDelta < 6 &&
+        lineFacts.rowHeight < lineFacts.buttonHeight * 2 &&
+        lineFacts.gapRight < 16,
+      `menu ${JSON.stringify(rightFacts)}, contextmenu prevented ${prevented}, closed by Escape ${closedByEscape}, row ${JSON.stringify(lineFacts)}`,
+    )
+
+    // 16. Unit 34B: the "..." button. Space and Enter open the menu, the
+    // arrow keys move through the items, Escape closes it and puts the focus
+    // back on the button, a click outside and a scroll of the sidebar close it,
+    // and the menu stays inside a short window.
+    const menuButton = rowLocator(page, alpha).locator(".x-sidebar-item-menu")
+    const buttonFacts = await menuButton.evaluate((element) => ({ label: element.getAttribute("aria-label"), popup: element.getAttribute("aria-haspopup"), expanded: element.getAttribute("aria-expanded"), opacity: getComputedStyle(element).opacity, text: element.textContent }))
+    await menuButton.focus()
+    await page.keyboard.press("Space")
+    await page.locator(MENU).waitFor({ timeout: 5000 })
+    const expandedOpen = await menuButton.getAttribute("aria-expanded")
+    await page.keyboard.press("Escape")
+    const focusAfterSpace = await focusDescription(page)
+    const expandedClosed = await menuButton.getAttribute("aria-expanded")
+    await page.keyboard.press("Enter")
+    await page.locator(MENU).waitFor({ timeout: 5000 })
+    await page.keyboard.press("ArrowDown")
+    const secondFocus = await focusDescription(page)
+    await page.keyboard.press("End")
+    const lastFocus = await focusDescription(page)
+    await page.keyboard.press("Home")
+    const firstFocus = await focusDescription(page)
+    await page.keyboard.press("Escape")
+    const focusAfterEscapeMenu = await focusDescription(page)
+    await menuButton.click()
+    await page.locator(MENU).waitFor({ timeout: 5000 })
+    await page.mouse.click(900, 500)
+    const closedByOutside = (await menuCount(page)) === 0
+    await menuButton.click()
+    await page.locator(MENU).waitFor({ timeout: 5000 })
+    await page.locator(".x-sidebar-list").evaluate((element) => element.dispatchEvent(new Event("scroll")))
+    const closedByScroll = (await menuCount(page)) === 0
+    await menuButton.click()
+    await page.locator(MENU).waitFor({ timeout: 5000 })
+    await menuButton.click()
+    const closedByButton = (await menuCount(page)) === 0
+    await page.setViewportSize({ width: 1280, height: 420 })
+    await page.locator(".x-sidebar-list").evaluate((element) => element.scrollTo(0, element.scrollHeight))
+    const lastRow = page.locator(".x-sidebar-item").last()
+    await lastRow.click({ button: "right" })
+    await page.locator(MENU).waitFor({ timeout: 5000 })
+    const shortWindow = await menuFacts(page)
+    await page.keyboard.press("Escape")
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await page.locator(".x-sidebar-list").evaluate((element) => element.scrollTo(0, 0))
+    add(
+      'Unit 34B: the "..." button of a row has the label "Actions for <title>", aria-haspopup "menu", and aria-expanded; Space and Enter open the menu with the focus on Pin; Down, End, and Home move the focus; Escape closes the menu and puts the focus back on the button; a click outside, a scroll of the sidebar, and a second click on the button close it; the menu stays inside a window that is 420 px high',
+      buttonFacts.label === "Actions for Groups Alpha" &&
+        buttonFacts.popup === "menu" &&
+        buttonFacts.expanded === "false" &&
+        buttonFacts.opacity === "1" &&
+        expandedOpen === "true" &&
+        expandedClosed === "false" &&
+        focusAfterSpace.includes("x-sidebar-item-menu") &&
+        secondFocus.includes("Mark as template") &&
+        lastFocus.includes("Delete") &&
+        firstFocus.includes("Pin") &&
+        focusAfterEscapeMenu.includes("x-sidebar-item-menu") &&
+        focusAfterEscapeMenu.includes("Groups Alpha") &&
+        closedByOutside &&
+        closedByScroll &&
+        closedByButton &&
+        shortWindow?.inside === true,
+      `button ${JSON.stringify(buttonFacts)}, expanded ${expandedOpen}/${expandedClosed}, focus after Space+Escape "${focusAfterSpace}", Down "${secondFocus}", End "${lastFocus}", Home "${firstFocus}", after Escape "${focusAfterEscapeMenu}", closed by outside ${closedByOutside}, scroll ${closedByScroll}, button ${closedByButton}, short window ${JSON.stringify(shortWindow)}`,
+    )
+
+    // 17. Unit 34B: the group menu. A right click on the header of a custom
+    // group, and its "..." button, open it. The four icons stay. Move up is
+    // off on the first group, and Move down on the last. Move up and Move
+    // down from the menu reorder the groups. Pinned, Templates, and Ungrouped
+    // have no menu.
+    const headerOf = (name) => sectionLocator(page, name).locator(".x-sidebar-section-header")
+    await headerOf("Work").click({ button: "right" })
+    await page.locator(MENU).waitFor({ timeout: 5000 })
+    const workMenu = await menuFacts(page)
+    await page.screenshot({ path: path.join(outDir, "menu-group-light.png"), clip: { x: 0, y: 0, width: 760, height: 900 } })
+    await page.keyboard.press("Escape")
+    await headerOf("Personal").click({ button: "right" })
+    await page.locator(MENU).waitFor({ timeout: 5000 })
+    const firstMenu = await menuFacts(page)
+    await page.keyboard.press("Escape")
+    await headerOf("Later").click({ button: "right" })
+    await page.locator(MENU).waitFor({ timeout: 5000 })
+    const lastMenu = await menuFacts(page)
+    await page.keyboard.press("Escape")
+    await page.locator(".x-sidebar-section.is-ungrouped > .x-sidebar-section-header").click({ button: "right" })
+    const ungroupedMenus = await menuCount(page)
+    const plainGroupButtons = await page.locator(".x-sidebar-section.is-ungrouped .x-sidebar-group-menu, .x-sidebar-section.is-pinned .x-sidebar-group-menu, .x-sidebar-section.is-templates .x-sidebar-group-menu").count()
+    const workIcons = await sectionLocator(page, "Work").locator(".x-sidebar-group-rename, .x-sidebar-group-up, .x-sidebar-group-down, .x-sidebar-group-delete").count()
+    await sectionLocator(page, "Work").locator(".x-sidebar-group-menu").click()
+    await page.locator(MENU).waitFor({ timeout: 5000 })
+    const buttonMenu = await menuFacts(page)
+    await page.locator(`${MENU} .x-row-menu-item[data-action="up"]`).click()
+    const afterUp = await waitUntil(async () => {
+      const names = groupNames(await sidebarFacts(page))
+      return JSON.stringify(names) === JSON.stringify(["Work", "Personal", "Later"]) ? names : null
+    }, 5000)
+    const focusAfterUpMenu = await focusDescription(page)
+    await sectionLocator(page, "Work").locator(".x-sidebar-group-menu").click()
+    await page.locator(MENU).waitFor({ timeout: 5000 })
+    const nowFirst = await menuFacts(page)
+    await page.locator(`${MENU} .x-row-menu-item[data-action="down"]`).click()
+    const afterDown = await waitUntil(async () => {
+      const names = groupNames(await sidebarFacts(page))
+      return JSON.stringify(names) === JSON.stringify(["Personal", "Work", "Later"]) ? names : null
+    }, 5000)
+    const disabledOf = (facts, key) => facts?.items.find((item) => item.key === key)?.disabled
+    add(
+      'Unit 34B: a right click on the header of a custom group opens the group menu with Rename, Move up, Move down, Color tag, Delete in this order; Move up is off on the first group and Move down on the last; the "..." button opens the same menu; the four header icons stay; Pinned, Templates, and Ungrouped have no menu; Move up and Move down from the menu reorder the groups and keep the focus on the "..." button',
+      JSON.stringify((workMenu?.items ?? []).map((item) => item.key)) === JSON.stringify(["rename", "up", "down", "color", "delete"]) &&
+        workMenu?.label === "Actions for the group Work" &&
+        disabledOf(workMenu, "up") === false &&
+        disabledOf(workMenu, "down") === false &&
+        disabledOf(firstMenu, "up") === true &&
+        disabledOf(firstMenu, "down") === false &&
+        disabledOf(lastMenu, "up") === false &&
+        disabledOf(lastMenu, "down") === true &&
+        ungroupedMenus === 0 &&
+        plainGroupButtons === 0 &&
+        workIcons === 4 &&
+        JSON.stringify((buttonMenu?.items ?? []).map((item) => item.key)) === JSON.stringify(["rename", "up", "down", "color", "delete"]) &&
+        afterUp !== null &&
+        focusAfterUpMenu.includes("x-sidebar-group-menu") &&
+        disabledOf(nowFirst, "up") === true &&
+        afterDown !== null,
+      `Work ${JSON.stringify(workMenu)}, first ${JSON.stringify(firstMenu?.items.map((item) => [item.key, item.disabled]))}, last ${JSON.stringify(lastMenu?.items.map((item) => [item.key, item.disabled]))}, menus on Ungrouped ${ungroupedMenus}, menu buttons on plain sections ${plainGroupButtons}, icons ${workIcons}, after Up ${JSON.stringify(afterUp)} with focus "${focusAfterUpMenu}", Work first ${JSON.stringify(nowFirst?.items.map((item) => [item.key, item.disabled]))}, after Down ${JSON.stringify(afterDown)}`,
+    )
+
+    // 18. Unit 34B: the colour tag. A document gets a tag from the sub-list of
+    // the menu. A group tag tints its header and its rows. The tag of a
+    // document wins over the tag of its group. The open row keeps its 8 px
+    // bar. The tags reach the second page through the hub and survive a
+    // reload. "No color" removes a tag.
+    await openRowMenu(page, beta)
+    await page.locator(`${MENU} .x-row-menu-item[data-action="move"]`).click()
+    await page.locator(".x-palette-backdrop:not([hidden])").waitFor({ timeout: 5000 })
+    await page.locator(".x-palette-input").fill("Work")
+    await page.keyboard.press("Enter")
+    await waitUntil(async () => (sectionByName(await sidebarFacts(page), "Work")?.rows.includes(beta) ? true : null), 5000)
+    await openRowMenu(page, alpha)
+    await page.locator(`${MENU} .x-row-menu-item[data-action="color"]`).click()
+    const colorList = await menuFacts(page)
+    await page.locator(`${MENU} .x-row-menu-item[data-color="blue"]`).click()
+    await headerOf("Work").click({ button: "right" })
+    await page.locator(MENU).waitFor({ timeout: 5000 })
+    await page.locator(`${MENU} .x-row-menu-item[data-action="color"]`).click()
+    await page.locator(`${MENU} .x-row-menu-item[data-color="red"]`).click()
+    await page.mouse.move(900, 600)
+    const blueBg = await variableColor(page, "--x-color-bg-blue")
+    const redBg = await variableColor(page, "--x-color-bg-red")
+    const rowSelector = (room) => `.x-sidebar-item[data-document-id="${room}"]`
+    const tagsNow = await waitUntil(async () => {
+      const own = await tintOf(page, rowSelector(alpha))
+      const group = await tintOf(page, rowSelector(beta))
+      const header = await tintOf(page, ".x-sidebar-section:not(.is-ungrouped) > .x-sidebar-section-header[data-tint]")
+      return own?.tint === "blue" && group?.tint === "red" && header?.tint === "red" ? { own, group, header } : null
+    }, 5000)
+    const tagsOnB = await waitUntil(async () => {
+      const own = await tintOf(pageB, rowSelector(alpha))
+      const group = await tintOf(pageB, rowSelector(beta))
+      return own?.tint === "blue" && group?.tint === "red" ? { own: own.tint, group: group.tint } : null
+    })
+    await openRoomFromSidebar(page, beta)
+    await page.mouse.move(900, 600)
+    const openTinted = await tintOf(page, rowSelector(beta))
+    await openRowMenu(page, gamma)
+    await page.locator(`${MENU} .x-row-menu-item[data-action="pin"]`).click()
+    await page.mouse.move(900, 600)
+    const themeShots = [
+      ["light", "default"],
+      ["dark", "solarized-dark"],
+      ["high-contrast", "high-contrast"],
+    ]
+    const tagShadows = {}
+    for (const [name, theme] of themeShots) {
+      await setTheme(theme)
+      await sidebarShot(`tags-${name}.png`)
+      tagShadows[name] = (await tintOf(page, rowSelector(beta)))?.shadow ?? ""
+      await openRowMenu(page, alpha)
+      await page.screenshot({ path: path.join(outDir, `menu-document-${name}.png`), clip: { x: 0, y: 0, width: 760, height: 900 } })
+      await page.locator(`${MENU} .x-row-menu-item[data-action="color"]`).click()
+      await page.screenshot({ path: path.join(outDir, `menu-colors-${name}.png`), clip: { x: 0, y: 0, width: 760, height: 900 } })
+      await page.keyboard.press("Escape")
+      await headerOf("Work").click({ button: "right" })
+      await page.locator(MENU).waitFor({ timeout: 5000 })
+      await page.screenshot({ path: path.join(outDir, `menu-group-${name}.png`), clip: { x: 0, y: 0, width: 760, height: 900 } })
+      await page.keyboard.press("Escape")
+    }
+    await setTheme("default")
+    await openRowMenu(page, gamma)
+    await page.locator(`${MENU} .x-row-menu-item[data-action="pin"]`).click()
+    await page.reload()
+    await page.locator("#editor-root .milkdown").first().waitFor({ timeout: TIMEOUT_MS })
+    const afterTagReload = await waitUntil(async () => {
+      const own = await tintOf(page, rowSelector(alpha))
+      const group = await tintOf(page, rowSelector(beta))
+      return own?.tint === "blue" && group?.tint === "red" ? { own: own.tint, group: group.tint } : null
+    }, 8000)
+    await openRowMenu(page, alpha)
+    await page.locator(`${MENU} .x-row-menu-item[data-action="color"]`).click()
+    const checkedBlue = (await menuFacts(page))?.items.find((item) => item.key === "blue")?.checked
+    await page.locator(`${MENU} .x-row-menu-item[data-color="none"]`).click()
+    await headerOf("Work").click({ button: "right" })
+    await page.locator(MENU).waitFor({ timeout: 5000 })
+    await page.locator(`${MENU} .x-row-menu-item[data-action="color"]`).click()
+    await page.locator(`${MENU} .x-row-menu-item[data-color="none"]`).click()
+    await page.mouse.move(900, 600)
+    const cleared = await waitUntil(async () => {
+      const own = await tintOf(page, rowSelector(alpha))
+      const group = await tintOf(page, rowSelector(beta))
+      return own?.tint === null && group?.tint === null ? { own, group } : null
+    }, 5000)
+    const colorKeys = (colorList?.items ?? []).map((item) => item.key)
+    add(
+      'Unit 34B: "Color tag" opens a list of "No color" and the nine colours with a check on the current one; a tag tints the row with --x-color-bg-<name>; a group tag tints its header and its rows; the tag of a document wins over the tag of its group; the open row keeps its 8 px bar on a tinted row; both tags show on the second page, survive a reload, and "No color" removes them',
+      JSON.stringify(colorKeys) === JSON.stringify(["back", "none", "gray", "brown", "orange", "yellow", "green", "blue", "purple", "pink", "red"]) &&
+        tagsNow !== null &&
+        tagsNow.own.source === "own" &&
+        tagsNow.own.background === blueBg &&
+        tagsNow.group.source === "group" &&
+        tagsNow.group.background === redBg &&
+        tagsNow.header.source === "own" &&
+        tagsNow.header.background === redBg &&
+        tagsOnB !== null &&
+        openTinted?.tint === "red" &&
+        parseShadows(openTinted.shadow).some((shadow) => shadow.inset && shadow.x === 8 && shadow.y === 0) &&
+        Object.values(tagShadows).every((shadow) => parseShadows(shadow).some((entry) => entry.inset && entry.x === 8 && entry.y === 0)) &&
+        afterTagReload !== null &&
+        checkedBlue === "true" &&
+        cleared !== null,
+      `list ${JSON.stringify(colorKeys)}, now ${JSON.stringify(tagsNow)}, expected blue ${blueBg} and red ${redBg}, page B ${JSON.stringify(tagsOnB)}, open tinted row ${JSON.stringify(openTinted)}, bars in themes ${JSON.stringify(tagShadows)}, after a reload ${JSON.stringify(afterTagReload)}, blue checked ${checkedBlue}, cleared ${JSON.stringify(cleared)}`,
+    )
+
     add("No console error in the two Chromium pages", consoleErrors.length === 0, consoleErrors.length === 0 ? "none" : JSON.stringify(consoleErrors))
     await contextA.close()
     await contextB.close()
@@ -897,13 +1345,13 @@ async function main() {
       const actions = document.querySelector(".x-sidebar-group-actions")
       return actions ? getComputedStyle(actions).opacity : null
     })
-    await rowLocator(ipadPage, gamma).locator(".x-sidebar-item-move").tap()
+    await rowMenuAction(ipadPage, gamma, "move", { tap: true })
     await ipadPage.locator(".x-palette-backdrop:not([hidden])").waitFor({ timeout: 5000 })
     await ipadPage.locator(".x-palette-option", { has: ipadPage.locator(".x-palette-option-label", { hasText: "Later" }) }).first().tap()
     const ipadMoved = await waitUntil(async () => (sectionByName(await sidebarFacts(ipadPage), "Later")?.rows.includes(gamma) ? true : null), 5000)
     await ipadPage.screenshot({ path: path.join(outDir, "groups-ipad.png") })
     add(
-      `WebKit, "${DEVICE}" over https: the groups of the hub show, the group actions show with no hover, and a tap on the row action "Move" and a tap on a group moves the document`,
+      `WebKit, "${DEVICE}" over https: the groups of the hub show, the group actions show with no hover, and a tap on the "..." button, a tap on "Move to group", and a tap on a group moves the document`,
       ipadGroups !== null && actionOpacity === "1" && ipadMoved === true,
       `groups ${JSON.stringify(ipadGroups)}, Rename opacity ${actionOpacity}, moved ${ipadMoved}`,
     )

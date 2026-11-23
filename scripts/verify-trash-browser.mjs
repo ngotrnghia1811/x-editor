@@ -107,6 +107,13 @@ function roomOf(page) {
   return page.evaluate(() => new URL(location.href).searchParams.get("room"))
 }
 
+// Unit 34B: the row buttons moved into the row menu. Open the menu of the
+// open row with its "..." button, then press one item.
+async function deleteOpenDocument(page) {
+  await page.locator(".x-sidebar-item.is-current .x-sidebar-item-menu").click()
+  await page.locator('.x-row-menu-item[data-action="delete"]').click()
+}
+
 // A new document with a title and body text. Resolves its room name.
 async function makeDocument(page, title, body) {
   const before = await roomOf(page)
@@ -189,7 +196,7 @@ async function main() {
     await page.keyboard.type(body)
     const roomFile = path.join(dataDir, `${room}.ybin`)
     const saved = await poll(() => existsSync(roomFile), TIMEOUT_MS)
-    await page.locator(".x-sidebar-item.is-current .x-sidebar-item-delete").click()
+    await deleteOpenDocument(page)
     // Unit 25A: the hub delete waits until the undo ends. Dismiss ends it.
     await page.locator(".x-undo-toast-dismiss").click({ timeout: TIMEOUT_MS })
     const trashed = await poll(async () => (await hubTrash(dataDir)).some((item) => item.title === title && item.room === room), TIMEOUT_MS)
@@ -252,7 +259,7 @@ async function main() {
     const undoRoom = await makeDocument(page, undoTitle, "Browser undo body text")
     const undoFile = path.join(dataDir, `${undoRoom}.ybin`)
     const undoSaved = await poll(() => existsSync(undoFile), TIMEOUT_MS)
-    await page.locator(".x-sidebar-item.is-current .x-sidebar-item-delete").click()
+    await deleteOpenDocument(page)
     await page.locator(".x-undo-toast-action").click({ timeout: TIMEOUT_MS })
     const restoredRows = await page
       .waitForFunction((want) => [...document.querySelectorAll(".x-sidebar-item-title")].filter((element) => element.textContent === want).length === 1, undoTitle, { timeout: TIMEOUT_MS })
@@ -286,7 +293,7 @@ async function main() {
     await page.locator(".x-connection-toggle").click()
     await page.getByRole("button", { name: "Disconnect", exact: true }).click()
     await page.keyboard.press("Escape")
-    await page.locator(".x-sidebar-item.is-current .x-sidebar-item-delete").click()
+    await deleteOpenDocument(page)
     await page.locator(".x-undo-toast-dismiss").click({ timeout: TIMEOUT_MS })
     const queued = await page.evaluate((room) => localStorage.getItem(`x-editor.hub-delete.${room}`) !== null, keptRoom)
     const leftList = (await page.locator(".x-sidebar-item-title", { hasText: keptTitle }).count()) === 0

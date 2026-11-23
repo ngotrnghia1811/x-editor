@@ -1561,7 +1561,7 @@ async function runDesktopDeleteCheck(rows, page, hub) {
     void dialog.dismiss()
   }
   page.on("dialog", onDialog)
-  await page.locator(".x-sidebar-item.is-current .x-sidebar-item-delete").click()
+  await rowMenuClick(page, openRow(page), "delete")
   const toastShown = await page
     .locator(".x-undo-toast.is-visible")
     .waitFor({ timeout: 5000 })
@@ -1715,7 +1715,7 @@ async function runTrashCheck(rows, page, hub) {
   const roomFile = path.join(hub.dataDir, `${encodeURIComponent(room ?? "")}.ybin`)
   const fileCreated = await waitForCondition(() => existsSync(roomFile), SYNC_TIMEOUT_MS)
 
-  await page.locator(".x-sidebar-item.is-current .x-sidebar-item-delete").click()
+  await rowMenuClick(page, openRow(page), "delete")
   // Unit 25A: Dismiss ends the undo, so the queue sends the hub delete now.
   await page.locator(".x-undo-toast-dismiss").click({ timeout: 5000 }).catch(() => {})
   const inHubTrash = await waitForAsync(async () => (await readHubTrash(hub)).some((item) => item.title === title && item.room === room), SYNC_TIMEOUT_MS)
@@ -1958,6 +1958,31 @@ async function newTitledDocument(page, title, body) {
   return currentRoom(page)
 }
 
+// Unit 34B: the row buttons (Pin, Template, Rename, Move, Delete) moved into
+// the row menu. These helpers open the menu of a row with its "..." button
+// and press one item. `row` is a Playwright locator of one `.x-sidebar-item`.
+const openRow = (page) => page.locator(".x-sidebar-item.is-current")
+const rowOfId = (page, id) => page.locator(`.x-sidebar-item[data-document-id="${id}"]`)
+const rowOfTitle = (page, title) => page.locator(".x-sidebar-item").filter({ has: page.locator(".x-sidebar-item-title", { hasText: title }) }).first()
+
+async function openRowMenu(page, row) {
+  await row.locator(".x-sidebar-item-menu").click({ timeout: 10000 })
+  await page.locator(".x-row-menu").waitFor({ state: "visible", timeout: 5000 })
+}
+
+async function rowMenuClick(page, row, action) {
+  await openRowMenu(page, row)
+  await page.locator(`.x-row-menu .x-row-menu-item[data-action="${action}"]`).click({ timeout: 5000 })
+}
+
+// The text of one item of the open row menu, with the menu closed again.
+async function rowMenuLabel(page, row, action) {
+  await openRowMenu(page, row)
+  const text = await page.locator(`.x-row-menu .x-row-menu-item[data-action="${action}"] .x-row-menu-label`).textContent()
+  await page.keyboard.press("Escape")
+  return text
+}
+
 async function runPaletteCommand(page, text) {
   await page.keyboard.press(`${MOD_KEY}+p`)
   await page.locator(".x-palette-backdrop:not([hidden])").waitFor({ timeout: 5000 })
@@ -2192,7 +2217,7 @@ async function runOfflineDeleteCheck(rows, page, hub) {
   await new Promise((resolve) => setTimeout(resolve, 1500))
 
   await stopHubProcess(hub.child)
-  await page.locator(".x-sidebar-item.is-current .x-sidebar-item-delete").click()
+  await rowMenuClick(page, openRow(page), "delete")
   await page.locator(".x-undo-toast-dismiss").click({ timeout: 5000 }).catch(() => {})
   await new Promise((resolve) => setTimeout(resolve, 500))
   const queuedBefore = (await readQueuedHubDeletes(page)).includes(room)
@@ -2509,7 +2534,7 @@ async function runInlineRenameCheck(rows, page) {
   }
   page.on("dialog", onDialog)
   const titleBefore = (await page.locator(".x-sidebar-item.is-current .x-sidebar-item-title").textContent()) ?? ""
-  await page.locator(".x-sidebar-item.is-current .x-sidebar-item-rename").click()
+  await rowMenuClick(page, openRow(page), "rename")
   const field = page.locator(".x-sidebar-rename-input")
   const fieldShown = await field.waitFor({ timeout: 5000 }).then(
     () => true,
@@ -2626,7 +2651,7 @@ async function runRenameFocusLossCheck(rows, page, electronApp) {
   const label = "Inline rename: a focus loss of the window in the middle of typing keeps the field, its text, and its focus"
   const firstPart = "Focus Loss"
   const newTitle = `${firstPart} Rename Check`
-  await page.locator(".x-sidebar-item.is-current .x-sidebar-item-rename").click()
+  await rowMenuClick(page, openRow(page), "rename")
   const field = page.locator(".x-sidebar-rename-input")
   const fieldShown = await field.waitFor({ timeout: 5000 }).then(
     () => true,
@@ -3417,8 +3442,12 @@ async function setPageSetupBeforeRestart(page) {
 // spans. The selection is a DOM range on the word, the same as a double
 // click.
 // Unit 34A: the helper waits until the selection of the page is the word and
-// stays the word for 300 ms, for at most 5 seconds, and throws a clear
-// error after that. WHY: ProseMirror reads a selection that a script sets on
+// stays the word for 300 ms, for at most 5 seconds. Unit 34B: after that it
+// returns the facts with `ok: false` and does not throw, so that only the row
+// of the caller fails, with the expected word and the actual selection, and
+// the run goes on (a throw ended the whole run as a FATAL). The caller adds
+// the facts to its evidence and to its pass condition.
+// WHY: ProseMirror reads a selection that a script sets on
 // the next `selectionchange` event. After a cold restart that event can come
 // later than the old fixed wait of 150 ms, and the key `Mod+Shift+H` then saw
 // a caret and coloured the whole block (the flaky row "Colored text:
@@ -3447,17 +3476,23 @@ async function selectWordInEditor(page, word) {
     selected = await page.evaluate(() => window.getSelection()?.toString() ?? null)
     if (selected === word) stableSince ??= Date.now()
     else stableSince = null
-    if (stableSince !== null && Date.now() - stableSince >= 300) return
+    if (stableSince !== null && Date.now() - stableSince >= 300) return { ok: true, word, found, selected }
     await new Promise((resolve) => setTimeout(resolve, 50))
   }
-  throw new Error(`selectWordInEditor: the selection did not stay "${word}" for 300 ms within 5 s (word found in the document: ${found}, last selection: ${JSON.stringify(selected)}, focus on: ${await describeActiveElement(page)})`)
+  return { ok: false, word, found, selected, focus: await describeActiveElement(page).catch(() => null), note: `the selection did not stay "${word}" for 300 ms within 5 s` }
 }
 
 async function runColorChecks(rows, page) {
   const startRoom = await currentRoom(page)
   await newTitledDocument(page, "Verify Colors", "colorone colortwo colorthree end")
+  const selectionFailures = []
+  const select = async (word) => {
+    const result = await selectWordInEditor(page, word)
+    if (!result.ok) selectionFailures.push(result)
+    return result
+  }
   const pick = async (word, kind, name) => {
-    await selectWordInEditor(page, word)
+    await select(word)
     await page.locator('.x-toolbar-button[data-toolbar-id="color"]').click()
     await page.locator(".x-color-menu:not([hidden])").waitFor({ timeout: 5000 })
     await page.locator(`.x-color-menu-item[data-kind="${kind}"][data-name="${name}"]`).click()
@@ -3466,7 +3501,7 @@ async function runColorChecks(rows, page) {
   await pick("colorone", "text", "blue")
   const selectionAfter = await page.evaluate(() => window.getSelection()?.toString() ?? "")
   await pick("colortwo", "background", "yellow")
-  await selectWordInEditor(page, "colorthree")
+  await select("colorthree")
   await page.keyboard.press(`${MOD_KEY}+Shift+h`)
   await new Promise((resolve) => setTimeout(resolve, 200))
   const spans = await page.evaluate(() =>
@@ -3482,7 +3517,8 @@ async function runColorChecks(rows, page) {
   addResult(
     rows,
     `Colored text: the colour menu of the toolbar colours a word blue (rgb(45, 111, 149)) and another word with a yellow background, the selection stays, ${MOD_KEY === "Meta" ? "Cmd" : "Ctrl"}+Shift+H applies the last colour again, and Export writes <span style="..."> (Unit 30D)`,
-    selectionAfter === "colorone" &&
+    selectionFailures.length === 0 &&
+      selectionAfter === "colorone" &&
       spans.length === 3 &&
       spans[0]?.name === "blue" &&
       spans[0]?.color === "rgb(45, 111, 149)" &&
@@ -3490,7 +3526,7 @@ async function runColorChecks(rows, page) {
       spans[2]?.text === "colorthree" &&
       spans[2]?.name === "yellow" &&
       exported.includes(want),
-    `selection after the pick=${JSON.stringify(selectionAfter)}, spans=${JSON.stringify(spans)}, export=${JSON.stringify(exported.slice(-220))}`,
+    `selection failures=${JSON.stringify(selectionFailures)}, selection after the pick=${JSON.stringify(selectionAfter)}, spans=${JSON.stringify(spans)}, export=${JSON.stringify(exported.slice(-220))}`,
   )
 
   // Unit 32A (user choice "No selection means whole block"): with a caret
@@ -3526,7 +3562,7 @@ async function runColorChecks(rows, page) {
   await page.keyboard.press("Enter")
   await page.keyboard.type("second line")
   await new Promise((resolve) => setTimeout(resolve, 200))
-  await selectWordInEditor(page, "line")
+  const lineSelection = await select("line")
   await pickBackground("yellow")
   await runPaletteCommand(page, ">Insert toggle block")
   await new Promise((resolve) => setTimeout(resolve, 300))
@@ -3544,7 +3580,8 @@ async function runColorChecks(rows, page) {
   addResult(
     rows,
     'Colored text: with the caret in a paragraph and nothing selected, the yellow background of the menu colours the whole paragraph, a selected word gets its own span, and in a toggle title it colours the whole toggle, and Export writes one <span style="background-color: yellow"> around the paragraph and <details style="background-color: yellow"> (Unit 32A)',
-    wholeSpans.length === 1 &&
+    lineSelection.ok &&
+      wholeSpans.length === 1 &&
       wholeSpans[0]?.text === "whole paragraph here" &&
       wholeSpans[0]?.background === "rgba(240, 190, 20, 0.18)" &&
       boxFacts?.color === "yellow" &&
@@ -3553,7 +3590,7 @@ async function runColorChecks(rows, page) {
       blockExport.includes('<span style="background-color: yellow">whole paragraph here</span>') &&
       blockExport.includes('second <span style="background-color: yellow">line</span>') &&
       blockExport.includes('<details style="background-color: yellow">\n<summary>Colored box</summary>'),
-    `spans after the pick with a caret=${JSON.stringify(wholeSpans)}, toggle=${JSON.stringify(boxFacts)}, export=${JSON.stringify(blockExport.slice(-330))}`,
+    `selection of "line"=${JSON.stringify(lineSelection)}, spans after the pick with a caret=${JSON.stringify(wholeSpans)}, toggle=${JSON.stringify(boxFacts)}, export=${JSON.stringify(blockExport.slice(-330))}`,
   )
   await reopenRoom(page, startRoom)
 }
@@ -3585,7 +3622,7 @@ async function runLastColorAfterRestartCheck(rows, electronApp, before) {
   await page.waitForSelector("#editor-root .milkdown", { state: "attached", timeout: WINDOW_READY_TIMEOUT_MS })
   const stored = await page.evaluate(() => localStorage.getItem("x-editor.last-color"))
   await newTitledDocument(page, "Verify Last Color", "lastone lasttwo end")
-  await selectWordInEditor(page, "lasttwo")
+  const lastSelection = await selectWordInEditor(page, "lasttwo")
   await page.keyboard.press(`${MOD_KEY}+Shift+h`)
   await new Promise((resolve) => setTimeout(resolve, 300))
   const spans = await page.evaluate(() =>
@@ -3598,8 +3635,8 @@ async function runLastColorAfterRestartCheck(rows, electronApp, before) {
   addResult(
     rows,
     `Colored text: the last colour stays after a restart of the app, and ${MOD_KEY === "Meta" ? "Cmd" : "Ctrl"}+Shift+H applies the yellow background to a word of a new document (Unit 31A)`,
-    before === '{"kind":"background","name":"yellow"}' && stored === before && spans.length === 1 && spans[0]?.text === "lasttwo" && spans[0]?.kind === "background" && spans[0]?.name === "yellow",
-    `stored before the restart=${before}, after=${stored}, spans=${JSON.stringify(spans)}`,
+    lastSelection.ok && before === '{"kind":"background","name":"yellow"}' && stored === before && spans.length === 1 && spans[0]?.text === "lasttwo" && spans[0]?.kind === "background" && spans[0]?.name === "yellow",
+    `selection of "lasttwo"=${JSON.stringify(lastSelection)}, stored before the restart=${before}, after=${stored}, spans=${JSON.stringify(spans)}`,
   )
 }
 
@@ -4464,7 +4501,8 @@ async function runPinCheck(rows, page) {
     await page.waitForFunction((title) => document.querySelector(".x-sidebar-item.is-current .x-sidebar-item-title")?.textContent === title, name, { timeout: 5000 }).catch(() => {})
   }
   const before = await titles()
-  await page.getByRole("button", { name: "Pin Verify Order Older", exact: true }).click()
+  const olderRow = rowOfTitle(page, "Verify Order Older")
+  await rowMenuClick(page, olderRow, "pin")
   const afterPin = await titles()
   const focusAfterPin = await describeActiveElement(page)
   // WHY no wait before the reload: the reload comes a few milliseconds after
@@ -4475,10 +4513,10 @@ async function runPinCheck(rows, page) {
   await page.locator("#editor-root .milkdown").first().waitFor({ timeout: WINDOW_READY_TIMEOUT_MS })
   await page.waitForFunction(() => document.querySelectorAll(".x-sidebar-item").length > 1, null, { timeout: 5000 }).catch(() => {})
   const afterReload = await titles()
-  const unpinShown = await page.getByRole("button", { name: "Unpin Verify Order Older", exact: true }).count()
+  const unpinShown = (await rowMenuLabel(page, olderRow, "pin")) === "Unpin" ? 1 : 0
   const pinnedRows = await page.locator(".x-sidebar-item.is-pinned").count()
   // Leaves no pin behind for the checks that follow.
-  await page.getByRole("button", { name: "Unpin Verify Order Older", exact: true }).click().catch(() => {})
+  await rowMenuClick(page, olderRow, "pin").catch(() => {})
   const afterUnpin = await titles()
   addResult(
     rows,
@@ -4488,9 +4526,9 @@ async function runPinCheck(rows, page) {
       afterReload[0] === names[0] &&
       unpinShown === 1 &&
       pinnedRows === 1 &&
-      focusAfterPin.includes("x-sidebar-item-pin") &&
+      focusAfterPin.includes("x-sidebar-item-menu") &&
       afterUnpin[0] === names[1],
-    `before=${JSON.stringify(before.slice(0, 3))}, after Pin=${JSON.stringify(afterPin.slice(0, 3))}, focus after Pin="${focusAfterPin}", after reload=${JSON.stringify(afterReload.slice(0, 3))}, Unpin buttons=${unpinShown}, pinned rows=${pinnedRows}, after Unpin=${JSON.stringify(afterUnpin.slice(0, 3))}`,
+    `before=${JSON.stringify(before.slice(0, 3))}, after Pin=${JSON.stringify(afterPin.slice(0, 3))}, focus after Pin="${focusAfterPin}", after reload=${JSON.stringify(afterReload.slice(0, 3))}, Unpin menu items=${unpinShown}, pinned rows=${pinnedRows}, after Unpin=${JSON.stringify(afterUnpin.slice(0, 3))}`,
   )
 }
 
@@ -4546,7 +4584,7 @@ async function runPinnedStartCheck(rows, page) {
   }
   const targetTitle = (await page.locator(`.x-sidebar-item[data-document-id="${target}"] .x-sidebar-item-title`).textContent()) ?? ""
   const newest = ids[0]
-  await page.locator(`.x-sidebar-item[data-document-id="${target}"] .x-sidebar-item-pin`).click()
+  await rowMenuClick(page, rowOfId(page, target), "pin")
   await page.evaluate(() => {
     const url = new URL(location.href)
     url.searchParams.delete("room")
@@ -4557,7 +4595,7 @@ async function runPinnedStartCheck(rows, page) {
   const opened = await currentRoom(page)
   const currentRow = await page.locator(".x-sidebar-item.is-current").getAttribute("data-document-id").catch(() => null)
   const firstRowPinned = await page.locator(".x-sidebar-item").first().evaluate((item) => item.classList.contains("is-pinned")).catch(() => false)
-  await page.locator(`.x-sidebar-item[data-document-id="${target}"] .x-sidebar-item-pin`).click().catch(() => {})
+  await rowMenuClick(page, rowOfId(page, target), "pin").catch(() => {})
   const pinsLeft = await page.locator(".x-sidebar-item.is-pinned").count()
   addResult(
     rows,
@@ -5242,8 +5280,8 @@ async function runGroupsChecks(rows, page) {
     `before=${JSON.stringify(orderBefore)}, after up=${JSON.stringify(orderUp)}, after down=${JSON.stringify(orderDown)}`,
   )
 
-  // 4. Move with the row action and its picker.
-  await page.locator(`.x-sidebar-item[data-document-id="${one}"] .x-sidebar-item-move`).click()
+  // 4. Move with the row menu and its picker.
+  await rowMenuClick(page, rowOfId(page, one), "move")
   await page.locator(".x-palette-backdrop:not([hidden])").waitFor({ timeout: 5000 })
   const pickerLabels = await page.locator(".x-palette-option-label").allTextContents()
   await page.locator(".x-palette-input").fill("Verify Work")
@@ -5252,8 +5290,8 @@ async function runGroupsChecks(rows, page) {
   const focusAfterMove = await describeActiveElement(page)
   addResult(
     rows,
-    'Groups: the row action "Move" opens a picker of the places, Enter on a group moves the document there, and the focus goes back to "Move"',
-    pickerLabels.includes("Ungrouped") && pickerLabels.includes("Verify Work") && pickerLabels.includes("Templates") && groupSection(afterMove, "Verify Work")?.rows.includes(one) === true && focusAfterMove.includes("x-sidebar-item-move"),
+    'Groups: the row menu item "Move to group" opens a picker of the places, Enter on a group moves the document there, and the focus goes back to the "..." button of the row',
+    pickerLabels.includes("Ungrouped") && pickerLabels.includes("Verify Work") && pickerLabels.includes("Templates") && groupSection(afterMove, "Verify Work")?.rows.includes(one) === true && focusAfterMove.includes("x-sidebar-item-menu"),
     `picker=${JSON.stringify(pickerLabels)}, Verify Work rows=${JSON.stringify(groupSection(afterMove, "Verify Work")?.rows ?? null)}, focus="${focusAfterMove}"`,
   )
 
@@ -5279,9 +5317,9 @@ async function runGroupsChecks(rows, page) {
   )
 
   // 7. Pin hides the row in its group, and Unpin returns it.
-  await page.getByRole("button", { name: "Pin Verify Group One", exact: true }).click()
+  await rowMenuClick(page, rowOfId(page, one), "pin")
   const pinned = await readSidebarSections(page)
-  await page.getByRole("button", { name: "Unpin Verify Group One", exact: true }).click()
+  await rowMenuClick(page, rowOfId(page, one), "pin")
   const unpinned = await readSidebarSections(page)
   addResult(
     rows,
@@ -5309,9 +5347,9 @@ async function runGroupsChecks(rows, page) {
   await new Promise((resolve) => setTimeout(resolve, 150))
   await typeAndWait("```js ", (facts) => facts.code.length === 1)
   await typeAndWait("let d = '{{date}}'", (facts) => facts.code[0] === "let d = '{{date}}'")
-  await page.locator(`.x-sidebar-item[data-document-id="${template}"] .x-sidebar-item-template`).click()
+  await rowMenuClick(page, rowOfId(page, template), "template")
   const templates = groupSection(await readSidebarSections(page), "Templates")
-  addResult(rows, 'Templates: the row action "Template" puts the document in the built-in Templates section', templates?.rows.includes(template) === true, `Templates rows=${JSON.stringify(templates?.rows ?? null)}, template=${template}`)
+  addResult(rows, 'Templates: the row menu item "Mark as template" puts the document in the built-in Templates section', templates?.rows.includes(template) === true, `Templates rows=${JSON.stringify(templates?.rows ?? null)}, template=${template}`)
 
   // 9. New from template.
   const today = new Date()
@@ -5401,7 +5439,8 @@ async function runGroupsChecks(rows, page) {
   )
 
   // 13. Delete a group: Unit 28A, a dialog asks first, and Escape keeps the
-  // group. "Delete group" moves its documents to Ungrouped, none is deleted.
+  // group. Unit 34B (Q-A 6.4): "Delete group" sends its documents to Trash,
+  // then removes the group.
   const readDialog = () =>
     page.evaluate(() => {
       const backdrop = document.querySelector(".x-confirm-backdrop")
@@ -5413,6 +5452,8 @@ async function runGroupsChecks(rows, page) {
       }
     })
   const countBefore = await page.locator(".x-sidebar-item").count()
+  const workCount = groupSection(await readSidebarSections(page), "Verify Work")?.rows.length ?? 0
+  const workTitle = `Delete the group "Verify Work" and its ${workCount} ${workCount === 1 ? "document" : "documents"}?`
   await groupHeader(page, "Verify Work").locator(".x-sidebar-section-header").hover()
   await groupHeader(page, "Verify Work").locator(".x-sidebar-group-delete").click()
   const asked = await readDialog()
@@ -5421,9 +5462,9 @@ async function runGroupsChecks(rows, page) {
   const keptAfterEscape = customGroupNames(await readSidebarSections(page)).includes("Verify Work")
   addResult(
     rows,
-    'Groups: Delete on a group header opens a dialog that names the group and the documents that move to Ungrouped, with the focus on Cancel, and Escape closes it and keeps the group',
-    asked.shown && asked.title === 'Delete the group "Verify Work"?' && asked.message.includes("to Ungrouped. No document is deleted.") && asked.focus === "Cancel" && !afterEscape.shown && keptAfterEscape,
-    `dialog=${JSON.stringify(asked)}, after Escape=${JSON.stringify(afterEscape)}, group kept=${keptAfterEscape}`,
+    'Groups: Delete on a group header opens a dialog that names the group and the number of documents that go to Trash, with the focus on Cancel, and Escape closes it and keeps the group',
+    workCount > 0 && asked.shown && asked.title === workTitle && asked.message.includes("Trash for 30 days") && asked.focus === "Cancel" && !afterEscape.shown && keptAfterEscape,
+    `expected title=${JSON.stringify(workTitle)}, dialog=${JSON.stringify(asked)}, after Escape=${JSON.stringify(afterEscape)}, group kept=${keptAfterEscape}`,
   )
   // An older build deleted the group at once, with no dialog. The rows then
   // fail, and the checks after them still run.
@@ -5434,14 +5475,14 @@ async function runGroupsChecks(rows, page) {
   const countAfter = await page.locator(".x-sidebar-item").count()
   addResult(
     rows,
-    'Groups: "Delete group" in the dialog removes the group, moves its documents to Ungrouped, and deletes no document',
-    !customGroupNames(afterDelete).includes("Verify Work") && groupSection(afterDelete, "Ungrouped")?.rows.includes(one) === true && countAfter === countBefore,
-    `groups=${JSON.stringify(customGroupNames(afterDelete))}, rows ${countBefore} -> ${countAfter}`,
+    'Groups: "Delete group" in the dialog removes the group and sends every document of it to Trash, so that the rows leave the list (Unit 34B)',
+    !customGroupNames(afterDelete).includes("Verify Work") && !afterDelete.some((section) => section.rows.includes(one)) && countAfter === countBefore - workCount,
+    `groups=${JSON.stringify(customGroupNames(afterDelete))}, rows ${countBefore} -> ${countAfter} (the group held ${workCount})`,
   )
 
   // Leaves no group and no template for the checks that follow, which read
   // a flat list.
-  for (const id of [template, daily]) await page.locator(`.x-sidebar-item[data-document-id="${id}"] .x-sidebar-item-template`).click().catch(() => {})
+  for (const id of [template, daily]) await rowMenuClick(page, rowOfId(page, id), "template").catch(() => {})
   await groupHeader(page, "Verify Personal").locator(".x-sidebar-section-header").hover().catch(() => {})
   await groupHeader(page, "Verify Personal").locator(".x-sidebar-group-delete").click().catch(() => {})
   await page.locator(".x-confirm-action").click({ timeout: 5000 }).catch(() => {})
@@ -5921,6 +5962,35 @@ async function rightClickWord(page, electronApp, locator, word) {
   return waitForAsync(async () => (await lastContextMenu(electronApp)) !== null, 3000).then(() => lastContextMenu(electronApp))
 }
 
+// Unit 34B: a right click on a sidebar row opens the row menu of the page and
+// no native menu. The main process builds a template for each `context-menu`
+// event of Chromium (`spelling-electron.ts`). The row calls preventDefault on
+// the DOM `contextmenu` event, so Chromium raises no such event, and the hook
+// of the test mode stays empty. The check right-clicks the first row and reads
+// the hook after 500 ms.
+async function runSidebarRowMenuCheck(rows, page, electronApp) {
+  const label = "Row menu: a right click on a sidebar row opens the menu of the page with Pin, Template, Rename, Color tag, and Delete, and no native menu of the main process comes (Unit 34B)"
+  await electronApp.evaluate(() => {
+    globalThis.__xEditorLastContextMenu = null
+  })
+  await page.locator(".x-sidebar-item").first().click({ button: "right" })
+  const shown = await page.locator(".x-row-menu").waitFor({ state: "visible", timeout: 5000 }).then(
+    () => true,
+    () => false,
+  )
+  const actions = shown ? await page.locator(".x-row-menu .x-row-menu-item").evaluateAll((items) => items.map((item) => item.getAttribute("data-action"))) : []
+  await new Promise((resolve) => setTimeout(resolve, 500))
+  const native = await lastContextMenu(electronApp)
+  await page.keyboard.press("Escape")
+  const closed = (await page.locator(".x-row-menu").count()) === 0
+  addResult(
+    rows,
+    label,
+    shown && ["pin", "template", "rename", "color", "delete"].every((action) => actions.includes(action)) && native === null && closed,
+    `menu shown=${shown}, actions=${JSON.stringify(actions)}, native menu template of the main process=${JSON.stringify(native)}, closed by Escape=${closed}`,
+  )
+}
+
 async function runSpellcheckChecks(rows, page, electronApp) {
   const startRoom = await currentRoom(page)
   await newTitledDocument(page, "Verify Spelling", "")
@@ -6227,6 +6297,7 @@ async function main() {
     await runOpenFileChecks(rows, page, electronApp, openFileContext)
     await runPdfExportChecks(rows, page, electronApp, openFileContext)
     await runSpellcheckChecks(rows, page, electronApp)
+    await runSidebarRowMenuCheck(rows, page, electronApp)
     await runImageRefusalCheck(rows, page, electronApp)
     // Unit 26B: needs the test hub, for the sync of the Files rows.
     await runFilesChecks(rows, page, electronApp, { fakeDrive, filesDir, downloadsDir, userDataDir: electronUserDataDir, hub })

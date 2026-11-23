@@ -64,7 +64,7 @@ describe("custom groups in the synced index (Unit 27D)", () => {
     ])
   })
 
-  it("deletes a group and moves its documents to Ungrouped, and never deletes a document", () => {
+  it("removes a group, and moves a document that is still in it to Ungrouped, and never deletes a document (the sidebar sends the documents to the Trash first, Unit 34B)", () => {
     const a = machine()
     const groupId = createGroupEntry(a.groups, "Old") ?? ""
     const one = createDocumentEntry(a.documents, { title: "One" })

@@ -26,7 +26,11 @@
 // iPad profile and in Chromium, against a hub that holds documents, and
 // checks that the page makes no extra "Untitled" document.
 //
-// Usage: node scripts/verify-ipad-browser.mjs [--skip-build] [--headed]
+// Unit 34B: one row checks the row menu on the iPad profile: the long press
+// of 0.5 s, a short touch, a finger that moves, and a tap on the "..." button.
+//
+// Usage: node scripts/verify-ipad-browser.mjs [--skip-build] [--headed] [--out <dir>]
+// With --out, the check saves one screenshot of the long press menu there.
 // Prints one line per check and a RESULT line. Exit code 1 on a failure.
 import { execFileSync, spawnSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
@@ -302,6 +306,94 @@ async function main() {
         "The palette opens on the iPad from the Search and commands row with a tap, and lists the text match of the open document; Cmd+P in Playwright WebKit is recorded",
         byTap && groups.includes("Text matches") && textRow === "Typed on the iPad" && (box?.height ?? 0) >= 30,
         `tap opened=${byTap}, groups=${JSON.stringify(groups)}, marked match=${JSON.stringify(textRow)}, row height=${box ? Math.round(box.height) : 0} px, Meta+P in Playwright WebKit opened=${byKey}`,
+      )
+    }
+
+    // Unit 34B: the row menu on the iPad. A touch of 0.5 s on a row opens it,
+    // a short touch does not, and a finger that moves more than 10 px stops
+    // the wait, so a scroll and a drag keep working. The "..." button opens it
+    // with a real tap. WHY synthetic pointer events for the hold: Playwright
+    // WebKit can tap, but it has no call that holds a finger. The events carry
+    // pointerType "touch", the same type that Safari on the iPad sends. A
+    // finger on a real iPad is not verified.
+    {
+      const title = page.locator(".x-sidebar-item.is-current .x-sidebar-item-title")
+      await title.scrollIntoViewIfNeeded()
+      const box = await title.boundingBox()
+      const x = box.x + box.width / 2
+      const y = box.y + box.height / 2
+      const touch = (kind, dx = 0, dy = 0) =>
+        title.evaluate(
+          (element, [type, px, py]) => {
+            element.dispatchEvent(new PointerEvent(type, { pointerType: "touch", pointerId: 41, isPrimary: true, bubbles: true, cancelable: true, composed: true, clientX: px, clientY: py, button: 0, buttons: type === "pointerup" ? 0 : 1 }))
+          },
+          [kind, x + dx, y + dy],
+        )
+      const menuOpen = async () => (await page.locator(".x-row-menu").count()) > 0
+      await touch("pointerdown")
+      await sleep(150)
+      await touch("pointerup")
+      await sleep(700)
+      const shortOpened = await menuOpen()
+      await touch("pointerdown")
+      await sleep(100)
+      await touch("pointermove", 20, 0)
+      await sleep(700)
+      await touch("pointerup", 20, 0)
+      const movedOpened = await menuOpen()
+      await touch("pointerdown")
+      await touch("pointermove", 4, 0)
+      const startedAt = Date.now()
+      let heldFor = null
+      while (Date.now() - startedAt < 2000) {
+        if (await menuOpen()) {
+          heldFor = Date.now() - startedAt
+          break
+        }
+        await sleep(25)
+      }
+      await touch("pointerup", 4, 0)
+      const held = await page.evaluate(() => {
+        const menu = document.querySelector(".x-row-menu")
+        const row = document.querySelector(".x-sidebar-item.is-current")
+        const box = menu?.getBoundingClientRect()
+        return menu
+          ? {
+              label: menu.getAttribute("aria-label"),
+              items: [...menu.querySelectorAll(".x-row-menu-item")].map((item) => item.querySelector(".x-row-menu-label")?.textContent ?? ""),
+              inside: box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight,
+              userSelect: row ? (getComputedStyle(row).userSelect || getComputedStyle(row).webkitUserSelect) : null,
+              callout: row ? getComputedStyle(row).getPropertyValue("-webkit-touch-callout") : null,
+            }
+          : null
+      })
+      const shotIndex = process.argv.indexOf("--out")
+      if (shotIndex >= 0 && process.argv[shotIndex + 1]) await page.screenshot({ path: path.join(path.resolve(process.argv[shotIndex + 1]), "menu-ipad-longpress-webkit.png") })
+      await page.keyboard.press("Escape")
+      const tapRoom = await page.evaluate(() => new URL(location.href).searchParams.get("room"))
+      await page.touchscreen.tap(x, y)
+      await sleep(300)
+      const tapOpened = await menuOpen()
+      const tapStayed = (await page.evaluate(() => new URL(location.href).searchParams.get("room"))) === tapRoom
+      const moreBox = await page.locator(".x-sidebar-item.is-current .x-sidebar-item-menu").boundingBox()
+      await page.touchscreen.tap(moreBox.x + moreBox.width / 2, moreBox.y + moreBox.height / 2)
+      const buttonOpened = await page.locator(".x-row-menu").waitFor({ timeout: 3000 }).then(() => true, () => false)
+      await page.keyboard.press("Escape")
+      add(
+        "Unit 34B: on the iPad a touch of 0.5 s on a row opens the row menu at once after the wait (not before 400 ms), a short touch and a finger that moves 20 px do not open it, a real tap on the row only opens the document, and a real tap on the \"...\" button opens the menu",
+        !shortOpened &&
+          !movedOpened &&
+          heldFor !== null &&
+          heldFor >= 400 &&
+          heldFor <= 1500 &&
+          held?.label?.startsWith("Actions for ") === true &&
+          JSON.stringify(held.items) === JSON.stringify(["Pin", "Mark as template", "Rename", "Color tag", "Delete"]) &&
+          held.inside &&
+          held.userSelect === "none" &&
+          !tapOpened &&
+          tapStayed &&
+          buttonOpened,
+        `short touch opened=${shortOpened}, 20 px move opened=${movedOpened}, held opened after ${heldFor} ms, menu ${JSON.stringify(held)}, real tap on the row opened the menu=${tapOpened} (same document=${tapStayed}), real tap on the "..." button opened=${buttonOpened}`,
       )
     }
 

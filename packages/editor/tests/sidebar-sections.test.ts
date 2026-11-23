@@ -4,7 +4,9 @@ import type { DocumentSummary } from "../src/documents/document-index"
 import {
   currentTarget,
   dropPlaceAt,
+  groupDeletedNotice,
   groupDeleteMessage,
+  groupDeleteTitle,
   groupDropIndex,
   moveEffects,
   parseCollapsedSections,
@@ -132,10 +134,37 @@ describe("the drag of a group header (Unit 28A)", () => {
   })
 })
 
-describe("the confirmation of a group delete (Unit 28A)", () => {
-  it("names the group and the number of documents that move to Ungrouped", () => {
-    expect(groupDeleteMessage("Work", 3)).toBe('3 documents move from "Work" to Ungrouped. No document is deleted.')
-    expect(groupDeleteMessage("Work", 1)).toBe('1 document moves from "Work" to Ungrouped. No document is deleted.')
-    expect(groupDeleteMessage("Empty", 0)).toBe('The group "Empty" has no documents. No document changes.')
+describe("the confirmation of a group delete (Unit 28A, changed in Unit 34B)", () => {
+  it("names the group and the number of documents that go to the Trash", () => {
+    expect(groupDeleteTitle("Work", 3)).toBe('Delete the group "Work" and its 3 documents?')
+    expect(groupDeleteTitle("Work", 1)).toBe('Delete the group "Work" and its 1 document?')
+    expect(groupDeleteMessage("Work", 3)).toBe("The documents go to Trash for 30 days. You can restore them from Trash.")
+    expect(groupDeleteMessage("Work", 1)).toBe("The document goes to Trash for 30 days. You can restore it from Trash.")
+  })
+
+  it("says that an empty group is empty, and that no document changes", () => {
+    expect(groupDeleteTitle("Empty", 0)).toBe('Delete the group "Empty"?')
+    expect(groupDeleteMessage("Empty", 0)).toBe('The group "Empty" is empty. No document changes.')
+  })
+
+  it("says that the documents are in the Trash after the delete", () => {
+    expect(groupDeletedNotice("Work", 3)).toBe('Deleted the group "Work" and 3 documents. They are in Trash.')
+    expect(groupDeletedNotice("Work", 1)).toBe('Deleted the group "Work" and 1 document. It is in Trash.')
+  })
+})
+
+describe("the color tag of a group in the layout (Unit 34B)", () => {
+  it("gives the tag of a custom group to its section, and to no other section", () => {
+    const tagged: GroupSummary[] = [
+      { id: "g1", name: "Work", order: 0, colorTag: "blue" },
+      { id: "g2", name: "Home", order: 1 },
+    ]
+    const layout = sidebarLayout([doc("a", { groupId: "g1" }), doc("b", { template: true }), doc("c")], tagged)
+    expect(layout.sections.map((section) => [section.name, section.colorTag])).toEqual([
+      ["Work", "blue"],
+      ["Home", undefined],
+      ["Templates", undefined],
+      ["Ungrouped", undefined],
+    ])
   })
 })

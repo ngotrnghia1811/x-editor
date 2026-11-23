@@ -153,6 +153,14 @@ async function newDocument(page, title) {
   await page.waitForTimeout(ENTER_PAUSE_MS)
 }
 
+// Unit 34B: the row buttons moved into the row menu. This opens the menu of
+// a sidebar row with its "..." button and clicks one item, the way a user
+// does. The action is one of pin, template, rename, move, color, delete.
+async function rowMenuAction(page, row, action) {
+  await row.locator(".x-sidebar-item-menu").click()
+  await page.locator(`.x-row-menu-item[data-action="${action}"]`).click()
+}
+
 // Types lines. Each line ends with Enter, so the Markdown input rules run.
 async function typeLines(page, lines) {
   for (const line of lines) {
@@ -280,9 +288,9 @@ async function main() {
     await newDocument(page, "Book list")
     await typeLines(page, ["The Hobbit", "Dune"])
     const weekly = page.locator(".x-sidebar-item", { hasText: "Weekly plan" })
-    await weekly.locator(".x-sidebar-item-pin").click()
+    await rowMenuAction(page, weekly, "pin")
     const books = page.locator(".x-sidebar-item", { hasText: "Book list" })
-    await books.locator(".x-sidebar-item-rename").click()
+    await rowMenuAction(page, books, "rename")
     await page.locator(".x-sidebar-rename-input").fill("Books to read")
     await shot(page, "sidebar-rename.png", { clip: { x: 0, y: 0, width: 480, height: 300 } })
     await page.locator(".x-sidebar-rename-input").press("Enter")
@@ -345,7 +353,7 @@ async function main() {
     await newDocument(page, "Old draft")
     await typeLines(page, ["A draft that is no longer needed."])
     await page.waitForTimeout(1500)
-    await page.locator(".x-sidebar-item.is-current .x-sidebar-item-delete").click()
+    await rowMenuAction(page, page.locator(".x-sidebar-item.is-current"), "delete")
     const toast = page.locator(".x-undo-toast-dismiss")
     const toastShown = await waitTrue(toast.waitFor({ timeout: TIMEOUT_MS }))
     if (toastShown) await shot(page, "delete-undo.png")
@@ -566,7 +574,7 @@ async function main() {
       await page.waitForTimeout(200)
     }
     const moveTo = async (title, group) => {
-      await page.locator(".x-sidebar-item", { hasText: title }).first().locator(".x-sidebar-item-move").click()
+      await rowMenuAction(page, page.locator(".x-sidebar-item", { hasText: title }).first(), "move")
       await page.locator(".x-palette-input").fill(group)
       await page.keyboard.press("Enter")
       await page.waitForTimeout(200)
@@ -586,7 +594,7 @@ async function main() {
     await newDocument(page, "Meeting notes")
     await typeLines(page, ["# Meeting {{date}}", "Notes for {{title}}, started at {{time}}.", "- Decisions"])
     await page.keyboard.type("Next steps", { delay: KEY_DELAY_MS })
-    await page.locator(".x-sidebar-item", { hasText: "Meeting notes" }).first().locator(".x-sidebar-item-template").click()
+    await rowMenuAction(page, page.locator(".x-sidebar-item", { hasText: "Meeting notes" }).first(), "template")
     // The word count and the save label settle.
     await page.waitForTimeout(2000)
     await page.mouse.move(5, 5)
