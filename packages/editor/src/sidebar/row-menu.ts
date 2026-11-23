@@ -1,5 +1,5 @@
 import type { ColorName } from "../markdown/color-logic"
-import { colorChoices, firstEnabledIndex, lastEnabledIndex, LONG_PRESS_MS, movedTooFar, nextEnabledIndex, placeMenu, type MenuItemSpec, type Rect } from "./row-menu-logic"
+import { colorChoices, firstEnabledIndex, lastEnabledIndex, LONG_PRESS_MS, movedTooFar, nextEnabledIndex, openerMoved, placeMenu, type MenuItemSpec, type Rect } from "./row-menu-logic"
 
 // Unit 34B: the menu of a sidebar row and of a group header, drawn by the page.
 // WHY the page and not Electron: it must work in a browser and on the iPad
@@ -11,8 +11,10 @@ import { colorChoices, firstEnabledIndex, lastEnabledIndex, LONG_PRESS_MS, moved
 // menu, and Tab closes it too. Arrow Right opens the list of colors, and
 // Arrow Left goes back from it.
 //
-// A click outside, a scroll, a resize, and the loss of focus of the window
-// close the menu.
+// A click outside, a resize, and the loss of focus of the window close the
+// menu. A scroll closes it only when the scroll moved the "..." button
+// (`openerMoved`), so a scroll of the editor, or a scroll event that comes
+// late for a scroll before the open, keeps it.
 
 export type RowMenuCloseReason = "action" | "escape" | "outside" | "scroll" | "blur"
 
@@ -55,6 +57,16 @@ export function createRowMenu(): RowMenu {
   let current: RowMenuRequest | null = null
   let level: "main" | "colors" = "main"
   let removeListeners: (() => void) | null = null
+  // The box of the "..." button when the menu opened, or after the sidebar
+  // gave the menu a new button. A scroll closes the menu only when the button
+  // is no longer here (`openerMoved`).
+  let openerBox: Rect | null = null
+
+  function boxOf(element: HTMLElement | null): Rect | null {
+    if (element === null || !element.isConnected) return null
+    const box = element.getBoundingClientRect()
+    return { left: box.left, top: box.top, right: box.right, bottom: box.bottom }
+  }
 
   function viewport(): { width: number; height: number } {
     return { width: document.documentElement.clientWidth, height: document.documentElement.clientHeight }
@@ -240,6 +252,7 @@ export function createRowMenu(): RowMenu {
     root.remove()
     root = null
     current = null
+    openerBox = null
     level = "main"
     removeListeners?.()
     removeListeners = null
@@ -261,6 +274,7 @@ export function createRowMenu(): RowMenu {
     root = element
     document.body.appendChild(element)
     request.opener?.setAttribute("aria-expanded", "true")
+    openerBox = boxOf(request.opener)
 
     const onPointerDown = (event: PointerEvent): void => {
       const target = event.target instanceof Node ? event.target : null
@@ -273,6 +287,10 @@ export function createRowMenu(): RowMenu {
     const onScroll = (event: Event): void => {
       const target = event.target instanceof Node ? event.target : null
       if (root?.contains(target)) return
+      // WHY compare the place of the button, and not the box that scrolled:
+      // see `openerMoved`. The capture listener sees the scroll of every box
+      // of the page, also the editor, and a late event of an old scroll.
+      if (!openerMoved(openerBox, boxOf(current?.opener ?? null))) return
       close("scroll")
     }
     const onWindowBlur = (): void => close("blur")
@@ -313,6 +331,8 @@ export function createRowMenu(): RowMenu {
       current.opener?.setAttribute("aria-expanded", "false")
       current = { ...current, opener }
       opener.setAttribute("aria-expanded", "true")
+      // The new button is the new place to compare with.
+      openerBox = boxOf(opener)
     },
     contains: (node) => root?.contains(node) === true,
   }

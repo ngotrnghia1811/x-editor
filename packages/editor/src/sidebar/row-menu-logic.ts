@@ -149,6 +149,30 @@ export function lastEnabledIndex(disabled: readonly boolean[]): number {
 }
 
 // ---------------------------------------------------------------------
+// Close on scroll
+// ---------------------------------------------------------------------
+
+// A scroll moves the opener by less than this many px: the menu stays.
+export const SCROLL_CLOSE_TOLERANCE_PX = 1
+
+// Unit 34B fix: does a scroll event close the open menu? Only when it moved
+// the "..." button (`before` is its box at the open, `after` its box now).
+// WHY not "any scroll": a `scroll` event comes one frame after the scroll
+// that made it. The sidebar can scroll the open row into view just before a
+// click, and its event then arrives 2 ms after the menu opened, so the menu
+// closed at once (the `verify-desktop` row "Delete while the hub is away").
+// A scroll of the editor, of a status panel, or of any other box that does
+// not hold the button moves nothing either, so the menu stays. A scroll of the
+// sidebar list, or of the page, that moves the button closes the menu,
+// because the menu would no longer sit at its row. With no button before, or
+// a button that left the page, there is nothing to compare, so the menu
+// closes.
+export function openerMoved(before: Rect | null, after: Rect | null, tolerance: number = SCROLL_CLOSE_TOLERANCE_PX): boolean {
+  if (before === null || after === null) return true
+  return Math.abs(after.left - before.left) >= tolerance || Math.abs(after.top - before.top) >= tolerance
+}
+
+// ---------------------------------------------------------------------
 // Long press
 // ---------------------------------------------------------------------
 
