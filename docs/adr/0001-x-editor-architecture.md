@@ -431,6 +431,8 @@
   - Daily note (user choice): the title `YYYY-MM-DD Weekday`, the local date, English weekday names. The note of a day is the entry with the field `dailyDate`, so a rename keeps it. When two machines made a note for the same day while apart, the oldest entry wins on every machine.
   - The collapse of a group stays on each machine, in `localStorage`.
   - Amended 2026-10-06 (Unit 28A, user choices "Confirm before a group delete" and "Drag groups to reorder"): a dialog asks before a group delete. A drag of a group header reorders the groups. A reorder writes the order of the moved group only, a number between its new neighbours, and numbers every group again only when no number fits.
+  - Amendment, 2026-11-22 (Unit 34B, user choice "Documents go to Trash", Q-A 6.4): a group delete sends every document of the group to the Trash, and then removes the group. It replaces the rule of Unit 27D, "the documents move to Ungrouped". The dialog before the delete stays, and it now names the group and the number of its documents. Each document goes through the path of a normal delete (the hub delete, the queued hub delete when the hub is away, and the hub Trash for 30 days). This includes pinned documents, templates, and daily notes. One message with **Open Trash** replaces the Undo message of each document. A document whose delete fails stays in the index and shows in **Ungrouped**, because the group goes anyway.
+  - Amendment, 2026-11-22 (Unit 34B, user choices "Documents, 9 colors" and "Group tints header and rows", Q-A 4.5, 6.5): a document and a custom group can each carry one color tag, from the 9 colors of the text (Decision 5). The tag is the optional field `colorTag` of an entry of `documents` and of a `groups` map. A tag changes no `updatedAt` and no order. A tagged group tints its header and its rows, and the tag of a document wins over the tag of its group. The row menu (right click, a **...** button, or a long press on the iPad) holds the actions that the row buttons held before (user choice "Menu plus a ... button", Q-A 4.6).
 - **Reasons:**
   - The index already syncs to every machine, offline first, through one connection. Groups as index fields need no new room, no new route, and no new sync path.
   - A group id on the entry, not a list of members on the group, keeps the rule "one group at most" true after any merge of Yjs. A document of a deleted group shows in **Ungrouped**, so no merge can lose a document.
@@ -444,7 +446,8 @@
   - The Markdown of the template as the start text: a round trip can lose formats, and it runs the import path for an edit of one document.
   - A daily note found by its title: a rename makes a second note.
 - **Consequences:**
-  - An older build shows a flat list and keeps working. Its undo of a delete drops the group, the template mark, and the daily date of that document.
+  - An older build shows a flat list and keeps working. Its undo of a delete drops the group, the template mark, the daily date, and the color tag of that document. An older build that renames a document or reorders a group keeps the `colorTag` key, because each field is one `set` on a `Y.Map` (Unit 34B).
+  - A restore from the Trash gives no color tag, because the hub keeps a fixed list of fields. The undo of a delete keeps it.
   - Two machines that make the daily note of one day while apart keep two notes. The older one opens. The other one stays a normal document with the same date.
   - A placeholder that a format splits stays in the copy.
   - The `[[` picker, the **Linked from** panel, and the search keep the flat order: pinned first, then newest first.

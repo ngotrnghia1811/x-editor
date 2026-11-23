@@ -28,8 +28,9 @@ Version 1.2.2. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
   - Focus mode.
   - Paste as plain text, and a Copy button on each code block.
 - Documents
-  - A document list with pin, rename, and delete.
-  - Custom groups in the document list, like folders: create, rename, reorder with a drag of the group header, collapse, and delete a group after a confirmation. Move a document with a drag, with **Move**, or with `Mod+P`. The groups sync to every machine and the iPad.
+  - A document list with a row menu: pin, template, rename, move to a group, color tag, and delete. Open it with a right click, with the **...** button of the row, or with a long press on the iPad.
+  - A color tag for each document and each custom group, from the 9 colors of the text. The tag tints the row. A group tag tints the header and all its rows. The tags sync to every machine and the iPad.
+  - Custom groups in the document list, like folders: create, rename, reorder with a drag of the group header, collapse, and delete a group after a confirmation. A group delete sends its documents to the Trash. Move a document with a drag, with **Move to group** in the row menu, or with `Mod+P`. The groups sync to every machine and the iPad.
   - Templates: mark a document as a template, then make a new document from it. `{{date}}`, `{{time}}`, and `{{title}}` get their values, and every format stays.
   - A daily note for each day, titled for example `2026-10-05 Monday`, on `Mod+Shift+D` or **Open today's note**. A template named `Daily` gives its start text.
   - Undo for a delete, and a Trash that keeps a deleted document for 30 days.
@@ -249,12 +250,15 @@ to the machine. A line under the document list shows the count, for example
 
 ## Trash and delete
 
-- **Delete** removes a document at once. A message with **Undo** shows for 7 seconds.
+- **Delete** in the row menu removes a document at once. A message with **Undo** shows for 7 seconds.
+- **Delete** on a group asks first, then sends every document of the group to the Trash. See the section Groups, templates, and the daily note.
 - **Undo** brings the document back, with a new address, and leaves no copy in the Trash.
 - After the message closes, the delete goes to the hub. The hub keeps the document in its Trash for 30 days.
 - A delete made while the hub is away waits in a queue, and goes to the hub later.
 - The hub keeps a document that another machine changed after your delete. The document then comes back to your list.
 - **Trash** at the top of the list shows the deleted documents. **Restore** makes a new document with the old title and text.
+- A restored document goes back to its group. If the group no longer exists, the document shows in **Ungrouped**.
+- The color tag does not come back from the Trash. **Undo** keeps the tag.
 - No command empties the Trash. The hub removes each item after 30 days.
 
 ## Version history
@@ -301,22 +305,40 @@ machine and the iPad.
 - The list shows, from the top: **Pinned**, each group in its order, **Templates**, and **Ungrouped**. With no group and no template, the list shows no headers, as before.
 - **New group** below the list adds a group, with a field for its name.
 - On a group header: click the name to collapse or open the group. Point at the header for the buttons ✎ (rename), ↑ and ↓ (move the group), and ✕ (delete the group). On the iPad the buttons always show.
-- Drag a group header above or below another group header to reorder the groups. A line shows where the group goes. **Pinned**, **Templates**, and **Ungrouped** keep their places. The ↑ and ↓ buttons and the palette do the same with the keyboard and on the iPad.
-- ✕ asks first, in a dialog that names the group and the number of its documents. **Cancel** has the focus, and Escape keeps the group. **Delete group** removes the group, and its documents go to **Ungrouped**. No document is deleted.
-- **Move** under a document opens a list of the places: **Ungrouped**, each group, and **Templates**. You can also drag a document onto a group header.
+- Each row of a document is one line: the title, the time, and a **...** button at the right end.
+- The row menu holds the actions of a row. Open it in one of three ways:
+  - Right click on the row. The page menu of the browser does not show.
+  - Press the **...** button of the row. With the keyboard, focus the button and press Enter or Space.
+  - On the iPad, press and hold the row for half a second. A move of the finger or a short tap does not open it.
+- The menu of a document has: **Pin** or **Unpin**, **Mark as template** or **Unmark as template**, **Rename**, **Move to group**, **Color tag**, and **Delete**. **Move to group** shows only when a custom group exists.
+- The menu of a custom group has: **Rename**, **Move up**, **Move down**, **Color tag**, and **Delete**. **Move up** is off on the first group. **Move down** is off on the last group. **Pinned**, **Templates**, and **Ungrouped** have no menu.
+- In the menu, the arrow keys move, Enter runs the item, and Escape closes the menu. The focus then goes back to the **...** button of the row. A click outside, a scroll of the list, or a switch to another window also closes the menu.
+- Drag a group header above or below another group header to reorder the groups. A line shows where the group goes. **Pinned**, **Templates**, and **Ungrouped** keep their places. The ↑ and ↓ buttons, the row menu, and the palette do the same with the keyboard and on the iPad.
+- **Delete** on a group asks first, in a dialog that names the group and the number of its documents. For example: Delete the group "Work" and its 3 documents? **Cancel** has the focus, and Escape keeps the group.
+  - **Delete group** sends every document of the group to the Trash for 30 days. This includes pinned documents, templates, and daily notes. Then the group goes.
+  - A message with **Open Trash** names the group and the number of documents. **Restore** in the Trash gives back one document at a time.
+  - For an empty group, the dialog says that the group is empty. Only the group goes.
+  - Older builds moved the documents to **Ungrouped**. The documents were never deleted.
+- **Move to group** in the row menu opens a list of the places: **Ungrouped**, each group, and **Templates**. You can also drag a document onto a group header.
 - A pinned document shows in **Pinned** only, with the name of its group. **Unpin** puts it back in its group.
-- The list uses the accent color of the theme to mark five states. Each mark is thick enough to see in every theme.
-  - A pinned document has a bar of 5 px on its left edge.
+- **Color tag** opens a list of **No color** and the 9 colors of the text: gray, brown, orange, yellow, green, blue, purple, pink, and red. The color now in use has a check mark.
+  - A document with a tag has the background of that color.
+  - A group with a tag colors its header and all its rows.
+  - A tag on a document wins over the tag of its group.
+  - The tags of documents and custom groups sync to every machine and the iPad. An older build of the app ignores the tags.
+  - A **Files** row has no tag.
+- The list uses the accent color of the theme to mark five states. Each mark is thick enough to see in every theme, also on a row with a color tag.
+  - A pinned document has a bar of 8 px on its left edge.
   - The open document has the same bar and a stronger tint.
   - A folded group that holds the open document has the bar on its header.
-  - A group shows a ring of 4 px while you drag a document onto it.
-  - A line of 5 px shows where a dragged group lands.
+  - A group shows a ring of 6 px while you drag a document onto it.
+  - A line of 8 px shows where a dragged group lands.
 - The collapse of a group belongs to this machine. It stays after a restart.
 - A new document goes to **Ungrouped**.
 
 ![The palette with New from template, and a template in the Templates section](docs/images/templates.png)
 
-- **Template** under a document marks it as a template, and it moves to **Templates**. **Unmark** clears the mark, and the document goes back to its group.
+- **Mark as template** in the row menu marks a document as a template, and it moves to **Templates**. **Unmark as template** clears the mark, and the document goes back to its group.
 - `Mod+P`, then **New from template**, lists the templates. The new document gets a copy of the template with every format, and the title `<template title> <date>`. A template title with `{{date}}` or `{{time}}` gets these values in place of the date after it.
 - In the text of a template, `{{date}}` becomes the date (`2026-10-05`), `{{time}}` the time (`14:05`, 24 hours), and `{{title}}` the title of the new document. The values use the date and the time of this machine.
 - `Mod+Shift+D`, or **Open today's note** in `Mod+P`, opens the note of today. The first call of the day makes it. Each later call, on any machine, opens the same note, also after a rename.
@@ -636,7 +658,9 @@ heading, `- ` for a list, `> ` for a quote, or `**text**` for bold.
 - The version history needs a connection to the hub. A restore changes the text of the document only. The title stays, unless the title comes from the first heading. The theme stays.
 - The **Linked from** panel lists the documents that this machine has in its offline copy. A document that the offline copy did not read yet shows after its first read.
 - A link keeps the title of the time you inserted it. A rename of the target does not change the link text.
-- On the iPad, use **Move** to put a document in a group, and ↑ and ↓ to reorder the groups. A drag with a finger is not tested on a real iPad.
+- On the iPad, use **Move to group** in the row menu to put a document in a group, and ↑ and ↓ to reorder the groups. A drag with a finger is not tested on a real iPad.
+- The long press of half a second on the iPad is tested with simulated touch events in WebKit. A real finger is not tested.
+- The color tag of a document does not come back when you restore the document from the Trash, because the hub keeps a fixed list of fields. **Undo** of a delete keeps the tag.
 - An empty line in the text exports as a plain empty line, and two or more empty lines in a row export as one blank line. An import of that file gives one empty line there.
 - `Mod+P` with `#` first lists tags. To search the text for a word with `#`, type the word with no `#`.
 - Two machines that make the daily note of the same day while they are apart keep two notes. The older note is the daily note on every machine, and the other one stays a normal document.

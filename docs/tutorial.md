@@ -103,8 +103,26 @@ through the Files table.
 
 ## 5. Pin a document
 
-Click **Pin** under a document in the list. The document moves to the top,
-with a bar of 5 px on its left edge. Click **Unpin** to put it back in time order.
+Each document in the list is one row. The row has a **...** button at its
+right end. The button opens the row menu. The row menu holds the actions of the
+row: **Pin**, **Mark as template**, **Rename**, **Move to group**, **Color tag**,
+and **Delete**. Step 6, step 11, step 22, and step 23 use it.
+
+To open the row menu:
+
+- Right click on the row.
+- Or click the **...** button of the row. With the keyboard, press Tab to the button, then press Enter or Space.
+- Or, on the iPad, press and hold the row for half a second.
+
+In the open menu, press ArrowDown and ArrowUp to move, Enter to run an item, and
+Escape to close the menu. The focus goes back to the **...** button.
+
+To pin a document:
+
+1. Open the row menu of the document.
+2. Click **Pin**. The document moves to the top, with a bar of 8 px on its left edge.
+3. To put it back in time order, open the row menu and click **Unpin**.
+
 The pin syncs to every machine.
 
 ![A pinned document at the top of the list](images/sidebar-pinned.png)
@@ -113,7 +131,7 @@ A pinned document opens first when the app starts.
 
 ## 6. Rename a document
 
-1. Click **Rename** under the document.
+1. Open the row menu of the document, and click **Rename**.
 2. Type the new title.
 3. Press Enter to save it, or press Escape to keep the old title.
 
@@ -191,7 +209,7 @@ The preview does not change the document, and other machines do not see it.
 
 ## 11. Delete a document, and undo the delete
 
-1. Click **Delete** under the document. The document leaves the list at once.
+1. Open the row menu of the document, and click **Delete**. The document leaves the list at once.
 2. A message at the bottom shows **Undo** for 7 seconds.
 3. Click **Undo** to bring the document back.
 
@@ -210,6 +228,9 @@ step 14).
 1. Click **Trash** at the top of the document list.
 2. Click **Restore** on a row. The app makes a new document with the old title and text, and opens it.
 3. Click **Close**, or press Escape, to close the dialog.
+
+A restored document goes back to its group. If the group no longer exists, the
+document shows in **Ungrouped**. A restore does not bring back the color tag.
 
 ![The Trash dialog with one deleted document](images/trash.png)
 
@@ -478,24 +499,39 @@ group at most.
 
 1. Click **New group** below the document list. A field for the name opens.
 2. Type `Recipes`, and press Enter.
-3. Click **Move** under a document, type `Rec`, and press Enter. The document moves into **Recipes**.
+3. Open the row menu of a document, and click **Move to group**. Type `Rec`, and press Enter. The document moves into **Recipes**.
 4. Drag another document onto the header **Recipes**. It moves there too.
 5. Click the name **Recipes** in its header. The group collapses. Click it again to open it.
 6. Drag the header **Recipes** above another group header. A line shows where the group goes. Release the mouse button, and the group moves there.
-7. Point at the header. Click ✎ to rename the group, ↑ or ↓ to move it, or ✕ to delete it.
-8. After ✕, a dialog names the group and the number of documents that move to **Ungrouped**. Press Escape or click **Cancel** to keep the group. Click **Delete group** to delete it.
+7. Point at the header. Click ✎ to rename the group, ↑ or ↓ to move it, or ✕ to delete it. The **...** button at the right end of the header opens the group menu with the same actions and **Color tag**.
+8. After ✕, or after **Delete** in the group menu, a dialog names the group and the number of its documents. For example: Delete the group "Recipes" and its 3 documents? Press Escape or click **Cancel** to keep the group. Click **Delete group** to delete it.
+9. A message at the bottom says that the group and its documents are in the Trash. Click **Open Trash** to see them. Step 12 shows how to restore a document.
 
 ![The document list with a pinned document, three groups, and Ungrouped](images/groups.png)
 
-- A deleted group puts its documents in **Ungrouped**. No document is deleted.
-- **Pinned**, **Templates**, and **Ungrouped** keep their places. A drag moves only the custom groups.
+- A deleted group sends its documents to the Trash for 30 days. This includes pinned documents, templates, and daily notes.
+- An empty group has a dialog that says the group is empty. Only the group goes.
+- **Pinned**, **Templates**, and **Ungrouped** keep their places. A drag moves only the custom groups. These sections have no group menu.
 - The palette command **Delete group: <name>** opens the same dialog.
-- A pinned document shows in **Pinned** only. **Unpin** puts it back in its group.
-- The open document has a tinted row and a bar of 5 px on its left edge. A folded group that holds the open document shows the same bar on its header.
-- While you drag a document onto a group, the group shows a ring of 4 px. While you drag a group, a line of 5 px shows where it lands.
+- A pinned document shows in **Pinned** only. **Unpin** in the row menu puts it back in its group.
+- The open document has a tinted row and a bar of 8 px on its left edge. A folded group that holds the open document shows the same bar on its header.
+- While you drag a document onto a group, the group shows a ring of 6 px. While you drag a group, a line of 8 px shows where it lands.
 - The groups sync to every machine and the iPad. The collapse of a group belongs to this machine.
-- On the iPad, tap **Move**, then tap a group. The buttons of a group header always show there. Use ↑ and ↓ to reorder the groups.
+- On the iPad, press and hold a row for half a second, then tap **Move to group**. The buttons of a group header always show there. Use ↑ and ↓ to reorder the groups.
 - With the keyboard, press Tab to reach a group header and its buttons, and press Enter. `Mod+P` has **New group**, **Move to group: <name>**, **Move out of group**, and the other group commands.
+
+To tag a document or a group with a color:
+
+1. Open the row menu of a document, or the group menu of a custom group.
+2. Click **Color tag**. A list shows **No color** and 9 colors, each with a swatch.
+3. Click a color. The row gets the background of that color. A group tints its header and all its rows.
+4. To remove the tag, open **Color tag** again and click **No color**.
+
+- The open color has a check mark in the list.
+- A tag on a document wins over the tag of its group.
+- The open document keeps its bar on a row with a tag.
+- The tags sync to every machine and the iPad. An older build of the app ignores them.
+- A restore from the Trash does not bring back the tag of a document.
 
 ## 23. Use templates and the daily note
 
@@ -508,7 +544,7 @@ A template is a document that you copy into new documents.
    Notes for {{title}}, started at {{time}}.
    ```
 
-2. Click **Template** under the document in the list. It moves to **Templates**.
+2. Open the row menu of the document, and click **Mark as template**. The document moves to **Templates**.
 3. Press `Mod+P`, type `New from template`, and press Enter.
 4. Choose **Meeting notes**, and press Enter. A new document opens with the title `Meeting notes 2026-10-05` (the date of today). The text reads `Meeting 2026-10-05` and `Notes for Meeting notes 2026-10-05, started at 14:05.`, with the formats of the template.
 
@@ -521,7 +557,7 @@ To keep a daily note:
 3. Press `Mod+Shift+D`, or run **Open today's note** from `Mod+P`. A note with the title of today opens, for example `2026-10-05 Monday`, with the text of **Daily**.
 4. Press `Mod+Shift+D` again later in the day, on this machine or another one. The same note opens.
 
-- **Unmark** under a template clears the mark, and the document goes back to its group.
+- **Unmark as template** in the row menu of a template clears the mark, and the document goes back to its group.
 - Without a template named `Daily`, the daily note starts empty.
 - A daily note goes to **Ungrouped**. Move it to a group like any other document.
 

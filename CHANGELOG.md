@@ -2,11 +2,15 @@
 
 ## Unreleased
 
-Units 33A and 34A, from the choices of the user on 2026-10-16 and 2026-11-22.
+Units 33A, 34A, and 34B, from the choices of the user on 2026-10-16 and 2026-11-22.
 The version stays 1.2.2 until the user asks for a release.
 
 ### Sidebar
 
+- New (unit 34B, user choice "Menu plus a ... button"): each document row and each custom group header has a **...** button, and a right click on the row or the header opens the same row menu. On the iPad, a press of half a second on the row opens it. The menu of a document has **Pin**, **Mark as template**, **Rename**, **Move to group**, **Color tag**, and **Delete**. The menu of a group has **Rename**, **Move up**, **Move down**, **Color tag**, and **Delete**. The arrow keys, Enter, and Escape work, and the focus goes back to the **...** button. The second line of row buttons is gone, so each row is one line. The four icons of a group header stay.
+- New (unit 34B, user choices "Documents, 9 colors" and "Group tints header and rows"): a document and a custom group can have a color tag from the 9 text colors. A tagged document has a tinted row. A tagged group tints its header and its rows, and the tag of a document wins. The open row keeps its bar. The tags sync to every machine and the iPad. An older build ignores them. A restore from the Trash does not bring back the tag of a document.
+- Change (unit 34B, user choice "Documents go to Trash"): a group delete sends every document of the group to the Trash for 30 days. Before, the documents moved to **Ungrouped**. The dialog before the delete names the group and the number of its documents. One message with **Open Trash** follows. A restored document whose group is gone shows in **Ungrouped**.
+- Change (unit 34B, user choice "All five, 1.5 times"): the marks of unit 34A are 1.5 times thicker. A pinned row and the open row have a bar of 8 px. The open row has a tint of 33 percent of the accent color. A group shows a ring of 6 px while you drag a document onto it. The line of a group drag is 8 px thick.
 - Change (unit 34A, user choice of all five highlights): the marks of the document list are thicker. A pinned row has a bar of 5 px on its left edge (3 px before). The open row has the same bar and a tint of 22 percent of the accent color. A row that is open and pinned has one bar. A folded group that holds the open document has the bar on its header. A group shows a ring of 4 px (2 px before) and a stronger tint while you drag a document onto it. The line of a group drag is 5 px thick (3 px before). The marks use the accent color of each theme and move no layout.
 
 ### Sync
@@ -24,9 +28,10 @@ The version stays 1.2.2 until the user asks for a release.
 ### Tooling
 
 - `verify-blocks-browser` has 3 new rows (36 rows): Shift+Enter in a closed, an open, an empty, and a nested toggle title, with no change of the Markdown, one undo step, and no console error, and the hard break that Shift+Enter still makes in a paragraph, a heading, a list item, and a toggle body. `verify-settings-browser` has 3 new rows (44 rows): the new shortcut row, and its search in Chromium and in WebKit with the iPad Pro 11 profile.
+- Unit 34B: `verify-groups-browser` has 5 new rows (25 rows): a right click on a row, the **...** button with the keyboard, the group menu, the color tag, and a restore of a document from a deleted group into **Ungrouped**. Its group delete row now expects the Trash. The rows of the highlights read the new widths. `verify-ipad-browser` has 1 new row (17 rows) for the long press: a short touch and a move do not open the menu, and a hold of half a second does. With the long press switched off, that row fails. `verify-trash-browser` (9 rows) and `capture-docs-screenshots` (62 rows, 22 images made again) use the row menu. `verify-desktop` (162 rows, 1 new row, not run in this unit) uses the row menu, and `selectWordInEditor` gives one failed row and no FATAL.
 - `verify-groups-browser` has 3 new rows (20 rows) that read the computed style of the sidebar highlights in the default theme, Solarized dark, and High contrast. `verify-ipad-browser` has 1 new row (16 rows): a fresh profile in WebKit with the iPad Pro 11 profile and in Chromium makes no extra `Untitled` document. With a wait of 0 ms, the new row fails with 1 extra document in WebKit and 2 in Chromium.
 - `verify-desktop` (test code only, no new row, 161 rows): the row "Retry now" runs in at most 3 rounds and counts any label other than `Connecting`, or a hidden button, as a race. `selectWordInEditor` waits until the selection is the word for 300 ms and no longer waits a fixed 150 ms. The row "Spelling first suggestion" and the app life log have more evidence for the next failure.
-- The unit tests: 1637 (sync 24, editor 1076, hub 357, desktop 180). Unit 33A adds 14 tests: 10 for the Shift+Enter command and 4 for the new shortcut row and its search. Unit 34A adds 14 tests for the start wait (`tests/start-wait.test.ts`).
+- The unit tests: 1695 (sync 24, editor 1134, hub 357, desktop 180). Unit 34B adds 58 editor tests for the row menu logic, the color tag, the group delete, and the tint contrast in 14 themes. Unit 33A adds 14 tests: 10 for the Shift+Enter command and 4 for the new shortcut row and its search. Unit 34A adds 14 tests for the start wait (`tests/start-wait.test.ts`).
 
 ## 1.2.2 - 2026-10-15
 
