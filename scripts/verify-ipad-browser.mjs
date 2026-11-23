@@ -29,12 +29,18 @@
 // Unit 34B: one row checks the row menu on the iPad profile: the long press
 // of 0.5 s, a short touch, a finger that moves, and a tap on the "..." button.
 //
+// Unit 34E: one row checks the visual issue tool on the TLS listener: the
+// round button shows in the iPad web app, and a report posted from the page
+// reaches the hub over https, with the list, the one report, the PNG, and the
+// two files in the data folder of the hub. The full flow (drag, pen, send) has
+// its own check, `scripts/verify-visual-issues-browser.mjs`.
+//
 // Usage: node scripts/verify-ipad-browser.mjs [--skip-build] [--headed] [--out <dir>]
 // With --out, the check saves one screenshot of the long press menu there.
 // Prints one line per check and a RESULT line. Exit code 1 on a failure.
 import { execFileSync, spawnSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { mkdtemp, readFile, rm, truncate, writeFile } from "node:fs/promises"
+import { mkdtemp, readdir, readFile, rm, truncate, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import net from "node:net"
 import os from "node:os"
@@ -284,6 +290,34 @@ async function main() {
       hubText.includes(word) && socketUrls.includes(roomSocket) && socketUrls.every((url) => url.startsWith(`wss://localhost:${webPort}/`)),
       `room ${room}, text on the hub ${JSON.stringify(hubText.slice(0, 160))}, WebSockets of the page: ${socketUrls.length}, all on wss://localhost:${webPort}=${socketUrls.every((url) => url.startsWith(`wss://localhost:${webPort}/`))}, the room socket opened=${socketUrls.includes(roomSocket)}`,
     )
+
+    // Unit 34E: the visual issue tool on the TLS listener. The page posts from
+    // its own origin, which is one of the origins of the web app, so the origin
+    // policy lets the write in. The picture is the blank PNG of 1 x 1 pixel.
+    {
+      const button = await page.evaluate(() => {
+        const element = document.querySelector(".x-visual-issue-button")
+        const box = element?.getBoundingClientRect()
+        return { count: document.querySelectorAll(".x-visual-issue-button").length, label: element?.getAttribute("aria-label") ?? null, width: Math.round(box?.width ?? 0), height: Math.round(box?.height ?? 0), shown: (element?.getClientRects().length ?? 0) > 0 }
+      })
+      const answers = await page.evaluate(async () => {
+        const blank = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+        const body = { picture: blank, comment: "Sent from the iPad web app check.", screen: "editor", document: null, viewMode: "Editor", width: window.innerWidth, height: window.innerHeight, theme: "light" }
+        const created = await fetch("/visual-issues", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+        const createdBody = await created.json()
+        const list = await (await fetch("/visual-issues?status=open")).json()
+        const one = await fetch(`/visual-issues/${createdBody.id}`)
+        const picture = await fetch(`/visual-issues/${createdBody.id}/picture.png`)
+        return { created: created.status, id: createdBody.id, open: list.open, listed: list.reports.map((report) => report.id), one: one.status, picture: picture.status, pictureType: picture.headers.get("content-type") }
+      })
+      const folder = path.join(work, "hub-data", "visual-issues", String(answers.id))
+      const files = (await readdir(folder).catch(() => [])).sort()
+      add(
+        "The iPad web app shows the round visual issue button, and a report posted from the page reaches the hub over https and the hub data folder",
+        button.count === 1 && button.shown && button.label === "Report a visual issue" && button.width === 40 && button.height === 40 && answers.created === 201 && answers.open === 1 && answers.listed.includes(answers.id) && answers.one === 200 && answers.picture === 200 && answers.pictureType === "image/png" && JSON.stringify(files) === '["picture.png","report.json"]',
+        `button=${JSON.stringify(button)}, answers=${JSON.stringify(answers)}, folder files=${JSON.stringify(files)}`,
+      )
+    }
 
     // Unit 27A: the one list of the palette on the iPad. iPadOS can keep a
     // Cmd key for itself, so the sidebar row "Search and commands" is the
