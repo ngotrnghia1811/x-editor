@@ -1318,6 +1318,20 @@ async function main() {
       `Work ${JSON.stringify(workMenu)}, first ${JSON.stringify(firstMenu?.items.map((item) => [item.key, item.disabled]))}, last ${JSON.stringify(lastMenu?.items.map((item) => [item.key, item.disabled]))}, menus on Ungrouped ${ungroupedMenus}, menu buttons on plain sections ${plainGroupButtons}, icons ${workIcons}, after Up ${JSON.stringify(afterUp)} with focus "${focusAfterUpMenu}", Work first ${JSON.stringify(nowFirst?.items.map((item) => [item.key, item.disabled]))}, after Down ${JSON.stringify(afterDown)}`,
     )
 
+    // 17b. Unit 34C-1: the folder link lives in the desktop app only. The
+    // browser has no folder bridge, so neither menu offers Show in Finder.
+    const revealTexts = /Show in (Finder|folder)/
+    const menuTexts = [...(rightFacts?.items ?? []), ...(workMenu?.items ?? []), ...(buttonMenu?.items ?? [])].map((item) => item.text)
+    const hasFolderBridge = await page.evaluate(() => window.xEditorHostFolder !== undefined)
+    add(
+      'Unit 34C-1: in the browser the document menu and the group menu have no "Show in Finder" or "Show in folder" item and no "reveal" action, because the page has no folder bridge',
+      menuTexts.length > 0 &&
+        !menuTexts.some((text) => revealTexts.test(text)) &&
+        ![...(rightFacts?.items ?? []), ...(workMenu?.items ?? [])].some((item) => item.key === "reveal") &&
+        hasFolderBridge === false,
+      `menu texts ${JSON.stringify(menuTexts)}, folder bridge ${hasFolderBridge}`,
+    )
+
     // 18. Unit 34B: the colour tag. A document gets a tag from the sub-list of
     // the menu. A group tag tints its header and its rows. The tag of a
     // document wins over the tag of its group. The open row keeps its 8 px

@@ -13,6 +13,7 @@ import {
   NO_COLOR_LABEL,
   openerMoved,
   placeMenu,
+  revealLabelFor,
   SCROLL_CLOSE_TOLERANCE_PX,
   tintOf,
   type Rect,
@@ -65,6 +66,31 @@ describe("the items of the menu of a group header", () => {
   it("turns both off for the only group", () => {
     const only = groupMenuItems({ index: 0, count: 1 })
     expect(only.filter((item) => item.disabled === true).map((item) => item.action)).toEqual(["up", "down"])
+  })
+})
+
+describe("the Show in Finder item (Unit 34C-1)", () => {
+  it("puts Show in Finder before Delete in the menu of a document in the desktop app", () => {
+    const items = documentMenuItems({ pinned: false, template: false, hasGroups: true, revealLabel: "Show in Finder" })
+    expect(items.map((item) => item.action)).toEqual(["pin", "template", "rename", "move", "color", "reveal", "delete"])
+    expect(items.find((item) => item.action === "reveal")?.label).toBe("Show in Finder")
+  })
+
+  it("puts Show in Finder before Delete in the menu of a group in the desktop app", () => {
+    const items = groupMenuItems({ index: 0, count: 2, revealLabel: "Show in folder" })
+    expect(items.map((item) => item.action)).toEqual(["rename", "up", "down", "color", "reveal", "delete"])
+    expect(items.find((item) => item.action === "reveal")?.label).toBe("Show in folder")
+  })
+
+  it("leaves the item out in a browser and on the iPad, where no label comes", () => {
+    expect(documentMenuItems({ pinned: false, template: false, hasGroups: false, revealLabel: null }).map((item) => item.action)).not.toContain("reveal")
+    expect(groupMenuItems({ index: 0, count: 1 }).map((item) => item.action)).not.toContain("reveal")
+  })
+
+  it("says Show in Finder on macOS and Show in folder on Ubuntu and Windows", () => {
+    expect(revealLabelFor("darwin")).toBe("Show in Finder")
+    expect(revealLabelFor("linux")).toBe("Show in folder")
+    expect(revealLabelFor("win32")).toBe("Show in folder")
   })
 })
 

@@ -624,6 +624,18 @@ async function main() {
       `gear buttons=${gearCount}, tooltip="${gearTitle}", opened=${openedByGear}, sections=${JSON.stringify(navLabels)}, hidden after Escape=${closedByEscape}, focus after="${focusAfterGear}"`,
     )
 
+    // Unit 34C-1: the folder link lives in the desktop app only. The browser
+    // has no folder bridge, so Settings has no Folder section.
+    const folderFacts = await page.evaluate(() => ({
+      bridge: window.xEditorHostFolder !== undefined,
+      folderBlocks: document.querySelectorAll(".x-settings-folder").length,
+    }))
+    record(
+      "In the browser, Settings has no Folder section, because the folder link lives in the desktop app only",
+      navLabels.length > 0 && !navLabels.some((label) => label.trim() === "Folder") && !folderFacts.bridge && folderFacts.folderBlocks === 0,
+      `sections=${JSON.stringify(navLabels)}, folder bridge=${folderFacts.bridge}, folder blocks=${folderFacts.folderBlocks}`,
+    )
+
     // The gear takes room in the header. At the default sidebar width,
     // "New document" stays on one line, with no cut text.
     const newButton = await page.locator(".x-sidebar-new-button").evaluate((button) => ({
