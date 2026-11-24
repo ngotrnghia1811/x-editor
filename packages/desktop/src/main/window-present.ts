@@ -24,8 +24,45 @@ export function activationPolicyFor(background: boolean, platform: string): "acc
   return background && platform === "darwin" ? "accessory" : null
 }
 
+// Unit 35A: the start flag of the install restart. `scripts/lib/install-core.mjs`
+// passes it after `open -g <app> --args`. With the flag, the FIRST show of the
+// first window does not take the focus, because `BrowserWindow.show()` makes
+// the app the active app on macOS, even when `open -g` started it in the
+// background. A normal start never has the flag, so nothing changes for it.
+export const QUIET_START_FLAG = "--x-editor-background-start"
+
+// `argv[0]` is the program. A test run through Playwright adds no flag.
+export function hasQuietStartFlag(argv: readonly string[]): boolean {
+  return argv.slice(1).includes(QUIET_START_FLAG)
+}
+
 // Why the app asks to show a window. The test reads these names.
 export type PresentReason = "ready-to-show" | "load-failed" | "show-main-window"
+
+// The two reasons of the first show of a window. A Dock click, a second
+// start with a file, and the menu use "show-main-window" and keep today's
+// behavior, because the user asked for them.
+export function isFirstShowReason(reason: PresentReason): boolean {
+  return reason === "ready-to-show" || reason === "load-failed"
+}
+
+// Holds the quiet start for one use. The first show of the first window takes
+// it. A later window, for example after a Dock click on a closed app, shows
+// as usual.
+export class QuietStart {
+  #pending: boolean
+
+  constructor(argv: readonly string[]) {
+    this.#pending = hasQuietStartFlag(argv)
+  }
+
+  // True once, for the first request with a first-show reason.
+  takeFor(reason: PresentReason): boolean {
+    if (!this.#pending || !isFirstShowReason(reason)) return false
+    this.#pending = false
+    return true
+  }
+}
 
 export interface PresentRequest {
   reason: PresentReason
@@ -52,6 +89,9 @@ export interface PresentableWindow {
 
 export interface PresentDeps {
   background: boolean
+  // True for the first show of a quiet start (`QuietStart.takeFor`). The
+  // window shows with `showInactive` and the app stays in the background.
+  quietFirstShow?: boolean
   // Called in a background run only. A real start keeps no log.
   record: (entry: PresentRecord) => void
 }
@@ -64,6 +104,12 @@ export function presentWindow(window: PresentableWindow, request: PresentRequest
     const minimized = window.isMinimized()
     deps.record({ ...request, minimizedBefore: minimized })
     if (request.restore && minimized) window.restore()
+    window.showInactive()
+    return
+  }
+  if (deps.quietFirstShow === true) {
+    // WHY no restore and no focus: the first show of a new window is never
+    // minimized, and the user did not ask for the focus.
     window.showInactive()
     return
   }

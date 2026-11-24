@@ -121,7 +121,7 @@ const kind =
   : script.includes("INSTALL_TMP=") ? "preflight"
   : script.includes("STILL_RUNNING=") ? "quit"
   : script.includes("show-environment") ? "gui-probe"
-  : script.includes("setsid") || script.includes("open '") ? "start"
+  : script.includes("setsid") || script.includes("open '") || script.includes("open -g ") ? "start"
   : script.includes("RUNNING_PROBE=1") ? "running-probe"
   : "other"
 log({ event: "start", host, kind })

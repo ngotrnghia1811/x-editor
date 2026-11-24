@@ -922,6 +922,14 @@ A desktop check must not take the window focus of the user. The test app has no 
 - The second start with a .md path asks for the front twice: once for the `second-instance` event and once for the import. Each request asks for `focus` and `restore`.
 - Playwright sends keys and mouse events to the page over CDP. They work on a window that has no system focus. The rows of `verify-desktop` need no change for that.
 - Ubuntu uses `showInactive()` too. It has no Dock policy. This is not tested, because `my-linux` was off.
+- The start flag of the install restart (unit 35A):
+  - Observation: a real `pnpm install-fleet --host local --restart` under the sampler showed the installed app in front for 6 of 22 samples, although the start used `open -g`.
+  - Cause: `BrowserWindow.show()` makes the app the active app on macOS, and the first show of the first window called it.
+  - Fix: the macOS start script runs `open -g <app> --args --x-editor-background-start`. The flag name is `QUIET_START_FLAG` in `window-present.ts`.
+  - With the flag, the first show (`ready-to-show` or `load-failed`) uses `showInactive()`. `QuietStart` gives this once.
+  - A Dock click, a second start with a .md file, and the menu use `show-main-window`. They behave as before, so the user can bring the app to the front.
+  - A start with no flag is unchanged. A test run keeps its own switch.
+  - Ubuntu gets no flag. It keeps its command, because the AppImage was not tested with a flag.
 
 Read the frontmost app of the user on macOS with `scripts/lib/frontmost-app.mjs`:
 
@@ -1175,6 +1183,7 @@ pnpm install-fleet
     - On Ubuntu, the desktop entry and the icon then go into `<folder>/share`. The install only reads the default app for Markdown files and never writes it.
   - `--restart` quits a running x-editor, installs, and starts it again.
     - Unit 34F: on macOS the start uses `open -g`, so the app opens in the background and the app that you work in keeps the focus.
+    - Unit 35A: `open -g` alone was not enough. The start also passes `--args --x-editor-background-start`, and the app shows its first window with `showInactive()`.
     - Ubuntu has no such flag. The start there is unchanged, and the window manager decides about the focus. This is not tested, because `my-linux` was off.
   - `--out <dir>` moves the logs.
 - Phases, in order:

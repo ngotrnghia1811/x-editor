@@ -4,9 +4,13 @@ import { describe, expect, it } from "vitest"
 import {
   activationPolicyFor,
   BACKGROUND_ENV_NAME,
+  hasQuietStartFlag,
   isBackgroundMode,
+  isFirstShowReason,
   opensExternalLinks,
   presentWindow,
+  QUIET_START_FLAG,
+  QuietStart,
   type PresentableWindow,
   type PresentRecord,
 } from "../src/main/window-present"
@@ -118,6 +122,56 @@ describe("presentWindow with the switch on (a background run)", () => {
         expect(calls).not.toContain("focus")
       }
     }
+  })
+})
+
+describe("the quiet start of the install restart (unit 35A)", () => {
+  it("finds the flag after the program name only", () => {
+    expect(QUIET_START_FLAG).toBe("--x-editor-background-start")
+    expect(hasQuietStartFlag(["/Applications/x-editor.app/Contents/MacOS/x-editor", QUIET_START_FLAG])).toBe(true)
+    expect(hasQuietStartFlag(["x-editor", "--other", QUIET_START_FLAG, "note.md"])).toBe(true)
+    expect(hasQuietStartFlag(["x-editor"])).toBe(false)
+    expect(hasQuietStartFlag([])).toBe(false)
+    // Argument 0 is the program, so a program named like the flag does not count.
+    expect(hasQuietStartFlag([QUIET_START_FLAG])).toBe(false)
+    expect(hasQuietStartFlag(["x-editor", "--x-editor-background-start-now"])).toBe(false)
+  })
+
+  it("names the two first-show reasons", () => {
+    expect(isFirstShowReason("ready-to-show")).toBe(true)
+    expect(isFirstShowReason("load-failed")).toBe(true)
+    expect(isFirstShowReason("show-main-window")).toBe(false)
+  })
+
+  it("gives the quiet start to the first first-show request, once", () => {
+    const quiet = new QuietStart(["x-editor", QUIET_START_FLAG])
+    // A user action does not use it up.
+    expect(quiet.takeFor("show-main-window")).toBe(false)
+    expect(quiet.takeFor("ready-to-show")).toBe(true)
+    expect(quiet.takeFor("ready-to-show")).toBe(false)
+    expect(quiet.takeFor("load-failed")).toBe(false)
+  })
+
+  it("gives nothing when the flag is missing", () => {
+    const quiet = new QuietStart(["x-editor"])
+    for (const reason of ["ready-to-show", "load-failed", "show-main-window"] as const) expect(quiet.takeFor(reason)).toBe(false)
+  })
+
+  it("shows the first window with showInactive and no focus", () => {
+    const { window, calls } = fakeWindow(false)
+    presentWindow(window, { reason: "ready-to-show", focus: false, restore: false }, { background: false, quietFirstShow: true, record: () => undefined })
+    expect(calls).toEqual(["showInactive"])
+  })
+
+  it("keeps show and focus for a Dock click after the quiet start", () => {
+    const { calls } = run(false, true, { reason: "show-main-window", focus: true, restore: true })
+    expect(calls).toEqual(["isMinimized", "restore", "show", "focus"])
+  })
+
+  it("keeps the first show as before when the flag is missing", () => {
+    const { window, calls } = fakeWindow(false)
+    presentWindow(window, { reason: "ready-to-show", focus: false, restore: false }, { background: false, quietFirstShow: false, record: () => undefined })
+    expect(calls).toEqual(["show"])
   })
 })
 

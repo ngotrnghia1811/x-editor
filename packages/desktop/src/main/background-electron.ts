@@ -1,5 +1,5 @@
 import { app, type BrowserWindow } from "electron"
-import { activationPolicyFor, isBackgroundMode, opensExternalLinks, presentWindow, type PresentRecord, type PresentRequest } from "./window-present"
+import { activationPolicyFor, isBackgroundMode, opensExternalLinks, presentWindow, QuietStart, type PresentRecord, type PresentRequest } from "./window-present"
 
 // Unit 34F: the Electron side of the test switch `X_EDITOR_TEST_BACKGROUND=1`.
 // `./window-present.ts` holds the rule and the reasons.
@@ -18,6 +18,11 @@ import { activationPolicyFor, isBackgroundMode, opensExternalLinks, presentWindo
 // windows as before.
 
 const BACKGROUND = isBackgroundMode(process.env)
+
+// Unit 35A: the start flag of the install restart (`QUIET_START_FLAG`). It
+// makes the first show of the first window quiet. A test run keeps its own
+// switch above.
+const QUIET_START = new QuietStart(process.argv)
 
 export interface BackgroundHooks {
   // The activation policy that the app set, or null when it set none.
@@ -43,7 +48,11 @@ export function startBackgroundMode(): void {
 
 // Every window of the app shows through here.
 export function presentMainWindow(window: BrowserWindow, request: PresentRequest): void {
-  presentWindow(window, request, { background: BACKGROUND, record: (entry) => hooks()?.presents.push(entry) })
+  presentWindow(window, request, {
+    background: BACKGROUND,
+    quietFirstShow: QUIET_START.takeFor(request.reason),
+    record: (entry) => hooks()?.presents.push(entry),
+  })
 }
 
 // True when a background run kept the link, so the caller must open nothing.

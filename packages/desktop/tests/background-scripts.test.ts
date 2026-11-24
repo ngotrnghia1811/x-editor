@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
-import { BACKGROUND_ENV_NAME as APP_SWITCH_NAME } from "../src/main/window-present"
+import { BACKGROUND_ENV_NAME as APP_SWITCH_NAME, QUIET_START_FLAG } from "../src/main/window-present"
 import { backgroundEnv, BACKGROUND_ENV_NAME } from "../../../scripts/lib/desktop-launch.mjs"
 import {
   appsOfExecutable,
@@ -195,6 +195,19 @@ describe("install restart (scripts/lib/install-core.mjs)", () => {
     expect(script).toContain("|| exit 70")
     // The old command (open without -g) must be gone.
     expect(script).not.toMatch(/(^|\n)open (?!-g)/)
+  })
+
+  it("passes the start flag of the app after --args on macOS (unit 35A)", () => {
+    if (!macPlan) throw new Error("no plan")
+    const script = buildStartScript({ plan: macPlan, guiExports: "" })
+    expect(script).toContain(` --args ${QUIET_START_FLAG} || exit 70`)
+    // The app path comes before --args, so `open` reads the flag as an argument of the app.
+    expect(script.indexOf(macPlan.targetExpr)).toBeLessThan(script.indexOf("--args"))
+  })
+
+  it("keeps the Ubuntu start command with no flag (unit 35A)", () => {
+    if (!linuxPlan) throw new Error("no plan")
+    expect(buildStartScript({ plan: linuxPlan, guiExports: "" })).not.toContain(QUIET_START_FLAG)
   })
 
   it("starts the app on Ubuntu as before, with setsid and no open", () => {

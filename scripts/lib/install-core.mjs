@@ -679,6 +679,11 @@ export function buildQuitScript({ pids }) {
   ].join("\n")
 }
 
+// Unit 35A: the same text as `QUIET_START_FLAG` in
+// `packages/desktop/src/main/window-present.ts`. A unit test makes sure that
+// the start script holds the flag of the app.
+const QUIET_START_FLAG = "--x-editor-background-start"
+
 /**
  * Starts the installed app again. `guiExports` holds the `export` lines of
  * the graphical session on Linux, and is empty on macOS, where `open`
@@ -686,13 +691,19 @@ export function buildQuitScript({ pids }) {
  *
  * Unit 34F: on macOS, `open -g` starts the app in the background. The app
  * opens its window, but the app that the user works in keeps the focus.
- * Ubuntu has no such flag. The start there keeps the old command, and the
- * window manager decides about the focus.
+ *
+ * Unit 35A: `open -g` alone was not enough. A real restart showed the new app
+ * in front, because the first `BrowserWindow.show()` of the app makes it the
+ * active app. The start flag `QUIET_START_FLAG` makes the app use
+ * `showInactive()` for its first show (`packages/desktop/src/main/window-present.ts`).
+ *
+ * Ubuntu has no `open -g`. The start there keeps the old command and gets no
+ * flag, because no Ubuntu machine was on to test the flag in an AppImage.
  */
 export function buildStartScript({ plan, guiExports }) {
   const start =
     plan.platform === "mac"
-      ? `open -g ${plan.targetExpr} || exit 70`
+      ? `open -g ${plan.targetExpr} --args ${QUIET_START_FLAG} || exit 70`
       : [guiExports, "unset ELECTRON_RUN_AS_NODE", `setsid ${plan.targetExpr} >/dev/null 2>&1 </dev/null &`].filter(Boolean).join("\n")
   return [start, "sleep 5", RUNNING_PROBE_SCRIPT].join("\n")
 }
