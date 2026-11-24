@@ -2,6 +2,7 @@ import path from "node:path"
 import { DEFAULT_HUB_PORT, describeError } from "@x-editor/hub"
 import { app, BrowserWindow, clipboard, ipcMain, Menu, screen } from "electron"
 import { buildAppMenuTemplate } from "./app-menu"
+import { presentMainWindow, startBackgroundMode } from "./background-electron"
 import { writeClipboardText } from "./clipboard-write"
 import { createMainWindow, resolveEditorDir } from "./create-window"
 import { registerDriveFileScheme, startDriveFiles } from "./drive-files/drive-files-electron"
@@ -52,6 +53,11 @@ import {
 
 let mainWindow: BrowserWindow | null = null
 
+// Unit 34F: the test switch `X_EDITOR_TEST_BACKGROUND=1` of the desktop
+// checks. First, before the single-instance lock, so a second start that
+// quits at once never shows a Dock icon. A real start does nothing here.
+startBackgroundMode()
+
 // Unit 28D, D3: one app per user data folder. A second start, for example
 // a double-click on a Markdown file in the file manager of Ubuntu while the
 // app runs, gives its command line to the first app (`second-instance`
@@ -71,7 +77,8 @@ const openFiles = startOpenFileHandling({
 })
 
 // Shows the window and gives it the focus, or makes a window when none
-// exists (macOS keeps the app running with no window).
+// exists (macOS keeps the app running with no window). Unit 34F: the calls
+// go through `presentMainWindow`, which keeps the focus away in a test run.
 function showMainWindow(): void {
   if (!hasSingleInstanceLock || !app.isReady()) return
   const window = mainWindow
@@ -79,9 +86,7 @@ function showMainWindow(): void {
     createWindow()
     return
   }
-  if (window.isMinimized()) window.restore()
-  window.show()
-  window.focus()
+  presentMainWindow(window, { reason: "show-main-window", focus: true, restore: true })
 }
 
 app.on("second-instance", (_event, argv, workingDirectory) => {

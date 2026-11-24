@@ -8,6 +8,7 @@
 // This file imports only `fleet-core.mjs`, by a relative path, for the same
 // reason as that file: plain `node` loads it from `scripts/`.
 import { parseEnv } from "node:util"
+import { BACKGROUND_ENV_NAME } from "./desktop-launch.mjs"
 import { DEFAULT_FLEET_HOSTS, LOCAL_HOST, quoteForShell, remotePathExpr } from "./fleet-core.mjs"
 
 export const DEFAULT_INSTALL_HOSTS = [LOCAL_HOST, ...DEFAULT_FLEET_HOSTS]
@@ -682,11 +683,16 @@ export function buildQuitScript({ pids }) {
  * Starts the installed app again. `guiExports` holds the `export` lines of
  * the graphical session on Linux, and is empty on macOS, where `open`
  * reaches the session of the logged-in user.
+ *
+ * Unit 34F: on macOS, `open -g` starts the app in the background. The app
+ * opens its window, but the app that the user works in keeps the focus.
+ * Ubuntu has no such flag. The start there keeps the old command, and the
+ * window manager decides about the focus.
  */
 export function buildStartScript({ plan, guiExports }) {
   const start =
     plan.platform === "mac"
-      ? `open ${plan.targetExpr} || exit 70`
+      ? `open -g ${plan.targetExpr} || exit 70`
       : [guiExports, "unset ELECTRON_RUN_AS_NODE", `setsid ${plan.targetExpr} >/dev/null 2>&1 </dev/null &`].filter(Boolean).join("\n")
   return [start, "sleep 5", RUNNING_PROBE_SCRIPT].join("\n")
 }
@@ -868,6 +874,9 @@ export function buildLaunchCheckScript({ plan, tmp, guiExports, clientDirExpr = 
     '[ -n "$CDP_PORT" ] && [ -n "$HUB_PORT" ] || { echo "LAUNCH_ERROR=no free port"; exit 81; }',
     'echo "CDP_PORT=$CDP_PORT"',
     "export X_EDITOR_DRIVE=0",
+    // Unit 34F: the check is a test run. The switch keeps its window from
+    // taking the focus of the user. The installed app reads it at start.
+    `export ${BACKGROUND_ENV_NAME}=1`,
     'export X_EDITOR_HUB_PORT="$HUB_PORT"',
     'export X_EDITOR_HUB_DATA_DIR="$LAUNCH/hub-data"',
     "unset X_EDITOR_DEV ELECTRON_RUN_AS_NODE",

@@ -1,6 +1,7 @@
 import path from "node:path"
 import { describeError } from "@x-editor/hub"
 import { app, BrowserWindow, session, shell } from "electron"
+import { keepExternalLink, presentMainWindow } from "./background-electron"
 import { isAllowedNavigationTarget, isSafeExternalUrl, type AppPageLocation } from "./navigation-policy"
 import type { InitialWindowBounds } from "./window-bounds"
 import { windowIconPath } from "./window-icon"
@@ -65,6 +66,8 @@ export function openExternalIfSafe(url: string): void {
     console.warn(`[desktop] refused to open ${JSON.stringify(url)}. Only http, https, and mailto links open outside the app.`)
     return
   }
+  // Unit 34F: a background test run opens no other app in front.
+  if (keepExternalLink(url)) return
   shell.openExternal(url).catch((error: unknown) => {
     console.error(`[desktop] failed to open ${JSON.stringify(url)}: ${describeError(error)}`)
   })
@@ -116,12 +119,15 @@ export function createMainWindow(bounds: InitialWindowBounds): BrowserWindow {
     console.error(`[desktop] preload script failed to load: ${preloadScriptPath}: ${describeError(error)}`)
   })
 
-  window.once("ready-to-show", () => window.show())
+  // Unit 34F: both shows go through `presentMainWindow`, the one rule of the
+  // test switch (`./background-electron.ts`). A real start still calls
+  // `window.show()` here and asks for no focus.
+  window.once("ready-to-show", () => presentMainWindow(window, { reason: "ready-to-show", focus: false, restore: false }))
   // WHY this second path: when the page fails to load, for example a
   // missing editor build, the window must still appear. A window that
   // never shows looks like an app that did not start at all.
   window.webContents.once("did-fail-load", () => {
-    if (!window.isDestroyed() && !window.isVisible()) window.show()
+    if (!window.isDestroyed() && !window.isVisible()) presentMainWindow(window, { reason: "load-failed", focus: false, restore: false })
   })
 
   const appPage = resolveAppPage()
