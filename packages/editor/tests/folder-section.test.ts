@@ -9,11 +9,13 @@ import { matchesWords, searchWords } from "../src/settings/settings-search-logic
 const linked: FolderStatus = { root: "/tmp/x-editor", state: "linked", error: null, skipped: [], files: 3, platform: "darwin" }
 
 describe("the note of Settings > Folder", () => {
-  it("says what the folder holds and that Finder changes do not come back yet", () => {
+  it("says what the folder holds and that Finder changes come back (unit 34C-2)", () => {
     const note = folderNote(linked)
     expect(note).toContain("Markdown file (.md)")
     expect(note).toContain("Each group is one subfolder.")
-    expect(note).toContain("do not come back into x-editor yet")
+    expect(note).toContain("come back into x-editor")
+    expect(note).toContain("An edit merges into the document.")
+    expect(note).not.toContain("not come back")
   })
 
   it("lets Settings search find the section by folder, sync folder, Finder, and files on disk", () => {
@@ -29,8 +31,8 @@ describe("the note of Settings > Folder", () => {
   })
 
   it("counts the skipped files in the heading", () => {
-    expect(skippedHeading(1)).toBe("1 file is not written")
-    expect(skippedHeading(2)).toBe("2 files are not written")
+    expect(skippedHeading(1)).toBe("1 file is left alone")
+    expect(skippedHeading(2)).toBe("2 files are left alone")
   })
 })
 

@@ -2,6 +2,9 @@
 // Unit 34C-1: a real Electron check of the linked folder. The desktop app
 // writes every document as a .md file into one folder, each custom group as
 // a subfolder, and never overwrites a file that another app changed.
+// Unit 34C-2: changes in the folder come back into the app: new files and
+// folders, renames, moves, deletes, outside edits (merged), and changes made
+// while the app is closed.
 //
 // Safety rules of this script:
 // - The app gets a fresh temporary `--user-data-dir` and a temporary folder
@@ -290,6 +293,81 @@ const hooks = (app) =>
     reveals: globalThis.__xEditorFolderReveals ?? [],
   }))
 
+// Unit 34C-2: every section of the sidebar with the id and the title of each
+// row. A folded section keeps its rows in the page, so they count too. With
+// no custom group the list has no sections: its rows go under the name "".
+function sidebarFacts(page) {
+  return page.evaluate(() => {
+    const sections = new Map()
+    for (const row of document.querySelectorAll("#sidebar-root .x-sidebar-item")) {
+      const name = row.closest(".x-sidebar-section")?.querySelector(".x-sidebar-section-name")?.textContent?.trim() ?? ""
+      if (!sections.has(name)) sections.set(name, [])
+      sections.get(name).push({ id: row.getAttribute("data-document-id"), title: row.querySelector(".x-sidebar-item-title")?.textContent?.trim() ?? "" })
+    }
+    for (const section of document.querySelectorAll("#sidebar-root .x-sidebar-section")) {
+      const name = section.querySelector(".x-sidebar-section-name")?.textContent?.trim() ?? ""
+      if (!sections.has(name)) sections.set(name, [])
+    }
+    return [...sections].map(([name, rows]) => ({ name, rows }))
+  })
+}
+
+// The first row with `title` (or with the id `id`), and the name of its
+// section. Pinned and Templates sections are not used in this script.
+function findRow(facts, { title, id }) {
+  for (const section of facts) {
+    const row = section.rows.find((item) => (title === undefined || item.title === title) && (id === undefined || item.id === id))
+    if (row) return { section: section.name, ...row }
+  }
+  return null
+}
+
+async function waitForRow(page, query, timeoutMs = TIMEOUT_MS) {
+  return waitUntil(async () => findRow(await sidebarFacts(page), query), timeoutMs)
+}
+
+async function waitForNoRow(page, query, timeoutMs = TIMEOUT_MS) {
+  return waitUntil(async () => findRow(await sidebarFacts(page), query) === null, timeoutMs)
+}
+
+// The titles in the x-editor Trash dialog, after `wanted` all show or the
+// wait ends. WHY the dismiss and the new open: a normal delete reaches the
+// hub Trash only after its Undo toast closes, and the dialog reads the list
+// once when it opens.
+async function trashTitles(page, wanted, timeoutMs = TIMEOUT_MS) {
+  const read = () => page.evaluate(() => [...document.querySelectorAll(".x-trash-item .x-trash-item-title")].map((item) => item.textContent?.trim() ?? ""))
+  let titles = []
+  const end = Date.now() + timeoutMs
+  while (Date.now() < end) {
+    await page.locator(".x-undo-toast-dismiss").click({ timeout: 500 }).catch(() => {})
+    await page.locator(".x-sidebar-trash-button").click()
+    await page.locator(".x-trash-backdrop").waitFor({ state: "visible", timeout: 5000 })
+    await sleep(1000)
+    titles = await read()
+    await page.keyboard.press("Escape")
+    await page.locator(".x-trash-backdrop").waitFor({ state: "hidden", timeout: 5000 }).catch(() => {})
+    if (wanted.every((title) => titles.includes(title))) break
+    await sleep(500)
+  }
+  return titles
+}
+
+// The XML text of a room on the hub, read as another machine.
+async function readRoom(hubUrl, room) {
+  let text = ""
+  await editRoom(hubUrl, room, (doc) => {
+    text = doc.getXmlFragment("prosemirror").toString()
+  })
+  return text
+}
+
+async function waitForRoomText(hubUrl, room, needles, timeoutMs = TIMEOUT_MS) {
+  return waitUntil(async () => {
+    const text = await readRoom(hubUrl, room)
+    return needles.every((needle) => text.includes(needle)) ? text : null
+  }, timeoutMs)
+}
+
 // ---------------------------------------------------------------------------
 // The test data
 // ---------------------------------------------------------------------------
@@ -381,6 +459,25 @@ async function appendParagraph(hubUrl, room, text) {
   })
 }
 
+// Unit 34C-2: another machine changes the text of the first paragraph.
+async function replaceFirstParagraph(hubUrl, room, text) {
+  await editRoom(hubUrl, room, (doc, Y) => {
+    const fragment = doc.getXmlFragment("prosemirror")
+    const first = fragment.get(0)
+    const inner = first instanceof Y.XmlElement ? first.get(0) : null
+    if (!(inner instanceof Y.XmlText)) throw new Error(`room ${room} has no first paragraph text`)
+    inner.delete(0, inner.length)
+    inner.insert(0, text)
+  })
+  await editRoom(hubUrl, "__index", (doc) => {
+    doc.getMap("documents").get(room)?.set("updatedAt", Date.now())
+  })
+}
+
+// The Markdown of a file that a person writes in another app. It holds the
+// forms of the fidelity contract that an import keeps byte for byte.
+const FINDER_TEXT = ["# Finder heading", "", "Finder body with **bold** and *italic* words.", "", "- one", "- two", ""].join("\n")
+
 // ---------------------------------------------------------------------------
 // The checks
 // ---------------------------------------------------------------------------
@@ -434,30 +531,51 @@ async function main() {
 
     const richFile = path.join(filesDir, "Rich Note.md")
     await writeFile(richFile, RICH_FILE_TEXT)
+    // Unit 34C-2: a file of the user that waits in the folder before the
+    // first link. The first link must take it and trash nothing.
+    await mkdir(root)
+    await writeFile(path.join(root, "Before Link.md"), "Before link body.\n")
     const inProcessHubPort = await freePort()
     const webAppPort = await freePort()
-    app = await _electron.launch({
-      executablePath: electronPath,
-      args: [".", `--user-data-dir=${userDataDir}`, ...testKeyStoreArgs(), ...readExtraElectronArgs(), richFile],
-      cwd: DESKTOP_DIR,
-      env: {
-        ...process.env,
-        X_EDITOR_DRIVE: "0",
-        X_EDITOR_TEST_SAFE_STORAGE: "1",
-        X_EDITOR_TEST_CONTEXT_MENU: "1",
-        X_EDITOR_HUB_PORT: String(inProcessHubPort),
-        X_EDITOR_HUB_DATA_DIR: path.join(work, "in-process-hub"),
-        X_EDITOR_WEBAPP_PORT: String(webAppPort),
-        X_EDITOR_WEBAPP_TLS_DIR: path.join(work, "ipad-tls"),
-        X_EDITOR_TEST_FOLDER_DIR: root,
-      },
-    })
-    const page = await app.firstWindow()
+    const launchApp = (extraArgs) =>
+      _electron.launch({
+        executablePath: electronPath,
+        args: [".", `--user-data-dir=${userDataDir}`, ...testKeyStoreArgs(), ...readExtraElectronArgs(), ...extraArgs],
+        cwd: DESKTOP_DIR,
+        env: {
+          ...process.env,
+          X_EDITOR_DRIVE: "0",
+          X_EDITOR_TEST_SAFE_STORAGE: "1",
+          X_EDITOR_TEST_CONTEXT_MENU: "1",
+          X_EDITOR_HUB_PORT: String(inProcessHubPort),
+          X_EDITOR_HUB_DATA_DIR: path.join(work, "in-process-hub"),
+          X_EDITOR_WEBAPP_PORT: String(webAppPort),
+          X_EDITOR_WEBAPP_TLS_DIR: path.join(work, "ipad-tls"),
+          X_EDITOR_TEST_FOLDER_DIR: root,
+        },
+      })
+    app = await launchApp([richFile])
+    let page = await app.firstWindow()
     const consoleErrors = []
-    page.on("console", (message) => {
-      if (message.type() === "error") consoleErrors.push(message.text())
-    })
-    page.on("pageerror", (error) => consoleErrors.push(String(error)))
+    // Unit 34C-2: the log lines of the folder link, for the evidence of a
+    // failed row.
+    const folderLogs = []
+    const watchConsole = (target) => {
+      target.on("console", (message) => {
+        if (message.type() === "error") consoleErrors.push(message.text())
+        if (message.text().includes("folder link")) folderLogs.push(message.text())
+      })
+      target.on("pageerror", (error) => consoleErrors.push(String(error)))
+    }
+    watchConsole(page)
+    const watchMain = (electronApp) => {
+      for (const stream of [electronApp.process().stdout, electronApp.process().stderr]) {
+        stream?.on("data", (chunk) => {
+          for (const line of chunk.toString().split("\n")) if (line.includes("folder link")) folderLogs.push(`main: ${line}`)
+        })
+      }
+    }
+    watchMain(app)
     await page.waitForSelector("#editor-root .milkdown", { timeout: TIMEOUT_MS })
     await page.waitForFunction(() => document.querySelector(".x-title-input")?.value === "Rich Note", null, { timeout: TIMEOUT_MS })
     const richId = await roomOf(page)
@@ -485,6 +603,17 @@ async function main() {
       "First link: the app creates the test folder and writes every document, ungrouped at the top and the group Work as a subfolder",
       synced && allThere !== null && topEntries.includes("Work/") && topEntries.filter((entry) => entry.endsWith("/")).length === 1 && betaText === "Beta body.\n",
       `synced=${synced}, all files=${allThere !== null}, top entries ${JSON.stringify(topEntries)}, Work/Beta.md ${JSON.stringify(betaText)}`,
+    )
+
+    // 1b. Unit 34C-2: the first link of a folder that holds a file.
+    const beforeRow = await waitForRow(page, { title: "Before Link" })
+    await sleep(1500)
+    const beforeText = await readText(path.join(root, "Before Link.md"))
+    const beforeDouble = existsSync(path.join(root, "Before Link 2.md"))
+    add(
+      'First link: a .md file that waits in the folder becomes the document "Before Link", its file stays as it is, and nothing goes to the trash',
+      beforeRow !== null && beforeText === "Before link body.\n" && !beforeDouble && (await hooks(app)).trashed.length === 0,
+      `row ${JSON.stringify(beforeRow)}, file ${JSON.stringify(beforeText)}, second file=${beforeDouble}, trash calls ${JSON.stringify((await hooks(app)).trashed)}`,
     )
 
     // 2. Two documents with one title.
@@ -616,39 +745,36 @@ async function main() {
     if (await page.locator(".x-trash-backdrop").isVisible()) await page.keyboard.press("Escape")
     add("Restore: a restore from x-editor Trash writes the file again", restored !== null, `Delete Me.md ${JSON.stringify(await readText(deletePath))}`)
 
-    // 11. A file that another app changed.
+    // 11. A file that another app changed. Unit 34C-2: the edit merges into
+    // the closed document. The hub line comes after the merge, so both lines
+    // end up in the document and in the file, in this order.
     const outsidePath = path.join(root, "Outside.md")
-    await writeFile(outsidePath, "Outside text from another app.\n")
+    await writeFile(outsidePath, "Outside body.\n\nOutside line from another app.\n")
+    const outsideMerged = await waitForRoomText(hubUrl, id.outside, ["Outside line from another app."])
     await appendParagraph(hubUrl, id.outside, "Hub line after the outside edit.")
-    const skippedStatus = await waitUntil(async () => {
-      const status = await folderStatus(page)
-      return status?.skipped?.some((file) => file.path === "Outside.md") ? status : null
-    })
-    await sleep(500)
-    const outsideText = await readText(outsidePath)
-    await openFolderSettings(page)
-    const panelSkipped = await folderPanelFacts(page)
-    await page.locator(".x-settings-panel[data-section='folder']").screenshot({ path: path.join(shotDir, "settings-folder-skipped.png") })
-    await page.screenshot({ path: path.join(shotDir, "settings-folder-skipped-window.png") })
-    await closeSettings(page)
+    const outsideWant = "Outside body.\n\nOutside line from another app.\n\nHub line after the outside edit.\n"
+    const outsideText = await waitUntil(async () => ((await readText(outsidePath)) === outsideWant ? outsideWant : null))
+    const outsideStatus = await folderStatus(page)
     add(
-      "Changed by another app: the app skips a file that another app changed, keeps its text, and Settings > Folder lists it",
-      skippedStatus !== null && outsideText === "Outside text from another app.\n" && panelSkipped.skipped.includes("Outside.md: Changed by another app"),
-      `status skipped ${JSON.stringify(skippedStatus?.skipped)}, file ${JSON.stringify(outsideText)}, Settings list ${JSON.stringify(panelSkipped.skipped)}, path ${JSON.stringify(panelSkipped.path)}, buttons ${JSON.stringify([panelSkipped.change, panelSkipped.reveal])}`,
+      "Outside edit: a closed document takes the new line of a file that another app changed, and a later hub edit reaches the same file with no skip",
+      outsideMerged !== null && outsideText !== null && !(outsideStatus?.skipped ?? []).some((file) => file.path === "Outside.md"),
+      `hub room ${JSON.stringify(outsideMerged)}, file ${JSON.stringify(await readText(outsidePath))}, skipped ${JSON.stringify(outsideStatus?.skipped)}`,
     )
 
-    // 12. A user file at the target path.
+    // 12. A user file at the target path. Unit 34C-2: the file becomes a
+    // document first. The wait for its row keeps the order of the names.
     const userPath = path.join(root, "Later Note.md")
     await writeFile(userPath, "A file of the user.\n")
+    const userRow = await waitForRow(page, { title: "Later Note" })
     const laterId = await newTitledDocument(page, "Later Note", "Body of the later note.")
     const laterText = await waitUntil(async () => {
       const text = await readText(path.join(root, "Later Note 2.md"))
       return text?.includes("Body of the later note.") ? text : null
     })
     add(
-      'User file: a file at the target path that x-editor did not write stays as it is, and the document gets "Later Note 2.md"',
-      laterText !== null && (await readText(userPath)) === "A file of the user.\n",
-      `Later Note.md ${JSON.stringify(await readText(userPath))}, Later Note 2.md ${JSON.stringify(laterText)}, room ${laterId}`,
+      'User file: a file of the user becomes a document and stays as it is, and a new document "Later Note" gets "Later Note 2.md"',
+      userRow !== null && userRow.id !== laterId && laterText !== null && (await readText(userPath)) === "A file of the user.\n",
+      `row of the file ${JSON.stringify(userRow)}, Later Note.md ${JSON.stringify(await readText(userPath))}, Later Note 2.md ${JSON.stringify(laterText)}, room ${laterId}`,
     )
 
     // 13. Settings search finds the section.
@@ -706,6 +832,221 @@ async function main() {
     }, 8000)
     add("Missing folder: when the folder is back, the next write puts the waiting text into the file", back !== null && (await folderStatus(page))?.state === "linked", `Later Note 2.md ${JSON.stringify(back)}`)
 
+    // ----- Unit 34C-2: changes in Finder come back into the app -----
+    const shotSidebar = (name) => page.locator("#sidebar-root").screenshot({ path: path.join(shotDir, name) })
+
+    // 18. A new .md file at the top becomes a document with the text of the
+    // import path.
+    await writeFile(path.join(root, "Finder New.md"), FINDER_TEXT)
+    const addStarted = Date.now()
+    const finderRow = await waitForRow(page, { title: "Finder New" })
+    const addMs = Date.now() - addStarted
+    const finderId = finderRow?.id ?? ""
+    if (finderRow === null) throw new Error(`no row "Finder New": status ${JSON.stringify(await folderStatus(page))}, folder logs ${JSON.stringify(folderLogs.slice(-10))}, tree ${JSON.stringify(await listTree(root))}`)
+    await openDocument(page, finderId)
+    await sleep(300)
+    const finderExport = await captureExport(page)
+    await sleep(2500)
+    // WHY the bullet change: the serializer writes "*" for a bullet. An open
+    // of the same file with "Open a Markdown file" gives the same export.
+    const finderExpected = FINDER_TEXT.replace(/^- /gm, "* ")
+    const finderFile = await readText(path.join(root, "Finder New.md"))
+    add(
+      'Finder add: a new file "Finder New.md" becomes the document "Finder New" in about 1 s, its export is the text of the file in the serializer form, and no second file appears',
+      finderRow !== null && addMs < 5000 && finderExport === finderExpected && (finderFile === FINDER_TEXT || finderFile === finderExpected) && !existsSync(path.join(root, "Finder New 2.md")),
+      `row ${JSON.stringify(finderRow)} after ${addMs} ms, export ${JSON.stringify(finderExport)}, file ${JSON.stringify(finderFile)}, second file=${existsSync(path.join(root, "Finder New 2.md"))}`,
+    )
+
+    // 19. A new folder with a file becomes a group with a document.
+    await mkdir(path.join(root, "Finder Group"))
+    await writeFile(path.join(root, "Finder Group", "Inside.md"), "Inside body.\n")
+    const insideRow = await waitUntil(async () => {
+      const row = findRow(await sidebarFacts(page), { title: "Inside" })
+      return row?.section === "Finder Group" ? row : null
+    })
+    await sleep(1500)
+    add(
+      'Finder folder: a new folder "Finder Group" with "Inside.md" becomes the group "Finder Group" with the document "Inside", and no "Finder Group 2" folder appears',
+      insideRow !== null && !existsSync(path.join(root, "Finder Group 2")) && (await readText(path.join(root, "Finder Group", "Inside.md"))) === "Inside body.\n",
+      `row ${JSON.stringify(insideRow)}, tree ${JSON.stringify(await listTree(root))}`,
+    )
+
+    // 20. A Finder rename sets the title (Q-A 12.6 e).
+    await rename(path.join(root, "Finder New.md"), path.join(root, "Finder Renamed.md"))
+    const renamedRow = await waitUntil(async () => {
+      const row = findRow(await sidebarFacts(page), { id: finderId })
+      return row?.title === "Finder Renamed" ? row : null
+    })
+    await sleep(1500)
+    add(
+      'Finder rename: "Finder New.md" renamed to "Finder Renamed.md" renames the same document, and the app makes no other file',
+      renamedRow !== null && !existsSync(path.join(root, "Finder New.md")) && !existsSync(path.join(root, "Finder Renamed 2.md")) && (await page.locator(".x-title-input").inputValue()) === "Finder Renamed",
+      `row ${JSON.stringify(renamedRow)}, title field ${JSON.stringify(await page.locator(".x-title-input").inputValue())}, tree ${JSON.stringify(await listTree(root))}`,
+    )
+
+    // 21. A move into a folder sets the group and keeps the title.
+    await rename(path.join(root, "Finder Renamed.md"), path.join(root, "Finder Group", "Finder Renamed.md"))
+    const movedRow = await waitUntil(async () => {
+      const row = findRow(await sidebarFacts(page), { id: finderId })
+      return row?.section === "Finder Group" ? row : null
+    })
+    await sleep(1500)
+    await shotSidebar("sidebar-after-finder-add-rename-move.png")
+    add(
+      "Finder move: a move of the file into Finder Group moves the document into that group, with the same title, and the file stays there",
+      movedRow?.title === "Finder Renamed" && existsSync(path.join(root, "Finder Group", "Finder Renamed.md")) && !existsSync(path.join(root, "Finder Renamed.md")),
+      `row ${JSON.stringify(movedRow)}, tree ${JSON.stringify(await listTree(root))}`,
+    )
+
+    // 22. A folder rename renames the group.
+    await rename(path.join(root, "Finder Group"), path.join(root, "Finder Team"))
+    const teamRows = await waitUntil(async () => {
+      const facts = await sidebarFacts(page)
+      const team = facts.find((section) => section.name === "Finder Team")
+      return team && team.rows.length === 2 && !facts.some((section) => section.name === "Finder Group") ? team.rows : null
+    })
+    await sleep(1500)
+    add(
+      'Finder folder rename: "Finder Group" renamed to "Finder Team" renames the group, both documents stay in it, and the old folder does not come back',
+      teamRows !== null && !existsSync(path.join(root, "Finder Group")) && existsSync(path.join(root, "Finder Team", "Inside.md")),
+      `rows ${JSON.stringify(teamRows)}, tree ${JSON.stringify(await listTree(root))}`,
+    )
+
+    // 23. A file delete sends the document to the x-editor Trash.
+    const trashCallsBefore = (await hooks(app)).trashed.length
+    await rm(path.join(root, "Delete Me.md"))
+    const deleteGone = await waitForNoRow(page, { id: id.deleteMe })
+    // The normal delete shows its Undo toast. A dismiss ends the Undo time,
+    // as in the Delete row above.
+    await page.locator(".x-undo-toast-dismiss").click({ timeout: 5000 }).catch(() => {})
+    await sleep(500)
+    await shotSidebar("sidebar-after-finder-delete.png")
+    // WHY 60 s: the queued hub delete of Unit 25A sends the Trash item some
+    // time after the Undo toast. One run took 24 s.
+    const trashStart = Date.now()
+    const trashAfterDelete = await trashTitles(page, ["Delete Me"], 60000)
+    const trashMs = Date.now() - trashStart
+    add(
+      'Finder delete: a deleted "Delete Me.md" sends the document to the x-editor Trash, and the app trashes no file',
+      deleteGone !== null && trashAfterDelete.includes("Delete Me") && (await hooks(app)).trashed.length === trashCallsBefore,
+      `row gone=${deleteGone !== null}, Trash ${JSON.stringify(trashAfterDelete)} after ${trashMs} ms, trash calls ${(await hooks(app)).trashed.length - trashCallsBefore}`,
+    )
+
+    // 24. A folder delete removes the group and sends its documents to the
+    // Trash. The open document is in it.
+    await openDocument(page, finderId)
+    await rm(path.join(root, "Finder Team"), { recursive: true })
+    const teamGone = await waitUntil(async () => {
+      const facts = await sidebarFacts(page)
+      return !facts.some((section) => section.name === "Finder Team") && findRow(facts, { id: finderId }) === null && findRow(facts, { title: "Inside" }) === null
+    })
+    await sleep(1500)
+    const trashAfterGroup = await trashTitles(page, ["Inside", "Finder Renamed"])
+    add(
+      'Finder folder delete: a deleted folder "Finder Team" removes the group, its two documents go to the x-editor Trash, and the folder does not come back',
+      teamGone !== null && trashAfterGroup.includes("Inside") && trashAfterGroup.includes("Finder Renamed") && !existsSync(path.join(root, "Finder Team")),
+      `group gone=${teamGone !== null}, Trash ${JSON.stringify(trashAfterGroup)}, tree ${JSON.stringify(await listTree(root))}`,
+    )
+
+    // 25. An outside edit of the open document merges into the editor.
+    await openDocument(page, laterId)
+    await sleep(2500)
+    const laterPath = path.join(root, "Later Note 2.md")
+    const laterBefore = (await readText(laterPath)) ?? ""
+    await writeFile(laterPath, `${laterBefore}\nOpen document line from TextEdit.\n`)
+    const openMerged = await waitUntil(async () => ((await page.locator("#editor-root .ProseMirror").first().innerText()).includes("Open document line from TextEdit.") ? true : null))
+    await sleep(2500)
+    await page.screenshot({ path: path.join(shotDir, "merged-open-document.png") })
+    const laterAfter = (await readText(laterPath)) ?? ""
+    const laterExport = await captureExport(page)
+    add(
+      "Outside edit, open document: a line that another app adds to the file of the open document shows in the editor, and the file equals Export Markdown after the merge",
+      openMerged !== null && laterAfter === laterExport && laterExport.includes("Missing marker.") && laterExport.includes("Open document line from TextEdit."),
+      `editor has the line=${openMerged !== null}, file ${JSON.stringify(laterAfter)}, export ${JSON.stringify(laterExport)}`,
+    )
+
+    // 26. A file over 2 MB and a file that is not UTF-8 stay alone.
+    await writeFile(path.join(root, "Big File.md"), Buffer.alloc(3 * 1024 * 1024, 0x61))
+    await writeFile(path.join(root, "Binary File.md"), Buffer.from([0x48, 0x69, 0xff, 0xfe, 0x00, 0x0a]))
+    const leftStatus = await waitUntil(async () => {
+      const status = await folderStatus(page)
+      const paths = (status?.skipped ?? []).map((file) => file.path)
+      return paths.includes("Big File.md") && paths.includes("Binary File.md") ? status : null
+    })
+    await openFolderSettings(page)
+    const panelLeft = await folderPanelFacts(page)
+    const panelChanges = await page.evaluate(
+      () =>
+        new Promise((resolve) => {
+          let count = 0
+          const panel = document.querySelector(".x-settings-panel[data-section='folder']")
+          const observer = new MutationObserver((records) => (count += records.length))
+          if (panel) observer.observe(panel, { subtree: true, childList: true, characterData: true, attributes: true })
+          setTimeout(() => {
+            observer.disconnect()
+            resolve(count)
+          }, 2000)
+        }),
+    )
+    await page.screenshot({ path: path.join(shotDir, "settings-folder-left-alone-window.png") })
+    await page
+      .locator(".x-settings-panel[data-section='folder']")
+      .screenshot({ path: path.join(shotDir, "settings-folder-left-alone.png"), timeout: 5000 })
+      .catch((error) => console.log(`     panel screenshot failed: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`))
+    await closeSettings(page)
+    const leftFacts = await sidebarFacts(page)
+    add(
+      "Left alone: a 3 MB file and a file that is not UTF-8 become no document, stay as they are, and Settings > Folder names each with its reason",
+      leftStatus !== null &&
+        panelLeft.skipped.includes("Big File.md: The file is 3.0 MB. The limit is 2 MB.") &&
+        panelLeft.skipped.includes("Binary File.md: The file is not valid UTF-8 text.") &&
+        findRow(leftFacts, { title: "Big File" }) === null &&
+        findRow(leftFacts, { title: "Binary File" }) === null &&
+        (await stat(path.join(root, "Big File.md"))).size === 3 * 1024 * 1024,
+      `Settings list ${JSON.stringify(panelLeft.skipped)}, changes of the panel in 2 s ${panelChanges}`,
+    )
+
+    // 27. Other files, hidden files, and nested folders stay alone. A new
+    // folder becomes a group, but its inner folder does not.
+    await writeFile(path.join(root, "picture.png"), "not a picture")
+    await writeFile(path.join(root, ".hidden.md"), "Hidden text.\n")
+    await mkdir(path.join(root, "Nest Group", "Deep"), { recursive: true })
+    await writeFile(path.join(root, "Nest Group", "Deep", "Nested.md"), "Nested text.\n")
+    await writeFile(path.join(root, "Nest Group", "notes.txt"), "Plain text.\n")
+    const nestSection = await waitUntil(async () => (await sidebarFacts(page)).find((section) => section.name === "Nest Group") ?? null)
+    await sleep(2500)
+    const nestFacts = await sidebarFacts(page)
+    add(
+      "Left alone: a .png file, a hidden .md file, a folder inside a group folder, and a .txt file make no document and stay as they are",
+      nestSection !== null &&
+        findRow(nestFacts, { title: "Nested" }) === null &&
+        findRow(nestFacts, { title: ".hidden" }) === null &&
+        findRow(nestFacts, { title: "hidden" }) === null &&
+        (await readText(path.join(root, ".hidden.md"))) === "Hidden text.\n" &&
+        (await readText(path.join(root, "Nest Group", "Deep", "Nested.md"))) === "Nested text.\n" &&
+        (await readText(path.join(root, "picture.png"))) === "not a picture",
+      `group Nest Group=${nestSection !== null}, sections ${JSON.stringify(nestFacts.map((section) => [section.name, section.rows.map((row) => row.title)]))}`,
+    )
+
+    // 28. An own write does not come back as a change.
+    const countRows = (facts) => facts.reduce((sum, section) => sum + section.rows.length, 0)
+    const rowsBefore = countRows(await sidebarFacts(page))
+    await typeAtEnd(page, " Own write marker.")
+    const ownWritten = await waitUntil(async () => ((await readText(laterPath))?.includes("Own write marker.") ? true : null), 8000)
+    await sleep(3000)
+    const ownFacts = await sidebarFacts(page)
+    const ownStatus = await folderStatus(page)
+    const ownText = (await readText(laterPath)) ?? ""
+    add(
+      "Own write: the file that the app writes after typing makes no new document, no rename, no merge, and no left-alone entry",
+      ownWritten !== null &&
+        countRows(ownFacts) === rowsBefore &&
+        findRow(ownFacts, { id: laterId })?.title === "Later Note" &&
+        ownText.split("Own write marker.").length === 2 &&
+        (ownStatus?.skipped ?? []).every((file) => file.path === "Big File.md" || file.path === "Binary File.md"),
+      `rows ${rowsBefore} -> ${countRows(ownFacts)}, skipped ${JSON.stringify(ownStatus?.skipped)}, file ${JSON.stringify(ownText)}`,
+    )
+
     // 16. Change... to a new folder. The rich document is closed first, so
     // its file in the new folder comes from the converter with no editor.
     await openDocument(page, id.gamma)
@@ -717,7 +1058,8 @@ async function main() {
     }, secondRoot)
     await openFolderSettings(page)
     await page.locator(".x-settings-folder-change").click()
-    const secondWant = ["Alpha Renamed.md", "Same.md", "Same 2.md", "Gamma.md", "Delete Me.md", "Rich Note.md", "Later Note.md"]
+    // "Delete Me" is in the Trash since the Finder delete of unit 34C-2.
+    const secondWant = ["Alpha Renamed.md", "Same.md", "Same 2.md", "Gamma.md", "Rich Note.md", "Later Note.md", "Later Note 2.md", "Before Link.md", "Outside.md"]
     const secondAll = await waitUntil(async () => secondWant.every((name) => existsSync(path.join(secondRoot, name))), 30000)
     const panelSecond = await folderPanelFacts(page)
     await closeSettings(page)
@@ -726,7 +1068,7 @@ async function main() {
     const oldAfter = await snapshotTree(root)
     add(
       "Change...: the app writes every document into the new folder and leaves the old folder as it is",
-      secondAll !== null && JSON.stringify(oldAfter) === JSON.stringify(oldBefore) && panelSecond.path === secondRoot && (await readText(path.join(secondRoot, "Outside.md"))) === "Outside body.\n\nHub line after the outside edit.\n",
+      secondAll !== null && JSON.stringify(oldAfter) === JSON.stringify(oldBefore) && panelSecond.path === secondRoot && (await readText(path.join(secondRoot, "Outside.md"))) === outsideWant,
       `new folder ${JSON.stringify(await listTree(secondRoot))}, old folder unchanged=${JSON.stringify(oldAfter) === JSON.stringify(oldBefore)}, Settings path ${JSON.stringify(panelSecond.path)}`,
     )
     // WHY the export of the reopened document: the editor that made a
@@ -762,6 +1104,73 @@ async function main() {
       "Quit: a change typed just before the quit is in the file, and the quit takes less than 5 s",
       quitDone === true && quitMs < 5000 && (gammaAfterQuit ?? "").includes("Quit marker."),
       `exited=${quitDone} after ${quitMs} ms, Gamma.md ${JSON.stringify(gammaAfterQuit)}`,
+    )
+
+    // ----- Unit 34C-2: changes while the app is closed -----
+    // a) A same-part conflict: the file and another machine change the
+    //    first line of "Alpha Renamed" in two ways.
+    const alphaPath = path.join(secondRoot, "Alpha Renamed.md")
+    const alphaClosedBefore = await readText(alphaPath)
+    await writeFile(alphaPath, "Alpha body from TextEdit.\n")
+    await replaceFirstParagraph(hubUrl, id.alpha, "Alpha body from the hub.")
+    // b) A rename, a new file, and a delete.
+    await rename(path.join(secondRoot, "Same.md"), path.join(secondRoot, "Same While Closed.md"))
+    await writeFile(path.join(secondRoot, "Closed New.md"), "Closed new body.\n")
+    await rm(path.join(secondRoot, "Rich Note.md"))
+    // c) The state that a 34C-1 build leaves: a file that the app skipped as
+    //    "Changed by another app", with no base text.
+    const linkFile = path.join(userDataDir, "folder-link.json")
+    const linkData = JSON.parse((await readText(linkFile)) ?? "{}")
+    const gammaRecord = (linkData.documents ?? []).find((entry) => entry.id === id.gamma)
+    if (gammaRecord) gammaRecord.skipped = "changed"
+    await writeFile(linkFile, JSON.stringify(linkData))
+    await rm(path.join(userDataDir, "folder-link-base", `${id.gamma}.md`), { force: true })
+    const gammaClosedPath = path.join(secondRoot, "Gamma.md")
+    await writeFile(gammaClosedPath, `${(await readText(gammaClosedPath)) ?? ""}\nGamma line from the 34C-1 days.\n`)
+
+    // Start again with the same profile. No file to open this time.
+    app = await launchApp([])
+    page = await app.firstWindow()
+    watchConsole(page)
+    watchMain(app)
+    await page.waitForSelector("#editor-root .milkdown", { timeout: TIMEOUT_MS })
+    const resynced = await page
+      .waitForFunction(() => document.querySelector(".x-connection-label")?.textContent === "Synced", null, { timeout: TIMEOUT_MS })
+      .then(
+        () => true,
+        () => false,
+      )
+    const closedRows = await waitUntil(async () => {
+      const facts = await sidebarFacts(page)
+      const same = findRow(facts, { id: id.same1 })
+      const added = findRow(facts, { title: "Closed New" })
+      return same?.title === "Same While Closed" && added !== null && findRow(facts, { id: richId }) === null ? { same, added } : null
+    }, 30000)
+    await shotSidebar("sidebar-after-changes-while-closed.png").catch(() => {})
+    const trashClosed = await trashTitles(page, ["Rich Note"])
+    add(
+      'Closed app: at the next start a rename, a new file, and a delete made while the app was closed show as "Same While Closed", "Closed New", and "Rich Note" in the Trash',
+      resynced && closedRows !== null && trashClosed.includes("Rich Note") && existsSync(path.join(secondRoot, "Same While Closed.md")) && !existsSync(path.join(secondRoot, "Same While Closed 2.md")),
+      `synced=${resynced}, rows ${JSON.stringify(closedRows)}, Trash ${JSON.stringify(trashClosed)}, tree ${JSON.stringify(await listTree(secondRoot))}`,
+    )
+
+    const alphaRoom = await waitForRoomText(hubUrl, id.alpha, ["Alpha body from the hub.", "Alpha body from TextEdit."], 30000)
+    const alphaFile = await waitUntil(async () => {
+      const text = await readText(alphaPath)
+      return text?.includes("Alpha body from the hub.") && text.includes("Alpha body from TextEdit.") ? text : null
+    })
+    add(
+      "Same-part conflict: when the file and another machine change the same line, the document keeps both texts, the document version first, and the file gets the same text",
+      alphaClosedBefore === "Alpha body.\n" && alphaRoom !== null && alphaRoom.indexOf("Alpha body from the hub.") < alphaRoom.indexOf("Alpha body from TextEdit.") && alphaFile !== null,
+      `file before ${JSON.stringify(alphaClosedBefore)}, hub room ${JSON.stringify(alphaRoom)}, file after ${JSON.stringify(await readText(alphaPath))}`,
+    )
+
+    const gammaRoom = await waitForRoomText(hubUrl, id.gamma, ["Gamma line from the 34C-1 days.", "Quit marker.", "Remote line from the hub."], 30000)
+    const closedStatus = await folderStatus(page)
+    add(
+      'Skipped file of 34C-1: a file marked "Changed by another app" with no base text merges into its document, loses no line, and leaves the skipped list',
+      gammaRecord !== undefined && gammaRoom !== null && !(closedStatus?.skipped ?? []).some((file) => file.path === "Gamma.md"),
+      `hub room ${JSON.stringify(gammaRoom)}, skipped ${JSON.stringify(closedStatus?.skipped)}`,
     )
 
     const folderErrors = consoleErrors.filter((text) => text.includes("folder"))
