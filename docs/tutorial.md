@@ -772,6 +772,46 @@ Changes in Finder come back into x-editor:
 - The app leaves files that are not `.md`, hidden files, and folders inside a group folder alone. It also leaves a `.md` file over 2 MB or a file that is not UTF-8 text alone. **Settings**, then **Folder**, lists such a file with the reason.
 - The iPad web app has no sync folder.
 
+## 33. Drop images and files into a document
+
+Use the desktop app. A link to a file and an image file need a folder that you linked in step 32.
+
+To add an image:
+
+1. Drag an image file from Finder into the document. The file types are `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, and `.svg`.
+2. The image shows in the document. The app copied the file into `~/Documents/x-editor/images`. The text is `![photo](images/photo.png)`.
+3. Drop a second image with the same name. The app names it `photo 2.png`, and keeps the first image.
+4. To add an image from the clipboard, paste it. The app saves it as a file in the same way.
+5. An image over 20 MB shows the message "The image is larger than 20 MB. Nothing was inserted."
+
+Other Macs and the iPad show the image too:
+
+- The hub keeps a copy of each image. Another Mac writes the copy into its own `images` folder, about 10 seconds after it connects.
+- The iPad web app and a browser tab load the image from the hub. They need the hub connection.
+
+To resize an image:
+
+1. Point at the image, or tap it on the iPad. A blue handle shows at the bottom-right corner.
+2. Drag the handle. The height follows the width. You can also press the left and right arrow keys with the handle in focus. Shift makes the step 50 px.
+3. The text of the document is now `<img src="images/photo.png" alt="photo" width="300">`. Other Markdown apps show the same size.
+4. Click **Original size** in the bar of the image to go back to `![photo](images/photo.png)`.
+
+To hide an image:
+
+1. Point at the image, and click **Hide image**. The image shows as one line, `photo.png (hidden)`.
+2. Click the line to show the image again.
+3. To hide or show all images, click **View**, then **Show images**, or run **Show images on or off** from `Mod+P`.
+4. The choice belongs to this Mac. The text of the document does not change, and the other machines still show the images.
+
+To add a link to a file:
+
+1. Drag a file that is not an image, for example `report.pdf`, into the document.
+2. The document gets a link, `[report.pdf](/Users/you/Downloads/report.pdf)`. The app does not copy the file.
+3. Click into the link text and type another name. The path does not change. Hover over the link to see the full path.
+4. Hold `Cmd` (`Ctrl` on Ubuntu) and click the link. The file opens in its default app. A plain click edits the link text.
+5. On a machine that has no file at that path, the app says "This file is not on this machine."
+6. The app does not open programs or scripts, for example `.app`, `.command`, or `.sh`. It shows a message instead.
+
 ## Reference
 
 ### Title field

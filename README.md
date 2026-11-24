@@ -42,6 +42,7 @@ Version 1.2.2. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
   - The **Search and commands** row at the top of the document list opens the same list, for a touch screen.
   - One Settings dialog for the hub connection, the theme, Page setup, the offline copy, File storage, Spelling and Folder (in the desktop app), Visual issues, the keyboard shortcuts, and About. Open it with the gear (⚙) at the top of the document list, or with `Mod+,`. A search box at the top filters the rows of every section while you type.
   - A visual issue tool: a round button at the bottom right reports a problem with a picture of the screen, a red pen, and a comment. The hub stores each report, and Settings lists them with **Mark resolved**.
+  - Images and file links in the desktop app: drop an image file into a document. x-editor copies it into the folder `images` of the sync folder, and the hub keeps a copy for the other Macs and the iPad. Drag the corner of an image to resize it. Hide one image, or all images, on this Mac. Drop any other file to add a link to it, and `Mod+click` opens the file in its default app.
   - Import and export of `.md` files.
   - **Export as PDF**: the desktop app saves a PDF file of the document. A browser and the iPad web app open the print sheet, where you can save a PDF.
 - Sync and hub
@@ -622,6 +623,7 @@ files.
 - The first link of a folder sends nothing to the Trash. The app adds the `.md` files that it finds and writes the missing documents.
 - The app leaves some files alone and does not make documents of them:
   - files that are not `.md`, hidden files (the name starts with a dot), and folders inside a group folder.
+  - the folder `images`. It is the image folder of the app (see **Images and file links**), so it is never a group.
   - a `.md` file over 2 MB, or a file that is not UTF-8 text. **Settings**, then **Folder**, lists such a file with the reason.
 - **Show in Finder** in the row menu selects the file of a document in Finder. On a group, it opens the subfolder. On Ubuntu, the item says **Show in folder**. A file that the app did not write yet shows a short message. Try again after a few seconds.
 - **Settings**, then **Folder**, shows the path of the folder, **Change...**, and **Show in Finder**. **Change...** picks another folder, and the app writes every document into it. The old folder stays as it is.
@@ -629,6 +631,30 @@ files.
 - Each machine keeps a hidden list of its files in `folder-link.json` in the app data folder. The list links each file name and file number to a document, so a rename or a move in Finder finds its document. The `.md` files hold no id and no mark of x-editor.
 - Each machine also keeps the last text that it wrote for each file, in the folder `folder-link-base` of the app data folder. The merge of an outside edit compares the file with that text. These texts never sync.
 - The iPad web app and a browser have no folder, no **Folder** section, and no **Show in Finder**.
+
+## Images and file links
+
+Drop a file from Finder (or the file manager) into a document in the desktop app.
+
+- An image file (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg`) is copied into the folder `images` of the sync folder, for example `~/Documents/x-editor/images/photo.png`. The text of the document gets `![photo](images/photo.png)`. The path is relative to the sync folder.
+  - A second image with the same name gets ` 2`, for example `photo 2.png`. A space in the path shows as `%20`.
+  - The limit is 20 MB for each image. A larger image shows the message "The image is larger than 20 MB. Nothing was inserted." and nothing changes.
+  - A pasted image file works the same way in the desktop app. A browser tab and the iPad web app still refuse a pasted image file.
+  - The app does not overwrite an image that is already in `images`. The folder `images` is the image folder of the app, so it is never a group.
+- The hub keeps a copy of each image in the folder `images` of its data folder. Another Mac writes the copy into its own `images` folder, about 10 seconds after it connects to the hub. The iPad web app and a browser tab load the image from the hub. With no hub, the image uploads when the hub is back.
+- Drag the handle at the bottom-right corner of an image to resize it. The height follows the width. The arrow keys also change the width, by 10 px, or by 50 px with Shift. The smallest width is 32 px.
+  - A resized image is saved as `<img src="images/photo.png" alt="photo" width="300">`. Typora, GitHub, and VS Code show that size.
+  - An image that you never resized stays `![photo](images/photo.png)`. **Original size** in the bar of the image returns to this form.
+- **Hide image** in the bar of an image hides it. The image shows as one line, for example `photo.png (hidden)`. A click on the line shows the image again.
+  - **Show images** in the **View** menu, and **Show images on or off** in the command palette, hide or show all images.
+  - The choice belongs to this machine. The Markdown text and the synced document do not change, so every other app and machine still shows the image.
+  - **Hide image** hides every use of the same image file in one document.
+- Any other file becomes a link with the file name as text and the full path as the address, for example `[report.pdf](/Users/you/Downloads/report.pdf)`. x-editor does not copy the file.
+  - Edit the link text like any link text. The path stays the same. A hover over the link shows the full path.
+  - `Mod+click` on the link opens the file in its default app (`Ctrl+click` on Ubuntu). A plain click edits the link text.
+  - x-editor does not open programs or scripts, for example `.app`, `.command`, `.sh`, `.exe`, or a file with the execute permission. It shows a message and opens nothing.
+  - A machine that has no file at that path shows "This file is not on this machine."
+- The iPad web app and a browser tab show images from the hub. They have no drop of files, and `Mod+click` on a file link shows "A link to a file opens in the x-editor desktop app only."
 
 ## Open a Markdown file from Finder
 
@@ -703,7 +729,14 @@ heading, `- ` for a list, `> ` for a quote, or `**text**` for bold.
 
 ## Known limits
 
-- A pasted image file is refused, because a pasted image does not sync. Drag the image file onto the Files table, and insert it from there.
+- A browser tab and the iPad web app refuse a pasted image file, because it has no folder to go to. Drag the image file onto the Files table, and insert it from there. The desktop app copies a pasted or dropped image into the folder `images`.
+- An image of the folder `images` needs the hub for the iPad web app and for a second Mac. A Mac with no hub connection shows only the images that it has in its own `images` folder.
+- Two Macs that add an image with the same name while they are apart keep two different files. The hub keeps the first one. The second Mac logs the clash and keeps showing its own file under that name. The iPad shows the hub file. Rename one image file to fix it.
+- A file link holds the full path of one machine. Another machine shows "This file is not on this machine." The iPad web app and a browser tab cannot open it.
+- **Hide image** and **Show images** belong to each machine. **Hide image** hides every use of one image file in the same document.
+- A resized image is saved as an `<img>` tag. A title of the image is not part of the tag, so a resize drops the title in the file. Another tag with other attributes, for example `class`, stays as HTML text and does not show as an image.
+- A document group titled `images` gets the folder name `images 2` in the sync folder, because the folder `images` is the image folder of the app.
+- Images and file links are tested on macOS with scripts. Ubuntu is not tested.
 - Log in and Log out of File storage need the desktop app. The iPad web app uploads, downloads, removes, and shows images through the hub, with the Google login of the hub machine.
 - On Ubuntu with no keyring, the Google token of File storage has no encryption. Only its file mode (600) protects it.
 - While the Google Cloud project of the OAuth client is in Testing mode, Google ends each login of File storage after 7 days.

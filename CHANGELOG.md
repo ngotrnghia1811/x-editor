@@ -2,9 +2,23 @@
 
 ## Unreleased
 
-Units 33A, 34A, 34B, 34E, 34C-1, 34C-2, and 34F, from the choices of the user on 2026-10-16, 2026-11-22, 2026-11-23, and 2026-11-24.
-Unit 34E also follows Q-A 9.9 and 10.4 to 10.7. Unit 34C-1 follows Q-A 4.3, 6.3, 9.2, 9.4, 9.5, and 11.5. Unit 34C-2 follows Q-A 9.3, 9.4, 9.6, 12.5, and 12.6.
+Units 33A, 34A, 34B, 34E, 34C-1, 34C-2, 34F, and 35A, from the choices of the user on 2026-10-16, 2026-11-22, 2026-11-23, and 2026-11-24.
+Unit 34E also follows Q-A 9.9 and 10.4 to 10.7. Unit 34C-1 follows Q-A 4.3, 6.3, 9.2, 9.4, 9.5, and 11.5. Unit 34C-2 follows Q-A 9.3, 9.4, 9.6, 12.5, and 12.6. Unit 35A follows Q-A 4.1, 11.7, 14.2, 14.4 to 14.6, 16.4, and 16.5.
 The version stays 1.2.2 until the user asks for a release.
+
+### Images and file links
+
+- Fix (unit 35A, user request "dont change my window focus", Q-A 14.2): the install restart on macOS passes the flag `--x-editor-background-start` to the app (`open -g <app> --args --x-editor-background-start`). With the flag, the first window shows with `showInactive`, so the app does not take the focus. Every later start, Dock click, and menu action works as before. The Ubuntu start command is the same as before.
+- New (user choice "Folder plus hub"): drop an image file into a document in the desktop app. The app copies it into `~/Documents/x-editor/images/`, a repeat name gets ` 2`, and the text is `![photo](images/photo.png)`. A pasted image file works the same way. The limit is 20 MB for each image, with a clear message.
+- New: the hub keeps a copy of each image in `images/` of its data folder, on `GET /images`, `GET /images/<name>`, and `PUT /images/<name>`, on port 17017 and on the TLS port 17018. A foreign origin gets 403, an image over 20 MB gets 413, and a name that holds other bytes gets 409. Another Mac writes the copy into its own `images` folder. The iPad web app and a browser tab load the image from the hub.
+- New: the folder `images` is the image folder of the app. The sync folder never turns it into a group. A group titled `images` gets the folder name `images 2`.
+- New (user choice "HTML img width"): drag the handle at the bottom-right corner of an image to resize it. A resized image is saved as `<img src="images/photo.png" alt="photo" width="300">`. An image that you never resized stays `![photo](images/photo.png)`. **Original size** goes back. Export Markdown, the sync folder file, and Source mode keep the width.
+- Change: the editor has its own `image` node and Crepe `ImageBlock` is off. The old block kept the alt text of an image as a height ratio and lost it. An old document with the Crepe `image-block` node still loads.
+- New (user choice "Both, on this Mac only"): **Hide image** in the bar of an image shows one line `photo.png (hidden)`, and a click shows the image again. **Show images** in the new **View** menu and in the command palette hides or shows all images. The choice belongs to each machine, and the text does not change.
+- New (user choices "Link to the file where it is" and "Edit the text in place"): a dropped file that is not an image becomes `[report.pdf](/full/path/report.pdf)`. The file is not copied. A hover shows the path. `Cmd+click` (`Ctrl+click` on Ubuntu) opens the file in its default app. A machine with no file at that path says "This file is not on this machine." The app refuses programs and scripts, for example `.app`, `.command`, and `.sh`.
+- Change: the **View** menu of the desktop app is now a menu of its own with the item **Show images**, and the same roles as before (reload, zoom, full screen, developer tools).
+- Not built yet: the section **Opened** for files that Finder opens (user choice "Drag keeps the link", Q-A 14.7). An opened `.md` file still becomes a new document.
+- Known limits: file links hold the path of one machine. The iPad needs the hub to show a new image. **Hide image** hides every use of one image file in one document. A resized image drops its title in the file. Ubuntu is not tested.
 
 ### Sync folder
 
