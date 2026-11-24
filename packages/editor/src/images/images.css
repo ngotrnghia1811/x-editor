@@ -81,7 +81,11 @@
   cursor: pointer;
 }
 
-#editor-root .milkdown .x-image-bar button[hidden] {
+#editor-root .milkdown .x-image-bar button[hidden],
+#editor-root .milkdown .x-image-bar[hidden],
+#editor-root .milkdown .x-image-resize[hidden] {
+  /* WHY: the rules above set display, which beats the hidden attribute. A
+     hidden image must show only its line, with no bar and no handle on it. */
   display: none;
 }
 
