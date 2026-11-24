@@ -1,6 +1,15 @@
 import type { MenuItemConstructorOptions } from "electron"
 import { describe, expect, it, vi } from "vitest"
-import { buildAppMenuTemplate, EXPORT_PDF_MENU_ITEM_ID, EXPORT_PDF_MENU_LABEL, SETTINGS_MENU_ITEM_ID, SETTINGS_MENU_LABEL, settingsAccelerator } from "../src/main/app-menu"
+import {
+  buildAppMenuTemplate,
+  EXPORT_PDF_MENU_ITEM_ID,
+  EXPORT_PDF_MENU_LABEL,
+  SETTINGS_MENU_ITEM_ID,
+  SETTINGS_MENU_LABEL,
+  settingsAccelerator,
+  SHOW_IMAGES_MENU_ITEM_ID,
+  SHOW_IMAGES_MENU_LABEL,
+} from "../src/main/app-menu"
 
 function submenuOf(item: MenuItemConstructorOptions | undefined): MenuItemConstructorOptions[] {
   const submenu = item?.submenu
@@ -39,10 +48,28 @@ describe("buildAppMenuTemplate (unit 26A)", () => {
     expect(submenuOf(template[0]).map((entry) => entry.id ?? entry.role ?? entry.type)).toEqual([EXPORT_PDF_MENU_ITEM_ID, "separator", SETTINGS_MENU_ITEM_ID, "separator", "quit"])
   })
 
-  it("keeps the Edit, View, and Window menus of the default menu on both systems", () => {
+  it("keeps the Edit and Window menus of the default menu, and a View menu with the same roles, on both systems", () => {
     for (const platform of ["darwin", "linux"] as const) {
-      const roles = buildAppMenuTemplate(platform, "x-editor", noActions).map((item) => item.role)
-      expect(roles).toEqual(expect.arrayContaining(["editMenu", "viewMenu", "windowMenu"]))
+      const template = buildAppMenuTemplate(platform, "x-editor", noActions)
+      expect(template.map((item) => item.role)).toEqual(expect.arrayContaining(["editMenu", "windowMenu"]))
+      const view = template.find((item) => item.label === "View")
+      const roles = submenuOf(view).map((item) => item.role)
+      expect(roles).toEqual(expect.arrayContaining(["reload", "toggleDevTools", "resetZoom", "zoomIn", "zoomOut", "togglefullscreen"]))
+    }
+  })
+
+  // Unit 35A (Q-A 16.4): "Show images" sits at the top of the View menu, on.
+  it("puts a checked Show images item at the top of the View menu and calls toggleImages on a click", () => {
+    for (const platform of ["darwin", "linux"] as const) {
+      const toggleImages = vi.fn()
+      const template = buildAppMenuTemplate(platform, "x-editor", { ...noActions, toggleImages })
+      const item = submenuOf(template.find((entry) => entry.label === "View"))[0]
+      expect(item?.id).toBe(SHOW_IMAGES_MENU_ITEM_ID)
+      expect(item?.label).toBe(SHOW_IMAGES_MENU_LABEL)
+      expect(item?.type).toBe("checkbox")
+      expect(item?.checked).toBe(true)
+      ;(item?.click as unknown as (() => void) | undefined)?.()
+      expect(toggleImages).toHaveBeenCalledTimes(1)
     }
   })
 
