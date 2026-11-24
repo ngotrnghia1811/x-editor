@@ -30,6 +30,7 @@ import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { _electron } from "playwright"
+import { backgroundEnv } from "./lib/desktop-launch.mjs"
 import { createRemoteDocuments, editRoom } from "./lib/remote-documents.mjs"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -542,7 +543,9 @@ async function main() {
         executablePath: electronPath,
         args: [".", `--user-data-dir=${userDataDir}`, ...testKeyStoreArgs(), ...readExtraElectronArgs(), ...extraArgs],
         cwd: DESKTOP_DIR,
-        env: {
+        // Unit 34F: `backgroundEnv` adds the test switch. The app has no Dock
+        // icon and shows its windows without the focus of the user.
+        env: backgroundEnv({
           ...process.env,
           X_EDITOR_DRIVE: "0",
           X_EDITOR_TEST_SAFE_STORAGE: "1",
@@ -552,7 +555,7 @@ async function main() {
           X_EDITOR_WEBAPP_PORT: String(webAppPort),
           X_EDITOR_WEBAPP_TLS_DIR: path.join(work, "ipad-tls"),
           X_EDITOR_TEST_FOLDER_DIR: root,
-        },
+        }),
       })
     app = await launchApp([richFile])
     let page = await app.firstWindow()

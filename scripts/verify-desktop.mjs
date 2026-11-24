@@ -20,6 +20,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { _electron } from "playwright"
 import { request as httpsRequest } from "node:https"
+import { backgroundEnv } from "./lib/desktop-launch.mjs"
 import { startFakeDriveServer } from "./lib/fake-drive-server.mjs"
 import { createRemoteDocuments, deleteRemoteDocument, editRoom, readRemoteFileRows } from "./lib/remote-documents.mjs"
 import { createTestTls } from "./lib/test-tls.mjs"
@@ -5750,7 +5751,9 @@ function runSecondInstance({ electronExecutablePath, userDataDir, extraElectronA
     const started = Date.now()
     const child = spawn(electronExecutablePath, [".", `--user-data-dir=${userDataDir}`, ...extraElectronArgs, ...files], {
       cwd: DESKTOP_DIR,
-      env: { ...process.env, X_EDITOR_DRIVE: "0", ELECTRON_RUN_AS_NODE: "" },
+      // Unit 34F: the second start is a test run too. The switch keeps its
+      // short life out of the Dock and out of the front.
+      env: backgroundEnv({ ...process.env, X_EDITOR_DRIVE: "0", ELECTRON_RUN_AS_NODE: "" }),
       stdio: ["ignore", "pipe", "pipe"],
     })
     let output = ""
@@ -5777,7 +5780,7 @@ async function runOpenFileAtStartCheck(rows, { electronExecutablePath, extraElec
       executablePath: electronExecutablePath,
       args: [".", `--user-data-dir=${profile}`, ...testKeyStoreArgs(), ...extraElectronArgs, file],
       cwd: DESKTOP_DIR,
-      env: { ...process.env, X_EDITOR_DRIVE: "0", X_EDITOR_TEST_SAFE_STORAGE: "1" },
+      env: backgroundEnv({ ...process.env, X_EDITOR_DRIVE: "0", X_EDITOR_TEST_SAFE_STORAGE: "1" }),
     })
     const page = await app.firstWindow()
     await page.locator("#editor-root .milkdown").first().waitFor({ timeout: WINDOW_READY_TIMEOUT_MS })
@@ -5806,20 +5809,31 @@ async function runOpenFileChecks(rows, page, electronApp, { electronExecutablePa
   await new Promise((resolve) => setTimeout(resolve, 500))
   const minimizedBefore = await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isMinimized() ?? null)
   const countBefore = (await sidebarDocuments(page)).length
+  const presentsBefore = await electronApp.evaluate(() => globalThis.__xEditorBackground?.presents.length ?? null)
   const run = await second([note])
   const notice = await waitForAsync(async () => (await readAlertText(page)) === OPEN_FILE_NOTICE("Second Instance Note.md"), 15000)
   const window = await electronApp.evaluate(({ BrowserWindow }) => {
     const found = BrowserWindow.getAllWindows()[0]
     return found ? { minimized: found.isMinimized(), visible: found.isVisible(), count: BrowserWindow.getAllWindows().length } : null
   })
+  // Unit 34F: the test app runs in the background, so the OS never gives it
+  // the focus. This row reads what the app ASKED for: one request to show the
+  // main window with focus and restore, made while the window was minimized.
+  const asked = await electronApp.evaluate((_electron, from) => {
+    const hooks = globalThis.__xEditorBackground
+    return hooks && typeof from === "number" ? hooks.presents.slice(from).filter((entry) => entry.reason === "show-main-window") : null
+  }, presentsBefore)
+  // WHY at least one: the second-instance event and the open-file import each
+  // ask once. Every request asks for focus and restore.
+  const askedToFront = Array.isArray(asked) && asked.length >= 1 && asked.every((entry) => entry.focus === true && entry.restore === true) && asked[0].minimizedBefore === true
   const importedRoom = await currentRoom(page)
   const title = await page.locator(".x-title-input").inputValue().catch(() => null)
   const docsAfter = await sidebarDocuments(page)
   addResult(
     rows,
     "Open a Markdown file: a second start with a .md path gives the path to the first app and quits, and the first window comes back and imports the file with the file name as the title",
-    run.code === 0 && notice && window !== null && !window.minimized && window.visible && window.count === 1 && title === "Second Instance Note" && importedRoom !== startRoom && docsAfter.length === countBefore + 1,
-    `second app exit ${run.code} after ${run.ms} ms, notice=${notice}, minimized before=${minimizedBefore}, window after=${JSON.stringify(window)}, title=${JSON.stringify(title)}, documents ${countBefore} -> ${docsAfter.length}${run.code === 0 ? "" : `, output ${JSON.stringify(run.output)}`}`,
+    run.code === 0 && notice && window !== null && !window.minimized && window.visible && window.count === 1 && askedToFront && title === "Second Instance Note" && importedRoom !== startRoom && docsAfter.length === countBefore + 1,
+    `second app exit ${run.code} after ${run.ms} ms, notice=${notice}, minimized before=${minimizedBefore}, window after=${JSON.stringify(window)}, app asked to show and focus=${JSON.stringify(asked)}, title=${JSON.stringify(title)}, documents ${countBefore} -> ${docsAfter.length}${run.code === 0 ? "" : `, output ${JSON.stringify(run.output)}`}`,
   )
 
   // 2. The same unchanged file again: the same document, no copy.
@@ -6248,7 +6262,9 @@ async function main() {
         // Unit 26B-fix, F2: the test key store of Chromium for `safeStorage`.
         args: [".", `--user-data-dir=${electronUserDataDir}`, ...testKeyStoreArgs(), ...extraElectronArgs],
         cwd: DESKTOP_DIR,
-        env: {
+        // Unit 34F: `backgroundEnv` adds the test switch. The app has no Dock
+        // icon and shows its windows without the focus of the user.
+        env: backgroundEnv({
           ...process.env,
           X_EDITOR_DIAGNOSTICS: "1",
           // Read by `packages/desktop/src/main/index.ts`'s
@@ -6270,7 +6286,7 @@ async function main() {
           // Unit 28D, D2: the right-click menu waits for the check, and no
           // native menu shows (`packages/desktop/src/main/spelling-electron.ts`).
           X_EDITOR_TEST_CONTEXT_MENU: "1",
-        },
+        }),
       })
     electronApp = await launchApp()
     watchAppLife(electronApp, "first app")
