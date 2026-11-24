@@ -1,0 +1,766 @@
+#!/usr/bin/env node
+// Unit 35A: a real Electron check of the drop features of the desktop app.
+// - A dropped image is copied into images/ of the sync folder, the hub keeps
+//   a copy, and a second Mac writes it into its own images/ folder.
+// - A resize writes `<img src alt width>`. Export Markdown, the folder file,
+//   Source mode, and a reopen keep the width.
+// - Hide image and Show images change this Mac only, never the file text.
+// - A dropped file that is not an image becomes a link to the file where it
+//   is. Cmd+click (Ctrl+click on Ubuntu) opens it in the default app.
+//
+// Safety rules of this script:
+// - Each app gets a fresh temporary `--user-data-dir` and a temporary folder
+//   in `X_EDITOR_TEST_FOLDER_DIR`. The script refuses to run when that folder
+//   is empty or lies in the real ~/Documents/x-editor.
+// - `X_EDITOR_TEST_OPEN_STUB=1` makes "open in the default app" record the
+//   path and open nothing. The script never starts a real program.
+// - A test hub on a free port, never 17017 or 17018. Drive is off.
+// - The script fails a row when ~/Documents/x-editor exists after the run
+//   and did not exist before it.
+// - A drop is simulated with a real file of the disk. `setInputFiles` gives
+//   an `<input type=file>` real files. Their `File` objects go into a
+//   `DataTransfer` and a `drop` event, so `webUtils.getPathForFile` of the
+//   preload returns the real path, as it does for a drop from Finder.
+//
+// Usage: node scripts/verify-drop-desktop.mjs [--skip-build] [--out <dir>]
+// Prints one line per check and a RESULT line. Exit code 1 on a failure.
+import { spawn, spawnSync } from "node:child_process"
+import { createHash, randomUUID } from "node:crypto"
+import { existsSync } from "node:fs"
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, unlink, writeFile } from "node:fs/promises"
+import { createRequire } from "node:module"
+import net from "node:net"
+import os from "node:os"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
+import { deflateSync, crc32 } from "node:zlib"
+import { _electron } from "playwright"
+import { backgroundEnv } from "./lib/desktop-launch.mjs"
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const REPO_ROOT = path.resolve(__dirname, "..")
+const HUB_DIR = path.join(REPO_ROOT, "packages/hub")
+const DESKTOP_DIR = path.join(REPO_ROOT, "packages/desktop")
+const HUB_ARGS = ["--import", "tsx", path.join(HUB_DIR, "src/index.ts")]
+const REAL_PORTS = new Set([17017, 17018])
+const TIMEOUT_MS = 20000
+const MOD = process.platform === "darwin" ? "Meta" : "Control"
+const REAL_FOLDER = path.join(os.homedir(), "Documents", "x-editor")
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+const args = process.argv.slice(2)
+const skipBuild = args.includes("--skip-build")
+const outIndex = args.indexOf("--out")
+const OUT_DIR = outIndex >= 0 && args[outIndex + 1] ? path.resolve(args[outIndex + 1]) : null
+
+// ---------------------------------------------------------------------------
+// Guards
+// ---------------------------------------------------------------------------
+
+// True when `dir` is the real folder of the user, or lies inside it, or
+// holds it. A test must never write there.
+export function touchesRealFolder(dir) {
+  const target = path.resolve(dir)
+  const real = path.resolve(REAL_FOLDER)
+  return target === real || target.startsWith(`${real}${path.sep}`) || real.startsWith(`${target}${path.sep}`)
+}
+
+function assertSafeTestFolder(dir) {
+  if (typeof dir !== "string" || dir.trim() === "") throw new Error("Refused: X_EDITOR_TEST_FOLDER_DIR is missing. The app would link the real ~/Documents/x-editor.")
+  if (touchesRealFolder(dir)) throw new Error(`Refused: X_EDITOR_TEST_FOLDER_DIR=${dir} points at the real ${REAL_FOLDER}.`)
+}
+
+function refuses(dir) {
+  try {
+    assertSafeTestFolder(dir)
+    return false
+  } catch {
+    return true
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Small helpers
+// ---------------------------------------------------------------------------
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer()
+    server.unref()
+    server.on("error", reject)
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address()
+      const port = typeof address === "object" && address !== null ? address.port : null
+      server.close(() => (port && !REAL_PORTS.has(port) ? resolve(port) : reject(new Error(`no usable free port (${port})`))))
+    })
+  })
+}
+
+function waitForOutput(child, needle, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    let buffer = ""
+    const onData = (chunk) => {
+      buffer += chunk.toString()
+      if (buffer.includes(needle)) {
+        cleanup()
+        resolve(buffer)
+      }
+    }
+    const timer = setTimeout(() => {
+      cleanup()
+      reject(new Error(`Timed out after ${timeoutMs} ms waiting for "${needle}". Output so far:\n${buffer}`))
+    }, timeoutMs)
+    function cleanup() {
+      clearTimeout(timer)
+      child.stdout.off("data", onData)
+    }
+    child.stdout.on("data", onData)
+  })
+}
+
+async function stopChild(child) {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return
+  child.kill("SIGTERM")
+  await Promise.race([new Promise((resolve) => child.once("exit", resolve)), sleep(5000)])
+  if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL")
+}
+
+async function waitUntil(check, timeoutMs = TIMEOUT_MS) {
+  const end = Date.now() + timeoutMs
+  while (Date.now() < end) {
+    const value = await check()
+    if (value) return value
+    await sleep(150)
+  }
+  return null
+}
+
+function runBuildStep(label, command, commandArgs) {
+  console.log(`Building: ${label}...`)
+  const result = spawnSync(command, commandArgs, { cwd: REPO_ROOT, stdio: "inherit" })
+  if (result.status !== 0) throw new Error(`Build step failed: ${label} (exit code ${result.status})`)
+}
+
+function testKeyStoreArgs() {
+  return process.platform === "darwin" ? ["--use-mock-keychain"] : process.platform === "linux" ? ["--password-store=basic"] : []
+}
+
+function readExtraElectronArgs() {
+  return (process.env["X_EDITOR_VERIFY_ELECTRON_ARGS"] ?? "").split(/\s+/).filter((arg) => arg.length > 0)
+}
+
+const sha256 = (data) => createHash("sha256").update(data).digest("hex")
+const readText = (file) => readFile(file, "utf-8").catch(() => null)
+const readBytes = (file) => readFile(file).catch(() => null)
+const sameBytes = (a, b) => a !== null && b !== null && Buffer.compare(a, b) === 0
+
+// A real PNG of one color, `width` by `height` pixels.
+function makePng(width, height, [red, green, blue]) {
+  const chunk = (type, data) => {
+    const head = Buffer.alloc(4)
+    head.writeUInt32BE(data.length)
+    const body = Buffer.concat([Buffer.from(type, "ascii"), data])
+    const tail = Buffer.alloc(4)
+    tail.writeUInt32BE(crc32(body) >>> 0)
+    return Buffer.concat([head, body, tail])
+  }
+  const header = Buffer.alloc(13)
+  header.writeUInt32BE(width, 0)
+  header.writeUInt32BE(height, 4)
+  header[8] = 8
+  header[9] = 2
+  const row = Buffer.alloc(1 + width * 3)
+  for (let x = 0; x < width; x += 1) {
+    row[1 + x * 3] = red
+    row[2 + x * 3] = green
+    row[3 + x * 3] = blue
+  }
+  const raw = Buffer.concat(Array.from({ length: height }, () => row))
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", header), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))])
+}
+
+// ---------------------------------------------------------------------------
+// Page helpers
+// ---------------------------------------------------------------------------
+
+const roomOf = (page) => page.evaluate(() => new URL(location.href).searchParams.get("room"))
+const rowOfId = (page, id) => page.locator(`.x-sidebar-item[data-document-id="${id}"]`)
+
+async function openDocument(page, id) {
+  if ((await roomOf(page)) === id) return
+  await rowOfId(page, id).locator(".x-sidebar-item-title").click()
+  await page.waitForFunction((want) => new URL(location.href).searchParams.get("room") === want, id, { timeout: TIMEOUT_MS })
+  await page.locator("#editor-root .milkdown").first().waitFor({ timeout: TIMEOUT_MS })
+}
+
+async function newTitledDocument(page, title, body) {
+  const before = await roomOf(page)
+  await page.getByRole("button", { name: "New document", exact: true }).click()
+  await page.waitForFunction((previous) => new URL(location.href).searchParams.get("room") !== previous, before, { timeout: TIMEOUT_MS })
+  await page.locator("#editor-root .milkdown").first().waitFor({ timeout: TIMEOUT_MS })
+  await page.locator(".x-title-input").fill(title)
+  await page.locator(".x-title-input").press("Enter")
+  if (body !== "") await page.keyboard.type(body)
+  return roomOf(page)
+}
+
+// A new empty paragraph at the end of the document.
+async function newParagraphAtEnd(page) {
+  await page.locator("#editor-root .ProseMirror").first().click()
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End")
+  await page.keyboard.press("Enter")
+}
+
+// The text of Export Markdown (Mod+s) of the open document. The download
+// link and its Blob are caught, so no save dialog opens.
+async function captureExport(page) {
+  await page.evaluate(() => {
+    window.__xVerifyExport = null
+    window.__xVerifyOriginals = { createObjectURL: URL.createObjectURL, click: HTMLAnchorElement.prototype.click }
+    const original = URL.createObjectURL.bind(URL)
+    URL.createObjectURL = (blob) => {
+      void blob.text().then((text) => (window.__xVerifyExport = text))
+      return original(blob)
+    }
+    const click = HTMLAnchorElement.prototype.click
+    HTMLAnchorElement.prototype.click = function () {
+      if (this.hasAttribute("download")) return
+      click.call(this)
+    }
+  })
+  await page.locator("#editor-root .milkdown [contenteditable='true']").first().click()
+  await page.keyboard.press(`${MOD}+s`)
+  const text = await waitUntil(() => page.evaluate(() => window.__xVerifyExport), 5000)
+  await page.evaluate(() => {
+    URL.createObjectURL = window.__xVerifyOriginals.createObjectURL
+    HTMLAnchorElement.prototype.click = window.__xVerifyOriginals.click
+  })
+  return text ?? ""
+}
+
+// Drops real files on the last paragraph of the open document. WHY an
+// `<input type=file>`: its `File` objects are backed by real paths, so
+// `webUtils.getPathForFile` of the preload works on them.
+async function dropFiles(page, filePaths) {
+  await page.evaluate(() => {
+    document.getElementById("x-verify-drop-input")?.remove()
+    const input = document.createElement("input")
+    input.type = "file"
+    input.multiple = true
+    input.id = "x-verify-drop-input"
+    input.style.display = "none"
+    document.body.append(input)
+  })
+  await page.setInputFiles("#x-verify-drop-input", filePaths)
+  await page.evaluate(() => {
+    const input = document.getElementById("x-verify-drop-input")
+    const transfer = new DataTransfer()
+    for (const file of Array.from(input.files ?? [])) transfer.items.add(file)
+    const blocks = Array.from(document.querySelectorAll("#editor-root .ProseMirror > p"))
+    const last = blocks[blocks.length - 1]
+    const rect = last.getBoundingClientRect()
+    last.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: transfer, clientX: rect.right - 6, clientY: rect.top + rect.height / 2 }))
+    input.remove()
+  })
+}
+
+const alertText = (page) => page.evaluate(() => document.querySelector(".x-app-alert-text")?.textContent ?? null)
+const dismissAlert = (page) => page.locator(".x-app-alert-dismiss").click({ timeout: 1500 }).catch(() => {})
+
+// The facts of every image in the open document.
+function imageFacts(page) {
+  return page.evaluate(() =>
+    Array.from(document.querySelectorAll("#editor-root .x-image")).map((element) => {
+      const picture = element.querySelector(".x-image-picture")
+      const line = element.querySelector(".x-image-hidden")
+      const shown = (node) => node instanceof HTMLElement && !node.hidden && node.getClientRects().length > 0
+      return {
+        src: element.getAttribute("data-image-src"),
+        pictureShown: shown(picture),
+        naturalWidth: picture?.naturalWidth ?? 0,
+        renderedWidth: Math.round(picture?.getBoundingClientRect().width ?? 0),
+        styleWidth: picture?.style.width ?? "",
+        lineShown: shown(line),
+        lineText: line?.textContent ?? "",
+      }
+    }),
+  )
+}
+
+async function connectToHub(page, hubUrl) {
+  await page.locator(".x-connection-toggle").click()
+  await page.locator(".x-connection-input").fill(hubUrl)
+  await page.getByRole("button", { name: "Connect", exact: true }).click()
+  const synced = await page
+    .waitForFunction(() => document.querySelector(".x-connection-label")?.textContent === "Synced", null, { timeout: TIMEOUT_MS })
+    .then(
+      () => true,
+      () => false,
+    )
+  if (await page.locator(".x-settings-backdrop").isVisible()) await page.locator(".x-settings-close").click()
+  return synced
+}
+
+const openedPaths = (app) => app.evaluate(() => globalThis.__xEditorOpenedPaths ?? [])
+
+// The View menu item "Show images" of the native menu.
+const showImagesMenu = (app) =>
+  app.evaluate(({ Menu }) => {
+    const menu = Menu.getApplicationMenu()
+    const view = menu?.items.find((item) => item.label === "View")
+    const item = menu?.getMenuItemById("show-images") ?? null
+    return { inViewMenu: Boolean(view?.submenu?.items.some((entry) => entry.id === "show-images")), checked: item?.checked ?? null, label: item?.label ?? null }
+  })
+
+const clickShowImagesMenu = (app) =>
+  app.evaluate(({ Menu }) => {
+    Menu.getApplicationMenu()?.getMenuItemById("show-images")?.click()
+  })
+
+// The text of the Source mode of the open document.
+async function sourceText(page) {
+  await page.locator('.x-view-switch-option[data-mode="source"]').click()
+  await page.locator(".x-source .cm-content").waitFor({ state: "visible", timeout: 5000 })
+  await sleep(400)
+  const text = await page.evaluate(() => {
+    const content = document.querySelector(".x-source .cm-content")
+    const view = content?.cmTile?.root?.view ?? content?.cmView?.rootView?.view ?? null
+    return view ? view.state.doc.toString() : (content?.innerText ?? "")
+  })
+  await page.locator('.x-view-switch-option[data-mode="editor"]').click()
+  await page.locator("#editor-root .milkdown").first().waitFor({ state: "visible", timeout: 5000 })
+  return text
+}
+
+// ---------------------------------------------------------------------------
+// The checks
+// ---------------------------------------------------------------------------
+
+async function main() {
+  const rows = []
+  const add = (label, passed, evidence) => {
+    rows.push({ label, passed })
+    console.log(`${passed ? "PASS" : "FAIL"} ${label}`)
+    console.log(`     ${evidence}`)
+  }
+  if (process.env["X_EDITOR_DRIVE"] === "1") throw new Error("Refused: X_EDITOR_DRIVE=1. Run with `env -u X_EDITOR_DRIVE`.")
+  const realFolderBefore = existsSync(REAL_FOLDER)
+
+  // Guard rows. They run before any app starts.
+  add(
+    "Guard: the script refuses a missing folder variable, the real ~/Documents/x-editor, and a folder inside it",
+    refuses("") && refuses(undefined) && refuses(REAL_FOLDER) && refuses(path.join(REAL_FOLDER, "sub")) && !refuses(path.join(os.tmpdir(), "x-editor-verify-drop-guard")),
+    `empty=${refuses("")}, real=${refuses(REAL_FOLDER)}, inside=${refuses(path.join(REAL_FOLDER, "sub"))}, temp=${!refuses(path.join(os.tmpdir(), "x-editor-verify-drop-guard"))}`,
+  )
+
+  if (!skipBuild) {
+    runBuildStep("editor bundle", "pnpm", ["--filter", "@x-editor/editor", "build"])
+    runBuildStep("desktop main/preload", "pnpm", ["--filter", "@x-editor/desktop", "build"])
+  }
+  const electronPath = createRequire(path.join(DESKTOP_DIR, "package.json"))("electron")
+
+  const work = await mkdtemp(path.join(os.tmpdir(), "x-editor-verify-drop-"))
+  const rootA = path.join(work, "mac-a", "x-editor")
+  const rootB = path.join(work, "mac-b", "x-editor")
+  const profileA = path.join(work, "mac-a", "profile")
+  const profileB = path.join(work, "mac-b", "profile")
+  const hubDataDir = path.join(work, "hub-data")
+  const filesDir = path.join(work, "files")
+  const filesDir2 = path.join(work, "files-2")
+  // WHY outside `work`: the run removes `work` at the end.
+  const shotDir = OUT_DIR ?? path.join(os.tmpdir(), "x-editor-verify-drop-shots")
+  assertSafeTestFolder(rootA)
+  assertSafeTestFolder(rootB)
+  await Promise.all([mkdir(profileA, { recursive: true }), mkdir(profileB, { recursive: true }), mkdir(hubDataDir), mkdir(filesDir), mkdir(filesDir2), mkdir(shotDir, { recursive: true })])
+  console.log(`Test folders ${rootA} and ${rootB}, screenshots ${shotDir}`)
+
+  let hub = null
+  let appA = null
+  let appB = null
+  const consoleErrors = []
+  try {
+    const hubPort = await freePort()
+    hub = spawn(process.execPath, HUB_ARGS, {
+      cwd: HUB_DIR,
+      env: { ...process.env, X_EDITOR_HUB_PORT: String(hubPort), X_EDITOR_HUB_DATA_DIR: hubDataDir, X_EDITOR_DRIVE: "0" },
+      stdio: ["ignore", "pipe", "pipe"],
+    })
+    await waitForOutput(hub, "x-editor hub is running", 10000)
+    const hubUrl = `ws://127.0.0.1:${hubPort}`
+    const hubHttp = `http://127.0.0.1:${hubPort}`
+
+    const launchApp = async (name, userDataDir, root) => {
+      const inProcessHubPort = await freePort()
+      const webAppPort = await freePort()
+      const app = await _electron.launch({
+        executablePath: electronPath,
+        args: [".", `--user-data-dir=${userDataDir}`, ...testKeyStoreArgs(), ...readExtraElectronArgs()],
+        cwd: DESKTOP_DIR,
+        // Unit 34F: `backgroundEnv` adds the test switch. The app has no Dock
+        // icon and shows its windows without the focus of the user.
+        env: backgroundEnv({
+          ...process.env,
+          X_EDITOR_DRIVE: "0",
+          X_EDITOR_TEST_SAFE_STORAGE: "1",
+          X_EDITOR_TEST_CONTEXT_MENU: "1",
+          X_EDITOR_TEST_OPEN_STUB: "1",
+          X_EDITOR_HUB_PORT: String(inProcessHubPort),
+          X_EDITOR_HUB_DATA_DIR: path.join(work, `in-process-hub-${name}`),
+          X_EDITOR_WEBAPP_PORT: String(webAppPort),
+          X_EDITOR_WEBAPP_TLS_DIR: path.join(work, `ipad-tls-${name}`),
+          X_EDITOR_TEST_FOLDER_DIR: root,
+        }),
+      })
+      const page = await app.firstWindow()
+      page.on("console", (message) => {
+        if (message.type() === "error") consoleErrors.push(`${name}: ${message.text()}`)
+      })
+      page.on("pageerror", (error) => consoleErrors.push(`${name}: ${String(error)}`))
+      await page.waitForSelector("#editor-root .milkdown", { timeout: TIMEOUT_MS })
+      await page.locator(".x-app-alert-dismiss").click({ timeout: 1500 }).catch(() => {})
+      return { app, page }
+    }
+
+    const a = await launchApp("a", profileA, rootA)
+    appA = a.app
+    const pageA = a.page
+    const syncedA = await connectToHub(pageA, hubUrl)
+
+    // ---- Image drop (A) ----------------------------------------------
+    const pngRed = makePng(200, 120, [200, 40, 40])
+    const photoFile = path.join(filesDir, "photo.png")
+    await writeFile(photoFile, pngRed)
+    const dropId = await newTitledDocument(pageA, "Drop", "")
+    await dropFiles(pageA, [photoFile])
+    const imageDir = path.join(rootA, "images")
+    const copied = await waitUntil(async () => (sameBytes(await readBytes(path.join(imageDir, "photo.png")), pngRed) ? true : null), 10000)
+    const dropFile = path.join(rootA, "Drop.md")
+    const firstMarkdown = await waitUntil(async () => ((await readText(dropFile)) ?? "").includes("![photo](images/photo.png)") ? await readText(dropFile) : null, 12000)
+    await pageA.locator("#editor-root .x-image-picture").first().waitFor({ timeout: 5000 }).catch(() => {})
+    await sleep(600)
+    const factsA = await imageFacts(pageA)
+    add(
+      "Image drop: the file is copied to <sync folder>/images/photo.png with the same bytes, the document file holds ![photo](images/photo.png), and the picture loads in the page",
+      syncedA && copied !== null && firstMarkdown !== null && factsA.length === 1 && factsA[0].naturalWidth === 200 && factsA[0].pictureShown,
+      `synced=${syncedA}, bytes equal=${copied !== null}, Drop.md ${JSON.stringify(firstMarkdown)}, images in page ${JSON.stringify(factsA)}`,
+    )
+    if (OUT_DIR) await pageA.screenshot({ path: path.join(shotDir, "01-dropped-image.png") })
+
+    // ---- The images folder is not a group ----------------------------
+    const sidebarNames = await pageA.evaluate(() => Array.from(document.querySelectorAll("#sidebar-root .x-sidebar-section-name")).map((node) => node.textContent?.trim() ?? ""))
+    const imagesRows = await pageA.evaluate(() => Array.from(document.querySelectorAll("#sidebar-root .x-sidebar-item-title")).map((node) => node.textContent?.trim() ?? ""))
+    add(
+      "Images folder: images/ is not a group, it adds no sidebar section and no row",
+      !sidebarNames.some((name) => name.toLowerCase().includes("images")) && !imagesRows.some((title) => title.toLowerCase().includes("images")) && existsSync(imageDir),
+      `sections ${JSON.stringify(sidebarNames)}, rows ${JSON.stringify(imagesRows)}`,
+    )
+
+    // ---- The hub copy -------------------------------------------------
+    const hubCopy = await waitUntil(async () => {
+      const response = await fetch(`${hubHttp}/images/photo.png`).catch(() => null)
+      if (!response || response.status !== 200) return null
+      return Buffer.from(await response.arrayBuffer())
+    }, 10000)
+    const hubStored = await readBytes(path.join(hubDataDir, "images", "photo.png"))
+    add(
+      "Hub copy: the hub serves /images/photo.png with the same bytes and keeps it in its data folder, not in the repo",
+      sameBytes(hubCopy, pngRed) && sameBytes(hubStored, pngRed),
+      `GET bytes=${hubCopy?.length ?? "none"}, stored=${hubStored?.length ?? "none"}`,
+    )
+
+    // ---- The second Mac (B) ------------------------------------------
+    const b = await launchApp("b", profileB, rootB)
+    appB = b.app
+    const pageB = b.page
+    const syncedB = await connectToHub(pageB, hubUrl)
+    const copiedB = await waitUntil(async () => (sameBytes(await readBytes(path.join(rootB, "images", "photo.png")), pngRed) ? true : null), 30000)
+    const dropFileB = path.join(rootB, "Drop.md")
+    const textB = await waitUntil(async () => ((await readText(dropFileB)) ?? "").includes("![photo](images/photo.png)") ? await readText(dropFileB) : null, 30000)
+    await openDocument(pageB, dropId).catch(() => {})
+    await sleep(800)
+    const factsB = await imageFacts(pageB)
+    add(
+      "Second Mac: a second app with its own profile and folder on the same hub writes images/photo.png with the same bytes, gets the file text, and shows the picture",
+      syncedB && copiedB !== null && textB !== null && factsB.length === 1 && factsB[0].naturalWidth === 200 && factsB[0].pictureShown,
+      `synced=${syncedB}, bytes equal=${copiedB !== null}, Drop.md ${JSON.stringify(textB)}, images in page ${JSON.stringify(factsB)}`,
+    )
+    if (OUT_DIR) await pageB.screenshot({ path: path.join(shotDir, "02-second-mac-image.png") })
+
+    // ---- A name clash ------------------------------------------------
+    const pngBlue = makePng(160, 90, [40, 60, 200])
+    const photoClash = path.join(filesDir2, "photo.png")
+    await writeFile(photoClash, pngBlue)
+    await newParagraphAtEnd(pageA)
+    await dropFiles(pageA, [photoClash])
+    const clashCopied = await waitUntil(async () => (sameBytes(await readBytes(path.join(imageDir, "photo 2.png")), pngBlue) ? true : null), 10000)
+    const clashText = await waitUntil(async () => ((await readText(dropFile)) ?? "").includes("](images/photo%202.png)") ? await readText(dropFile) : null, 12000)
+    const keptFirst = sameBytes(await readBytes(path.join(imageDir, "photo.png")), pngRed)
+    add(
+      'Name clash: a second image named photo.png becomes images/photo 2.png, the first image stays, and the Markdown path is encoded',
+      clashCopied !== null && clashText !== null && keptFirst,
+      `photo 2.png equal=${clashCopied !== null}, first kept=${keptFirst}, Drop.md ${JSON.stringify(clashText)}`,
+    )
+
+    // ---- Too big ------------------------------------------------------
+    const bigFile = path.join(filesDir, "big.png")
+    await writeFile(bigFile, Buffer.alloc(21 * 1024 * 1024, 1))
+    await dismissAlert(pageA)
+    await newParagraphAtEnd(pageA)
+    const imagesBefore = (await imageFacts(pageA)).length
+    await dropFiles(pageA, [bigFile])
+    const bigMessage = await waitUntil(() => alertText(pageA), 8000)
+    await sleep(500)
+    add(
+      "Size cap: an image over 20 MB shows a clear message, inserts nothing, and writes no file",
+      bigMessage === "The image is larger than 20 MB. Nothing was inserted." && (await imageFacts(pageA)).length === imagesBefore && !existsSync(path.join(imageDir, "big.png")),
+      `message ${JSON.stringify(bigMessage)}, images ${imagesBefore} -> ${(await imageFacts(pageA)).length}, big.png in folder=${existsSync(path.join(imageDir, "big.png"))}`,
+    )
+    await dismissAlert(pageA)
+    await unlink(bigFile)
+
+    // ---- Resize -------------------------------------------------------
+    const image = pageA.locator("#editor-root .x-image").first()
+    await image.hover()
+    const handle = image.locator(".x-image-resize")
+    const handleBox = await handle.boundingBox()
+    if (!handleBox) throw new Error("the resize handle has no box")
+    const startX = handleBox.x + handleBox.width / 2
+    const startY = handleBox.y + handleBox.height / 2
+    await pageA.mouse.move(startX, startY)
+    await pageA.mouse.down()
+    await pageA.mouse.move(startX - 60, startY, { steps: 6 })
+    if (OUT_DIR) await pageA.screenshot({ path: path.join(shotDir, "03-resize-in-use.png") })
+    await pageA.mouse.up()
+    await sleep(500)
+    const resizedFacts = (await imageFacts(pageA))[0]
+    const width = Number.parseInt(resizedFacts?.styleWidth ?? "", 10)
+    const wantTag = `<img src="images/photo.png" alt="photo" width="${width}">`
+    const exportResized = await captureExport(pageA)
+    const resizedFile = await waitUntil(async () => ((await readText(dropFile)) ?? "").includes(wantTag) ? await readText(dropFile) : null, 12000)
+    const source = await sourceText(pageA)
+    add(
+      'Resize: a drag of the handle writes <img src="images/photo.png" alt="photo" width="N"> in Export Markdown, in the sync folder file, and in Source mode, and a second image keeps the plain form',
+      Number.isInteger(width) && width >= 100 && width < 200 && exportResized.includes(wantTag) && resizedFile !== null && source.includes(wantTag) && resizedFile.includes("](images/photo%202.png)") && resizedFile === exportResized,
+      `width=${width}, in export=${exportResized.includes(wantTag)}, in file=${resizedFile !== null}, in source=${source.includes(wantTag)}, file equals export=${resizedFile === exportResized}, file ${JSON.stringify(resizedFile)}`,
+    )
+
+    // ---- Reopen -------------------------------------------------------
+    await newTitledDocument(pageA, "Other", "Other body.")
+    await openDocument(pageA, dropId)
+    await sleep(600)
+    const reopened = (await imageFacts(pageA))[0]
+    add(
+      "Reopen: after a switch to another document and back, the image keeps its width",
+      reopened?.styleWidth === `${width}px` && reopened.renderedWidth === width,
+      `style width ${reopened?.styleWidth}, rendered ${reopened?.renderedWidth}, wanted ${width}`,
+    )
+
+    // ---- Outside edit of the width ------------------------------------
+    const edited = (resizedFile ?? "").replace(`width="${width}"`, 'width="150"')
+    await writeFile(dropFile, edited)
+    const outsideWidth = await waitUntil(async () => ((await imageFacts(pageA))[0]?.styleWidth === "150px" ? true : null), 15000)
+    add(
+      'Outside edit: a change of width="150" in the folder file comes back and sizes the image to 150 px',
+      outsideWidth !== null,
+      `style width ${(await imageFacts(pageA))[0]?.styleWidth}`,
+    )
+
+    // ---- Original size ------------------------------------------------
+    await pageA.locator("#editor-root .x-image").first().hover()
+    await pageA.locator("#editor-root .x-image-reset").first().click({ timeout: 5000 })
+    const plainAgain = await waitUntil(async () => {
+      const text = (await readText(dropFile)) ?? ""
+      return text.includes("![photo](images/photo.png)") && !text.includes("<img") ? text : null
+    }, 12000)
+    add(
+      'Original size: the button "Original size" brings back the plain ![photo](images/photo.png)',
+      plainAgain !== null,
+      `Drop.md ${JSON.stringify(await readText(dropFile))}`,
+    )
+
+    // ---- Hide one image ------------------------------------------------
+    const textBeforeHide = (await readText(dropFile)) ?? ""
+    await pageA.locator("#editor-root .x-image").first().hover()
+    await pageA.locator("#editor-root .x-image-hide").first().click({ timeout: 5000 })
+    await sleep(600)
+    const hiddenFacts = await imageFacts(pageA)
+    if (OUT_DIR) await pageA.screenshot({ path: path.join(shotDir, "04-hidden-image-line.png") })
+    await sleep(3500)
+    const textAfterHide = (await readText(dropFile)) ?? ""
+    const storedState = await pageA.evaluate(() => localStorage.getItem("x-editor.images-visibility"))
+    add(
+      'Hide image: one image shows the line "photo.png (hidden)", the other image stays, and the file text does not change',
+      hiddenFacts.length === 2 && hiddenFacts[0].lineShown && hiddenFacts[0].lineText === "photo.png (hidden)" && !hiddenFacts[0].pictureShown && hiddenFacts[1].pictureShown && textAfterHide === textBeforeHide,
+      `images ${JSON.stringify(hiddenFacts)}, file unchanged=${textAfterHide === textBeforeHide}, state ${storedState}`,
+    )
+    // The second Mac keeps its own state.
+    const factsBAfter = await imageFacts(pageB)
+    add("Hide image: the state is per Mac, the second app still shows its image", factsBAfter.every((entry) => entry.pictureShown && !entry.lineShown), `second app images ${JSON.stringify(factsBAfter)}`)
+    await pageA.locator("#editor-root .x-image-hidden").first().click()
+    await sleep(500)
+    const shownAgain = await imageFacts(pageA)
+    add("Hide image: a click on the line shows the image again", shownAgain.every((entry) => entry.pictureShown && !entry.lineShown), `images ${JSON.stringify(shownAgain)}`)
+
+    // ---- Show images: the View menu and the palette -------------------
+    const menuBefore = await showImagesMenu(appA)
+    await clickShowImagesMenu(appA)
+    await sleep(700)
+    const allHidden = await imageFacts(pageA)
+    const menuOff = await showImagesMenu(appA)
+    if (OUT_DIR) await pageA.screenshot({ path: path.join(shotDir, "05-show-images-off.png") })
+    await sleep(3500)
+    const textAfterOff = (await readText(dropFile)) ?? ""
+    await clickShowImagesMenu(appA)
+    await sleep(700)
+    const allShown = await imageFacts(pageA)
+    const menuOn = await showImagesMenu(appA)
+    add(
+      'View menu: "Show images" is in the View menu, checked at the start. Off hides every image as a line, on shows them again, and the file text stays the same',
+      menuBefore.inViewMenu && menuBefore.checked === true && menuBefore.label === "Show images" && menuOff.checked === false && menuOn.checked === true &&
+        allHidden.length === 2 && allHidden.every((entry) => entry.lineShown && !entry.pictureShown) && allShown.every((entry) => entry.pictureShown && !entry.lineShown) && textAfterOff === textBeforeHide,
+      `menu ${JSON.stringify([menuBefore, menuOff, menuOn])}, hidden lines ${JSON.stringify(allHidden.map((entry) => entry.lineText))}, file unchanged=${textAfterOff === textBeforeHide}`,
+    )
+    await pageA.keyboard.press(`${MOD}+p`)
+    await pageA.locator(".x-palette-input").waitFor({ state: "visible", timeout: 5000 })
+    await pageA.locator(".x-palette-input").fill("Show images")
+    await sleep(400)
+    if (OUT_DIR) await pageA.screenshot({ path: path.join(shotDir, "06-palette-show-images.png") })
+    await pageA.keyboard.press("Enter")
+    await sleep(700)
+    const paletteOff = await imageFacts(pageA)
+    await pageA.keyboard.press(`${MOD}+p`)
+    await pageA.locator(".x-palette-input").waitFor({ state: "visible", timeout: 5000 })
+    await pageA.locator(".x-palette-input").fill("Show images")
+    await sleep(400)
+    await pageA.keyboard.press("Enter")
+    await sleep(700)
+    const paletteOn = await imageFacts(pageA)
+    add(
+      'Palette: the command "Show images" turns all images off and on, and the menu item follows',
+      paletteOff.every((entry) => entry.lineShown) && paletteOn.every((entry) => entry.pictureShown) && (await showImagesMenu(appA)).checked === true,
+      `off ${JSON.stringify(paletteOff.map((entry) => entry.lineShown))}, on ${JSON.stringify(paletteOn.map((entry) => entry.pictureShown))}`,
+    )
+
+    // ---- A dropped file that is not an image --------------------------
+    const pdfFile = path.join(filesDir, "Report Q1 (final).pdf")
+    await writeFile(pdfFile, "%PDF-1.4 test\n")
+    const realPdf = await realpath(pdfFile)
+    await newParagraphAtEnd(pageA)
+    await dropFiles(pageA, [pdfFile])
+    const linkText = await waitUntil(async () => {
+      const text = (await readText(dropFile)) ?? ""
+      return text.includes("[Report Q1 (final).pdf](") ? text : null
+    }, 12000)
+    const hrefMatch = /\[Report Q1 \(final\)\.pdf\]\(([^)\s]+)\)/.exec(linkText ?? "")
+    const hrefPath = hrefMatch ? hrefMatch[1].split("/").map((part) => decodeURIComponent(part)).join("/") : null
+    const linkCopies = (await readdir(rootA)).filter((name) => name.includes("Report"))
+    add(
+      "File link: a dropped PDF becomes [Report Q1 (final).pdf](/absolute/path), the path round-trips with spaces and brackets encoded, and nothing is copied",
+      hrefPath !== null && (hrefPath === pdfFile || hrefPath === realPdf) && hrefMatch[1].includes("%20") && linkCopies.length === 0,
+      `link ${JSON.stringify(hrefMatch?.[0] ?? null)}, decoded ${hrefPath}, copies in folder ${JSON.stringify(linkCopies)}`,
+    )
+    const link = pageA.locator("#editor-root a.x-file-link", { hasText: "Report Q1 (final).pdf" }).first()
+    const linkTitle = await link.getAttribute("title")
+    add(
+      "File link: hover shows the full path as the tooltip of the link",
+      linkTitle !== null && (linkTitle.startsWith(`${pdfFile}\n`) || linkTitle.startsWith(`${realPdf}\n`)),
+      `title ${JSON.stringify(linkTitle)}`,
+    )
+    await link.hover()
+    await sleep(500)
+    if (OUT_DIR) await pageA.screenshot({ path: path.join(shotDir, "07-file-link-hover.png") })
+
+    // A plain click opens nothing. Cmd+click opens the file.
+    await link.click()
+    await sleep(500)
+    const afterPlain = await openedPaths(appA)
+    await link.click({ modifiers: [MOD] })
+    const opened = await waitUntil(async () => ((await openedPaths(appA)).length > 0 ? await openedPaths(appA) : null), 5000)
+    add(
+      "Open: a plain click on the link opens nothing, and Cmd+click (Ctrl+click on Ubuntu) asks the default app to open the real path",
+      afterPlain.length === 0 && opened !== null && opened.length === 1 && opened[0] === realPdf,
+      `after plain click ${JSON.stringify(afterPlain)}, after Cmd+click ${JSON.stringify(opened)}, wanted ${realPdf}`,
+    )
+
+    // The second Mac gets the same link text through the hub.
+    const linkOnB = await waitUntil(async () => (((await readText(dropFileB)) ?? "").includes("[Report Q1 (final).pdf](") ? true : null), 30000)
+    add("File link: the second Mac gets the link text through the hub", linkOnB !== null, `Drop.md on the second Mac has the link=${linkOnB !== null}`)
+
+    // A path that is not on this machine.
+    const goneFile = path.join(filesDir, "gone.txt")
+    await writeFile(goneFile, "gone\n")
+    await newParagraphAtEnd(pageA)
+    await dropFiles(pageA, [goneFile])
+    const goneLink = pageA.locator("#editor-root a.x-file-link", { hasText: "gone.txt" }).first()
+    await goneLink.waitFor({ timeout: 8000 })
+    await unlink(goneFile)
+    await dismissAlert(pageA)
+    const before = (await openedPaths(appA)).length
+    await goneLink.click({ modifiers: [MOD] })
+    const goneMessage = await waitUntil(() => alertText(pageA), 5000)
+    add(
+      'Missing path: Cmd+click on a link to a file that does not exist shows "This file is not on this machine." and opens nothing',
+      goneMessage === "This file is not on this machine." && (await openedPaths(appA)).length === before,
+      `message ${JSON.stringify(goneMessage)}, open calls ${before} -> ${(await openedPaths(appA)).length}`,
+    )
+    await dismissAlert(pageA)
+
+    // A program or script is never opened.
+    const scriptFile = path.join(filesDir, "run-me.sh")
+    const commandFile = path.join(filesDir, "Tool.command")
+    for (const file of [scriptFile, commandFile]) {
+      await writeFile(file, "#!/bin/sh\necho hi\n")
+      await chmod(file, 0o755)
+    }
+    await newParagraphAtEnd(pageA)
+    await dropFiles(pageA, [scriptFile])
+    await newParagraphAtEnd(pageA)
+    await dropFiles(pageA, [commandFile])
+    const scriptLink = pageA.locator("#editor-root a.x-file-link", { hasText: "run-me.sh" }).first()
+    const commandLink = pageA.locator("#editor-root a.x-file-link", { hasText: "Tool.command" }).first()
+    await scriptLink.waitFor({ timeout: 8000 })
+    await commandLink.waitFor({ timeout: 8000 })
+    const countBefore = (await openedPaths(appA)).length
+    await scriptLink.click({ modifiers: [MOD] })
+    const scriptMessage = await waitUntil(() => alertText(pageA), 5000)
+    await dismissAlert(pageA)
+    await commandLink.click({ modifiers: [MOD] })
+    const commandMessage = await waitUntil(() => alertText(pageA), 5000)
+    const wantProgram = "x-editor does not open programs or scripts. Open the file in Finder or the file manager."
+    add(
+      "Program refusal: Cmd+click on a .sh script and on a .command file shows a message and opens nothing",
+      scriptMessage === wantProgram && commandMessage === wantProgram && (await openedPaths(appA)).length === countBefore,
+      `messages ${JSON.stringify([scriptMessage, commandMessage])}, open calls ${countBefore} -> ${(await openedPaths(appA)).length}`,
+    )
+    await dismissAlert(pageA)
+
+    // ---- Screenshots in two themes ------------------------------------
+    if (OUT_DIR) {
+      const themeSelect = pageA.locator('.x-toolbar-select[aria-label="Document theme"]')
+      for (const [theme, name] of [["default", "08-light.png"], ["solarized-dark", "09-dark.png"]]) {
+        await themeSelect.selectOption(theme)
+        await sleep(500)
+        await pageA.screenshot({ path: path.join(shotDir, name) })
+      }
+      await themeSelect.selectOption("default")
+    }
+
+    add("No page errors: the console of both apps shows no error", consoleErrors.length === 0, `errors ${JSON.stringify(consoleErrors.slice(0, 5))}`)
+  } catch (error) {
+    add("No FATAL error", false, error instanceof Error ? (error.stack ?? error.message) : String(error))
+  } finally {
+    if (appA) await appA.close().catch(() => {})
+    if (appB) await appB.close().catch(() => {})
+    await stopChild(hub)
+    const realFolderAfter = existsSync(REAL_FOLDER)
+    add(`Safety: the real ${REAL_FOLDER} is untouched by this run`, realFolderBefore || !realFolderAfter, `before=${realFolderBefore}, after=${realFolderAfter}`)
+    await rm(work, { recursive: true, force: true }).catch(() => {})
+  }
+
+  const passed = rows.filter((row) => row.passed).length
+  const failed = rows.length - passed
+  console.log(`RESULT: ${passed} passed, ${failed} failed`)
+  process.exitCode = failed > 0 ? 1 : 0
+}
+
+await main()

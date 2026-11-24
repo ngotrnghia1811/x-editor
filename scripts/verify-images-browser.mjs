@@ -1,0 +1,602 @@
+#!/usr/bin/env node
+// Unit 35A: a real browser check of the images in the plain web build and in
+// the iPad web app, with no Electron. It builds the hub and the editor, and
+// starts in this process, on free ports, never 17017 or 17018:
+// - a test hub (`packages/hub/dist`) with Drive off, a temp data folder, and
+//   its TLS listener with a test certificate from openssl
+//   (`lib/test-tls.mjs`) for the iPad web app,
+// - `vite preview` of the editor on a loopback origin for Chromium.
+// The image file reaches the hub with a PUT of this script, as the desktop
+// app does it. The web build has no folder, so the picture must come from
+// the hub route `/images/<name>`.
+// Chromium rows: the picture from the hub route, the plain form and the
+// `<img width>` form, a resize by drag and by key, Export Markdown and the
+// Markdown source, Hide image, the palette command Show images, no desktop
+// bridge (a dropped image file inserts nothing, Cmd+click on a file link
+// shows the desktop-only message), no Opened section, an old Crepe image
+// block that still loads, and the origin rules of the hub routes.
+// WebKit rows, iPad Pro 11 profile over https: the picture from the https
+// hub route, a tap that shows the handle, a resize by key, Hide image by tap,
+// Show images from the palette, no Opened section, and a tap on a file link.
+//
+// WHY `ignoreHTTPSErrors` in WebKit: the same reason as
+// `verify-ipad-browser.mjs`. Playwright WebKit on macOS trusts the system
+// trust store only, and the test CA stays out of it.
+//
+// Usage: node scripts/verify-images-browser.mjs [--skip-build] [--out <dir>]
+// Prints one line per check and a RESULT line. Exit code 1 on a failure.
+import { spawn, spawnSync } from "node:child_process"
+import { mkdir, mkdtemp, rm } from "node:fs/promises"
+import { createRequire } from "node:module"
+import net from "node:net"
+import os from "node:os"
+import path from "node:path"
+import { fileURLToPath, pathToFileURL } from "node:url"
+import { crc32, deflateSync } from "node:zlib"
+import { chromium, devices, webkit } from "playwright"
+import { createRemoteDocuments, editRoom } from "./lib/remote-documents.mjs"
+import { createTestTls } from "./lib/test-tls.mjs"
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const REPO_ROOT = path.resolve(__dirname, "..")
+const EDITOR_DIR = path.join(REPO_ROOT, "packages/editor")
+const HUB_DIR = path.join(REPO_ROOT, "packages/hub")
+const TIMEOUT_MS = 20000
+const REAL_PORTS = new Set([17017, 17018])
+const DEVICE = "iPad Pro 11"
+const MOD = process.platform === "darwin" ? "Meta" : "Control"
+const DESKTOP_ONLY_MESSAGE = "A link to a file opens in the x-editor desktop app only."
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const hubRequire = createRequire(path.join(HUB_DIR, "package.json"))
+await import(pathToFileURL(hubRequire.resolve("yjs")).href)
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer()
+    server.unref()
+    server.on("error", reject)
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address()
+      const port = typeof address === "object" && address !== null ? address.port : null
+      server.close(() => (port && !REAL_PORTS.has(port) ? resolve(port) : reject(new Error(`no usable free port (${port})`))))
+    })
+  })
+}
+
+function waitForOutput(child, pattern, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    let buffer = ""
+    const onData = (chunk) => {
+      buffer += chunk.toString()
+      if (pattern.test(buffer)) {
+        cleanup()
+        resolve(buffer)
+      }
+    }
+    const timer = setTimeout(() => {
+      cleanup()
+      reject(new Error(`Timed out waiting for ${pattern}. Output so far:\n${buffer}`))
+    }, timeoutMs)
+    function cleanup() {
+      clearTimeout(timer)
+      child.stdout.off("data", onData)
+      child.stderr.off("data", onData)
+    }
+    child.stdout.on("data", onData)
+    child.stderr.on("data", onData)
+  })
+}
+
+async function stop(child) {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return
+  child.kill("SIGTERM")
+  await Promise.race([new Promise((resolve) => child.once("exit", resolve)), sleep(5000)])
+  if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL")
+}
+
+async function waitUntil(check, timeoutMs = TIMEOUT_MS) {
+  const end = Date.now() + timeoutMs
+  while (Date.now() < end) {
+    const value = await check()
+    if (value) return value
+    await sleep(150)
+  }
+  return null
+}
+
+// A real PNG of one color, `width` by `height` pixels.
+function makePng(width, height, [red, green, blue]) {
+  const chunk = (type, data) => {
+    const head = Buffer.alloc(4)
+    head.writeUInt32BE(data.length)
+    const body = Buffer.concat([Buffer.from(type, "ascii"), data])
+    const tail = Buffer.alloc(4)
+    tail.writeUInt32BE(crc32(body) >>> 0)
+    return Buffer.concat([head, body, tail])
+  }
+  const header = Buffer.alloc(13)
+  header.writeUInt32BE(width, 0)
+  header.writeUInt32BE(height, 4)
+  header[8] = 8
+  header[9] = 2
+  const row = Buffer.alloc(1 + width * 3)
+  for (let x = 0; x < width; x += 1) {
+    row[1 + x * 3] = red
+    row[2 + x * 3] = green
+    row[3 + x * 3] = blue
+  }
+  const raw = Buffer.concat(Array.from({ length: height }, () => row))
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", header), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))])
+}
+
+const roomOf = (page) => page.evaluate(() => new URL(location.href).searchParams.get("room"))
+const editor = (page) => page.locator("#editor-root .milkdown .ProseMirror").first()
+
+async function connectPage(page, hubUrl) {
+  await page.locator(".x-connection-toggle").click()
+  await page.locator(".x-connection-input").fill(hubUrl)
+  await page.getByRole("button", { name: "Connect", exact: true }).click()
+  const synced = await page
+    .waitForFunction(() => document.querySelector(".x-connection-label")?.textContent === "Synced", null, { timeout: TIMEOUT_MS })
+    .then(
+      () => true,
+      () => false,
+    )
+  await page.keyboard.press("Escape")
+  return synced
+}
+
+async function newDocument(page, title) {
+  const before = await roomOf(page)
+  await page.getByRole("button", { name: "New document", exact: true }).click()
+  await page.waitForFunction((previous) => new URL(location.href).searchParams.get("room") !== previous, before, { timeout: TIMEOUT_MS })
+  await editor(page).waitFor({ timeout: TIMEOUT_MS })
+  await page.locator(".x-title-input").fill(title)
+  await page.locator(".x-title-input").press("Enter")
+  return roomOf(page)
+}
+
+async function openRoom(page, room, { tap = false } = {}) {
+  const title = page.locator(`.x-sidebar-item[data-document-id="${room}"] .x-sidebar-item-title`).first()
+  await title.waitFor({ timeout: TIMEOUT_MS })
+  if (tap) await title.tap()
+  else await title.click()
+  await page.waitForFunction((want) => new URL(location.href).searchParams.get("room") === want, room, { timeout: TIMEOUT_MS })
+  await editor(page).waitFor({ timeout: TIMEOUT_MS })
+}
+
+// Replaces the whole text of the Markdown source, as a person who pastes
+// Markdown in Source mode. The editor applies it after a pause of 800 ms.
+async function setSourceText(page, text) {
+  await page.locator('.x-view-switch-option[data-mode="source"]').click()
+  await page.locator(".x-source .cm-content").waitFor({ state: "visible", timeout: 5000 })
+  await page.evaluate((next) => {
+    const content = document.querySelector(".x-source .cm-content")
+    const view = content?.cmTile?.root?.view ?? content?.cmView?.rootView?.view ?? null
+    if (!view) throw new Error("no CodeMirror view")
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: next } })
+  }, text)
+  await sleep(1500)
+  await page.locator('.x-view-switch-option[data-mode="editor"]').click()
+  await editor(page).waitFor({ state: "visible", timeout: 5000 })
+}
+
+async function readSourceText(page) {
+  await page.locator('.x-view-switch-option[data-mode="source"]').click()
+  await page.locator(".x-source .cm-content").waitFor({ state: "visible", timeout: 5000 })
+  await sleep(500)
+  const text = await page.evaluate(() => {
+    const content = document.querySelector(".x-source .cm-content")
+    const view = content?.cmTile?.root?.view ?? content?.cmView?.rootView?.view ?? null
+    return view ? view.state.doc.toString() : ""
+  })
+  await page.locator('.x-view-switch-option[data-mode="editor"]').click()
+  await editor(page).waitFor({ state: "visible", timeout: 5000 })
+  return text
+}
+
+function imageFacts(page) {
+  return page.evaluate(() =>
+    Array.from(document.querySelectorAll("#editor-root .x-image, #editor-root .x-image-block")).map((element) => {
+      const picture = element.querySelector(".x-image-picture")
+      const line = element.querySelector(".x-image-hidden")
+      const handle = element.querySelector(".x-image-resize")
+      const shown = (node) => node instanceof HTMLElement && !node.hidden && node.getClientRects().length > 0
+      return {
+        legacy: element.classList.contains("x-image-block"),
+        srcAttr: picture?.getAttribute("src") ?? "",
+        pictureShown: shown(picture),
+        naturalWidth: picture?.naturalWidth ?? 0,
+        renderedWidth: Math.round(picture?.getBoundingClientRect().width ?? 0),
+        styleWidth: picture?.style.width ?? "",
+        lineShown: shown(line),
+        lineText: line?.textContent ?? "",
+        handleBox: handle ? { w: Math.round(handle.getBoundingClientRect().width), h: Math.round(handle.getBoundingClientRect().height) } : null,
+      }
+    }),
+  )
+}
+
+// The text of Export Markdown (Mod+s). The download link and its Blob are
+// caught, so no save dialog opens.
+async function captureExport(page) {
+  await page.evaluate(() => {
+    window.__xVerifyExport = null
+    window.__xVerifyOriginals = { createObjectURL: URL.createObjectURL, click: HTMLAnchorElement.prototype.click }
+    const original = URL.createObjectURL.bind(URL)
+    URL.createObjectURL = (blob) => {
+      void blob.text().then((text) => (window.__xVerifyExport = text))
+      return original(blob)
+    }
+    const click = HTMLAnchorElement.prototype.click
+    HTMLAnchorElement.prototype.click = function () {
+      if (this.hasAttribute("download")) return
+      click.call(this)
+    }
+  })
+  await editor(page).click()
+  await page.keyboard.press(`${MOD}+s`)
+  const text = await waitUntil(() => page.evaluate(() => window.__xVerifyExport), 5000)
+  await page.evaluate(() => {
+    URL.createObjectURL = window.__xVerifyOriginals.createObjectURL
+    HTMLAnchorElement.prototype.click = window.__xVerifyOriginals.click
+  })
+  return text ?? ""
+}
+
+async function runPalette(page, text, { tap = false } = {}) {
+  if (tap) await page.locator(".x-sidebar-palette-row").tap()
+  else await page.keyboard.press(`${MOD}+p`)
+  await page.locator(".x-palette-backdrop:not([hidden])").waitFor({ timeout: 5000 })
+  await page.locator(".x-palette-input").fill(text)
+  const label = await page.locator(".x-palette-option-label").first().textContent({ timeout: 2000 }).catch(() => null)
+  if (tap) await page.locator(".x-palette-option").first().tap()
+  else await page.keyboard.press("Enter")
+  return label
+}
+
+const alertText = (page) => page.evaluate(() => document.querySelector(".x-app-alert-text")?.textContent ?? null)
+const sectionNames = (page) => page.evaluate(() => Array.from(document.querySelectorAll("#sidebar-root .x-sidebar-section-name")).map((node) => node.textContent?.trim() ?? ""))
+
+const rows = []
+
+async function main() {
+  const add = (check, passed, evidence) => {
+    rows.push({ check, passed })
+    console.log(`${passed ? "PASS" : "FAIL"} | ${check} | ${evidence}`)
+  }
+  if (process.env.X_EDITOR_DRIVE === "1") throw new Error("X_EDITOR_DRIVE=1 is set. This check runs with Drive off only.")
+  process.env.X_EDITOR_DRIVE = "0"
+  if (!process.argv.includes("--skip-build")) {
+    for (const filter of ["@x-editor/hub", "@x-editor/editor"]) {
+      const build = spawnSync("pnpm", ["--filter", filter, "build"], { cwd: REPO_ROOT, stdio: "inherit" })
+      if (build.status !== 0) throw new Error(`the build of ${filter} failed`)
+    }
+  }
+  const outIndex = process.argv.indexOf("--out")
+  const outDir = outIndex >= 0 && process.argv[outIndex + 1] ? path.resolve(process.argv[outIndex + 1]) : await mkdtemp(path.join(os.tmpdir(), "x-editor-images-shots-"))
+  await mkdir(outDir, { recursive: true })
+
+  const { startHub } = hubRequire("./dist/lib.js")
+  const work = await mkdtemp(path.join(os.tmpdir(), "x-editor-verify-images-"))
+  const tls = createTestTls({ names: ["localhost", "127.0.0.1"] })
+  let hub = null
+  let preview = null
+  const browsers = []
+  try {
+    const hubPort = await freePort()
+    const webPort = await freePort()
+    const previewPort = await freePort()
+    hub = await startHub({ host: "127.0.0.1", port: hubPort, dataDir: path.join(work, "hub-data"), drive: null, allowedOrigins: [] })
+    const webOrigin = `https://localhost:${webPort}`
+    await hub.startWebApp({ port: webPort, host: "127.0.0.1", key: tls.keyPem, cert: tls.certPem, staticDir: path.join(EDITOR_DIR, "dist"), origins: [webOrigin] })
+    const hubUrl = `ws://127.0.0.1:${hubPort}`
+    const hubHttp = `http://127.0.0.1:${hubPort}`
+    preview = spawn(path.join(EDITOR_DIR, "node_modules/.bin/vite"), ["preview", "--host", "localhost", "--port", String(previewPort), "--strictPort"], { cwd: EDITOR_DIR, env: process.env, stdio: ["ignore", "pipe", "pipe"] })
+    await waitForOutput(preview, new RegExp(`localhost:${previewPort}`), TIMEOUT_MS)
+    const appOrigin = `http://localhost:${previewPort}`
+    console.log(`Test hub ${hubUrl} and ${webOrigin} (X_EDITOR_DRIVE=0), data in ${work}. Preview ${appOrigin}/. Screenshots in ${outDir}`)
+
+    // The image file, as the desktop app sends it to the hub.
+    const png = makePng(200, 120, [200, 40, 40])
+    const put = await fetch(`${hubHttp}/images/photo.png`, { method: "PUT", body: png })
+    console.log(`PUT /images/photo.png -> ${put.status}`)
+    // WHY a second file: Hide image keys on the document and the src, so two
+    // pictures of one file hide together.
+    const pngTwo = makePng(160, 90, [40, 60, 200])
+    const putTwo = await fetch(`${hubHttp}/images/photo-two.png`, { method: "PUT", body: pngTwo })
+    console.log(`PUT /images/photo-two.png -> ${putTwo.status}`)
+
+    const chromiumBrowser = await chromium.launch()
+    browsers.push(chromiumBrowser)
+    const context = await chromiumBrowser.newContext({ viewport: { width: 1280, height: 860 }, acceptDownloads: true })
+    const page = await context.newPage()
+    const consoleErrors = []
+    page.on("console", (message) => {
+      if (message.type() === "error") consoleErrors.push(message.text())
+    })
+    page.on("pageerror", (error) => consoleErrors.push(String(error)))
+    await page.goto(`${appOrigin}/`)
+    await editor(page).waitFor({ timeout: TIMEOUT_MS })
+    const synced = await connectPage(page, hubUrl)
+
+    const imagesRoom = await newDocument(page, "Images")
+    const markdown = ["![photo](images/photo.png)", "", '<img src="images/photo-two.png" alt="photo two" width="150">', "", "[report.pdf](/tmp/x-verify/report%20one.pdf)", ""].join("\n")
+    await setSourceText(page, markdown)
+    await page.locator("#editor-root .x-image-picture").nth(1).waitFor({ timeout: 10000 }).catch(() => {})
+    await sleep(800)
+
+    // 1. The picture comes from the hub route.
+    const facts = await imageFacts(page)
+    add(
+      "Chromium: an image document shows the picture from the hub route /images/photo.png (no folder in the web build)",
+      synced && put.status === 201 && facts.length === 2 && facts.every((entry) => entry.pictureShown) && facts[0].naturalWidth === 200 && facts[1].naturalWidth === 160 && facts[0].srcAttr === `${hubHttp}/images/photo.png` && facts[1].srcAttr === `${hubHttp}/images/photo-two.png`,
+      `synced=${synced}, PUT ${put.status}, images ${JSON.stringify(facts)}`,
+    )
+    await page.screenshot({ path: path.join(outDir, "browser-images.png") })
+
+    // 2. The two forms.
+    const exported = await captureExport(page)
+    add(
+      "Chromium: the plain form stays ![photo](images/photo.png), the <img width=\"150\"> form shows 150 px and is written back in the same form",
+      exported.includes("![photo](images/photo.png)") && exported.includes('<img src="images/photo-two.png" alt="photo two" width="150">') && facts[0].styleWidth === "" && facts[1].styleWidth === "150px" && facts[1].renderedWidth === 150,
+      `export ${JSON.stringify(exported)}, widths ${JSON.stringify(facts.map((entry) => entry.styleWidth))}`,
+    )
+
+    // 3. Resize by drag.
+    const second = page.locator("#editor-root .x-image").nth(1)
+    await second.hover()
+    const handleBox = await second.locator(".x-image-resize").boundingBox()
+    if (!handleBox) throw new Error("no resize handle box")
+    const startX = handleBox.x + handleBox.width / 2
+    const startY = handleBox.y + handleBox.height / 2
+    await page.mouse.move(startX, startY)
+    await page.mouse.down()
+    await page.mouse.move(startX + 50, startY, { steps: 5 })
+    await page.mouse.up()
+    await sleep(600)
+    const afterDrag = (await imageFacts(page))[1]
+    const exportDrag = await captureExport(page)
+    const dragWidth = Number.parseInt(afterDrag.styleWidth, 10)
+    const sourceDrag = await readSourceText(page)
+    add(
+      "Chromium: a drag of the corner handle sets the width, and Export Markdown and the Markdown source hold <img ... width=\"N\">",
+      dragWidth > 170 && dragWidth <= 200 + 0 && exportDrag.includes(`width="${dragWidth}"`) && sourceDrag.includes(`width="${dragWidth}"`),
+      `width ${dragWidth}, in export=${exportDrag.includes(`width="${dragWidth}"`)}, in source=${sourceDrag.includes(`width="${dragWidth}"`)}`,
+    )
+
+    // 4. Resize of the first image by the keyboard writes the HTML form.
+    const first = page.locator("#editor-root .x-image").first()
+    await first.locator(".x-image-resize").focus()
+    await page.keyboard.press("ArrowLeft")
+    await sleep(500)
+    const exportKey = await captureExport(page)
+    add(
+      "Chromium: an arrow key on the handle of the plain image shrinks it by 10 px and writes <img ... width=\"190\">",
+      exportKey.includes('<img src="images/photo.png" alt="photo" width="190">'),
+      `export ${JSON.stringify(exportKey)}`,
+    )
+
+    // 5. Hide image and show again, file text unchanged.
+    await first.hover()
+    await first.locator(".x-image-hide").click({ timeout: 5000 })
+    await sleep(500)
+    const hiddenFacts = await imageFacts(page)
+    const exportHidden = await captureExport(page)
+    await page.locator("#editor-root .x-image-hidden").first().click()
+    await sleep(500)
+    const shownFacts = await imageFacts(page)
+    add(
+      'Chromium: Hide image shows the line "photo.png (hidden)" for that image only, the Markdown does not change, and a click on the line shows the picture',
+      hiddenFacts[0].lineShown && hiddenFacts[0].lineText === "photo.png (hidden)" && !hiddenFacts[0].pictureShown && hiddenFacts[1].pictureShown && exportHidden === exportKey && shownFacts.every((entry) => entry.pictureShown && !entry.lineShown),
+      `hidden ${JSON.stringify(hiddenFacts.map((entry) => entry.lineShown))}, export unchanged=${exportHidden === exportKey}, shown again ${JSON.stringify(shownFacts.map((entry) => entry.pictureShown))}`,
+    )
+
+    // 6. Show images from the palette.
+    const labelOff = await runPalette(page, "Show images")
+    await sleep(500)
+    const offFacts = await imageFacts(page)
+    const exportOff = await captureExport(page)
+    const labelOn = await runPalette(page, "Show images")
+    await sleep(500)
+    const onFacts = await imageFacts(page)
+    add(
+      "Chromium: the palette command Show images hides every image as a line and shows them again, and the Markdown does not change",
+      offFacts.every((entry) => entry.lineShown && !entry.pictureShown) && onFacts.every((entry) => entry.pictureShown && !entry.lineShown) && exportOff === exportKey,
+      `palette labels ${JSON.stringify([labelOff, labelOn])}, off ${JSON.stringify(offFacts.map((entry) => entry.lineShown))}, on ${JSON.stringify(onFacts.map((entry) => entry.pictureShown))}`,
+    )
+
+    // 7. No desktop bridge.
+    const bridge = await page.evaluate(() => typeof window.xEditorHostImages)
+    const imagesBeforeDrop = (await imageFacts(page)).length
+    await page.evaluate(() => {
+      const transfer = new DataTransfer()
+      transfer.items.add(new File([new Uint8Array([137, 80, 78, 71])], "dropped.png", { type: "image/png" }))
+      const blocks = Array.from(document.querySelectorAll("#editor-root .ProseMirror > p"))
+      const last = blocks[blocks.length - 1]
+      const rect = last.getBoundingClientRect()
+      last.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: transfer, clientX: rect.right - 6, clientY: rect.top + rect.height / 2 }))
+    })
+    await sleep(800)
+    const dropMessage = await page.evaluate(() => document.querySelector(".x-file-transfer-status")?.textContent ?? null)
+    add(
+      "Chromium: the web build has no desktop bridge, so a dropped image file inserts nothing and shows a message",
+      bridge === "undefined" && (await imageFacts(page)).length === imagesBeforeDrop && typeof dropMessage === "string" && dropMessage.includes("dropped.png") && dropMessage.includes("not a Markdown file"),
+      `bridge type ${bridge}, images ${imagesBeforeDrop} -> ${(await imageFacts(page)).length}, message ${JSON.stringify(dropMessage)}`,
+    )
+    await page.locator(".x-app-alert-dismiss").click({ timeout: 1500 }).catch(() => {})
+
+    // 8. A file link: the desktop-only message.
+    const fileLink = page.locator("#editor-root a.x-file-link", { hasText: "report.pdf" }).first()
+    const linkTitle = await fileLink.getAttribute("title")
+    await fileLink.click({ modifiers: [MOD] })
+    const linkMessage = await waitUntil(() => alertText(page), 5000)
+    const urlAfter = page.url()
+    add(
+      "Chromium: Cmd+click on a link to a file shows that the desktop app opens it, and the page does not move",
+      linkMessage === DESKTOP_ONLY_MESSAGE && linkTitle !== null && linkTitle.startsWith("/tmp/x-verify/report one.pdf") && urlAfter.includes(`room=${imagesRoom}`),
+      `message ${JSON.stringify(linkMessage)}, title ${JSON.stringify(linkTitle)}, url ${urlAfter}`,
+    )
+
+    // 9. No Opened section.
+    const sections = await sectionNames(page)
+    add("Chromium: the sidebar has no Opened section", !sections.some((name) => name.toLowerCase().includes("opened")), `sections ${JSON.stringify(sections)}`)
+
+    // 10. An old Crepe image block still loads.
+    const legacyId = "legacy-image-doc"
+    await createRemoteDocuments(hubUrl, [{ key: "legacy", id: legacyId, title: "Legacy Image", paragraphs: ["Before."], updatedAt: Date.now() }])
+    await editRoom(hubUrl, legacyId, (doc, Y) => {
+      const fragment = doc.getXmlFragment("prosemirror")
+      const block = new Y.XmlElement("image-block")
+      block.setAttribute("src", "images/photo.png")
+      block.setAttribute("caption", "Old caption")
+      block.setAttribute("ratio", 1)
+      fragment.insert(fragment.length, [block])
+    })
+    await openRoom(page, legacyId)
+    const legacyFacts = await waitUntil(async () => {
+      const found = (await imageFacts(page)).filter((entry) => entry.legacy)
+      return found.length > 0 && found[0].naturalWidth > 0 ? found : null
+    }, 10000)
+    add(
+      "Chromium: a document with an old Crepe image block (src, caption, ratio) still shows its picture from the hub route",
+      legacyFacts !== null && legacyFacts[0].srcAttr === `${hubHttp}/images/photo.png`,
+      `legacy images ${JSON.stringify(legacyFacts)}`,
+    )
+
+    // 11. The origin rules of the hub routes.
+    const foreignPut = await fetch(`${hubHttp}/images/evil.png`, { method: "PUT", body: png, headers: { origin: "https://evil.example" } })
+    const foreignGet = await fetch(`${hubHttp}/images/photo.png`, { headers: { origin: "https://evil.example" } })
+    const missing = await fetch(`${hubHttp}/images/none.png`)
+    const list = await (await fetch(`${hubHttp}/images`)).json()
+    add(
+      "Hub routes: a foreign Origin gets 403 on PUT and GET, a missing image gets 404, and the list holds the two stored images",
+      foreignPut.status === 403 && foreignGet.status === 403 && missing.status === 404 && JSON.stringify(list.images?.map((entry) => entry.name).sort()) === JSON.stringify(["photo-two.png", "photo.png"]),
+      `PUT ${foreignPut.status}, GET ${foreignGet.status}, missing ${missing.status}, list ${JSON.stringify(list)}`,
+    )
+    add("Chromium: no console error", consoleErrors.length === 0, `errors ${JSON.stringify(consoleErrors.slice(0, 5))}`)
+    await context.close()
+
+    // 12. The iPad web app over https in WebKit.
+    const webkitBrowser = await webkit.launch()
+    browsers.push(webkitBrowser)
+    const ipad = await webkitBrowser.newContext({ ...devices[DEVICE], ignoreHTTPSErrors: true })
+    const ipadPage = await ipad.newPage()
+    const ipadErrors = []
+    ipadPage.on("console", (message) => {
+      if (message.type() === "error") ipadErrors.push(`${message.text()} ${message.location().url ?? ""}`)
+    })
+    ipadPage.on("response", (response) => {
+      if (response.status() >= 400) ipadErrors.push(`${response.status()} ${response.url()}`)
+    })
+    const ipadPopups = []
+    ipad.on("page", (opened) => {
+      if (opened !== ipadPage) ipadPopups.push(opened.url())
+    })
+    await ipadPage.goto(`${webOrigin}/`, { timeout: TIMEOUT_MS })
+    await ipadPage.waitForSelector(".milkdown .ProseMirror", { timeout: TIMEOUT_MS })
+    await ipadPage.waitForFunction(() => document.querySelector(".x-connection-label")?.textContent === "Synced", undefined, { timeout: TIMEOUT_MS })
+    await openRoom(ipadPage, imagesRoom, { tap: true })
+    const ipadFacts = await waitUntil(async () => {
+      const found = await imageFacts(ipadPage)
+      return found.length === 2 && found[0].naturalWidth === 200 && found[1].naturalWidth === 160 ? found : null
+    }, 12000)
+    add(
+      "WebKit, \"iPad Pro 11\" over https: the image document loads both pictures from the https hub route of the page",
+      ipadFacts !== null && ipadFacts[0].srcAttr === `${webOrigin}/images/photo.png` && ipadFacts[1].srcAttr === `${webOrigin}/images/photo-two.png`,
+      `images ${JSON.stringify(ipadFacts)}`,
+    )
+    await ipadPage.screenshot({ path: path.join(outDir, "ipad-webkit-images.png") })
+
+    // A tap on the image selects it and shows the handle.
+    await ipadPage.locator("#editor-root .x-image-picture").first().tap()
+    await sleep(500)
+    const handleOpacity = await ipadPage.evaluate(() => {
+      const handle = document.querySelector("#editor-root .x-image .x-image-resize")
+      return handle ? { opacity: getComputedStyle(handle).opacity, touchAction: getComputedStyle(handle).touchAction, w: Math.round(handle.getBoundingClientRect().width), h: Math.round(handle.getBoundingClientRect().height) } : null
+    })
+    await ipadPage.screenshot({ path: path.join(outDir, "ipad-webkit-handle.png") })
+    add(
+      "WebKit: a tap on an image shows the resize handle (24 px square, touch-action none)",
+      handleOpacity !== null && handleOpacity.opacity === "1" && handleOpacity.touchAction === "none" && handleOpacity.w >= 24 && handleOpacity.h >= 24,
+      `handle ${JSON.stringify(handleOpacity)}`,
+    )
+
+    // Resize by key, then read the source.
+    await ipadPage.locator("#editor-root .x-image-resize").first().focus()
+    await ipadPage.keyboard.press("ArrowLeft")
+    await sleep(500)
+    const ipadSource = await readSourceText(ipadPage)
+    add(
+      "WebKit: an arrow key on the handle of the first image (190 px from the Chromium step) writes <img ... width=\"180\"> in the Markdown source",
+      ipadSource.includes('<img src="images/photo.png" alt="photo" width="180">'),
+      `source ${JSON.stringify(ipadSource)}`,
+    )
+
+    // Hide image by tap.
+    await ipadPage.locator("#editor-root .x-image-picture").first().tap()
+    await sleep(300)
+    await ipadPage.locator("#editor-root .x-image-hide").first().tap({ timeout: 5000 })
+    await sleep(500)
+    const ipadHidden = await imageFacts(ipadPage)
+    await ipadPage.screenshot({ path: path.join(outDir, "ipad-webkit-hidden.png") })
+    await ipadPage.locator("#editor-root .x-image-hidden").first().tap()
+    await sleep(500)
+    const ipadShown = await imageFacts(ipadPage)
+    add(
+      "WebKit: Hide image by tap shows the line, and a tap on the line shows the picture",
+      ipadHidden[0].lineShown && ipadHidden[0].lineText === "photo.png (hidden)" && ipadShown.every((entry) => entry.pictureShown),
+      `hidden ${JSON.stringify(ipadHidden.map((entry) => entry.lineShown))}, shown ${JSON.stringify(ipadShown.map((entry) => entry.pictureShown))}`,
+    )
+
+    // Show images from the palette row with a tap.
+    const ipadLabel = await runPalette(ipadPage, "Show images", { tap: true })
+    await sleep(500)
+    const ipadOff = await imageFacts(ipadPage)
+    await runPalette(ipadPage, "Show images", { tap: true })
+    await sleep(500)
+    const ipadOn = await imageFacts(ipadPage)
+    add(
+      "WebKit: the palette command Show images (from the palette row, by tap) turns all images off and on",
+      ipadOff.every((entry) => entry.lineShown) && ipadOn.every((entry) => entry.pictureShown),
+      `label ${JSON.stringify(ipadLabel)}, off ${JSON.stringify(ipadOff.map((entry) => entry.lineShown))}, on ${JSON.stringify(ipadOn.map((entry) => entry.pictureShown))}`,
+    )
+
+    // No Opened section, no bridge, a tap on a file link leaves the page where it is.
+    const ipadSections = await sectionNames(ipadPage)
+    const ipadBridge = await ipadPage.evaluate(() => typeof window.xEditorHostImages)
+    const ipadUrlBefore = ipadPage.url()
+    await ipadPage.locator("#editor-root a.x-file-link").first().tap()
+    await sleep(800)
+    add(
+      "WebKit: no Opened section, no desktop bridge, and a tap on a file link opens no page and no tab",
+      !ipadSections.some((name) => name.toLowerCase().includes("opened")) && ipadBridge === "undefined" && ipadPage.url() === ipadUrlBefore && ipadPopups.length === 0,
+      `sections ${JSON.stringify(ipadSections)}, bridge ${ipadBridge}, url same=${ipadPage.url() === ipadUrlBefore}, popups ${JSON.stringify(ipadPopups)}`,
+    )
+    // WHY the filter: a hub listener that has no Files routes answers 404 to
+    // `/files/status`, as in `verify-links-browser.mjs`. Nothing else may fail.
+    const otherIpadErrors = ipadErrors.filter((text) => !text.includes("/files/status"))
+    add("WebKit: no console error and no failed request, except the known 404 of /files/status of a listener with no Files routes", otherIpadErrors.length === 0, `errors ${JSON.stringify(otherIpadErrors.slice(0, 5))}, known 404 entries ${ipadErrors.length - otherIpadErrors.length}`)
+  } finally {
+    for (const browser of browsers) await browser.close().catch(() => {})
+    await stop(preview)
+    await hub?.close().catch(() => {})
+    tls.remove()
+    await rm(work, { recursive: true, force: true })
+  }
+  const passed = rows.filter((row) => row.passed).length
+  const failed = rows.length - passed
+  console.log(`RESULT: ${passed} passed, ${failed} failed`)
+  return failed === 0 ? 0 : 1
+}
+
+main().then(
+  (code) => process.exit(code),
+  (error) => {
+    console.error(`FATAL: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`)
+    const passed = rows.filter((row) => row.passed).length
+    console.log(`RESULT: ${passed} passed, ${rows.length - passed + 1} failed`)
+    process.exit(1)
+  },
+)
