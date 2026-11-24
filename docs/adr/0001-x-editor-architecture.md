@@ -587,7 +587,7 @@
   - On Linux, the app allows the dictionary download of Electron from Google.
 - **Reasons:**
   - The import path already holds the size limit, the UTF-8 rule, the front matter, and the sync of a new document, so an opened file and an imported file behave the same.
-  - A new document, and not an edit of the file, keeps the synced copy the source of truth on every machine. A write to the file needs a watcher, a conflict rule, and a path on each machine.
+  - A new document, and not an edit of the file, keeps the synced copy the source of truth on every machine. A write to the file needs a watcher, a conflict rule, and a path on each machine. (The amendment of 2026-11-23, Unit 34C-1, replaces this last sentence with the sync folder.)
   - The page never gets a path, so a compromised page cannot ask the main process for another file, and the synced index holds no path of a machine.
   - Rank Alternate puts x-editor in **Open With** without a change of the default app that the user chose.
   - Chromium keys the single-instance lock on the user data folder, so the test runs with a temporary profile keep working next to the real app.
@@ -608,6 +608,14 @@
   - On Linux, the first use of a language makes one request to a Google address for its dictionary.
   - The print shows dark text on white in every theme, and code with no token colour.
   - The launch probe of `install-fleet` and `verify-appimage` listens only after the first load, so the Electron errors of the initial empty document do not count.
+- **Amendment, 2026-11-23 (Unit 34C-1, user choices "Two-way, like x-pdf", "Two steps", "Hidden list on each machine", and "Keep all", Q-A 4.3, 6.3, 9.2, 9.4, 9.5):** the desktop app writes every document into a sync folder. It replaces the reason "A write to the file needs a watcher, a conflict rule, and a path on each machine" and the README rule "x-editor reads the file once. It never writes to the file." The rest of this decision stays. An opened file still becomes a new document, and x-editor does not change the opened file.
+  - The folder is `~/Documents/x-editor` (`app.getPath("documents")`) by default. Ungrouped documents sit at its top, and each custom group is one subfolder. The file name is the title and `.md`, with bad characters as `-`, and a repeat name in one folder gets ` 2`. The order of the names is the order of `createdAt`, then the id, so the same documents give the same names on every run.
+  - The file text is the text of **Export Markdown**. A closed document goes through the same serializer: the page reads the offline copy and builds the ProseMirror node with `yXmlFragmentToProseMirrorRootNode` and the schema of the open editor.
+  - The page sends the layout (ids, titles, groups, `createdAt`) and the text of each document. The main process owns the folder, the names, the moves, the system trash, and a hidden list in `<userData>/folder-link.json`. Each record holds the path, the inode, the size, the mtime, and a SHA-256 hash of the text that this machine wrote last. The page never gets a path, as before.
+  - The skip rule: before each write, rename, move, or trash, the main process compares the file with its record. A file with another hash is a file that another app changed. The app skips it and lists it in **Settings**, then **Folder**. A file that is not in the hidden list belongs to the user, and the app takes the next free name. The app trashes a file only on a delete in the app, never because a file is not in the layout.
+  - A missing folder stops every write, and the app does not make it again. **Change...** writes everything into a new folder and leaves the old one as it is.
+  - Reasons: the user asked for the files "like in x-pdf" (Q-A 4.3, 6.3), in two steps (Q-A 9.2). The synced copy stays the source of truth in step 1. A file with no id line keeps the Markdown clean for other apps (Q-A 9.4). A hash compare sees an outside edit that keeps the size and the mtime.
+  - Consequences: changes in Finder or in another app do not come back yet. Unit 34C-2 adds that. The iPad web app has no folder. A test profile with `--user-data-dir` links no folder unless `X_EDITOR_TEST_FOLDER_DIR` names one, so a check never writes into `~/Documents`.
 
 ## Markdown fidelity contract
 

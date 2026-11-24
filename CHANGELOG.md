@@ -2,9 +2,19 @@
 
 ## Unreleased
 
-Units 33A, 34A, 34B, and 34E, from the choices of the user on 2026-10-16 and 2026-11-22.
-Unit 34E also follows Q-A 9.9 and 10.4 to 10.7.
+Units 33A, 34A, 34B, 34E, and 34C-1, from the choices of the user on 2026-10-16, 2026-11-22, and 2026-11-23.
+Unit 34E also follows Q-A 9.9 and 10.4 to 10.7. Unit 34C-1 follows Q-A 4.3, 6.3, 9.2, 9.4, 9.5, and 11.5.
 The version stays 1.2.2 until the user asks for a release.
+
+### Sync folder
+
+- New (unit 34C-1, user choices "Two-way, like x-pdf" and "Two steps"): the desktop app writes every document as a `.md` file into `~/Documents/x-editor`. Documents with no group sit at the top. Each custom group is a subfolder. The file name is the title and `.md`, a bad character becomes `-`, and a repeat name gets ` 2`. The file text is the text of **Export Markdown**. Each machine writes every document, also the documents that it did not open.
+- New (user choice "Keep all"): the app writes a file 2 seconds after you stop typing, when an edit from another machine arrives, and at quit. It writes a temp file and renames it. A rename, a move to a group, and a group rename change the file or the subfolder. A delete moves the file to the macOS Trash, and a restore writes it again. A group delete moves its files, then its empty subfolder, to the macOS Trash.
+- New: the app never overwrites a file that another app changed, and never overwrites a file that it did not write. A hidden list of each machine, `folder-link.json` in the app data folder, holds the path, the inode, the size, the mtime, and a SHA-256 hash of each file (user choice "Hidden list on each machine"). The `.md` files hold no id.
+- New: Settings has the section **Folder** in the desktop app. It shows the path, **Change...**, **Show in Finder**, the error of a missing folder, and the skipped files with **Changed by another app**. **Change...** writes every document into the new folder and leaves the old one.
+- New: the row menu of a document and of a custom group has **Show in Finder** (**Show in folder** on Ubuntu), before **Delete**. A document selects its file. A group opens its subfolder. The browser and the iPad web app do not show the item.
+- Change: ADR Decision 18 and README no longer say "It never writes to the file." An opened file still becomes a new document, and x-editor still does not change the opened file.
+- Known limits: changes in Finder or in another app do not come back into x-editor yet (unit 34C-2). The iPad web app has no folder.
 
 ### Visual issues
 

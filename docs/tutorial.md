@@ -193,6 +193,7 @@ In the desktop app, the app menu also has **Settings…** (`Cmd+,` on macOS,
 - **Offline copy** shows the same count as the line under the document list.
 - **File storage** holds the Google login of the Files table (step 17).
 - **Visual issues** lists the reports of the round button, with **Mark resolved** (step 31).
+- **Folder** shows the sync folder of the desktop app, with **Change...** and **Show in Finder** (step 32).
 - **Keyboard shortcuts** lists every key of the app.
 - **About** shows the version and the state of the hub.
 
@@ -687,7 +688,7 @@ The desktop app opens a Markdown file that you pick in the system.
 4. Open `Trip.md` the same way again. x-editor opens the same document, and makes no copy.
 5. Change the file in the text editor, and open it again. x-editor makes a new document, because the file changed.
 
-- x-editor never writes to the file. To save the document as a file, use **Export Markdown**.
+- x-editor does not change the opened file. The new document gets its own file in the sync folder (step 32). To save the document in another place, use **Export Markdown**.
 - The file must end in `.md` or `.markdown`, hold UTF-8 text, and be 2 MB or less. Another file shows a message and makes no document.
 - x-editor stays the second choice for Markdown files on macOS and on Ubuntu. The default app does not change.
 - The document syncs to your other machines like any document. The path of the file stays on this machine only.
@@ -740,6 +741,24 @@ Use the round button to report what looks wrong. The hub stores the report with 
 - The report needs a connection to the hub. With no hub, **Send issue** shows an error and keeps the drawing.
 - Focus mode, print, and **Export as PDF** hide the button.
 - On the iPad, the button sits at the bottom right in the same way.
+
+## 32. Find your documents as files in the sync folder
+
+The desktop app writes every document as a `.md` file into `~/Documents/x-editor`.
+
+1. Open the row menu of a document, and click **Show in Finder**. On Ubuntu, the item says **Show in folder**. Finder opens the folder and selects the file of the document.
+2. Type a line in the document. Wait 2 seconds. Open the file in another app, for example TextEdit. The file has the new line.
+3. Open the group menu of a custom group, and click **Show in Finder**. Finder opens the subfolder of the group.
+4. Rename the document in x-editor. The file gets the new name.
+5. Press `Mod+,`, then click **Folder**. The section shows the path of the folder.
+6. To use another folder, click **Change...**, and pick a folder. The app writes every document into it. The old folder stays as it is.
+
+- Documents with no group sit at the top of the folder. Each custom group is a subfolder.
+- Two documents with the same title give `Notes.md` and `Notes 2.md`.
+- A delete in x-editor moves the file to the macOS Trash. A restore from the x-editor Trash writes the file again.
+- The app never overwrites a file that another app changed. **Settings**, then **Folder**, lists such a file with **Changed by another app**.
+- Changes that you make in Finder or in another app do not come back into x-editor yet.
+- The iPad web app has no sync folder.
 
 ## Reference
 
@@ -854,6 +873,7 @@ A theme that another machine chooses while the picker is open moves the
 - When no row matches, Settings shows the line `No setting matches "your words".`
 - **Keyboard shortcuts** shows the keys of the toolbar buttons and of the app commands, in the form of this machine, for example `Cmd+B` on macOS and `Ctrl+B` on Ubuntu.
 - **Visual issues** lists the reports of the round button. Open reports come first, then resolved reports, with the newest first in each group. See step 31.
+- **Folder**, in the desktop app only, shows the path of the sync folder, **Change...**, **Show in Finder**, an error when the folder is missing, and the files that the app skips. See step 32.
 - In a window narrower than 576 pixels, the list of sections goes above the section.
 
 ### Window

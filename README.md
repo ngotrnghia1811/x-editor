@@ -28,7 +28,8 @@ Version 1.2.2. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
   - Focus mode.
   - Paste as plain text, and a Copy button on each code block.
 - Documents
-  - A document list with a row menu: pin, template, rename, move to a group, color tag, and delete. Open it with a right click, with the **...** button of the row, or with a long press on the iPad.
+  - A document list with a row menu: pin, template, rename, move to a group, color tag, Show in Finder (in the desktop app), and delete. Open it with a right click, with the **...** button of the row, or with a long press on the iPad.
+  - A sync folder in the desktop app: each machine writes every document as a `.md` file into `~/Documents/x-editor`, with one subfolder for each custom group. A file that another app changed is never overwritten.
   - A color tag for each document and each custom group, from the 9 colors of the text. The tag tints the row. A group tag tints the header and all its rows. The tags sync to every machine and the iPad.
   - Custom groups in the document list, like folders: create, rename, reorder with a drag of the group header, collapse, and delete a group after a confirmation. A group delete sends its documents to the Trash. Move a document with a drag, with **Move to group** in the row menu, or with `Mod+P`. The groups sync to every machine and the iPad.
   - Templates: mark a document as a template, then make a new document from it. `{{date}}`, `{{time}}`, and `{{title}}` get their values, and every format stays.
@@ -39,7 +40,7 @@ Version 1.2.2. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
   - Tags: type `#tag` in the text. Each tag shows as a chip, `Mod+P` then `#` lists the tags, and `Mod+click` on a tag lists the documents with it.
   - One list for everything on `Mod+P`: every command, the documents by title, and the text matches of every document. When a title matches, the documents come first. Type `>` first for commands only, or press `Mod+Shift+P`. Each command shows its key.
   - The **Search and commands** row at the top of the document list opens the same list, for a touch screen.
-  - One Settings dialog for the hub connection, the theme, Page setup, the offline copy, File storage, Spelling (in the desktop app), Visual issues, the keyboard shortcuts, and About. Open it with the gear (⚙) at the top of the document list, or with `Mod+,`. A search box at the top filters the rows of every section while you type.
+  - One Settings dialog for the hub connection, the theme, Page setup, the offline copy, File storage, Spelling and Folder (in the desktop app), Visual issues, the keyboard shortcuts, and About. Open it with the gear (⚙) at the top of the document list, or with `Mod+,`. A search box at the top filters the rows of every section while you type.
   - A visual issue tool: a round button at the bottom right reports a problem with a picture of the screen, a red pen, and a comment. The hub stores each report, and Settings lists them with **Mark resolved**.
   - Import and export of `.md` files.
   - **Export as PDF**: the desktop app saves a PDF file of the document. A browser and the iPad web app open the print sheet, where you can save a PDF.
@@ -438,7 +439,7 @@ the toggle blocks and the lists, like Notion.
 ## Settings
 
 Settings holds the hub connection, the theme, Page setup, the offline copy, File
-storage, Spelling (in the desktop app), Visual issues, the keyboard shortcuts, and About. Open
+storage, Spelling and Folder (in the desktop app), Visual issues, the keyboard shortcuts, and About. Open
 it with the gear (⚙) at the top of the document list, with `Mod+,`, or with the
 palette command **Open settings**.
 
@@ -593,6 +594,30 @@ the box of a `<details>` with a color. GitHub shows a plain toggle. Another
 color and saves as a plain `<details>`. A `<details>` with no style loads as
 before.
 
+## Sync folder (desktop app)
+
+The desktop app writes every document as a Markdown file into a folder on
+the disk. Other apps, for example Finder, Typora, or Obsidian, can read the
+files.
+
+- The folder is `~/Documents/x-editor` on macOS and Ubuntu. The app makes it at the first start.
+- Documents with no group sit at the top of the folder. Each custom group is a subfolder with the group name. Pin, template, and daily-note marks do not change the place.
+- The file name is the title and `.md`. A character that a file name cannot hold, for example `/` or `:`, becomes `-`. A document with no title gives `Untitled.md`.
+- A second document with the same name in one folder gets ` 2`, then ` 3`, for example `Notes.md` and `Notes 2.md`. The older document keeps the plain name. The case of the letters does not count.
+- The file text is the same text as **Export Markdown**.
+- The app writes a file 2 seconds after you stop typing, when an edit from another machine arrives, and at quit. It writes a temp file first and then renames it, so a cut write never leaves a broken file.
+- Each machine writes every document into its own folder, also the documents that you did not open on that machine.
+- A rename in the app renames the file. **Move to group** moves the file to the subfolder of the group. A group rename renames the subfolder.
+- **Delete** in the app moves the file to the macOS Trash (the trash on Ubuntu). A restore from the x-editor Trash writes the file again. A group delete moves its files, then its empty subfolder, to the macOS Trash.
+- The app never overwrites a file that another app changed. It skips the file, and **Settings**, then **Folder**, lists it with the reason **Changed by another app**. The skip ends when the file has the text of x-editor again, or when you choose another folder.
+- The app never overwrites a file that it did not write. When a file of that name is there, the new file gets the next free name, for example `Notes 2.md`.
+- The app does not touch other files, hidden files, or folders inside a group folder.
+- **Show in Finder** in the row menu selects the file of a document in Finder. On a group, it opens the subfolder. On Ubuntu, the item says **Show in folder**. A file that the app did not write yet shows a short message. Try again after a few seconds.
+- **Settings**, then **Folder**, shows the path of the folder, **Change...**, and **Show in Finder**. **Change...** picks another folder, and the app writes every document into it. The old folder stays as it is.
+- When the folder is missing, for example on a drive that is not there, the app writes nothing and does not make the folder again. **Settings**, then **Folder**, shows the error. The app writes again when the folder is back, or when you choose another folder.
+- Each machine keeps a hidden list of its files in `folder-link.json` in the app data folder. The `.md` files hold no id and no mark of x-editor.
+- The iPad web app and a browser have no folder, no **Folder** section, and no **Show in Finder**.
+
 ## Open a Markdown file from Finder
 
 The desktop app opens `.md` and `.markdown` files from the system.
@@ -601,7 +626,7 @@ The desktop app opens `.md` and `.markdown` files from the system.
 - Ubuntu: right-click a Markdown file in the file manager, then **Open With**, then **x-editor**. `pnpm install-fleet` writes the desktop entry with the Markdown type, and keeps the default app for Markdown files that you chose.
 - The file becomes a new document, with the file name as its title, and a notice says: "Opened <name> as a new document. Changes stay in x-editor and do not change the file."
 - The same file, with no change, opens the same document again, and makes no copy. A file that changed since becomes a new document.
-- x-editor reads the file once. It never writes to the file. Use **Export Markdown** to save a file.
+- x-editor reads the opened file once and does not change it. The new document gets its own file in the sync folder. Use **Export Markdown** to save a file in another place.
 - The limits of **Import Markdown** apply: at most 2 MB, and UTF-8 text only.
 
 ## Export as PDF
@@ -705,6 +730,9 @@ heading, `- ` for a list, `> ` for a quote, or `**text**` for bold.
 - Reports of the visual issue tool need the hub. With no hub connection, nothing waits in a queue. **Send issue** shows an error, and you send again later.
 - A web image that the page cannot read shows blank in the picture of a visual issue.
 - The area selection of the visual issue tool is tested with a simulated mouse in WebKit with the iPad profile. A real finger on an iPad is not tested.
+- Changes in the sync folder do not come back into x-editor yet. A file that you add, rename, move, edit, or delete in Finder or in another app does not change the documents. The app skips a file that another app changed, and **Settings**, then **Folder**, lists it.
+- A file that you moved or deleted outside x-editor stays skipped with the reason **Moved or deleted outside x-editor**. The app does not write it again until the file is back with the text of x-editor, or until you choose another folder.
+- The iPad web app has no sync folder. Its documents reach the folder of each desktop machine through the hub.
 - The search of Settings finds the text that a row shows in this build. It does not find a setting by another name, and it does not search the text of a section that the app does not show, for example Spelling in a browser.
 - In a very long document, a change of the mode puts the cursor at the same share of the text and not on the same word. The limit is about 150,000 characters of Markdown when you change from **Source**, and about 400,000 characters when you change from **Editor**. A test document of 10,000 lines (183,892 characters) landed on the same word, but a document with other markup can land a few lines away.
 
