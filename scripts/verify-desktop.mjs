@@ -2473,10 +2473,50 @@ function watchAppLife(electronApp, name) {
 // Unit 34A: when the page closes during the click or the wait, the app life
 // log gets the room, the address of the page, and the error, before the
 // error goes on. The log prints after a FATAL only.
+// Unit 34C-2: once in 2 runs the click waited 30 s because the row was "not
+// visible". The step now waits 5 s for a visible row. If the row stays
+// hidden, the app life log gets one line with the page state at that moment,
+// and the step fails as before. The step does not unfold or retry.
+const REOPEN_ROW_VISIBLE_MS = 5000
+
+async function hiddenRowEvidence(page, room) {
+  return page
+    .evaluate((id) => {
+      const row = document.querySelector(`.x-sidebar-item[data-document-id="${id}"]`)
+      let hiddenParent = "none"
+      for (let node = row; node instanceof HTMLElement; node = node.parentElement) {
+        if (node.hidden || getComputedStyle(node).display === "none") {
+          const group = node.closest("[data-group-id]")?.getAttribute("data-group-id") ?? ""
+          hiddenParent = `${node.tagName.toLowerCase()}.${[...node.classList].join(".")} hidden=${node.hidden} group=${group}`
+          break
+        }
+      }
+      const box = row?.getBoundingClientRect()
+      return [
+        `row ${row ? "found" : "missing"}`,
+        `hidden parent ${hiddenParent}`,
+        `sidebar collapsed ${document.querySelector("#sidebar-root")?.classList.contains("is-collapsed") ?? "no sidebar"}`,
+        `focus mode ${document.body.classList.contains("x-focus-mode")}`,
+        `row box ${box ? `${Math.round(box.x)},${Math.round(box.y)} ${Math.round(box.width)}x${Math.round(box.height)}` : "none"}`,
+        `innerWidth ${window.innerWidth}`,
+        `visibility ${document.visibilityState}`,
+        `window bounds ${window.screenX},${window.screenY} ${window.outerWidth}x${window.outerHeight}`,
+      ].join(", ")
+    }, room)
+    .catch((error) => `no page state: ${String(error).split("\n")[0]}`)
+}
+
 async function reopenRoom(page, room) {
   if (!room || (await currentRoom(page)) === room) return
   try {
-    await page.locator(`.x-sidebar-item[data-document-id="${room}"] .x-sidebar-item-title`).click()
+    const title = page.locator(`.x-sidebar-item[data-document-id="${room}"] .x-sidebar-item-title`)
+    try {
+      await title.waitFor({ state: "visible", timeout: REOPEN_ROW_VISIBLE_MS })
+    } catch (error) {
+      noteAppLife(`reopenRoom(${room}): the row is not visible after ${REOPEN_ROW_VISIBLE_MS} ms: ${await hiddenRowEvidence(page, room)}`)
+      throw error
+    }
+    await title.click()
     await page.waitForFunction((want) => new URL(location.href).searchParams.get("room") === want, room, { timeout: SYNC_TIMEOUT_MS }).catch(() => {})
     await page.locator("#editor-root .milkdown").first().waitFor({ timeout: WINDOW_READY_TIMEOUT_MS })
   } catch (error) {
