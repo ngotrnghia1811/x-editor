@@ -783,6 +783,8 @@ To add an image:
 3. Drop a second image with the same name. The app names it `photo 2.png`, and keeps the first image.
 4. To add an image from the clipboard, paste it. The app saves it as a file in the same way.
 5. An image over 20 MB shows the message "The image is larger than 20 MB. Nothing was inserted."
+6. If you did not link a sync folder, a dropped or pasted image shows the message "Link a sync folder in Settings before you drop or paste images." Nothing is inserted. Link a folder in step 32, then drop the image again.
+7. Every other failure also shows one message and inserts nothing. For example, a file with no path on disk shows "x-editor cannot read the path of this file, so it added no link."
 
 Other Macs and the iPad show the image too:
 

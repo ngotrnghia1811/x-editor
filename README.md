@@ -641,6 +641,11 @@ Drop a file from Finder (or the file manager) into a document in the desktop app
   - The limit is 20 MB for each image. A larger image shows the message "The image is larger than 20 MB. Nothing was inserted." and nothing changes.
   - A pasted image file works the same way in the desktop app. A browser tab and the iPad web app still refuse a pasted image file.
   - The app does not overwrite an image that is already in `images`. The folder `images` is the image folder of the app, so it is never a group.
+  - When x-editor cannot add a dropped or pasted file, it shows one message and inserts nothing. Each failed file has its own message:
+    - No sync folder is linked: "Link a sync folder in Settings before you drop or paste images."
+    - The file has no path on disk, for example a file that a web page made: "x-editor cannot read the path of this file, so it added no link." (An image of that kind still works, because x-editor reads its bytes.)
+    - The drop holds no file: "x-editor found no file in this drop. Nothing was inserted."
+    - You open another document while x-editor reads the file: "The document closed before x-editor could add the dropped file. Nothing was inserted."
 - The hub keeps a copy of each image in the folder `images` of its data folder. Another Mac writes the copy into its own `images` folder, about 10 seconds after it connects to the hub. The iPad web app and a browser tab load the image from the hub. With no hub, the image uploads when the hub is back.
 - Drag the handle at the bottom-right corner of an image to resize it. The height follows the width. The arrow keys also change the width, by 10 px, or by 50 px with Shift. The smallest width is 32 px.
   - A resized image is saved as `<img src="images/photo.png" alt="photo" width="300">`. Typora, GitHub, and VS Code show that size.
