@@ -1,0 +1,111 @@
+// Unit 34C-1: the linked folder of the desktop app
+// (`packages/desktop/src/main/folder-link/folder-link-electron.ts`). The shape
+// must match `window.xEditorHostFolder` in
+// `packages/desktop/src/preload/index.ts`. In a browser tab and in the iPad
+// web app the bridge is `undefined`: no folder, no Settings > Folder, and no
+// Show in Finder.
+
+export interface FolderLayoutDocument {
+  id: string
+  title: string
+  groupId: string | null
+  createdAt: number
+}
+
+export interface FolderLayoutGroup {
+  id: string
+  name: string
+  order: number
+}
+
+export interface FolderLayout {
+  documents: FolderLayoutDocument[]
+  groups: FolderLayoutGroup[]
+}
+
+export interface SkippedFile {
+  path: string
+  reason: string
+}
+
+export type FolderState = "linked" | "missing" | "none"
+
+export interface FolderStatus {
+  root: string | null
+  state: FolderState
+  error: string | null
+  skipped: SkippedFile[]
+  files: number
+  platform: string
+}
+
+export type RevealTarget = { kind: "document" | "group"; id: string } | { kind: "root" }
+
+export type RevealAnswer = { ok: true } | { ok: false; message: string }
+
+export interface HostFolderBridge {
+  getStatus: () => Promise<unknown>
+  onStatus: (callback: (status: unknown) => void) => () => void
+  setLayout: (layout: FolderLayout) => Promise<unknown>
+  write: (id: string, text: string) => Promise<unknown>
+  trash: (ids: string[]) => Promise<unknown>
+  choose: () => Promise<unknown>
+  reveal: (target: RevealTarget) => Promise<unknown>
+  onFlushRequest: (callback: () => void) => () => void
+  flushDone: () => Promise<unknown>
+}
+
+declare global {
+  interface Window {
+    xEditorHostFolder?: HostFolderBridge
+  }
+}
+
+export function getHostFolderBridge(): HostFolderBridge | undefined {
+  return window.xEditorHostFolder
+}
+
+const STATES: readonly string[] = ["linked", "missing", "none"]
+
+function readSkipped(value: unknown): SkippedFile[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((item: unknown) => {
+    if (typeof item !== "object" || item === null) return []
+    const record = item as Record<string, unknown>
+    return typeof record["path"] === "string" && typeof record["reason"] === "string" ? [{ path: record["path"], reason: record["reason"] }] : []
+  })
+}
+
+// The status of the main process, checked field by field. Null for a value
+// that is not a status.
+export function readFolderStatus(value: unknown): FolderStatus | null {
+  if (typeof value !== "object" || value === null) return null
+  const record = value as Record<string, unknown>
+  const state = record["state"]
+  if (typeof state !== "string" || !STATES.includes(state)) return null
+  return {
+    root: typeof record["root"] === "string" ? record["root"] : null,
+    state: state as FolderState,
+    error: typeof record["error"] === "string" ? record["error"] : null,
+    skipped: readSkipped(record["skipped"]),
+    files: typeof record["files"] === "number" ? record["files"] : 0,
+    platform: typeof record["platform"] === "string" ? record["platform"] : "",
+  }
+}
+
+export function readRevealAnswer(value: unknown): RevealAnswer {
+  if (typeof value === "object" && value !== null) {
+    const record = value as Record<string, unknown>
+    if (record["ok"] === true) return { ok: true }
+    if (typeof record["message"] === "string") return { ok: false, message: record["message"] }
+  }
+  return { ok: false, message: "The folder did not answer." }
+}
+
+// The answer of Change...: `changed` is false when the user closed the
+// picker with no folder.
+export function readChooseAnswer(value: unknown): { changed: boolean; status: FolderStatus | null } {
+  if (typeof value !== "object" || value === null) return { changed: false, status: null }
+  const record = value as Record<string, unknown>
+  return { changed: record["changed"] === true, status: readFolderStatus(record["status"]) }
+}

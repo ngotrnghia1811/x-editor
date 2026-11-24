@@ -8,8 +8,8 @@ import { COLOR_LABELS, COLOR_NAMES, type ColorName } from "../markdown/color-log
 // a right click, the "..." button, and a long press on a touch screen.
 
 // The ids of the items. The view runs the action of an id.
-export type DocumentMenuAction = "pin" | "template" | "rename" | "move" | "color" | "delete"
-export type GroupMenuAction = "rename" | "up" | "down" | "color" | "delete"
+export type DocumentMenuAction = "pin" | "template" | "rename" | "move" | "color" | "reveal" | "delete"
+export type GroupMenuAction = "rename" | "up" | "down" | "color" | "reveal" | "delete"
 
 export interface MenuItemSpec<Action extends string = string> {
   action: Action
@@ -28,10 +28,13 @@ export interface DocumentMenuFacts {
   template: boolean
   // True when at least one custom group exists. "Move to group" shows then.
   hasGroups: boolean
+  // Unit 34C-1: the label of "Show in Finder", or null when the page has no
+  // linked folder (a browser tab, the iPad web app).
+  revealLabel?: string | null
 }
 
 // The items of a document row, in this order: Pin, Template, Rename, Move to
-// group, Color tag, Delete. The labels name the state now, like the label
+// group, Color tag, Show in Finder (desktop only), Delete. The labels name the state now, like the label
 // of the palette commands (`app:toggle-pin`, `app:toggle-template`).
 export function documentMenuItems(facts: DocumentMenuFacts): MenuItemSpec<DocumentMenuAction>[] {
   const items: MenuItemSpec<DocumentMenuAction>[] = [
@@ -40,7 +43,9 @@ export function documentMenuItems(facts: DocumentMenuFacts): MenuItemSpec<Docume
     { action: "rename", label: "Rename" },
   ]
   if (facts.hasGroups) items.push({ action: "move", label: "Move to group" })
-  items.push({ action: "color", label: "Color tag", opensColors: true }, { action: "delete", label: "Delete", danger: true })
+  items.push({ action: "color", label: "Color tag", opensColors: true })
+  if (facts.revealLabel) items.push({ action: "reveal", label: facts.revealLabel })
+  items.push({ action: "delete", label: "Delete", danger: true })
   return items
 }
 
@@ -48,19 +53,29 @@ export interface GroupMenuFacts {
   // The place of the group among the custom groups, from 0.
   index: number
   count: number
+  // Unit 34C-1: as in `DocumentMenuFacts`.
+  revealLabel?: string | null
 }
 
 // The items of a group header, in this order: Rename, Move up, Move down,
-// Color tag, Delete. Move up is off on the first group and Move down on the
-// last one.
+// Color tag, Show in Finder (desktop only), Delete. Move up is off on the
+// first group and Move down on the last one.
 export function groupMenuItems(facts: GroupMenuFacts): MenuItemSpec<GroupMenuAction>[] {
-  return [
+  const items: MenuItemSpec<GroupMenuAction>[] = [
     { action: "rename", label: "Rename" },
     { action: "up", label: "Move up", disabled: facts.index <= 0 },
     { action: "down", label: "Move down", disabled: facts.index >= facts.count - 1 },
     { action: "color", label: "Color tag", opensColors: true },
-    { action: "delete", label: "Delete", danger: true },
   ]
+  if (facts.revealLabel) items.push({ action: "reveal", label: facts.revealLabel })
+  items.push({ action: "delete", label: "Delete", danger: true })
+  return items
+}
+
+// Unit 34C-1: the name of the file manager of the system. Finder on macOS,
+// "folder" elsewhere (the Files app of Ubuntu, Q-A 4.3).
+export function revealLabelFor(platform: string): string {
+  return platform === "darwin" ? "Show in Finder" : "Show in folder"
 }
 
 // The list of colors: "No color", then the 9 colors of the text colors

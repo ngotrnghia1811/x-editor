@@ -56,6 +56,10 @@ export interface ReplicationJobResult {
   // Unit 28A, O3: the code parts of `text`, where no tag counts, for the
   // tag index (`tags/tag-index.ts`).
   code?: readonly TextSpan[]
+  // Unit 34C-1: the Export Markdown text of the document, for the linked
+  // folder of the desktop app. Absent when the page has no folder or no
+  // editor to convert with.
+  markdown?: string
 }
 
 export interface ReplicationStatus {

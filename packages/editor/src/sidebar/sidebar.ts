@@ -112,6 +112,9 @@ export interface SidebarOptions {
   // to the Trash and deletes the group, and calls `focusAfterGroupDelete`, or
   // puts the focus back on `opener`.
   onDeleteGroup: (group: { id: string; name: string; index: number }, opener: HTMLElement) => void
+  // Unit 34C-1: "Show in Finder" of the row menu. Only the desktop app gives
+  // it, with the label of the system. With no value the item does not show.
+  reveal?: { label: string; run: (target: { kind: "document" | "group"; id: string }) => void }
 }
 
 export interface Sidebar {
@@ -483,6 +486,8 @@ export function createSidebar(options: SidebarOptions): Sidebar {
       // Unit 27D: the picker of the places (`main.ts`), which works with a
       // finger on the iPad.
       options.onMoveDocument(id)
+    } else if (action === "reveal") {
+      options.reveal?.run({ kind: "document", id })
     } else if (action === "delete") {
       // Round 22: the delete runs at once, with no confirmation. A toast
       // offers Undo instead (`main.ts`). WHY `byKeyboard`: Enter or Space on
@@ -499,7 +504,12 @@ export function createSidebar(options: SidebarOptions): Sidebar {
     menuTarget = target
     rowMenu.open({
       label: `Actions for ${summary.title}`,
-      items: documentMenuItems({ pinned: summary.pinned, template: summary.template === true, hasGroups: documentIndex.listGroups().length > 0 }),
+      items: documentMenuItems({
+        pinned: summary.pinned,
+        template: summary.template === true,
+        hasGroups: documentIndex.listGroups().length > 0,
+        revealLabel: options.reveal?.label ?? null,
+      }),
       currentColor: summary.colorTag ?? null,
       anchor,
       opener,
@@ -533,6 +543,8 @@ export function createSidebar(options: SidebarOptions): Sidebar {
     } else if (action === "up" || action === "down") {
       documentIndex.moveGroup(groupId, facts.index + (action === "up" ? -1 : 1))
       focusMenuButton(target)
+    } else if (action === "reveal") {
+      options.reveal?.run({ kind: "group", id: groupId })
     } else if (action === "delete") {
       const opener = menuButtonOf(target)
       if (opener) options.onDeleteGroup({ id: groupId, name: facts.name, index: facts.index }, opener)
@@ -547,7 +559,7 @@ export function createSidebar(options: SidebarOptions): Sidebar {
     menuTarget = target
     rowMenu.open({
       label: `Actions for the group ${facts.name}`,
-      items: groupMenuItems({ index: facts.index, count: facts.count }),
+      items: groupMenuItems({ index: facts.index, count: facts.count, revealLabel: options.reveal?.label ?? null }),
       currentColor: facts.colorTag,
       anchor,
       opener,

@@ -274,3 +274,25 @@
     width: auto;
   }
 }
+
+/* Unit 34C-1: Settings > Folder. A long path breaks at any place, so the
+   section never scrolls sideways. */
+.x-settings-folder-path {
+  overflow-wrap: anywhere;
+  font-size: 0.85em;
+}
+
+.x-settings-folder-actions {
+  gap: 8px;
+}
+
+.x-settings-folder-error:not([hidden]) {
+  color: var(--x-danger-color, #b3261e);
+}
+
+.x-settings-folder-skipped {
+  margin: 4px 0 0;
+  padding-left: 20px;
+  font-size: 0.85em;
+  overflow-wrap: anywhere;
+}

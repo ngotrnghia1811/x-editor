@@ -54,6 +54,15 @@ const IPC_SPELLING_GET_STATE = "spelling:get-state"
 const IPC_SPELLING_SET_ENABLED = "spelling:set-enabled"
 const IPC_SPELLING_SET_LANGUAGE = "spelling:set-language"
 const IPC_MENU_CONTEXT_COMMAND = "menu:context-command"
+const IPC_FOLDER_GET_STATUS = "folder:get-status"
+const IPC_FOLDER_STATUS_CHANGED = "folder:status-changed"
+const IPC_FOLDER_SET_LAYOUT = "folder:set-layout"
+const IPC_FOLDER_WRITE = "folder:write"
+const IPC_FOLDER_TRASH = "folder:trash"
+const IPC_FOLDER_CHOOSE = "folder:choose"
+const IPC_FOLDER_REVEAL = "folder:reveal"
+const IPC_FOLDER_FLUSH_REQUEST = "folder:flush-request"
+const IPC_FOLDER_FLUSH_DONE = "folder:flush-done"
 
 // WHY narrow, named functions only, never `ipcRenderer` itself: exposing
 // `ipcRenderer` directly would let renderer code send or listen on ANY
@@ -183,6 +192,34 @@ contextBridge.exposeInMainWorld("xEditorHostSpelling", {
   getState: (): Promise<unknown> => ipcRenderer.invoke(IPC_SPELLING_GET_STATE),
   setEnabled: (enabled: boolean): Promise<unknown> => ipcRenderer.invoke(IPC_SPELLING_SET_ENABLED, enabled),
   setLanguage: (language: string | null): Promise<unknown> => ipcRenderer.invoke(IPC_SPELLING_SET_LANGUAGE, language),
+})
+
+// Unit 34C-1: the linked folder (`../main/folder-link/folder-link-electron.ts`).
+// The page sends the document list and the Markdown text of each document.
+// It never gives a path to write: the main process picks every path. The
+// shape must match `packages/editor/src/folder-link/host-folder-bridge.ts`.
+contextBridge.exposeInMainWorld("xEditorHostFolder", {
+  getStatus: (): Promise<unknown> => ipcRenderer.invoke(IPC_FOLDER_GET_STATUS),
+  onStatus: (callback: (status: unknown) => void): (() => void) => {
+    const listener = (_event: IpcRendererEvent, status: unknown): void => callback(status)
+    ipcRenderer.on(IPC_FOLDER_STATUS_CHANGED, listener)
+    return (): void => {
+      ipcRenderer.removeListener(IPC_FOLDER_STATUS_CHANGED, listener)
+    }
+  },
+  setLayout: (layout: unknown): Promise<unknown> => ipcRenderer.invoke(IPC_FOLDER_SET_LAYOUT, layout),
+  write: (id: string, text: string): Promise<unknown> => ipcRenderer.invoke(IPC_FOLDER_WRITE, id, text),
+  trash: (ids: string[]): Promise<unknown> => ipcRenderer.invoke(IPC_FOLDER_TRASH, ids),
+  choose: (): Promise<unknown> => ipcRenderer.invoke(IPC_FOLDER_CHOOSE),
+  reveal: (target: unknown): Promise<unknown> => ipcRenderer.invoke(IPC_FOLDER_REVEAL, target),
+  onFlushRequest: (callback: () => void): (() => void) => {
+    const listener = (): void => callback()
+    ipcRenderer.on(IPC_FOLDER_FLUSH_REQUEST, listener)
+    return (): void => {
+      ipcRenderer.removeListener(IPC_FOLDER_FLUSH_REQUEST, listener)
+    }
+  },
+  flushDone: (): Promise<unknown> => ipcRenderer.invoke(IPC_FOLDER_FLUSH_DONE),
 })
 
 // Unit 26B: the desktop Drive client of the Files table and of the "File

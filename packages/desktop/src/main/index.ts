@@ -26,6 +26,7 @@ import { boundsToSave, canSetWindowPosition, loadWindowBounds, resolveInitialWin
 import { startOpenFileHandling } from "./open-file-electron"
 import { startPdfExport } from "./print-electron"
 import { startSpelling } from "./spelling-electron"
+import { startFolderLink, type FolderLink } from "./folder-link/folder-link-electron"
 import { handleTrusted } from "./trusted-ipc"
 import {
   IPC_CLIPBOARD_READ_TEXT,
@@ -301,6 +302,7 @@ function createWindow(): void {
 
 // Unit 28D, D2: set once `app` is ready.
 let spelling: ReturnType<typeof startSpelling> | null = null
+let folderLink: FolderLink | null = null
 
 void app.whenReady().then(() => {
   // Unit 28D, D3: a second start quits at once and opens nothing.
@@ -323,6 +325,9 @@ void app.whenReady().then(() => {
   // Unit 28D: the PDF export and the spellchecker, before the first window.
   startPdfExport(() => mainWindow)
   spelling = startSpelling(() => mainWindow)
+  // Unit 34C-1: the linked folder. Its IPC handlers register before the
+  // window loads the page.
+  folderLink = startFolderLink(() => mainWindow)
   // Unit 26B: the desktop Drive client of the Files table. Its IPC handlers
   // register at once, before the window loads the page.
   driveFilesReady = startDriveFiles(() => mainWindow)
@@ -385,8 +390,20 @@ app.on("window-all-closed", () => {
 // with `event.preventDefault()` until that promise settles, then calls
 // `app.quit()` again, which this time finds `hubController`'s own state
 // already off and lets the quit proceed.
+//
+// Unit 34C-1: the same handler first gives the page up to
+// `QUIT_FLUSH_LIMIT_MS` to send the last texts to the linked folder, so the
+// files hold the last typing. The flush runs once, then the hub stops.
 let isQuittingHub = false
+let folderFlushed = false
 app.on("before-quit", (event) => {
+  if (!folderFlushed && folderLink) {
+    event.preventDefault()
+    folderFlushed = true
+    const link = folderLink
+    void link.flushForQuit().finally(() => app.quit())
+    return
+  }
   if (isQuittingHub || !hubController.getState().enabled) return
   event.preventDefault()
   isQuittingHub = true

@@ -23,7 +23,7 @@ import { firstLinkTo } from "../links/link-logic"
 import { extractPlainText, extractPlainTextWithLinks, type PlainTextWithLinks } from "../search/plain-text"
 import { revealWhenReady } from "../search/reveal-match"
 import { PASTE_PLAIN_TEXT_SHORTCUT } from "../editor/shortcuts"
-import { createFileTransferControls, readExportMarkdown, type ImportedDocumentSeed } from "../file-transfer/file-transfer-controls"
+import { createFileTransferControls, readExportMarkdown, readExportMarkdownOfDoc, type ImportedDocumentSeed } from "../file-transfer/file-transfer-controls"
 import { copyText } from "../clipboard/copy-text"
 import { findMatches } from "../find-replace/find-logic"
 import { replaceBodyWithVersion } from "../history/version-body"
@@ -163,6 +163,13 @@ export interface DocumentSession {
   // Unit 27C, W3: the plain text and the links of this document now, for
   // the backlink index (`links/backlink-index.ts`).
   linkContent(): PlainTextWithLinks
+  // Unit 34C-1: the Export Markdown text of this document now, for the
+  // linked folder. Null after `destroy`.
+  exportMarkdown(): string | null
+  // Unit 34C-1: the Export Markdown text of another document that is not
+  // open, with the schema and the serializer of this editor. Null after
+  // `destroy`.
+  exportMarkdownOf(doc: Y.Doc): string | null
   // Unit 27C: selects the first link to one of `ids`, scrolls to it, and
   // focuses the editor. The "Linked from" panel calls this after it opened
   // the linking document.
@@ -683,6 +690,19 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
 
     linkContent(): PlainTextWithLinks {
       return extractPlainTextWithLinks(syncClient.doc)
+    },
+
+    exportMarkdown(): string | null {
+      if (destroyed) return null
+      // WHY no flush of the Markdown source here: its own pause applies the
+      // text, and that change starts the next write. The quit calls
+      // `flushSource` first.
+      return readExportMarkdown(crepe.editor.ctx, themeState, meta)
+    },
+
+    exportMarkdownOf(doc: Y.Doc): string | null {
+      if (destroyed) return null
+      return readExportMarkdownOfDoc(crepe.editor.ctx, doc)
     },
 
     revealDocumentLink(ids: readonly string[]): void {

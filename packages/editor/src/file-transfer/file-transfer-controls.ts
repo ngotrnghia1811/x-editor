@@ -1,9 +1,12 @@
-import { editorViewCtx, serializerCtx } from "@milkdown/kit/core"
+import { editorViewCtx, schemaCtx, serializerCtx } from "@milkdown/kit/core"
 import type { Ctx } from "@milkdown/kit/ctx"
 import { linkSchema } from "@milkdown/kit/preset/commonmark"
 import { getMarkdown } from "@milkdown/kit/utils"
+import { yXmlFragmentToProseMirrorRootNode } from "y-prosemirror"
 import type * as Y from "yjs"
 import { readFrontmatterExtrasFromMeta } from "../collab/frontmatter-sync"
+import { getMetaMap, readThemeFromMeta } from "../collab/theme-sync"
+import { PROSEMIRROR_FRAGMENT_NAME } from "../search/plain-text"
 import type { DocumentIndexClient } from "../documents/document-index"
 import { EXPORT_MARKDOWN_SHORTCUT, IMPORT_MARKDOWN_SHORTCUT } from "../editor/shortcuts"
 import { withoutDocumentLinks } from "../links/link-logic"
@@ -68,6 +71,24 @@ export interface FileTransferControls {
 export function readExportMarkdown(ctx: Ctx, themeState: ThemeState, meta: Y.Map<unknown>): string {
   const doc = withoutDocumentLinks(ctx.get(editorViewCtx).state.doc, linkSchema.type(ctx))
   return buildExportContent(themeState.get(), ctx.get(serializerCtx)(doc), readFrontmatterExtrasFromMeta(meta))
+}
+
+// Unit 34C-1: the same text as `readExportMarkdown`, for a document that is
+// not open (`folder-link/folder-writer.ts`). `ctx` is the context of any
+// open editor: it gives the schema and the serializer, which are the same
+// for every document. The Yjs document gives the body and the `meta` map.
+// WHY `yXmlFragmentToProseMirrorRootNode`: it is the read of `ySyncPlugin`,
+// so the node equals the node that the editor shows for the same document.
+export function readExportMarkdownOfDoc(ctx: Ctx, ydoc: Y.Doc): string {
+  const schema = ctx.get(schemaCtx)
+  const read = yXmlFragmentToProseMirrorRootNode(ydoc.getXmlFragment(PROSEMIRROR_FRAGMENT_NAME), schema)
+  // WHY the fill: an empty fragment gives a root with no block, which the
+  // serializer cannot write. The editor shows such a document with one
+  // empty paragraph, and `createAndFill` makes the same node.
+  const root = read.childCount > 0 ? read : (schema.topNodeType.createAndFill() ?? read)
+  const doc = withoutDocumentLinks(root, linkSchema.type(ctx))
+  const meta = getMetaMap(ydoc)
+  return buildExportContent(readThemeFromMeta(meta), ctx.get(serializerCtx)(doc), readFrontmatterExtrasFromMeta(meta))
 }
 
 // The text of the Markdown source (Unit 28B, `view-mode/source-view.ts`, the

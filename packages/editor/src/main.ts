@@ -43,6 +43,7 @@ import "./print/print.css"
 import "./visual-issues/visual-issues.css"
 
 import { clearLocalRoomData, replicateRoom, waitForConnectionState } from "@x-editor/sync"
+import type * as Y from "yjs"
 import { APP_VERSION } from "./about/about"
 import { getRoomParamFromUrl, isReservedRoomName, urlWithRoom } from "./collab/room"
 import { isDiagnosticsRequested } from "./diagnostics/diagnostics-flag"
@@ -97,6 +98,10 @@ import { getHostMenuBridge } from "./settings/host-menu-bridge"
 import { createHubSection, HUB_SECTION_ID } from "./settings/hub-section"
 import { createOfflineSection } from "./settings/offline-section"
 import { createVisualIssuesSection } from "./settings/visual-issues-section"
+import { createFolderSection, createFolderSetting } from "./settings/folder-section"
+import { createFolderWriter } from "./folder-link/folder-writer"
+import { getHostFolderBridge, readRevealAnswer } from "./folder-link/host-folder-bridge"
+import { revealLabelFor } from "./sidebar/row-menu-logic"
 import { screenOf } from "./visual-issues/visual-issue-logic"
 import { createIssueReporter } from "./visual-issues/visual-issue-reporter"
 import { createIssueToast } from "./visual-issues/visual-issue-toast"
@@ -230,6 +235,52 @@ async function main(): Promise<void> {
   function refreshOfflineStatus(): void {
     offlineStatus.update(replication.status(), documentIndex.syncClient.getHubUrl() !== null)
   }
+  // Unit 34C-1: the linked folder of the desktop app. With no bridge (a
+  // browser tab, the iPad web app) nothing below runs.
+  const folderBridge = getHostFolderBridge()
+  const folderWriter = folderBridge
+    ? createFolderWriter({
+        bridge: folderBridge,
+        listDocuments: () => documentIndex.list(),
+        listGroups: () => documentIndex.listGroups(),
+        openDocument: () => {
+          const session = currentSession
+          return session ? { id: session.room, text: session.exportMarkdown() } : null
+        },
+      })
+    : null
+  // Show in Finder of the row menu. The open document writes its file
+  // first, so a new document has a file to show. Another document that has
+  // no file yet gets a short message (`folder-link-service.ts`).
+  async function revealInFolder(target: { kind: "document" | "group"; id: string }): Promise<void> {
+    if (!folderBridge) return
+    try {
+      if (target.kind === "document" && target.id === currentSession?.room) await folderWriter?.flushOpenDocument(true)
+      const answer = readRevealAnswer(await folderBridge.reveal(target))
+      if (!answer.ok) appAlert.show(answer.message)
+    } catch (error) {
+      appAlert.show(`The folder did not open. ${describeError(error)}`)
+    }
+  }
+  // The documents that a replication job read while no editor was open to
+  // convert them. They go back to the queue after the next mount.
+  const folderUnconverted = new Set<string>()
+  function folderMarkdownOf(id: string, doc: Y.Doc): string | undefined {
+    if (!folderWriter) return undefined
+    const session = currentSession
+    if (!session) {
+      folderUnconverted.add(id)
+      return undefined
+    }
+    try {
+      return session.exportMarkdownOf(doc) ?? undefined
+    } catch (error) {
+      // WHY no throw: a document that does not convert must not stop the
+      // search text and the links of the same job.
+      console.error(`[x-editor] folder link: could not convert "${id}": ${describeError(error)}`)
+      return undefined
+    }
+  }
   const replication = createReplicationQueue({
     listDocuments: () => documentIndex.list(),
     hasDocument: (id) => documentIndex.documents.has(id),
@@ -237,20 +288,38 @@ async function main(): Promise<void> {
     replicate: async (id, signal) => {
       const hubUrl = indexConnection.getState() === "synced" ? documentIndex.syncClient.getHubUrl() : null
       // Unit 27C: one read of the `Y.Doc` gives the text and its links.
-      const result = await replicateRoom({ room: id, hubUrl, read: extractPlainTextWithLinks, signal })
+      const result = await replicateRoom({
+        room: id,
+        hubUrl,
+        read: (doc) => ({ ...extractPlainTextWithLinks(doc), markdown: folderMarkdownOf(id, doc) }),
+        signal,
+      })
       if (result.pullError) console.warn(`[x-editor] the offline copy of "${id}" did not reach the hub: ${result.pullError}`)
-      return { availableOffline: result.availableOffline, text: result.value.text, links: result.value.links, code: result.value.code }
+      const { markdown } = result.value
+      return {
+        availableOffline: result.availableOffline,
+        text: result.value.text,
+        links: result.value.links,
+        code: result.value.code,
+        ...(markdown !== undefined ? { markdown } : {}),
+      }
     },
     onResult: (id, result) => {
       searchTexts.set(id, toSearchText(result.text))
       const content = { text: result.text, links: [...(result.links ?? [])], code: [...(result.code ?? [])] }
       backlinks.setSource(id, documentBacklinksOf(content))
       tagIndex.setSource(id, documentTagsOf(content))
+      // Unit 34C-1: the open document writes its own file, from the editor.
+      if (result.markdown !== undefined && !sessionRooms.has(id)) folderWriter?.writeText(id, result.markdown)
     },
     onChange: refreshOfflineStatus,
     onError: (id, error) => console.error(`[x-editor] the offline copy of "${id}" failed: ${describeError(error)}`),
   })
   documentIndex.subscribe(() => replication.syncWithIndex())
+  if (folderWriter) {
+    documentIndex.subscribe(() => folderWriter.layoutChanged())
+    folderWriter.layoutChanged()
+  }
   // The hub is back: every document gets a new pull.
   indexConnection.subscribe((state) => {
     if (state === "synced") replication.refreshAll()
@@ -397,6 +466,9 @@ async function main(): Promise<void> {
     currentSession = null
     try {
       if (previous) {
+        // Unit 34C-1: the last typing of the closing document reaches its
+        // file before its editor goes.
+        await folderWriter?.flushOpenDocument(false, () => ({ id: previous.room, text: previous.exportMarkdown() }))
         await previous.destroy()
         // Unit 24C: the closed document goes back to the queue, so its
         // search text and its offline copy follow the last edits.
@@ -427,10 +499,18 @@ async function main(): Promise<void> {
         openConnectionSettings: () => settingsDialog.open(HUB_SECTION_ID),
         mirroredClients: [filesIndex.syncClient],
         documentLinks: documentLinkHost,
-        onContentChange: scheduleOpenDocumentLinks,
+        onContentChange: () => {
+          scheduleOpenDocumentLinks()
+          folderWriter?.openDocumentChanged()
+        },
         tags: tagHost,
       })
       currentSession = session
+      // Unit 34C-1: the file of the new open document, and the documents
+      // that waited for an editor to convert them.
+      void folderWriter?.flushOpenDocument(true)
+      for (const waiting of folderUnconverted) replication.enqueue(waiting)
+      folderUnconverted.clear()
       hubSection.attach(session.connectionSettings)
       themeSection.bind(session.themeState)
       settingsDialog.keepFocusInside()
@@ -681,6 +761,8 @@ async function main(): Promise<void> {
       tagIndex.removeSource(id)
       void removeLocalCopy(id)
     }
+    // Unit 34C-1: the files go to the system trash (Q-A 9.6).
+    folderWriter?.removed(ids)
   })
 
   // Unit 24B, S2: a restore from the hub trash. The hub puts the state into
@@ -853,6 +935,8 @@ async function main(): Promise<void> {
     onMoveDocument: (id) => openMovePicker(id, () => sidebar.focusRowAction(id, "menu")),
     // Unit 28A: the delete of a group asks first.
     onDeleteGroup: (group, opener) => confirmGroupDelete(group.id, { index: group.index, opener }),
+    // Unit 34C-1: Show in Finder, in the desktop app only.
+    ...(folderBridge ? { reveal: { label: revealLabelFor(isMac ? "darwin" : "linux"), run: (target) => void revealInFolder(target) } } : {}),
   })
   // Unit 24C, S1: below the document list, above the outline.
   sidebarRoot.appendChild(offlineStatus.element)
@@ -954,6 +1038,23 @@ async function main(): Promise<void> {
   const spellingBridge = getHostSpellingBridge()
   const spelling: SpellingSetting | null = spellingBridge ? createSpellingSetting(spellingBridge) : null
   if (spelling) settingsRegistry.register(createSpellingSection(spelling))
+  // Unit 34C-1: the Folder section, in the desktop app only. After a new
+  // folder, every document goes to it again.
+  if (folderBridge) {
+    settingsRegistry.register(
+      createFolderSection(
+        createFolderSetting(folderBridge, () => {
+          void folderWriter?.flushOpenDocument(true)
+          replication.refreshAll()
+        })
+      )
+    )
+    // The quit of the app waits for the last texts (`folder-link-electron.ts`).
+    folderBridge.onFlushRequest(() => {
+      currentSession?.flushSource()
+      void (folderWriter?.flushAll() ?? Promise.resolve()).finally(() => void folderBridge.flushDone())
+    })
+  }
   // Unit 34E: the reports of the visual issue tool, read from the hub.
   settingsRegistry.register(createVisualIssuesSection({ hubUrl: () => documentIndex.syncClient.getHubUrl() }))
   settingsRegistry.register(createShortcutsSection(shortcutRows(buildToolbarItems()), isMac))
