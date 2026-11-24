@@ -13,8 +13,15 @@ import { IMAGE_MAX_BYTES, IMAGE_TOO_LARGE_TEXT, isImageFile } from "./image-logi
 //   `[report.pdf](/full/path/report.pdf)`, with the file name as the text.
 //   x-editor copies nothing. The person edits the text like any link text.
 // A file that fails gives a message and inserts nothing for that file.
+// Every way that a drop or a paste can end with nothing added has one
+// message. The page shows it in the app alert (unit 35A fix).
 
 export const NO_PATH_MESSAGE = "x-editor cannot read the path of this file, so it added no link."
+// The drop lists "Files", but the list has no file.
+export const NO_FILE_MESSAGE = "x-editor found no file in this drop. Nothing was inserted."
+// The person opened another document while x-editor read the file.
+export const DOCUMENT_CLOSED_MESSAGE = "The document closed before x-editor could add the dropped file. Nothing was inserted."
+export const INSERT_FAILED_MESSAGE = "x-editor could not add the dropped file to this document. Nothing was inserted."
 
 export interface DropPoint {
   x: number
@@ -28,7 +35,7 @@ export function imageAltOf(name: string): string {
 }
 
 // One new inline piece for the document.
-type Piece = { kind: "image"; src: string; alt: string } | { kind: "link"; href: string; text: string }
+export type Piece = { kind: "image"; src: string; alt: string } | { kind: "link"; href: string; text: string }
 
 function nodesOf(view: EditorView, pieces: readonly Piece[]): ProseNode[] {
   const { schema } = view.state
@@ -66,16 +73,14 @@ function insertPieces(view: EditorView, pos: number, pieces: readonly Piece[]): 
   view.dispatch(transaction.scrollIntoView())
 }
 
-// Reads the files in order. Each file gives one piece or one message. The
-// pieces go into the document together, so one undo step takes them out.
-export async function handleDroppedFiles(
-  view: EditorView,
-  files: readonly File[],
-  pos: number,
+// Reads the files in order. Each file gives one piece or one message. No
+// DOM and no editor here, so `tests/image-drop.test.ts` runs it under Node.
+export async function collectDroppedPieces(
+  files: readonly Pick<File, "name" | "type" | "size" | "arrayBuffer">[],
   notify: (message: string) => void,
-  bridge: HostImagesBridge | undefined = getHostImagesBridge(),
-): Promise<void> {
-  if (!bridge) return
+  bridge: HostImagesBridge,
+  pathOf: (file: Pick<File, "name" | "type" | "size" | "arrayBuffer">) => string = (file) => bridge.pathForFile(file as File),
+): Promise<Piece[]> {
   const pieces: Piece[] = []
   for (const file of files) {
     if (isImageFile(file)) {
@@ -93,7 +98,7 @@ export async function handleDroppedFiles(
       else notify(answer.message)
       continue
     }
-    const path = bridge.pathForFile(file)
+    const path = pathOf(file)
     const href = path === "" ? null : fileLinkHref(path)
     if (href === null) {
       notify(NO_PATH_MESSAGE)
@@ -101,8 +106,35 @@ export async function handleDroppedFiles(
     }
     pieces.push({ kind: "link", href, text: file.name !== "" ? file.name : fileNameOfPath(path) })
   }
-  if (view.isDestroyed) return
-  insertPieces(view, pos, pieces)
+  return pieces
+}
+
+// The pieces go into the document together, so one undo step takes them out.
+export async function handleDroppedFiles(
+  view: EditorView,
+  files: readonly File[],
+  pos: number,
+  notify: (message: string) => void,
+  bridge: HostImagesBridge | undefined = getHostImagesBridge(),
+): Promise<void> {
+  if (!bridge) return
+  if (files.length === 0) {
+    notify(NO_FILE_MESSAGE)
+    return
+  }
+  const pieces = await collectDroppedPieces(files, notify, bridge)
+  if (pieces.length === 0) return
+  // WHY a message: x-editor already saved a dropped image in the images
+  // folder, so a silent stop would leave the person with no sign.
+  if (view.isDestroyed) {
+    notify(DOCUMENT_CLOSED_MESSAGE)
+    return
+  }
+  try {
+    insertPieces(view, pos, pieces)
+  } catch {
+    notify(INSERT_FAILED_MESSAGE)
+  }
 }
 
 // The text position under a point, or the end of the selection.

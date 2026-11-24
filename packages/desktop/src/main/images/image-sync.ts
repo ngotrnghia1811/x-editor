@@ -20,7 +20,7 @@ import type { LocalImages } from "./local-images"
 
 export const IMAGE_TOO_LARGE_MESSAGE = "The image is larger than 20 MB. Nothing was inserted."
 export const IMAGE_NOT_AN_IMAGE_MESSAGE = "This file is not an image that x-editor can show. Nothing was inserted."
-export const IMAGE_NO_FOLDER_MESSAGE = "Link a sync folder in Settings before you drop images."
+export const IMAGE_NO_FOLDER_MESSAGE = "Link a sync folder in Settings before you drop or paste images."
 export const IMAGE_WRITE_FAILED_MESSAGE = "x-editor could not save the image in the images folder."
 
 export type ImportAnswer = { ok: true; name: string; src: string } | { ok: false; message: string }

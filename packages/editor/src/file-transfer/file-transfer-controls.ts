@@ -272,7 +272,12 @@ export function createFileTransferControls(options: FileTransferControlsOptions)
     editorRoot.classList.remove("x-file-transfer-drop-active")
     const files = Array.from(event.dataTransfer?.files ?? [])
     const file = files[0]
-    if (!file) return
+    if (!file) {
+      // Unit 35A fix: a drop that lists "Files" but holds no file gets a
+      // message in the desktop app, not silence. The web app keeps its way.
+      options.onDropFiles?.([], { x: event.clientX, y: event.clientY })
+      return
+    }
     // Unit 35A: in the desktop app, a drop with a file that is not Markdown
     // goes to the images and file links (`images/image-drop.ts`). A drop of
     // Markdown files only keeps the import of unit 28D.
