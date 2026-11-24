@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-Units 33A, 34A, 34B, 34E, 34C-1, and 34C-2, from the choices of the user on 2026-10-16, 2026-11-22, 2026-11-23, and 2026-11-24.
+Units 33A, 34A, 34B, 34E, 34C-1, 34C-2, and 34F, from the choices of the user on 2026-10-16, 2026-11-22, 2026-11-23, and 2026-11-24.
 Unit 34E also follows Q-A 9.9 and 10.4 to 10.7. Unit 34C-1 follows Q-A 4.3, 6.3, 9.2, 9.4, 9.5, and 11.5. Unit 34C-2 follows Q-A 9.3, 9.4, 9.6, 12.5, and 12.6.
 The version stays 1.2.2 until the user asks for a release.
 
@@ -61,6 +61,7 @@ The version stays 1.2.2 until the user asks for a release.
 - `verify-desktop` (test code only, no new row, 161 rows): the row "Retry now" runs in at most 3 rounds and counts any label other than `Connecting`, or a hidden button, as a race. `selectWordInEditor` waits until the selection is the word for 300 ms and no longer waits a fixed 150 ms. The row "Spelling first suggestion" and the app life log have more evidence for the next failure.
 - Unit 34E: the new check `scripts/verify-visual-issues-browser.mjs` has 32 rows in Chromium and in WebKit with the iPad Pro 11 profile. It uses a test hub with a temp data folder, and it refuses a data folder that is missing, not empty, outside the temp folder, or real. With the exclude filter removed from the capture, the row about the tool in the picture fails. `verify-ipad-browser` has 1 new row (18 rows) for the button and the routes on the TLS listener. `verify-settings-browser` keeps its 44 rows. `verify-desktop` has no change.
 - The unit tests: 1765 (sync 24, editor 1173, hub 381, desktop 187). Unit 34E adds 65 tests: 24 for the hub routes, 34 for the editor rules and the client, and 7 for the desktop bridge. Before unit 34E: 1700 (editor 1139, hub 357, desktop 180). Unit 34B adds 63 editor tests for the row menu logic, the color tag, the group delete, and the tint contrast in 14 themes. Unit 33A adds 14 tests: 10 for the Shift+Enter command and 4 for the new shortcut row and its search. Unit 34A adds 14 tests for the start wait (`tests/start-wait.test.ts`).
+- Unit 34F (user request "also make the test run in background, dont change my window focus", and Q-A 14.2 "Tests and installs"): the desktop checks and the launch check of the install start the app with the test switch `X_EDITOR_TEST_BACKGROUND=1`. The test app has no Dock icon on macOS and opens its windows with no focus, so the app that you work in keeps the keyboard. `install-fleet --restart` starts the real app on macOS with `open -g`. The new check `scripts/verify-background-desktop.mjs` has 17 rows. A start with no switch is unchanged. The unit tests: 1941 (desktop 317, 30 new).
 
 ## 1.2.2 - 2026-10-15
 
