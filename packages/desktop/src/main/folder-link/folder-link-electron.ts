@@ -3,8 +3,11 @@ import path from "node:path"
 import { randomUUID } from "node:crypto"
 import { app, dialog, shell, type BrowserWindow } from "electron"
 import {
+  IPC_FOLDER_CHANGE_DONE,
+  IPC_FOLDER_CHANGES_READY,
   IPC_FOLDER_CHOOSE,
   IPC_FOLDER_FLUSH_DONE,
+  IPC_FOLDER_TAKE_CHANGES,
   IPC_FOLDER_FLUSH_REQUEST,
   IPC_FOLDER_GET_STATUS,
   IPC_FOLDER_REVEAL,
@@ -15,8 +18,9 @@ import {
 } from "../../shared/ipc-channels"
 import { handleTrusted } from "../trusted-ipc"
 import { folderLinkFilePath } from "./folder-link-store"
-import { FolderLinkService, type FolderStatus, type RevealAnswer, type WriteResult } from "./folder-link-service"
-import { isDocumentId, readIds, readLayout, readRevealTarget, readWriteText } from "./folder-link-messages"
+import { FolderLinkService, type FolderChange, type FolderStatus, type RevealAnswer, type WriteResult } from "./folder-link-service"
+import { isChangeToken, isDocumentId, readChangeDone, readIds, readLayout, readRevealTarget, readWriteText } from "./folder-link-messages"
+import { FolderWatch } from "./folder-watch"
 
 // Unit 34C-1: the Electron side of the linked folder. `./folder-link-service.ts`
 // holds the rules. This file wires them to IPC, to `shell` (system trash,
@@ -155,6 +159,8 @@ export function startFolderLink(getWindow: () => BrowserWindow | null): FolderLi
     const picked = await pickFolder(getWindow(), current)
     if (picked === null) return { changed: false, status: await service.status() }
     const status = await service.setRoot(picked)
+    // Unit 34C-2: the .md files of the new folder become documents.
+    folderWatch.trigger(0)
     return { changed: true, status }
   })
   handleTrusted(IPC_FOLDER_REVEAL, getWindow, REFUSED, async (_event, target: unknown): Promise<RevealAnswer> => {
@@ -164,6 +170,27 @@ export function startFolderLink(getWindow: () => BrowserWindow | null): FolderLi
     const answer = await service.reveal(read)
     if (answer.ok) await showItem(answer)
     return answer
+  })
+
+  // Unit 34C-2: the Finder direction. The watch scans the folder, and the
+  // page takes the changes and answers each one.
+  const folderWatch = new FolderWatch({
+    rootOf: () => service.root(),
+    scan: () => service.scanForNotice(),
+    notify: () => send(IPC_FOLDER_CHANGES_READY),
+    log: (message) => console.error(message),
+  })
+  void ready.then(() => folderWatch.start())
+  app.once("will-quit", () => folderWatch.stop())
+  handleTrusted(IPC_FOLDER_TAKE_CHANGES, getWindow, REFUSED, async (): Promise<FolderChange[]> => {
+    await ready
+    return service.takeChanges()
+  })
+  handleTrusted(IPC_FOLDER_CHANGE_DONE, getWindow, REFUSED, async (_event, token: unknown, outcome: unknown): Promise<FolderStatus> => {
+    const read = readChangeDone(outcome)
+    if (!isChangeToken(token) || read === null) throw new Error("Refused an answer to a folder change that is not valid.")
+    await ready
+    return service.changeDone(token, read)
   })
 
   let flushWaiter: (() => void) | null = null

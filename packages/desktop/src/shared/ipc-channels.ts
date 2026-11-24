@@ -69,3 +69,7 @@ export const IPC_FOLDER_CHOOSE = "folder:choose"
 export const IPC_FOLDER_REVEAL = "folder:reveal"
 export const IPC_FOLDER_FLUSH_REQUEST = "folder:flush-request"
 export const IPC_FOLDER_FLUSH_DONE = "folder:flush-done"
+// Unit 34C-2: the changes of the folder that flow back into x-editor.
+export const IPC_FOLDER_CHANGES_READY = "folder:changes-ready"
+export const IPC_FOLDER_TAKE_CHANGES = "folder:take-changes"
+export const IPC_FOLDER_CHANGE_DONE = "folder:change-done"

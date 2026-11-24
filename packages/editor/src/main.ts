@@ -42,7 +42,7 @@ import "./indent-guides/indent-guides.css"
 import "./print/print.css"
 import "./visual-issues/visual-issues.css"
 
-import { clearLocalRoomData, replicateRoom, waitForConnectionState } from "@x-editor/sync"
+import { clearLocalRoomData, createSyncClient, replicateRoom, waitForConnectionState } from "@x-editor/sync"
 import type * as Y from "yjs"
 import { APP_VERSION } from "./about/about"
 import { getRoomParamFromUrl, isReservedRoomName, urlWithRoom } from "./collab/room"
@@ -100,7 +100,10 @@ import { createOfflineSection } from "./settings/offline-section"
 import { createVisualIssuesSection } from "./settings/visual-issues-section"
 import { createFolderSection, createFolderSetting } from "./settings/folder-section"
 import { createFolderWriter } from "./folder-link/folder-writer"
-import { getHostFolderBridge, readRevealAnswer } from "./folder-link/host-folder-bridge"
+import { getHostFolderBridge, readRevealAnswer, type ChangeOutcome } from "./folder-link/host-folder-bridge"
+import { createFolderChangeRunner } from "./folder-link/folder-changes"
+import { createFolderConverter, type FolderConverter } from "./folder-link/folder-converter"
+import { mergeFileIntoDocument } from "./folder-link/folder-merge"
 import { revealLabelFor } from "./sidebar/row-menu-logic"
 import { screenOf } from "./visual-issues/visual-issue-logic"
 import { createIssueReporter } from "./visual-issues/visual-issue-reporter"
@@ -319,6 +322,53 @@ async function main(): Promise<void> {
   if (folderWriter) {
     documentIndex.subscribe(() => folderWriter.layoutChanged())
     folderWriter.layoutChanged()
+  }
+  // Unit 34C-2: the hidden editor that converts the files of the folder,
+  // made at the first change that needs it.
+  let folderConverterReady: Promise<FolderConverter> | null = null
+  // How long a merge waits for the hub. A LAN hub answers in milliseconds.
+  const FOLDER_HUB_WAIT_MS = 5000
+  function folderConverter(): Promise<FolderConverter> {
+    folderConverterReady ??= createFolderConverter().catch((error: unknown) => {
+      folderConverterReady = null
+      throw error
+    })
+    return folderConverterReady
+  }
+  // Unit 34C-2: merges an outside edit of a file into its document (Q-A
+  // 9.3, 12.6 b). A short sync client opens the room, as the undo of a
+  // delete does (`workspace/room-state.ts`). The block apply then changes
+  // only the blocks that differ, and the hub gives them to the open editor
+  // and to the other machines like any remote edit.
+  // WHY "later" for the open document with no hub: the change then reaches
+  // only the local copy, and the open editor would write its old text over
+  // the file. The next scan tries again.
+  async function mergeFolderEdit(change: { id: string; text: string; base: string | null }): Promise<ChangeOutcome> {
+    const converter = await folderConverter()
+    // WHY a box: the task below sets the outcome, and TypeScript does not
+    // see a change made inside a callback.
+    const result: { outcome: ChangeOutcome } = { outcome: { outcome: "later" } }
+    // WHY in the switch queue: no document opens or closes during the merge.
+    await switchQueue.run(async () => {
+      await replication.yieldRoom(change.id)
+      const open = sessionRooms.has(change.id)
+      const client = createSyncClient({ room: change.id })
+      try {
+        await client.whenIndexedDbSynced
+        const synced = client.getHubUrl() !== null && (await waitForConnectionState(client.connectionState, "synced", FOLDER_HUB_WAIT_MS))
+        if (open && !synced) return
+        const merged = mergeFileIntoDocument(change.base, change.text, converter.markdownOf(client.doc))
+        converter.applyMarkdown(client.doc, merged.text)
+        result.outcome = { outcome: "done", text: converter.markdownOf(client.doc) }
+      } finally {
+        await client.destroy().catch((error: unknown) => {
+          console.error(`[x-editor] folder link: the sync client of "${change.id}" did not close: ${describeError(error)}`)
+        })
+      }
+    })
+    // The search text and the offline copy follow the merged text.
+    if (result.outcome.outcome === "done" && !sessionRooms.has(change.id)) replication.enqueue(change.id)
+    return result.outcome
   }
   // The hub is back: every document gets a new pull.
   indexConnection.subscribe((state) => {
@@ -1054,6 +1104,31 @@ async function main(): Promise<void> {
       currentSession?.flushSource()
       void (folderWriter?.flushAll() ?? Promise.resolve()).finally(() => void folderBridge.flushDone())
     })
+    // Unit 34C-2: the changes of the folder flow back into x-editor. A scan
+    // of the main process says when changes wait. The page also takes them
+    // once at the start, for the changes made while the app was closed.
+    const folderChanges = createFolderChangeRunner({
+      bridge: folderBridge,
+      hasDocument: (id) => documentIndex.documents.has(id),
+      hasGroup: (id) => documentIndex.listGroups().some((group) => group.id === id),
+      createGroup: (name) => documentIndex.createGroup(name),
+      renameGroup: (id, name) => documentIndex.renameGroup(id, name),
+      renameDocument: (id, title) => documentIndex.renameDocument(id, title),
+      setDocumentGroup: (id, groupId) => documentIndex.setDocumentGroup(id, groupId),
+      createDocument: (id, title) => void documentIndex.createDocument(title, { id }),
+      flushLayout: () => folderWriter?.flushLayout() ?? Promise.resolve(),
+      deleteDocument: (id) => deleteDocument(id),
+      deleteGroup: async (id) => {
+        const group = documentIndex.listGroups().find((candidate) => candidate.id === id)
+        if (group) await runGroupDelete({ id: group.id, name: group.name }, null)
+      },
+      mergeEdit: (change) => mergeFolderEdit(change),
+      seedDocument: async (id, text) => seedRoomState(id, (await folderConverter()).newDocumentState(text)),
+      newId: () => crypto.randomUUID(),
+      log: (message) => console.error(message),
+    })
+    folderBridge.onChangesReady(() => void folderChanges.run())
+    void folderChanges.run()
   }
   // Unit 34E: the reports of the visual issue tool, read from the hub.
   settingsRegistry.register(createVisualIssuesSection({ hubUrl: () => documentIndex.syncClient.getHubUrl() }))

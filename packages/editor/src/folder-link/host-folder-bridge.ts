@@ -53,6 +53,71 @@ export interface HostFolderBridge {
   reveal: (target: RevealTarget) => Promise<unknown>
   onFlushRequest: (callback: () => void) => () => void
   flushDone: () => Promise<unknown>
+  // Unit 34C-2: the changes of the folder that flow back into x-editor.
+  onChangesReady: (callback: () => void) => () => void
+  takeChanges: () => Promise<unknown>
+  changeDone: (token: string, outcome: ChangeOutcome) => Promise<unknown>
+}
+
+// Unit 34C-2: one change of the folder. The shape must match `FolderChange`
+// in `packages/desktop/src/main/folder-link/folder-link-service.ts`.
+export type FolderChange =
+  | { token: string; kind: "group-new"; name: string }
+  | { token: string; kind: "group-rename"; id: string; name: string }
+  | { token: string; kind: "group-delete"; id: string }
+  | { token: string; kind: "rename"; id: string; title: string | null; moved: boolean; groupId: string | null }
+  | { token: string; kind: "edit"; id: string; text: string; base: string | null }
+  | { token: string; kind: "delete"; id: string }
+  | { token: string; kind: "add"; title: string; groupId: string | null; text: string }
+
+// "later": the page cannot apply the change now. The next scan gives it
+// again.
+export type ChangeOutcome = { outcome: "done"; id?: string; text?: string } | { outcome: "later" } | { outcome: "failed"; reason: string }
+
+function isString(value: unknown): value is string {
+  return typeof value === "string"
+}
+
+function readChange(value: unknown): FolderChange | null {
+  if (typeof value !== "object" || value === null) return null
+  const record = value as Record<string, unknown>
+  const token = record["token"]
+  const id = record["id"]
+  if (!isString(token)) return null
+  const groupId = record["groupId"] === null || isString(record["groupId"]) ? record["groupId"] : undefined
+  switch (record["kind"]) {
+    case "group-new":
+      return isString(record["name"]) ? { token, kind: "group-new", name: record["name"] } : null
+    case "group-rename":
+      return isString(id) && isString(record["name"]) ? { token, kind: "group-rename", id, name: record["name"] } : null
+    case "group-delete":
+      return isString(id) ? { token, kind: "group-delete", id } : null
+    case "rename": {
+      const title = record["title"]
+      if (!isString(id) || (title !== null && !isString(title)) || typeof record["moved"] !== "boolean" || groupId === undefined) return null
+      return { token, kind: "rename", id, title, moved: record["moved"], groupId }
+    }
+    case "edit": {
+      const base = record["base"]
+      if (!isString(id) || !isString(record["text"]) || (base !== null && !isString(base))) return null
+      return { token, kind: "edit", id, text: record["text"], base }
+    }
+    case "delete":
+      return isString(id) ? { token, kind: "delete", id } : null
+    case "add":
+      if (!isString(record["title"]) || !isString(record["text"]) || groupId === undefined) return null
+      return { token, kind: "add", title: record["title"], groupId, text: record["text"] }
+    default:
+      return null
+  }
+}
+
+// The answer of take: the changes that the page can read. A change of an
+// unknown shape is left out, and its token ends by itself in the main
+// process.
+export function readFolderChanges(value: unknown): FolderChange[] {
+  if (!Array.isArray(value)) return []
+  return value.map(readChange).filter((change): change is FolderChange => change !== null)
 }
 
 declare global {

@@ -61,13 +61,13 @@ export function folderNote(status: FolderStatus | null): string {
   return [
     "x-editor writes your documents as files on disk into this sync folder. Each document is one Markdown file (.md).",
     "Each group is one subfolder. Each machine writes its own folder, with the same text as Export Markdown.",
-    "A file that another app changed stays as it is, and shows below.",
-    "Changes that you make in Finder or in another app do not come back into x-editor yet.",
+    "Changes that you make in Finder or in another app come back into x-editor: new files and folders, renames, moves, deletes, and edits.",
+    "An edit merges into the document. A file that x-editor cannot take stays as it is, and shows below.",
   ].join(" ")
 }
 
 export function skippedHeading(count: number): string {
-  return count === 1 ? "1 file is not written" : `${count} files are not written`
+  return count === 1 ? "1 file is left alone" : `${count} files are left alone`
 }
 
 function button(text: string, className: string): HTMLButtonElement {

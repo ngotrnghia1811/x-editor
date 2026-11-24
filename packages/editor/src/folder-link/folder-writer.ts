@@ -68,6 +68,9 @@ export interface FolderWriter {
   // The text of a document that is not open.
   writeText(id: string, text: string): void
   removed(ids: readonly string[]): void
+  // Unit 34C-2: sends the layout now, and resolves when the main process
+  // took every message that went out before.
+  flushLayout(): Promise<void>
   // Sends what waits and resolves when the main process took every message.
   flushAll(): Promise<void>
   destroy(): void
@@ -153,6 +156,10 @@ export function createFolderWriter(options: FolderWriterOptions): FolderWriter {
     removed(ids: readonly string[]): void {
       if (destroyed || ids.length === 0) return
       track(options.bridge.trash([...ids]), "a delete")
+    },
+    async flushLayout(): Promise<void> {
+      sendLayout()
+      await Promise.all([...outstanding])
     },
     async flushAll(): Promise<void> {
       sendLayout()

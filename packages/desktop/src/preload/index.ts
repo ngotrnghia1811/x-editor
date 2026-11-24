@@ -63,6 +63,9 @@ const IPC_FOLDER_CHOOSE = "folder:choose"
 const IPC_FOLDER_REVEAL = "folder:reveal"
 const IPC_FOLDER_FLUSH_REQUEST = "folder:flush-request"
 const IPC_FOLDER_FLUSH_DONE = "folder:flush-done"
+const IPC_FOLDER_CHANGES_READY = "folder:changes-ready"
+const IPC_FOLDER_TAKE_CHANGES = "folder:take-changes"
+const IPC_FOLDER_CHANGE_DONE = "folder:change-done"
 
 // WHY narrow, named functions only, never `ipcRenderer` itself: exposing
 // `ipcRenderer` directly would let renderer code send or listen on ANY
@@ -220,6 +223,18 @@ contextBridge.exposeInMainWorld("xEditorHostFolder", {
     }
   },
   flushDone: (): Promise<unknown> => ipcRenderer.invoke(IPC_FOLDER_FLUSH_DONE),
+  // Unit 34C-2: the changes of the folder. The main process reads every
+  // file. The page gets only the texts and the names, and answers each
+  // change with its token.
+  onChangesReady: (callback: () => void): (() => void) => {
+    const listener = (): void => callback()
+    ipcRenderer.on(IPC_FOLDER_CHANGES_READY, listener)
+    return (): void => {
+      ipcRenderer.removeListener(IPC_FOLDER_CHANGES_READY, listener)
+    }
+  },
+  takeChanges: (): Promise<unknown> => ipcRenderer.invoke(IPC_FOLDER_TAKE_CHANGES),
+  changeDone: (token: string, outcome: unknown): Promise<unknown> => ipcRenderer.invoke(IPC_FOLDER_CHANGE_DONE, token, outcome),
 })
 
 // Unit 26B: the desktop Drive client of the Files table and of the "File

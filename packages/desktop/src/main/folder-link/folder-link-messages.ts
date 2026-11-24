@@ -65,6 +65,40 @@ export function readIds(value: unknown): string[] | null {
   return value.every(isDocumentId) ? [...value] : null
 }
 
+// Unit 34C-2: the token of a change, as `randomUUID` makes it.
+export function isChangeToken(value: unknown): value is string {
+  return typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value)
+}
+
+const MAX_REASON_LENGTH = 500
+
+export type ChangeDoneMessage = { outcome: "done"; id?: string; text?: string } | { outcome: "later" } | { outcome: "failed"; reason: string }
+
+// The answer of the page to one change. A text over the cap or a bad id
+// refuses the whole answer.
+export function readChangeDone(value: unknown): ChangeDoneMessage | null {
+  if (typeof value !== "object" || value === null) return null
+  const record = value as Record<string, unknown>
+  if (record["outcome"] === "later") return { outcome: "later" }
+  if (record["outcome"] === "failed") {
+    const reason = record["reason"]
+    if (typeof reason !== "string") return null
+    return { outcome: "failed", reason: reason.slice(0, MAX_REASON_LENGTH) }
+  }
+  if (record["outcome"] !== "done") return null
+  const result: { outcome: "done"; id?: string; text?: string } = { outcome: "done" }
+  if (record["id"] !== undefined) {
+    if (!isDocumentId(record["id"])) return null
+    result.id = record["id"]
+  }
+  if (record["text"] !== undefined) {
+    const text = readWriteText(record["text"])
+    if (text === null) return null
+    result.text = text
+  }
+  return result
+}
+
 export type RevealTarget = { kind: "document" | "group"; id: string } | { kind: "root" }
 
 export function readRevealTarget(value: unknown): RevealTarget | null {

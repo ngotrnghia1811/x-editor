@@ -35,6 +35,10 @@ export interface FolderRecord {
 export interface GroupRecord {
   id: string
   path: string
+  // Unit 34C-2: the folder number (inode). A folder rename in Finder keeps
+  // it, so the app renames the group. A record of 34C-1 has none until the
+  // next scan reads it.
+  ino?: number
 }
 
 export interface FolderLinkData {
@@ -80,7 +84,8 @@ function readGroupRecord(value: unknown): GroupRecord | null {
   const record = value as Record<string, unknown>
   const relative = record["path"]
   if (!isRecordId(record["id"]) || typeof relative !== "string" || !isSafeRelativePath(relative) || relative.includes("/")) return null
-  return { id: record["id"], path: relative }
+  const ino = record["ino"]
+  return typeof ino === "number" && Number.isFinite(ino) ? { id: record["id"], path: relative, ino } : { id: record["id"], path: relative }
 }
 
 // Reads the hidden list. A missing or broken file gives the empty list.
