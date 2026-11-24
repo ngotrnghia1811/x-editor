@@ -268,7 +268,11 @@ async function main() {
     const refused = await waitTrue(refusal.waitFor({ timeout: 5000 }))
     const refusalText = refused ? ((await refusal.textContent()) ?? "") : ""
     if (refused) await shot(page, "image-refused.png", { clip: { x: 240, y: 0, width: 960, height: 360 } })
-    record("A pasted image file is refused with a message that points to the Files table", refused && refusalText.includes("did not add the pasted image") && refusalText.includes("Files table"), `alert="${refusalText}"`)
+    // Unit 35A changed this message in the desktop app only (it adds the image
+    // to the images folder). This script runs a plain browser with no host
+    // bridge, so the refusal of unit 26B stays. The row reads its two stable
+    // parts: the reason and the Files table.
+    record("A pasted image file is refused with a message that points to the Files table", refused && refusalText.includes("cannot sync") && refusalText.includes("Files table"), `alert="${refusalText}"`)
     if (refused) await page.locator(".x-app-alert-dismiss").click()
 
     // 5. Connect to the test hub, the way a user does. Unit 26A: the
