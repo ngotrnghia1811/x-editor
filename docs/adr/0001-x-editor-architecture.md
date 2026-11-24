@@ -616,6 +616,14 @@
   - A missing folder stops every write, and the app does not make it again. **Change...** writes everything into a new folder and leaves the old one as it is.
   - Reasons: the user asked for the files "like in x-pdf" (Q-A 4.3, 6.3), in two steps (Q-A 9.2). The synced copy stays the source of truth in step 1. A file with no id line keeps the Markdown clean for other apps (Q-A 9.4). A hash compare sees an outside edit that keeps the size and the mtime.
   - Consequences: changes in Finder or in another app do not come back yet. Unit 34C-2 adds that. The iPad web app has no folder. A test profile with `--user-data-dir` links no folder unless `X_EDITOR_TEST_FOLDER_DIR` names one, so a check never writes into `~/Documents`.
+- **Amendment, 2026-11-24 (Unit 34C-2, user choices "Merge into the document", "Hidden list on each machine", "Keep all", and "Keep all five", Q-A 9.3, 9.4, 9.6, 12.6):** changes in the sync folder come back into x-editor on the desktop app. It replaces the consequence "changes in Finder or in another app do not come back yet" of the amendment of 2026-11-23. The synced copy stays the source of truth. A file change becomes a normal change of the app.
+  - The main process watches the folder with `fs.watch` (recursive) and scans it at the start and every 30 s. A file that matches its record is an own write of the app and gives no change.
+  - The file number (inode) links a moved or renamed file to its document. A file at the path of its record stays that document, also with a new inode, because many apps save through a temp file.
+  - A new `.md` file becomes a document through the import parser. A new folder becomes a group. A rename sets the title to the new file name. A move sets the group. A deleted file or folder uses the delete of the app and the group delete of unit 34B, so the documents go to the x-editor Trash. A missing file counts as deleted only at a second scan at least 1 s later.
+  - An outside edit merges with `mergeThreeWay` of Source mode. The base is the last text that this machine wrote, kept in `<userData>/folder-link-base/`. It never syncs. A same-part conflict keeps both texts, the document text first. The page applies only the changed blocks to the Yjs document, so edits of other machines stay.
+  - A file over 2 MB or not UTF-8 text stays alone, the same limits as an opened file. The app lists it in **Settings**, then **Folder**.
+  - Reasons: the user asked for a two-way link "like in x-pdf" (Q-A 6.3) with these rules (Q-A 9.3, 9.6, 12.6). A merge keeps the edits of other machines, and a full replace of the document loses them.
+  - Consequences: a delete in Finder on one machine deletes the document on every machine, and each other machine moves its file to its trash. The x-editor Trash keeps the document for 30 days. Many files that go missing at once all go to the x-editor Trash. Ubuntu is not tested.
 
 ## Markdown fidelity contract
 

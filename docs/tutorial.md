@@ -753,11 +753,23 @@ The desktop app writes every document as a `.md` file into `~/Documents/x-editor
 5. Press `Mod+,`, then click **Folder**. The section shows the path of the folder.
 6. To use another folder, click **Change...**, and pick a folder. The app writes every document into it. The old folder stays as it is.
 
+Changes in Finder come back into x-editor:
+
+1. In Finder, put a new `.md` file into the sync folder. A new document with the file name as its title shows in the sidebar after about 1 second.
+2. Make a new folder in the sync folder. A new custom group with the folder name shows in the sidebar.
+3. Rename a file in Finder. The document gets the new file name, without `.md`, as its title.
+4. Move a file into a subfolder. The document moves into the group of that subfolder.
+5. Open a file in another app, for example TextEdit. Add a line, and save. The document gets the new line. Other text of the document stays.
+6. Delete a file in Finder. The document goes to the x-editor Trash. Click **Trash** in the sidebar to restore it.
+
 - Documents with no group sit at the top of the folder. Each custom group is a subfolder.
 - Two documents with the same title give `Notes.md` and `Notes 2.md`.
 - A delete in x-editor moves the file to the macOS Trash. A restore from the x-editor Trash writes the file again.
-- The app never overwrites a file that another app changed. **Settings**, then **Folder**, lists such a file with **Changed by another app**.
-- Changes that you make in Finder or in another app do not come back into x-editor yet.
+- A delete of a subfolder in Finder removes the group and sends its documents to the x-editor Trash.
+- A delete in Finder on one machine deletes the document on all machines.
+- When x-editor and the other app changed the same part in two ways, the document keeps both texts.
+- Changes that you make while x-editor is closed come back at the next start.
+- The app leaves files that are not `.md`, hidden files, and folders inside a group folder alone. It also leaves a `.md` file over 2 MB or a file that is not UTF-8 text alone. **Settings**, then **Folder**, lists such a file with the reason.
 - The iPad web app has no sync folder.
 
 ## Reference
@@ -873,7 +885,7 @@ A theme that another machine chooses while the picker is open moves the
 - When no row matches, Settings shows the line `No setting matches "your words".`
 - **Keyboard shortcuts** shows the keys of the toolbar buttons and of the app commands, in the form of this machine, for example `Cmd+B` on macOS and `Ctrl+B` on Ubuntu.
 - **Visual issues** lists the reports of the round button. Open reports come first, then resolved reports, with the newest first in each group. See step 31.
-- **Folder**, in the desktop app only, shows the path of the sync folder, **Change...**, **Show in Finder**, an error when the folder is missing, and the files that the app skips. See step 32.
+- **Folder**, in the desktop app only, shows the path of the sync folder, **Change...**, **Show in Finder**, an error when the folder is missing, and the files that the app leaves alone. See step 32.
 - In a window narrower than 576 pixels, the list of sections goes above the section.
 
 ### Window

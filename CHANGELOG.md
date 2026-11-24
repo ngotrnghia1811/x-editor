@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-Units 33A, 34A, 34B, 34E, and 34C-1, from the choices of the user on 2026-10-16, 2026-11-22, and 2026-11-23.
-Unit 34E also follows Q-A 9.9 and 10.4 to 10.7. Unit 34C-1 follows Q-A 4.3, 6.3, 9.2, 9.4, 9.5, and 11.5.
+Units 33A, 34A, 34B, 34E, 34C-1, and 34C-2, from the choices of the user on 2026-10-16, 2026-11-22, 2026-11-23, and 2026-11-24.
+Unit 34E also follows Q-A 9.9 and 10.4 to 10.7. Unit 34C-1 follows Q-A 4.3, 6.3, 9.2, 9.4, 9.5, and 11.5. Unit 34C-2 follows Q-A 9.3, 9.4, 9.6, 12.5, and 12.6.
 The version stays 1.2.2 until the user asks for a release.
 
 ### Sync folder
@@ -14,7 +14,14 @@ The version stays 1.2.2 until the user asks for a release.
 - New: Settings has the section **Folder** in the desktop app. It shows the path, **Change...**, **Show in Finder**, the error of a missing folder, and the skipped files with **Changed by another app**. **Change...** writes every document into the new folder and leaves the old one.
 - New: the row menu of a document and of a custom group has **Show in Finder** (**Show in folder** on Ubuntu), before **Delete**. A document selects its file. A group opens its subfolder. The browser and the iPad web app do not show the item.
 - Change: ADR Decision 18 and README no longer say "It never writes to the file." An opened file still becomes a new document, and x-editor still does not change the opened file.
-- Known limits: changes in Finder or in another app do not come back into x-editor yet (unit 34C-2). The iPad web app has no folder.
+- New (unit 34C-2, user choices "Merge into the document", "Keep all", and "Keep all five"): changes in Finder or in another app come back into x-editor in about 1 second. The app also reads the whole folder at the start and every 30 seconds, so changes made while the app is closed come back at the next start.
+  - A new `.md` file becomes a document in the group of its subfolder. A new subfolder becomes a group.
+  - A rename sets the title to the new file name. A move sets the group. A folder rename renames the group.
+  - A deleted file sends its document to the x-editor Trash. A deleted subfolder removes the group and sends its documents to the x-editor Trash.
+  - An outside edit merges the changed parts into the document, as Source mode does. A same-part conflict keeps both texts. The last text that the app wrote stays in `folder-link-base` in the app data folder and never syncs.
+  - The first link sends nothing to the Trash. A file that 34C-1 skipped as **Changed by another app** merges into its document.
+- Change: Settings, **Folder**, now lists the files that the app leaves alone: a `.md` file over 2 MB, a file that is not UTF-8 text, and a change that the app could not take. The note says what comes back from Finder.
+- Known limits: a delete in Finder on one machine deletes the document on all machines. Many files that go missing at once all go to the x-editor Trash. Ubuntu is not tested. The iPad web app has no folder.
 
 ### Visual issues
 

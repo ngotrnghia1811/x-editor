@@ -29,7 +29,7 @@ Version 1.2.2. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
   - Paste as plain text, and a Copy button on each code block.
 - Documents
   - A document list with a row menu: pin, template, rename, move to a group, color tag, Show in Finder (in the desktop app), and delete. Open it with a right click, with the **...** button of the row, or with a long press on the iPad.
-  - A sync folder in the desktop app: each machine writes every document as a `.md` file into `~/Documents/x-editor`, with one subfolder for each custom group. A file that another app changed is never overwritten.
+  - A sync folder in the desktop app: each machine writes every document as a `.md` file into `~/Documents/x-editor`, with one subfolder for each custom group. Changes in Finder or in another app come back into x-editor: new files and folders, renames, moves, deletes, and edits.
   - A color tag for each document and each custom group, from the 9 colors of the text. The tag tints the row. A group tag tints the header and all its rows. The tags sync to every machine and the iPad.
   - Custom groups in the document list, like folders: create, rename, reorder with a drag of the group header, collapse, and delete a group after a confirmation. A group delete sends its documents to the Trash. Move a document with a drag, with **Move to group** in the row menu, or with `Mod+P`. The groups sync to every machine and the iPad.
   - Templates: mark a document as a template, then make a new document from it. `{{date}}`, `{{time}}`, and `{{title}}` get their values, and every format stays.
@@ -609,13 +609,25 @@ files.
 - Each machine writes every document into its own folder, also the documents that you did not open on that machine.
 - A rename in the app renames the file. **Move to group** moves the file to the subfolder of the group. A group rename renames the subfolder.
 - **Delete** in the app moves the file to the macOS Trash (the trash on Ubuntu). A restore from the x-editor Trash writes the file again. A group delete moves its files, then its empty subfolder, to the macOS Trash.
-- The app never overwrites a file that another app changed. It skips the file, and **Settings**, then **Folder**, lists it with the reason **Changed by another app**. The skip ends when the file has the text of x-editor again, or when you choose another folder.
 - The app never overwrites a file that it did not write. When a file of that name is there, the new file gets the next free name, for example `Notes 2.md`.
-- The app does not touch other files, hidden files, or folders inside a group folder.
+- Changes that you make in Finder or in another app come back into x-editor in about 1 second. The app also reads the whole folder at the start and every 30 seconds, so a change that the watch missed comes back too:
+  - A new `.md` file becomes a new document. A file in a subfolder goes into the group of that subfolder.
+  - A new subfolder becomes a new custom group with the folder name.
+  - A rename of a file sets the document title to the new file name without `.md`. A move into another subfolder moves the document into that group. A move to the top makes it ungrouped.
+  - A rename of a subfolder renames the group.
+  - A deleted file sends its document to the x-editor Trash for 30 days. A deleted subfolder removes the group and sends its documents to the x-editor Trash.
+  - An edit of a file merges the changed parts into the document, as **Source** mode does. Edits that other machines make at the same time stay.
+  - When the app and the file changed the same part in two ways, the document keeps both texts, the text of x-editor first and the text of the file after it.
+- Changes that you make while the app is closed come back at the next start.
+- The first link of a folder sends nothing to the Trash. The app adds the `.md` files that it finds and writes the missing documents.
+- The app leaves some files alone and does not make documents of them:
+  - files that are not `.md`, hidden files (the name starts with a dot), and folders inside a group folder.
+  - a `.md` file over 2 MB, or a file that is not UTF-8 text. **Settings**, then **Folder**, lists such a file with the reason.
 - **Show in Finder** in the row menu selects the file of a document in Finder. On a group, it opens the subfolder. On Ubuntu, the item says **Show in folder**. A file that the app did not write yet shows a short message. Try again after a few seconds.
 - **Settings**, then **Folder**, shows the path of the folder, **Change...**, and **Show in Finder**. **Change...** picks another folder, and the app writes every document into it. The old folder stays as it is.
 - When the folder is missing, for example on a drive that is not there, the app writes nothing and does not make the folder again. **Settings**, then **Folder**, shows the error. The app writes again when the folder is back, or when you choose another folder.
-- Each machine keeps a hidden list of its files in `folder-link.json` in the app data folder. The `.md` files hold no id and no mark of x-editor.
+- Each machine keeps a hidden list of its files in `folder-link.json` in the app data folder. The list links each file name and file number to a document, so a rename or a move in Finder finds its document. The `.md` files hold no id and no mark of x-editor.
+- Each machine also keeps the last text that it wrote for each file, in the folder `folder-link-base` of the app data folder. The merge of an outside edit compares the file with that text. These texts never sync.
 - The iPad web app and a browser have no folder, no **Folder** section, and no **Show in Finder**.
 
 ## Open a Markdown file from Finder
@@ -730,8 +742,12 @@ heading, `- ` for a list, `> ` for a quote, or `**text**` for bold.
 - Reports of the visual issue tool need the hub. With no hub connection, nothing waits in a queue. **Send issue** shows an error, and you send again later.
 - A web image that the page cannot read shows blank in the picture of a visual issue.
 - The area selection of the visual issue tool is tested with a simulated mouse in WebKit with the iPad profile. A real finger on an iPad is not tested.
-- Changes in the sync folder do not come back into x-editor yet. A file that you add, rename, move, edit, or delete in Finder or in another app does not change the documents. The app skips a file that another app changed, and **Settings**, then **Folder**, lists it.
-- A file that you moved or deleted outside x-editor stays skipped with the reason **Moved or deleted outside x-editor**. The app does not write it again until the file is back with the text of x-editor, or until you choose another folder.
+- A file that you delete in Finder on one machine deletes its document on all machines, because the list of documents syncs. Each other machine then moves its own file to its trash. The x-editor Trash keeps the document for 30 days.
+- Many files that go missing at once, while the folder stays, all go to the x-editor Trash. Restore them from the x-editor Trash.
+- A delete in Finder comes back after a second read of the folder, about 1 to 2 seconds later. An app that saves a file through a short delete does not delete the document.
+- An outside edit of a file whose last x-editor text is unknown, for example a file that an older build skipped as **Changed by another app**, keeps both texts of every part that differs.
+- The file of a new document from Finder keeps its own text until x-editor writes it again. The text can then change in form, for example `-` bullets become `*` bullets, as in **Export Markdown**.
+- The Finder direction is tested on macOS with a script. Ubuntu is not tested.
 - The iPad web app has no sync folder. Its documents reach the folder of each desktop machine through the hub.
 - The search of Settings finds the text that a row shows in this build. It does not find a setting by another name, and it does not search the text of a section that the app does not show, for example Spelling in a browser.
 - In a very long document, a change of the mode puts the cursor at the same share of the text and not on the same word. The limit is about 150,000 characters of Markdown when you change from **Source**, and about 400,000 characters when you change from **Editor**. A test document of 10,000 lines (183,892 characters) landed on the same word, but a document with other markup can land a few lines away.
