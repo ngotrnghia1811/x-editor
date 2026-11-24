@@ -1,6 +1,7 @@
 import { linkSchema, sanitizeLinkHref } from "@milkdown/kit/preset/commonmark"
 import { isMacPlatform } from "../palette/palette-logic"
 import { documentIdFromHref } from "./document-link"
+import { fileLinkTitle, filePathFromHref, isFileLinkTitle } from "../images/file-link"
 import { isOpenLinkHint, openLinkHint } from "./link-open"
 
 // Unit 27C, W3: the link mark of Milkdown, with one change in how it draws.
@@ -32,7 +33,8 @@ export const documentLinkSchema = linkSchema.extendSchema((previous) => (ctx) =>
         getAttrs: (dom) => {
           if (!(dom instanceof HTMLElement)) return false
           const title = dom.getAttribute("title")
-          return { href: dom.getAttribute("href"), title: title !== null && isOpenLinkHint(title) ? null : title }
+          const isHint = title !== null && (isOpenLinkHint(title) || isFileLinkTitle(title, [openLinkHint(true), openLinkHint(false)]))
+          return { href: dom.getAttribute("href"), title: isHint ? null : title }
         },
       },
     ],
@@ -40,6 +42,20 @@ export const documentLinkSchema = linkSchema.extendSchema((previous) => (ctx) =>
       const ownTitle = mark.attrs["title"] as string | null
       const title = ownTitle ? ownTitle : openLinkHint(isMacPlatform(navigator.platform))
       const id = documentIdFromHref(mark.attrs["href"])
+      // Unit 35A: a link to a dropped file keeps its address as it is (the
+      // sanitizer would empty it), and its tooltip shows the full path.
+      const filePath = id === null ? filePathFromHref(mark.attrs["href"]) : null
+      if (filePath !== null) {
+        return [
+          "a",
+          {
+            title: ownTitle ? ownTitle : fileLinkTitle(filePath, openLinkHint(isMacPlatform(navigator.platform))),
+            href: mark.attrs["href"] as string,
+            class: "x-file-link",
+            "data-x-file-path": filePath,
+          },
+        ]
+      }
       if (id === null) {
         if (!base.toDOM) return ["a", { href: sanitizeLinkHref(mark.attrs["href"]), title }]
         const spec = base.toDOM(mark, inline)

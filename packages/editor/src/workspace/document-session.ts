@@ -17,7 +17,11 @@ import { deriveTitleFromDoc, UNTITLED } from "../documents/derive-title"
 import type { FileInsertion } from "../files/drive-links"
 import type { DocumentIndexClient } from "../documents/document-index"
 import { createEditor } from "../editor/create-editor"
+import type { EditorView } from "@milkdown/kit/prose/view"
 import { IMAGE_REFUSED_MESSAGE } from "../editor/image-refusal"
+import { getHostImagesBridge } from "../images/host-images-bridge"
+import { createImageDisplayUrl } from "../images/image-display"
+import { dropPosition, handleDroppedFiles, openLinkedFile } from "../images/image-drop"
 import { documentLinkAtCursor, openLinkPicker, type DocumentLinkHost } from "../links/document-links-plugin"
 import { firstLinkTo } from "../links/link-logic"
 import { extractPlainText, extractPlainTextWithLinks, type PlainTextWithLinks } from "../search/plain-text"
@@ -297,6 +301,16 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
     root: editorRoot,
     defaultValue: "",
     onImageRefused: () => options.onNotice(IMAGE_REFUSED_MESSAGE),
+    // Unit 35A: the images and the links to dropped files. The desktop app
+    // also takes a pasted image file.
+    images: {
+      documentId: () => room,
+      displayUrl: createImageDisplayUrl(),
+      openFile: (path) => void openLinkedFile(path, options.onNotice),
+      ...(getHostImagesBridge()
+        ? { pasteImages: (files: File[], view: EditorView) => void handleDroppedFiles(view, files, view.state.selection.to, options.onNotice) }
+        : {}),
+    },
     ...(options.documentLinks ? { documentLinks: options.documentLinks } : {}),
     ...(options.tags ? { tags: options.tags } : {}),
     blockHandleOffset: () =>
@@ -351,6 +365,15 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
     editorRoot,
     onImportFile: options.onImportFile,
     beforeExport: () => source?.sync.flush(),
+    // Unit 35A: a dropped image or file, in the desktop app.
+    ...(getHostImagesBridge()
+      ? {
+          onDropFiles: (files: File[], point: { x: number; y: number }) => {
+            const view = crepe.editor.ctx.get(editorViewCtx)
+            void handleDroppedFiles(view, files, dropPosition(view, point), options.onNotice)
+          },
+        }
+      : {}),
   })
   toolbar.element.appendChild(fileTransferControls.element)
   // Unit 28B: the three-part switch of the view modes, at the right end of

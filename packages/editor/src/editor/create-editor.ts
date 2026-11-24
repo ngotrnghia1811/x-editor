@@ -9,21 +9,28 @@ import { addColorStringifyHandlers, colorMarkPlugins } from "../markdown/color-m
 import { plainEmptyLineParagraphSchema } from "../markdown/plain-empty-lines"
 import { normalizeTrailingBreakPlugins } from "../markdown/normalize-trailing-break-plugin"
 import { taskListPlugins } from "../markdown/task-list"
-import { getHostFilesBridge } from "../files/host-files-bridge"
 import { getHostSpellingBridge } from "../spelling/host-spelling-bridge"
-import { driveImageProxy } from "./drive-file-display"
 import { extraShortcutsPlugins } from "./extra-keymap"
-import { imageRefusalPlugin, refuseImageUpload } from "./image-refusal"
+import { imageRefusalPlugin } from "./image-refusal"
+import { insertImageWithForm } from "./link-image-actions"
+import { createImageDisplayUrl } from "../images/image-display"
+import { imageWidthSchema, remarkImgTagPlugin } from "../images/image-markdown"
+import { imageViewPlugins, type ImageHost } from "../images/image-view"
 import { documentLinkPlugins, type DocumentLinkHost } from "../links/document-links-plugin"
 import { documentLinkSchema } from "../links/link-schema"
 import { linkOpenPlugin } from "../links/link-open-plugin"
 import { keepTagStarts, type TextHandler } from "../tags/tag-markdown"
 import { tagAtCursor, tagPlugins, tagSuggestKey, type TagHost } from "../tags/tag-plugin"
 import { commandsCtx } from "@milkdown/kit/core"
+import type { EditorView } from "@milkdown/kit/prose/view"
 import { clearTextInCurrentBlockCommand, inlineCodeAttr } from "@milkdown/kit/preset/commonmark"
 import { foldPlugins, type FoldHost } from "../folding/fold-plugin"
 import { insertToggleBlock, TOGGLE_MENU_ICON, togglePlugins } from "../toggle/toggle-plugin"
 import { addToggleStringifyHandler } from "../toggle/toggle-schema"
+
+// The icon of the slash menu item "Image". The same picture as the Crepe item.
+const IMAGE_MENU_ICON =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M4 18l5-5 4 4 3-3 4 4"/></svg>'
 
 export interface CreateEditorOptions {
   root: HTMLElement
@@ -46,6 +53,18 @@ export interface CreateEditorOptions {
   // (`folding/fold-plugin.ts`). With no host, the folds last until the
   // editor closes.
   folds?: FoldHost
+  // Unit 35A: the facts of the page for the images and the links to dropped
+  // files (`../images/`). With no value, an image shows with the display
+  // rules of the page and the hidden state of no document.
+  images?: CreateEditorImages
+}
+
+export interface CreateEditorImages extends Partial<ImageHost> {
+  // Opens a link to a dropped file, or shows the message of the refusal.
+  openFile?: (path: string) => void
+  // Desktop app only: a pasted image file goes to the images folder. With no
+  // value, a pasted image file is refused with the message of unit 24A.
+  pasteImages?: (files: File[], view: EditorView) => void
 }
 
 // Section 3.3 forbids any inline mark the fidelity contract does not name.
@@ -63,18 +82,13 @@ export function createEditor(options: CreateEditorOptions): Crepe {
       [Crepe.Feature.TopBar]: false,
       [Crepe.Feature.Latex]: false,
       [Crepe.Feature.AI]: false,
+      // Unit 35A: x-editor draws its own image (`../images/image-view.ts`).
+      // The Crepe block keeps the alt text out of the file (it stores a
+      // height ratio there) and has no width.
+      [Crepe.Feature.ImageBlock]: false,
     },
     featureConfigs: {
       [Crepe.Feature.CodeMirror]: codeMirrorFeatureConfig,
-      // Unit 24A, W1: the "Upload file" button of an image block and of an
-      // inline image. The default makes a `blob:` link.
-      // Unit 26B: `proxyDomURL` shows a Drive image of the Files table
-      // through the desktop app (`./drive-file-display.ts`). The Markdown
-      // keeps the Drive view address.
-      [Crepe.Feature.ImageBlock]: {
-        onUpload: refuseImageUpload(options.onImageRefused),
-        proxyDomURL: driveImageProxy(() => getHostFilesBridge()),
-      },
       // Unit 27A: the handle moves left of the line numbers
       // (`line-numbers/line-numbers-logic.ts`, `blockHandleOffset`).
       // Unit 28C: the slash menu, which the "+" of the block handle opens
@@ -82,6 +96,16 @@ export function createEditor(options: CreateEditorOptions): Crepe {
       [Crepe.Feature.BlockEdit]: {
         ...(options.blockHandleOffset ? { blockHandle: { getOffset: options.blockHandleOffset } } : {}),
         buildMenu: (builder) => {
+          // Unit 35A: the "Image" item of Crepe went with its image block.
+          // This item asks for an address, as the toolbar button does.
+          builder.getGroup("advanced").addItem("image", {
+            label: "Image",
+            icon: IMAGE_MENU_ICON,
+            onRun: (ctx) => {
+              ctx.get(commandsCtx).call(clearTextInCurrentBlockCommand.key)
+              insertImageWithForm(ctx)
+            },
+          })
           builder.getGroup("advanced").addItem("toggle", {
             label: "Toggle",
             icon: TOGGLE_MENU_ICON,
@@ -154,12 +178,27 @@ export function createEditor(options: CreateEditorOptions): Crepe {
     .use(taskListPlugins)
     .use(extraShortcutsPlugins)
     .use(findReplacePlugin)
-    .use(imageRefusalPlugin(options.onImageRefused))
+    // Unit 35A: the `image` node with a width, the strict `<img width>` read,
+    // and the views (picture, resize handle, hide button). Before the
+    // refusal plugin, so a pasted image can go to the images folder.
+    .use(imageWidthSchema)
+    .use(remarkImgTagPlugin)
+    .use(
+      imageViewPlugins({
+        documentId: options.images?.documentId ?? (() => null),
+        displayUrl: options.images?.displayUrl ?? createImageDisplayUrl(),
+      }),
+    )
+    .use(imageRefusalPlugin(options.onImageRefused, options.images?.pasteImages))
     // Unit 28A: Cmd+click (Ctrl+click) opens a link of any kind, and an
     // "Open" button shows at a link at the caret, for a touch screen.
     .use(
       linkOpenPlugin(
-        options.documentLinks ? { openDocument: (id) => options.documentLinks?.openLink(id) } : null,
+        // Unit 35A: a link to a dropped file opens through `images.openFile`.
+        {
+          openDocument: (id) => options.documentLinks?.openLink(id),
+          ...(options.images?.openFile ? { openFile: options.images.openFile } : {}),
+        },
         // WHY no "Show" button while the autocomplete list is open: the
         // user types the tag then, and the list is the next step.
         options.tags ? { tagAt: (state) => (tagSuggestKey.getState(state) ? null : tagAtCursor(state)), showTag: (key) => options.tags?.showTag(key) } : null,

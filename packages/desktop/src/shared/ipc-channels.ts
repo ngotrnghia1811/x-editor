@@ -73,3 +73,11 @@ export const IPC_FOLDER_FLUSH_DONE = "folder:flush-done"
 export const IPC_FOLDER_CHANGES_READY = "folder:changes-ready"
 export const IPC_FOLDER_TAKE_CHANGES = "folder:take-changes"
 export const IPC_FOLDER_CHANGE_DONE = "folder:change-done"
+// Unit 35A: dropped images, links to dropped files, and the View menu item
+// "Show images". See `../main/images/images-electron.ts`.
+export const IPC_IMAGES_IMPORT = "images:import"
+export const IPC_IMAGES_USE_HUB = "images:use-hub"
+export const IPC_IMAGES_SYNC_NOW = "images:sync-now"
+export const IPC_IMAGES_SET_SHOWN = "images:set-shown"
+export const IPC_MENU_TOGGLE_IMAGES = "menu:toggle-images"
+export const IPC_FILE_LINK_OPEN = "file-link:open"

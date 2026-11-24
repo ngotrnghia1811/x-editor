@@ -108,6 +108,9 @@ async function pickFolder(window: BrowserWindow | null, current: string | null):
 }
 
 export interface FolderLink {
+  // The linked folder, or null when none is linked. Unit 35A: the images
+  // folder sits inside it.
+  root(): string | null
   // Asks the page for the last texts, then waits for the disk. Settles in
   // QUIT_FLUSH_LIMIT_MS at most.
   flushForQuit(): Promise<void>
@@ -199,6 +202,7 @@ export function startFolderLink(getWindow: () => BrowserWindow | null): FolderLi
   })
 
   return {
+    root: () => service.root(),
     async flushForQuit(): Promise<void> {
       const deadline = Date.now() + QUIT_FLUSH_LIMIT_MS
       const window = getWindow()

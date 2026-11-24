@@ -66,6 +66,12 @@ const IPC_FOLDER_FLUSH_DONE = "folder:flush-done"
 const IPC_FOLDER_CHANGES_READY = "folder:changes-ready"
 const IPC_FOLDER_TAKE_CHANGES = "folder:take-changes"
 const IPC_FOLDER_CHANGE_DONE = "folder:change-done"
+const IPC_IMAGES_IMPORT = "images:import"
+const IPC_IMAGES_USE_HUB = "images:use-hub"
+const IPC_IMAGES_SYNC_NOW = "images:sync-now"
+const IPC_IMAGES_SET_SHOWN = "images:set-shown"
+const IPC_MENU_TOGGLE_IMAGES = "menu:toggle-images"
+const IPC_FILE_LINK_OPEN = "file-link:open"
 
 // WHY narrow, named functions only, never `ipcRenderer` itself: exposing
 // `ipcRenderer` directly would let renderer code send or listen on ANY
@@ -271,4 +277,34 @@ contextBridge.exposeInMainWorld("xEditorHostFiles", {
   download: (driveId: string, name: string): Promise<DriveAnswer<{ path: string }>> => ipcRenderer.invoke(IPC_FILES_DOWNLOAD, driveId, name),
   setTrashed: (driveId: string, trashed: boolean): Promise<DriveAnswer> => ipcRenderer.invoke(IPC_FILES_SET_TRASHED, driveId, trashed),
   clearCache: (): Promise<DriveFilesStatus> => ipcRenderer.invoke(IPC_FILES_CLEAR_CACHE),
+})
+
+// Unit 35A (Q-A 14.4, 14.5, 16.4): dropped images and links to dropped files
+// (`../main/images/images-electron.ts`). The shape must match
+// `packages/editor/src/images/host-images-bridge.ts`.
+//
+// WHY `pathForFile` takes a `File`: `webUtils.getPathForFile` reads the path
+// of a file that the user dropped or picked. The page can give no path of
+// its own. A `File` that the page made in memory has no path, and the call
+// returns an empty text.
+contextBridge.exposeInMainWorld("xEditorHostImages", {
+  importImage: (name: string, bytes: ArrayBuffer): Promise<unknown> => ipcRenderer.invoke(IPC_IMAGES_IMPORT, name, bytes),
+  useHub: (hubUrl: string | null): Promise<unknown> => ipcRenderer.invoke(IPC_IMAGES_USE_HUB, hubUrl),
+  syncNow: (): Promise<unknown> => ipcRenderer.invoke(IPC_IMAGES_SYNC_NOW),
+  setShown: (shown: boolean): Promise<unknown> => ipcRenderer.invoke(IPC_IMAGES_SET_SHOWN, shown),
+  onToggleShown: (callback: () => void): (() => void) => {
+    const listener = (): void => callback()
+    ipcRenderer.on(IPC_MENU_TOGGLE_IMAGES, listener)
+    return (): void => {
+      ipcRenderer.removeListener(IPC_MENU_TOGGLE_IMAGES, listener)
+    }
+  },
+  pathForFile: (file: File): string => {
+    try {
+      return webUtils.getPathForFile(file)
+    } catch {
+      return ""
+    }
+  },
+  openFile: (filePath: string): Promise<unknown> => ipcRenderer.invoke(IPC_FILE_LINK_OPEN, filePath),
 })

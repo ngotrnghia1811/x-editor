@@ -28,7 +28,7 @@ const CONTENT_SECURITY_POLICY = [
   "default-src 'self'",
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: x-editor-file:",
+  "img-src 'self' data: x-editor-file: x-editor-image:",
   "font-src 'self' data:",
   "connect-src 'self' ws: wss:",
 ].join("; ")

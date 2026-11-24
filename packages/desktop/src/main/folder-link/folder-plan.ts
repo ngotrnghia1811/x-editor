@@ -79,6 +79,12 @@ export function fileBaseName(title: string): string {
   return cleanName(title, UNTITLED_FILE_BASE)
 }
 
+// Unit 35A (Q-A 14.4): the folder of the dropped images. It is the app's own
+// folder, never a group. A group with this name gets the next free name
+// ("images 2"). The hub keeps the same name in `IMAGES_FOLDER_NAME`, and
+// `tests/image-folder-rule.test.ts` checks that the two stay equal.
+export const RESERVED_IMAGES_FOLDER = "images"
+
 export function groupFolderName(name: string): string {
   return cleanName(name, UNNAMED_GROUP_FOLDER)
 }
@@ -132,7 +138,8 @@ function pickName(base: string, extension: string, folder: string, owner: string
 // a path on the disk now.
 export function planFolder(layout: FolderLayout, holderOf: (relativePath: string) => PathHolder): FolderPlan {
   const groups = new Map<string, string>()
-  const takenTop = new Set<string>()
+  // The images folder holds the top name "images" before any group takes it.
+  const takenTop = new Set<string>([pathKey(RESERVED_IMAGES_FOLDER)])
   for (const group of [...layout.groups].sort(byOrderThenId)) {
     groups.set(group.id, pickName(groupFolderName(group.name), "", "", `group:${group.id}`, takenTop, holderOf))
   }

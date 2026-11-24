@@ -18,6 +18,7 @@ import {
 } from "../../shared/ipc-channels"
 import { resolveAppPage } from "../create-window"
 import { isSafeExternalUrl, isTrustedIpcSender, type IpcSenderFacts } from "../navigation-policy"
+import { imageSchemePrivilege } from "../images/image-scheme"
 import { DRIVE_FILE_SCHEME, driveIdFromSchemeUrl, placeholderSvg, schemeResponseHeaders } from "./drive-file-scheme"
 import { DriveFilesService } from "./drive-files-service"
 import type { DriveAnswer, DriveFilesStatus, UploadedFileInfo, UploadProgress } from "./drive-files-types"
@@ -40,7 +41,12 @@ const PROGRESS_INTERVAL_MS = 150
 // block, and the Content-Security-Policy can name the scheme
 // (`../create-window.ts`).
 export function registerDriveFileScheme(): void {
-  protocol.registerSchemesAsPrivileged([{ scheme: DRIVE_FILE_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } }])
+  // WHY one call: Electron accepts one `registerSchemesAsPrivileged` call.
+  // Unit 35A adds the scheme of the dropped images to the same list.
+  protocol.registerSchemesAsPrivileged([
+    { scheme: DRIVE_FILE_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } },
+    imageSchemePrivilege(),
+  ])
 }
 
 // `safeStorage` when it protects the token. Linux with no keyring has the

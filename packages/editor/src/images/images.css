@@ -1,0 +1,145 @@
+/* Unit 35A (Q-A 16.4, 16.5): the picture of an image, its resize handle,
+   its "Hide image" button, and the line of a hidden image. Theme variables
+   only, so all themes work. */
+
+#editor-root .milkdown .x-image {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: bottom;
+  line-height: 0;
+}
+
+#editor-root .milkdown .x-image-picture {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 4px;
+}
+
+#editor-root .milkdown .x-image-block {
+  display: block;
+  max-width: 100%;
+}
+
+#editor-root .milkdown .x-image.x-image-broken .x-image-picture {
+  min-width: 8rem;
+  min-height: 2.5rem;
+  border: 1px dashed var(--x-border-color, #d0d0d0);
+  background: var(--x-surface-color, #ffffff);
+  color: var(--x-chrome-muted-color, #666666);
+  font-size: 0.8rem;
+}
+
+/* The corner handle. A hit area of 24 px, a drawn corner of 10 px. */
+#editor-root .milkdown .x-image-resize {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: nwse-resize;
+  touch-action: none;
+  opacity: 0;
+}
+
+#editor-root .milkdown .x-image-resize::after {
+  content: "";
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  width: 10px;
+  height: 10px;
+  border-right: 3px solid var(--x-accent-color, #1e6fd9);
+  border-bottom: 3px solid var(--x-accent-color, #1e6fd9);
+  border-bottom-right-radius: 3px;
+  background: transparent;
+}
+
+#editor-root .milkdown .x-image-bar {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: inline-flex;
+  gap: 4px;
+  opacity: 0;
+  line-height: 1;
+}
+
+#editor-root .milkdown .x-image-bar button {
+  min-height: 1.6rem;
+  padding: 0.15rem 0.55rem;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 6px;
+  background: var(--x-surface-color, #ffffff);
+  color: var(--x-chrome-text-color, inherit);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+#editor-root .milkdown .x-image-bar button[hidden] {
+  display: none;
+}
+
+/* The handle and the bar show on hover, on a selected image, on keyboard
+   focus, and while a resize runs. A touch screen has no hover, so a tap
+   on the image selects it and shows them. */
+#editor-root .milkdown .x-image:hover .x-image-resize,
+#editor-root .milkdown .x-image:hover .x-image-bar,
+#editor-root .milkdown .x-image.ProseMirror-selectednode .x-image-resize,
+#editor-root .milkdown .x-image.ProseMirror-selectednode .x-image-bar,
+#editor-root .milkdown .x-image:focus-within .x-image-resize,
+#editor-root .milkdown .x-image:focus-within .x-image-bar,
+#editor-root .milkdown .x-image.x-image-resizing .x-image-resize {
+  opacity: 1;
+}
+
+#editor-root .milkdown .x-image-resize:focus-visible,
+#editor-root .milkdown .x-image-bar button:focus-visible,
+#editor-root .milkdown .x-image-hidden:focus-visible {
+  outline: 2px solid var(--x-accent-color, #1e6fd9);
+  outline-offset: 2px;
+}
+
+#editor-root .milkdown .x-image.x-image-resizing .x-image-picture {
+  outline: 1px dashed var(--x-accent-color, #1e6fd9);
+  user-select: none;
+}
+
+/* The line of a hidden image: one muted line of text, a click shows it. */
+#editor-root .milkdown .x-image-hidden {
+  display: inline-block;
+  padding: 0.05rem 0.4rem;
+  border: 1px dashed var(--x-border-color, #d0d0d0);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--x-chrome-muted-color, #666666);
+  font: inherit;
+  font-size: 0.9em;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+#editor-root .milkdown .x-image-hidden[hidden] {
+  display: none;
+}
+
+#editor-root .milkdown .x-image .x-image-picture[hidden] {
+  display: none;
+}
+
+/* A link to a dropped file keeps the colour of a link. */
+#editor-root .milkdown a.x-file-link {
+  cursor: text;
+}
+
+@media print {
+  #editor-root .milkdown .x-image-resize,
+  #editor-root .milkdown .x-image-bar {
+    display: none;
+  }
+}

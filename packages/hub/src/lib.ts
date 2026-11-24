@@ -44,5 +44,23 @@ export { isVersionId, isVersionRoom } from "./versions"
 // report id from the renderer with the hub's own rule, and keeps the size
 // limits of the hub.
 export { isVisualIssueId, VISUAL_ISSUE_BODY_LIMIT, VISUAL_ISSUE_PICTURE_LIMIT } from "./visual-issues"
+// Exported for `packages/desktop` (Unit 35A): its main process picks and
+// checks the names of dropped images with the hub's own rules.
+export {
+  IMAGE_BYTE_LIMIT,
+  IMAGE_EXTENSIONS,
+  IMAGES_FOLDER_NAME,
+  imageBytesFitName,
+  imageExtensionOf,
+  imageMimeOf,
+  imageNameKey,
+  imageNameOfSrc,
+  imageSrcOf,
+  isImageFileName,
+  pickImageName,
+  sanitizeImageName,
+  sniffImageExtension,
+  type ImageExtension,
+} from "./image-names"
 export { startAnnouncing, type Announcer, type AnnouncePayload } from "./discovery"
 export type { DriveTierCredentials } from "./drive/drive-tier-runtime"

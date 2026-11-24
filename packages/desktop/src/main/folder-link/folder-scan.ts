@@ -1,5 +1,5 @@
 import type { FolderRecord, GroupRecord } from "./folder-link-store"
-import { parentOf, pathKey } from "./folder-plan"
+import { parentOf, pathKey, RESERVED_IMAGES_FOLDER } from "./folder-plan"
 
 // Unit 34C-2: the pure rules of the Finder direction (Q-A 9.3, 9.4, 9.6,
 // 12.6). The service lists the disk and the hidden list, and this file says
@@ -61,9 +61,11 @@ export function isMarkdownName(name: string): boolean {
   return !name.startsWith(".") && name.toLowerCase().endsWith(".md") && name.length > 3
 }
 
-// True for a folder name that can be a group: not hidden.
+// True for a folder name that can be a group: not hidden, and not the
+// images folder of the dropped images (unit 35A). The images folder holds
+// pictures, never documents, so no scan turns it into a group.
 export function isGroupFolderName(name: string): boolean {
-  return !name.startsWith(".")
+  return !name.startsWith(".") && pathKey(name) !== pathKey(RESERVED_IMAGES_FOLDER)
 }
 
 // The title from a file name: the name without ".md" (Q-A 12.6 e).

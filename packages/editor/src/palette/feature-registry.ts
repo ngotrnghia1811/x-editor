@@ -149,6 +149,9 @@ export const FEATURES: readonly FeatureEntry[] = [
   { feature: "Desktop app menu: File, Export as PDF…", reach: { command: "app:export-pdf" } },
   { feature: "Desktop app: the red lines of the spellchecker, and Spelling On or Off in Settings", reach: { command: "app:toggle-spellcheck" } },
   { feature: "Settings: Spelling section, with the language of the dictionary on Linux", reach: { command: "app:settings-spelling" } },
+  // Images and links to files (Unit 35A).
+  { feature: "Images: Show images on or off for this machine, in the View menu of the desktop app and in the palette", reach: { command: "app:toggle-images" } },
+  { feature: "Images: drop an image file to add it to the images folder, drag the corner to resize, Hide image on one image", reach: { command: "app:toggle-images" } },
   // Files.
   { feature: "Files table: Upload files", reach: { command: "app:upload-files" } },
   { feature: "Files table: Back to the document", reach: { documents: true } },

@@ -28,6 +28,7 @@ import { startOpenFileHandling } from "./open-file-electron"
 import { startPdfExport } from "./print-electron"
 import { startSpelling } from "./spelling-electron"
 import { startFolderLink, type FolderLink } from "./folder-link/folder-link-electron"
+import { startImages } from "./images/images-electron"
 import { handleTrusted } from "./trusted-ipc"
 import {
   IPC_CLIPBOARD_READ_TEXT,
@@ -48,6 +49,7 @@ import {
   IPC_HUB_SET_ENABLED,
   IPC_HUB_STATE_CHANGED,
   IPC_MENU_EXPORT_PDF,
+  IPC_MENU_TOGGLE_IMAGES,
   IPC_MENU_OPEN_SETTINGS,
 } from "../shared/ipc-channels"
 
@@ -324,6 +326,11 @@ void app.whenReady().then(() => {
         exportPdf: () => {
           mainWindow?.webContents.send(IPC_MENU_EXPORT_PDF)
         },
+        // Unit 35A: the View menu item "Show images". The page flips its
+        // state and reports it back.
+        toggleImages: () => {
+          mainWindow?.webContents.send(IPC_MENU_TOGGLE_IMAGES)
+        },
       })
     )
   )
@@ -333,6 +340,10 @@ void app.whenReady().then(() => {
   // Unit 34C-1: the linked folder. Its IPC handlers register before the
   // window loads the page.
   folderLink = startFolderLink(() => mainWindow)
+  // Unit 35A: the dropped images sit in the images folder of the linked
+  // folder. The scheme and the channels start before the first window.
+  const linkedFolder = folderLink
+  startImages(() => mainWindow, () => linkedFolder.root())
   // Unit 26B: the desktop Drive client of the Files table. Its IPC handlers
   // register at once, before the window loads the page.
   driveFilesReady = startDriveFiles(() => mainWindow)

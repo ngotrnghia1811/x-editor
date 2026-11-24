@@ -86,6 +86,9 @@ export const APP_COMMANDS = {
   // Unit 28D, D2: the desktop app only. The label of now is "Turn spellcheck
   // off" or "Turn spellcheck on".
   "app:toggle-spellcheck": { label: "Turn spellcheck on or off" },
+  // Unit 35A (Q-A 16.4): all images of this machine show or hide. The label
+  // of now is "Show images: On" or "Show images: Off".
+  "app:toggle-images": { label: "Show images on or off" },
 } as const satisfies Record<string, CommandSpec>
 
 export type AppCommandId = keyof typeof APP_COMMANDS

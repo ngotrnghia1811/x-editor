@@ -1,4 +1,5 @@
 import { Plugin, PluginKey } from "@milkdown/kit/prose/state"
+import type { EditorView } from "@milkdown/kit/prose/view"
 import { $prose } from "@milkdown/kit/utils"
 
 // Unit 24A, W1 phase 1: a browser check pasted an image file into the
@@ -45,16 +46,24 @@ export const imageRefusalPluginKey = new PluginKey("xImageRefusal")
 // image appeared. The Markdown import of `file-transfer-controls.ts` takes
 // every file drop on the editor first, and it refuses a file that is not a
 // Markdown file with its own message. Crepe never sees the drop.
-export function imageRefusalPlugin(onRefused: () => void) {
+//
+// Unit 35A: in the desktop app a pasted image file is not refused. The
+// paste goes to `onPasteImages`, which adds it to the images folder.
+export function imageRefusalPlugin(onRefused: () => void, onPasteImages?: (files: File[], view: EditorView) => void) {
   return $prose(
     () =>
       new Plugin({
         key: imageRefusalPluginKey,
         props: {
           handleDOMEvents: {
-            paste(_view, event) {
+            paste(view, event) {
               if (!isRefusedImageTransfer(event.clipboardData)) return false
               event.preventDefault()
+              if (onPasteImages) {
+                const files = Array.from(event.clipboardData?.files ?? []).filter((file) => file.type.startsWith("image/"))
+                onPasteImages(files, view)
+                return true
+              }
               onRefused()
               return true
             },

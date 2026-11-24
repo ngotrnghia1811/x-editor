@@ -1,5 +1,6 @@
 import type { MarkType, Node as ProseNode } from "@milkdown/kit/prose/model"
 import { driveIdFromViewUrl } from "../files/drive-links"
+import { filePathFromHref } from "../images/file-link"
 import { documentIdFromHref } from "./document-link"
 
 // Unit 28A: how a link in the text opens. The user chose "Open links with
@@ -43,6 +44,9 @@ export type LinkTarget =
   | { kind: "document"; id: string }
   | { kind: "drive"; url: string }
   | { kind: "web"; url: string }
+  // Unit 35A (Q-A 14.5): a link to a dropped file. The desktop app opens it
+  // in the default app.
+  | { kind: "file"; path: string }
 
 // WHY only these schemes: a web link opens in a new tab or in the system
 // browser, and only these addresses are safe to hand over. The sanitizer of
@@ -56,6 +60,8 @@ export function linkTargetOf(href: unknown): LinkTarget | null {
   if (id !== null) return { kind: "document", id }
   if (driveIdFromViewUrl(href) !== null) return { kind: "drive", url: href }
   if (WEB_LINK_PATTERN.test(href)) return { kind: "web", url: href }
+  const path = filePathFromHref(href)
+  if (path !== null) return { kind: "file", path }
   return null
 }
 
@@ -69,6 +75,8 @@ export function openButtonLabels(target: LinkTarget, text: string): { text: stri
       return { text: "Open", name: `Open ${text} in Drive` }
     case "web":
       return { text: "Open", name: `Open the web link ${text}` }
+    case "file":
+      return { text: "Open", name: `Open the file ${text}` }
   }
 }
 

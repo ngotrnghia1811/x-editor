@@ -41,6 +41,7 @@ import "./page-setup/page-setup.css"
 import "./indent-guides/indent-guides.css"
 import "./print/print.css"
 import "./visual-issues/visual-issues.css"
+import "./images/images.css"
 
 import { clearLocalRoomData, createSyncClient, replicateRoom, waitForConnectionState } from "@x-editor/sync"
 import type * as Y from "yjs"
@@ -95,6 +96,9 @@ import { extractPlainTextWithLinks } from "./search/plain-text"
 import { createAboutSection } from "./settings/about-section"
 import { createFileStorageSection, FILE_STORAGE_SECTION_ID } from "./settings/file-storage-section"
 import { getHostMenuBridge } from "./settings/host-menu-bridge"
+import { getHostImagesBridge } from "./images/host-images-bridge"
+import { startImageHostSync } from "./images/image-host-sync"
+import { getImageVisibility } from "./images/image-visibility"
 import { createHubSection, HUB_SECTION_ID } from "./settings/hub-section"
 import { createOfflineSection } from "./settings/offline-section"
 import { createVisualIssuesSection } from "./settings/visual-issues-section"
@@ -1169,6 +1173,13 @@ async function main(): Promise<void> {
   })
   // Unit 26A: the desktop app menu item "Settings…".
   getHostMenuBridge()?.onOpenSettings(() => settingsDialog.open())
+  // Unit 35A: the hub address and "Show images" go to the desktop app, which
+  // copies the images with the hub and keeps the View menu item in step.
+  startImageHostSync(getHostImagesBridge(), {
+    connection: indexConnection,
+    getHubUrl: () => documentIndex.syncClient.getHubUrl(),
+    visibility: getImageVisibility(),
+  })
   // Unit 28D: the File menu item "Export as PDF…", and the items of the
   // right-click menu that the page runs.
   getHostPrintBridge()?.onMenuExportPdf(() => void printDocument.run())
@@ -1296,6 +1307,11 @@ async function main(): Promise<void> {
       },
       // Unit 28D, D4 and D2.
       "app:export-pdf": () => void printDocument.run(),
+      // Unit 35A (Q-A 16.4): "Show images" for the whole page.
+      "app:toggle-images": {
+        label: getImageVisibility().showAll() ? "Show images: On" : "Show images: Off",
+        run: () => getImageVisibility().setShowAll(!getImageVisibility().showAll()),
+      },
       "app:toggle-spellcheck":
         spelling && spelling.current() !== null
           ? {

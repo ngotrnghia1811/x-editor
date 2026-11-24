@@ -51,6 +51,10 @@ export interface FileTransferControlsOptions {
   // Unit 28B: runs before Export reads the document, so the text typed in
   // the Markdown source that waits for its pause goes into the file too.
   beforeExport?: () => void
+  // Unit 35A: the desktop app takes a drop with a file that is not Markdown
+  // (an image or any file). With no value, such a drop gets the refusal of
+  // the Markdown import, as before.
+  onDropFiles?: (files: File[], point: { x: number; y: number }) => void
 }
 
 export interface FileTransferControls {
@@ -266,8 +270,16 @@ export function createFileTransferControls(options: FileTransferControlsOptions)
     event.stopPropagation()
     dragDepth = 0
     editorRoot.classList.remove("x-file-transfer-drop-active")
-    const file = event.dataTransfer?.files?.[0]
+    const files = Array.from(event.dataTransfer?.files ?? [])
+    const file = files[0]
     if (!file) return
+    // Unit 35A: in the desktop app, a drop with a file that is not Markdown
+    // goes to the images and file links (`images/image-drop.ts`). A drop of
+    // Markdown files only keeps the import of unit 28D.
+    if (options.onDropFiles && files.some((candidate) => validateImportFilename(candidate.name) !== null)) {
+      options.onDropFiles(files, { x: event.clientX, y: event.clientY })
+      return
+    }
     void handleImportFile(file)
   }
 

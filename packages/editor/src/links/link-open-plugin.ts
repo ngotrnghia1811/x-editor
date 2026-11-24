@@ -14,6 +14,9 @@ export interface LinkOpenHost {
   // Opens the target of a document link, or shows the message of a missing
   // document (`main.ts`, `documentLinkHost.openLink`).
   openDocument(id: string): void
+  // Unit 35A: opens a link to a dropped file in the default app, or shows
+  // the message of the refusal (`images/image-host.ts`).
+  openFile?(path: string): void
 }
 
 // Unit 28A, O3: a tag at the caret gets the same button, with the text
@@ -40,6 +43,7 @@ export function linkOpenPlugin(host: LinkOpenHost | null, tags: TagButtonHost | 
 
     function open(target: LinkTarget): void {
       if (target.kind === "document") host?.openDocument(target.id)
+      else if (target.kind === "file") host?.openFile?.(target.path)
       else openUrl(target.url)
     }
 
