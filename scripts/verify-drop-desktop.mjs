@@ -264,7 +264,19 @@ async function dropFiles(page, filePaths) {
   })
 }
 
-const alertText = (page) => page.evaluate(() => document.querySelector(".x-app-alert-text")?.textContent ?? null)
+// Puts a PNG image on the real system clipboard of the test app.
+// The same call as the paste row of `verify-desktop.mjs`.
+const electronApp_writeImage = (app, base64) =>
+  app.evaluate(({ clipboard, ClipboardItem }, data) => clipboard.write([new ClipboardItem({ "image/png": new Blob([Buffer.from(data, "base64")], { type: "image/png" }) })]), base64)
+
+// The text of the app alert, or null when the alert is hidden. WHY the
+// hidden check: a message that a person cannot see is no message.
+const alertText = (page) =>
+  page.evaluate(() => {
+    const alert = document.querySelector(".x-app-alert")
+    if (!(alert instanceof HTMLElement) || alert.hidden) return null
+    return alert.querySelector(".x-app-alert-text")?.textContent ?? null
+  })
 const dismissAlert = (page) => page.locator(".x-app-alert-dismiss").click({ timeout: 1500 }).catch(() => {})
 
 // The facts of every image in the open document.
@@ -377,6 +389,7 @@ async function main() {
   let hub = null
   let appA = null
   let appB = null
+  let appC = null
   const consoleErrors = []
   try {
     const hubPort = await freePort()
@@ -392,24 +405,29 @@ async function main() {
     const launchApp = async (name, userDataDir, root) => {
       const inProcessHubPort = await freePort()
       const webAppPort = await freePort()
+      // WHY the delete: a root of null starts an app with no linked folder.
+      // With `--user-data-dir` and no `X_EDITOR_TEST_FOLDER_DIR`, the app
+      // links no folder at all, so it never reaches the real folder.
+      const appEnv = {
+        ...process.env,
+        X_EDITOR_DRIVE: "0",
+        X_EDITOR_TEST_SAFE_STORAGE: "1",
+        X_EDITOR_TEST_CONTEXT_MENU: "1",
+        X_EDITOR_TEST_OPEN_STUB: "1",
+        X_EDITOR_HUB_PORT: String(inProcessHubPort),
+        X_EDITOR_HUB_DATA_DIR: path.join(work, `in-process-hub-${name}`),
+        X_EDITOR_WEBAPP_PORT: String(webAppPort),
+        X_EDITOR_WEBAPP_TLS_DIR: path.join(work, `ipad-tls-${name}`),
+      }
+      if (root === null) delete appEnv["X_EDITOR_TEST_FOLDER_DIR"]
+      else appEnv["X_EDITOR_TEST_FOLDER_DIR"] = root
       const app = await _electron.launch({
         executablePath: electronPath,
         args: [".", `--user-data-dir=${userDataDir}`, ...testKeyStoreArgs(), ...readExtraElectronArgs()],
         cwd: DESKTOP_DIR,
         // Unit 34F: `backgroundEnv` adds the test switch. The app has no Dock
         // icon and shows its windows without the focus of the user.
-        env: backgroundEnv({
-          ...process.env,
-          X_EDITOR_DRIVE: "0",
-          X_EDITOR_TEST_SAFE_STORAGE: "1",
-          X_EDITOR_TEST_CONTEXT_MENU: "1",
-          X_EDITOR_TEST_OPEN_STUB: "1",
-          X_EDITOR_HUB_PORT: String(inProcessHubPort),
-          X_EDITOR_HUB_DATA_DIR: path.join(work, `in-process-hub-${name}`),
-          X_EDITOR_WEBAPP_PORT: String(webAppPort),
-          X_EDITOR_WEBAPP_TLS_DIR: path.join(work, `ipad-tls-${name}`),
-          X_EDITOR_TEST_FOLDER_DIR: root,
-        }),
+        env: backgroundEnv(appEnv),
       })
       const page = await app.firstWindow()
       page.on("console", (message) => {
@@ -734,6 +752,106 @@ async function main() {
     )
     await dismissAlert(pageA)
 
+    // ---- No folder linked (app C) -------------------------------------
+    // A drop or a paste of an image that cannot be added must show one
+    // message and add nothing, not even a `blob:` picture. WHY app C: it has
+    // no linked sync folder, so the images folder does not exist.
+    const profileC = path.join(work, "mac-c", "profile")
+    await mkdir(profileC, { recursive: true })
+    const c = await launchApp("c", profileC, null)
+    appC = c.app
+    const pageC = c.page
+    await newTitledDocument(pageC, "No folder", "")
+    const wantNoFolder = "Link a sync folder in Settings before you drop or paste images."
+    const pageImages = (page) => page.evaluate(() => Array.from(document.querySelectorAll("#editor-root img")).map((img) => img.getAttribute("src") ?? ""))
+    const statusLine = (page) => page.evaluate(() => document.querySelector(".x-file-transfer-status")?.textContent ?? "")
+    // A `File` made by the page has bytes and a type, but no path on disk.
+    const dropMadeFile = (page, name, type, base64) =>
+      page.evaluate(
+        ({ fileName, fileType, data }) => {
+          const bytes = Uint8Array.from(atob(data), (character) => character.charCodeAt(0))
+          const transfer = new DataTransfer()
+          transfer.items.add(new File([bytes], fileName, { type: fileType }))
+          const target = document.querySelector("#editor-root .ProseMirror")
+          const rect = target.getBoundingClientRect()
+          const point = { clientX: rect.x + 40, clientY: rect.y + 10 }
+          target.dispatchEvent(new DragEvent("dragover", { dataTransfer: transfer, bubbles: true, cancelable: true, ...point }))
+          target.dispatchEvent(new DragEvent("drop", { dataTransfer: transfer, bubbles: true, cancelable: true, ...point }))
+        },
+        { fileName: name, fileType: type, data: base64 },
+      )
+    const redBase64 = pngRed.toString("base64")
+
+    const noFolderPng = path.join(filesDir, "no-folder.png")
+    await writeFile(noFolderPng, pngRed)
+    await newParagraphAtEnd(pageC)
+    await dropFiles(pageC, [noFolderPng])
+    const noFolderDrop = await waitUntil(() => alertText(pageC), 8000)
+    await sleep(400)
+    const noFolderDropImages = await pageImages(pageC)
+    add(
+      "No folder, a drop of an image file with a path: one message, no picture",
+      noFolderDrop === wantNoFolder && noFolderDropImages.length === 0,
+      `alert ${JSON.stringify(noFolderDrop)}, status line ${JSON.stringify(await statusLine(pageC))}, <img> srcs ${JSON.stringify(noFolderDropImages)}`,
+    )
+    await dismissAlert(pageC)
+
+    await dropMadeFile(pageC, "from-page.png", "image/png", redBase64)
+    const madeDrop = await waitUntil(() => alertText(pageC), 8000)
+    await sleep(400)
+    const madeDropImages = await pageImages(pageC)
+    add(
+      "No folder, a drop of an image file made by a page (no path on disk): one message, no picture, no blob: image",
+      madeDrop === wantNoFolder && madeDropImages.length === 0,
+      `alert ${JSON.stringify(madeDrop)}, status line ${JSON.stringify(await statusLine(pageC))}, <img> srcs ${JSON.stringify(madeDropImages)}`,
+    )
+    await dismissAlert(pageC)
+
+    await pageC.locator("#editor-root .milkdown [contenteditable='true']").first().click()
+    await electronApp_writeImage(appC, redBase64)
+    await pageC.keyboard.press(`${MOD}+v`)
+    const noFolderPaste = await waitUntil(() => alertText(pageC), 8000)
+    await sleep(400)
+    const noFolderPasteImages = await pageImages(pageC)
+    add(
+      "No folder, a paste of an image: one message, no picture, no blob: image",
+      noFolderPaste === wantNoFolder && noFolderPasteImages.length === 0,
+      `alert ${JSON.stringify(noFolderPaste)}, <img> srcs ${JSON.stringify(noFolderPasteImages)}`,
+    )
+    await dismissAlert(pageC)
+
+    // A file that is not an image and has no path: no link and one message.
+    await dropMadeFile(pageC, "from-web.pdf", "application/pdf", Buffer.from("%PDF-1.4\n").toString("base64"))
+    const noPathMessage = await waitUntil(() => alertText(pageC), 8000)
+    await sleep(400)
+    const noPathLinks = await pageC.evaluate(() => document.querySelectorAll("#editor-root a.x-file-link").length)
+    add(
+      "A dropped file with no path on disk (not an image): one message and no link",
+      noPathMessage === "x-editor cannot read the path of this file, so it added no link." && noPathLinks === 0,
+      `alert ${JSON.stringify(noPathMessage)}, file links ${noPathLinks}`,
+    )
+    await dismissAlert(pageC)
+
+    // A drop that lists "Files" and holds none. WHY the override: a page
+    // cannot make a `DataTransfer` that lists "Files" with no file.
+    await pageC.evaluate(() => {
+      const transfer = new DataTransfer()
+      Object.defineProperty(transfer, "types", { value: ["Files"] })
+      const target = document.querySelector("#editor-root .ProseMirror")
+      const rect = target.getBoundingClientRect()
+      const point = { clientX: rect.x + 40, clientY: rect.y + 10 }
+      target.dispatchEvent(new DragEvent("dragover", { dataTransfer: transfer, bubbles: true, cancelable: true, ...point }))
+      target.dispatchEvent(new DragEvent("drop", { dataTransfer: transfer, bubbles: true, cancelable: true, ...point }))
+    })
+    const emptyDropMessage = await waitUntil(() => alertText(pageC), 8000)
+    add(
+      "A drop that lists Files but holds no file: one message and nothing inserted",
+      emptyDropMessage === "x-editor found no file in this drop. Nothing was inserted." && (await pageImages(pageC)).length === 0,
+      `alert ${JSON.stringify(emptyDropMessage)}, <img> srcs ${JSON.stringify(await pageImages(pageC))}`,
+    )
+    await dismissAlert(pageC)
+    if (OUT_DIR) await pageC.screenshot({ path: path.join(shotDir, "10-no-folder-message.png") })
+
     // ---- Screenshots in two themes ------------------------------------
     if (OUT_DIR) {
       const themeSelect = pageA.locator('.x-toolbar-select[aria-label="Document theme"]')
@@ -751,6 +869,7 @@ async function main() {
   } finally {
     if (appA) await appA.close().catch(() => {})
     if (appB) await appB.close().catch(() => {})
+    if (appC) await appC.close().catch(() => {})
     await stopChild(hub)
     const realFolderAfter = existsSync(REAL_FOLDER)
     add(`Safety: the real ${REAL_FOLDER} is untouched by this run`, realFolderBefore || !realFolderAfter, `before=${realFolderBefore}, after=${realFolderAfter}`)

@@ -4005,14 +4005,28 @@ async function runPastePlainTextCheck(rows, page, electronApp) {
 // Unit 24A, W1: a 1 x 1 red PNG.
 const RED_PIXEL_PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=="
 
-// Unit 24A, W1 phase 1. Crepe gives a pasted image file a `blob:` link, which
-// does not sync. The main process puts a PNG image on the real system
-// clipboard, and Mod-v pastes it: the editor must add no image and show the
-// message of `packages/editor/src/editor/image-refusal.ts`. A drop of an
-// image file goes to the Markdown import, which refuses it with its own
-// message, and adds no image either.
+// Unit 24A, W1 phase 1, and unit 35A. Crepe gave a pasted image file a
+// `blob:` link, which does not sync. The main process puts a PNG image on the
+// real system clipboard, and Mod-v pastes it. This run links no sync folder,
+// so the desktop app cannot add the image. A paste and a drop of an image
+// file made by the page (no path on disk) must each add no image, not even a
+// `blob:` one, and must each show the message of
+// `packages/desktop/src/main/images/image-sync.ts` in the app alert. Before
+// 35A the row expected the messages of the Files table and of the Markdown
+// import.
 async function runImageRefusalCheck(rows, page, electronApp) {
   const label = "Image file: a paste and a drop add no blob: image, and each shows a message"
+  const wantMessage = "Link a sync folder in Settings before you drop or paste images."
+  const visibleAlert = () =>
+    page
+      .waitForFunction(() => {
+        const alert = document.querySelector(".x-app-alert")
+        return alert instanceof HTMLElement && !alert.hidden ? (alert.querySelector(".x-app-alert-text")?.textContent ?? "") : ""
+      }, null, { timeout: 5000 })
+      .then(
+        (handle) => handle.jsonValue(),
+        () => "",
+      )
   const startRoom = await currentRoom(page)
   await page.getByRole("button", { name: "New document", exact: true }).click()
   await waitForRoomChange(page, startRoom)
@@ -4021,15 +4035,7 @@ async function runImageRefusalCheck(rows, page, electronApp) {
   await page.keyboard.type("image check ")
   await electronApp.evaluate(({ clipboard, ClipboardItem }, base64) => clipboard.write([new ClipboardItem({ "image/png": new Blob([Buffer.from(base64, "base64")], { type: "image/png" }) })]), RED_PIXEL_PNG_BASE64)
   await page.keyboard.press(`${MOD_KEY}+v`)
-  const pasteMessage = await page
-    .waitForFunction(() => {
-      const alert = document.querySelector(".x-app-alert")
-      return alert instanceof HTMLElement && !alert.hidden ? (alert.querySelector(".x-app-alert-text")?.textContent ?? "") : ""
-    }, null, { timeout: 5000 })
-    .then(
-      (handle) => handle.jsonValue(),
-      () => "",
-    )
+  const pasteMessage = await visibleAlert()
   await page.locator(".x-app-alert-dismiss").click().catch(() => {})
   const readImages = () => page.evaluate(() => Array.from(document.querySelectorAll("#editor-root img")).map((img) => img.getAttribute("src") ?? ""))
   const afterPaste = await readImages()
@@ -4046,13 +4052,14 @@ async function runImageRefusalCheck(rows, page, electronApp) {
     },
     { base64: RED_PIXEL_PNG_BASE64, x: (box?.x ?? 0) + 40, y: (box?.y ?? 0) + 10 },
   )
+  const dropMessage = await visibleAlert()
   await page.waitForTimeout(500)
-  const dropMessage = (await page.locator(".x-file-transfer-status").first().textContent()) ?? ""
   const afterDrop = await readImages()
+  await page.locator(".x-app-alert-dismiss").click().catch(() => {})
   addResult(
     rows,
     label,
-    pasteMessage.includes("did not add the pasted image") && pasteMessage.includes("Files table") && dropMessage.includes("is not a Markdown file") && afterPaste.length === 0 && afterDrop.length === 0,
+    pasteMessage === wantMessage && dropMessage === wantMessage && afterPaste.length === 0 && afterDrop.length === 0,
     `paste message=${JSON.stringify(pasteMessage)}, <img> srcs after paste=${JSON.stringify(afterPaste)}, drop message=${JSON.stringify(dropMessage)}, <img> srcs after drop=${JSON.stringify(afterDrop)}`,
   )
 }
