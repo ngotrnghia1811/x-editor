@@ -1,0 +1,254 @@
+import { listHubPictures, readHubPicture, writeHubPicture, type HubPicture } from "./hub-pictures"
+import { hashBytes, readPicture, statPicture, writePicture } from "./picture-files"
+import { decidePicture, isStable, PICTURE_CONFLICT_REASON, pictureVersion } from "./picture-rules"
+import type { PictureRecords } from "./picture-store"
+
+// Unit 35C (Q-A 19.5, 19.6): the one place that moves picture bytes between
+// the sync folder of this Mac and the hub.
+//
+// Only the pictures that an open document shows are watched (the page sends
+// their paths with `setReferences`). For each one, a pass does this:
+// - It reads the size and the time of the file. A change gives a new version
+//   to the page, so the page shows the new bytes (Q-A 19.5, "the picture
+//   updates").
+// - It asks the rule in `./picture-rules.ts` what to do. The rule sends this
+//   Mac's file to the hub, writes the hub copy to this Mac, or keeps both when
+//   both changed. A kept file is named in Settings, Folder.
+//
+// A pass of the local files runs every second. A pass that also lists the hub
+// runs every 5 seconds and when the references change. Deliberately
+// independent of `electron`.
+
+export interface PictureSkip {
+  path: string
+  reason: string
+}
+
+export interface PictureSyncOptions {
+  rootOf: () => string | null
+  records: PictureRecords
+  // A shown picture got another file. `version` is "" for a missing file.
+  onVersion: (key: string, version: string) => void
+  // The list of kept files changed.
+  onSkipsChanged: () => void
+  log?: (message: string) => void
+  now?: () => number
+}
+
+// A send waits until the file kept its size and its time this long, so a
+// tool that still writes the file never sends half a picture.
+export const STABLE_MS = 900
+
+const PATH_LEAVES_FOLDER_REASON = "The path leaves the sync folder. x-editor wrote nothing."
+
+export class PictureSync {
+  private references = new Set<string>()
+  private origin: string | null = null
+  // The last list of the hub, or null when it is not known.
+  private hub: Map<string, HubPicture> | null = null
+  // The version that the page knows, for each shown picture.
+  private readonly versions = new Map<string, string>()
+  private readonly since = new Map<string, { version: string; at: number }>()
+  private readonly hashes = new Map<string, { version: string; hash: string | null }>()
+  private readonly kept = new Map<string, string>()
+  private chain: Promise<unknown> = Promise.resolve()
+  private readonly now: () => number
+  private readonly log: (message: string) => void
+
+  constructor(private readonly options: PictureSyncOptions) {
+    this.now = options.now ?? Date.now
+    this.log = options.log ?? (() => undefined)
+  }
+
+  setHubOrigin(origin: string | null): void {
+    if (origin === this.origin) return
+    this.origin = origin
+    this.hub = null
+  }
+
+  // The pictures that an open document shows now. The call ends after one
+  // pass over them, so the first display finds a hub copy at once.
+  setReferences(keys: readonly string[]): Promise<void> {
+    return this.run(async () => {
+      const next = new Set(keys)
+      let skipsChanged = false
+      for (const key of this.references) {
+        if (next.has(key)) continue
+        this.versions.delete(key)
+        this.since.delete(key)
+        this.hashes.delete(key)
+        if (this.kept.delete(key)) skipsChanged = true
+      }
+      this.references = next
+      if (skipsChanged) this.options.onSkipsChanged()
+      await this.pass(true)
+    })
+  }
+
+  // The pass of the local files, for the timer of one second.
+  localPass(): Promise<void> {
+    return this.run(() => this.pass(false))
+  }
+
+  // The pass that lists the hub first, for the timer of 5 seconds.
+  hubPass(): Promise<void> {
+    return this.run(() => this.pass(true))
+  }
+
+  // The files that this Mac keeps as they are, for Settings, Folder.
+  skips(): PictureSkip[] {
+    return [...this.kept.entries()].map(([path, reason]) => ({ path, reason })).sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+  }
+
+  // One picture from the hub into the sync folder, for a display that finds
+  // the file missing. It writes nothing when a file appeared meanwhile.
+  fetchMissing(key: string): Promise<boolean> {
+    return this.run(async () => {
+      const origin = this.origin
+      const root = this.options.rootOf()
+      if (origin === null || root === null) return false
+      this.options.records.useRoot(root)
+      const got = await readHubPicture(origin, key)
+      if (got === null) return false
+      const hash = hashBytes(got.bytes)
+      if (got.sha256 !== "" && got.sha256 !== hash) return false
+      const result = await writePicture(root, key, got.bytes, null)
+      if (result !== "written") return false
+      this.options.records.set(key, hash)
+      this.hashes.delete(key)
+      // The display loads the file now, so the page needs no new version.
+      if (this.versions.has(key)) this.versions.set(key, pictureVersion(await statPicture(root, key)))
+      return true
+    })
+  }
+
+  private run<T>(task: () => Promise<T>): Promise<T> {
+    const next = this.chain.then(task, task)
+    this.chain = next.catch(() => undefined)
+    return next
+  }
+
+  private async pass(withHub: boolean): Promise<void> {
+    const root = this.options.rootOf()
+    if (root === null || this.references.size === 0) return
+    this.options.records.useRoot(root)
+    const origin = this.origin
+    if (withHub && origin !== null) this.hub = await listHubPictures(origin)
+    for (const key of [...this.references]) {
+      try {
+        await this.checkOne(root, key)
+      } catch (error) {
+        this.log(`the picture ${key} failed: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+  }
+
+  private async checkOne(root: string, key: string): Promise<void> {
+    const version = pictureVersion(await statPicture(root, key))
+    const now = this.now()
+    const seen = this.since.get(key)
+    if (seen === undefined || seen.version !== version) this.since.set(key, { version, at: now })
+    const stable = isStable(seen?.version, version) && now - (seen?.at ?? now) >= STABLE_MS
+    const known = this.versions.get(key)
+    this.versions.set(key, version)
+    // The first sight is the base. Only a later change tells the page.
+    if (known !== undefined && known !== version) this.options.onVersion(key, version)
+
+    const origin = this.origin
+    if (origin === null || this.hub === null) return
+    const local = await this.localHash(root, key, version)
+    if (local === "skip") return
+    const hubEntry = this.hub.get(key) ?? null
+    const action = decidePicture({ record: this.options.records.get(key), local, hub: hubEntry?.sha256 ?? null })
+    if (action === "none") return this.keep(key, null)
+    if (action === "same") {
+      if (local !== null) this.options.records.set(key, local)
+      return this.keep(key, null)
+    }
+    if (action === "conflict") {
+      this.log(`the picture ${key} differs on this Mac and on the hub. Both stay.`)
+      return this.keep(key, PICTURE_CONFLICT_REASON)
+    }
+    if (action === "send") {
+      if (local === null || !stable) return
+      return this.sendToHub(root, origin, key, local)
+    }
+    if (hubEntry !== null) return this.writeFromHub(root, origin, key, hubEntry.sha256, local)
+  }
+
+  // The hash of the file. A file that is no picture, or is too large, gives
+  // "skip": it is shown but never moved. The hash is kept for the version.
+  private async localHash(root: string, key: string, version: string): Promise<string | null | "skip"> {
+    if (version === "") return null
+    const cached = this.hashes.get(key)
+    if (cached !== undefined && cached.version === version) return cached.hash ?? "skip"
+    const read = await readPicture(root, key)
+    if (read.kind === "missing") return null
+    if (read.kind !== "ok") {
+      this.hashes.set(key, { version, hash: null })
+      return "skip"
+    }
+    this.hashes.set(key, { version: pictureVersion(read.file), hash: read.file.hash })
+    return read.file.hash
+  }
+
+  private async sendToHub(root: string, origin: string, key: string, local: string): Promise<void> {
+    // WHY the list again: another Mac may have sent a new copy in the last
+    // seconds. The rule decides again with the fresh list, so this Mac never
+    // replaces a copy that it has not seen.
+    const fresh = await listHubPictures(origin)
+    if (fresh === null) return
+    this.hub = fresh
+    const again = decidePicture({ record: this.options.records.get(key), local, hub: fresh.get(key)?.sha256 ?? null })
+    if (again === "same") {
+      this.options.records.set(key, local)
+      return this.keep(key, null)
+    }
+    if (again === "conflict") return this.keep(key, PICTURE_CONFLICT_REASON)
+    if (again !== "send") return
+    const read = await readPicture(root, key)
+    if (read.kind !== "ok" || read.file.hash !== local) return
+    const result = await writeHubPicture(origin, key, read.file.bytes)
+    if (result === "failed" || result === "too-large") {
+      this.log(`the picture ${key} did not go to the hub (${result})`)
+      return
+    }
+    this.options.records.set(key, local)
+    fresh.set(key, { sha256: local, bytes: read.file.bytes.length })
+    this.keep(key, null)
+  }
+
+  private async writeFromHub(root: string, origin: string, key: string, hubHash: string, local: string | null): Promise<void> {
+    const got = await readHubPicture(origin, key)
+    if (got === null) return
+    const hash = hashBytes(got.bytes)
+    // The hub changed since the list. The next pass reads the new list.
+    if (hash !== hubHash) return
+    const result = await writePicture(root, key, got.bytes, local)
+    if (result === "refused") {
+      this.log(`the picture ${key} was not written: its path leaves the sync folder`)
+      return this.keep(key, PATH_LEAVES_FOLDER_REASON)
+    }
+    // A file that changed meanwhile stays. The next pass decides again.
+    if (result === "changed") return
+    this.options.records.set(key, hash)
+    this.hashes.delete(key)
+    this.keep(key, null)
+    // The page shows the new bytes at once, not at the next pass.
+    const version = pictureVersion(await statPicture(root, key))
+    if (this.versions.get(key) !== version) {
+      this.versions.set(key, version)
+      this.options.onVersion(key, version)
+    }
+  }
+
+  private keep(key: string, reason: string | null): void {
+    if (reason === null) {
+      if (this.kept.delete(key)) this.options.onSkipsChanged()
+      return
+    }
+    if (this.kept.get(key) === reason) return
+    this.kept.set(key, reason)
+    this.options.onSkipsChanged()
+  }
+}

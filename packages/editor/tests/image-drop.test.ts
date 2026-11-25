@@ -37,6 +37,9 @@ function fakeBridge(overrides: Partial<HostImagesBridge> = {}): HostImagesBridge
     onToggleShown: () => () => undefined,
     pathForFile: vi.fn(() => ""),
     openFile: vi.fn(async () => ({ ok: true })),
+    setPictureReferences: vi.fn(async () => true),
+    documentFolder: vi.fn(async () => ""),
+    onPictureChanged: () => () => undefined,
     ...overrides,
   }
 }

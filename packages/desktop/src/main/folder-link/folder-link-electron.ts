@@ -18,7 +18,7 @@ import {
 } from "../../shared/ipc-channels"
 import { handleTrusted } from "../trusted-ipc"
 import { folderLinkFilePath } from "./folder-link-store"
-import { FolderLinkService, type FolderChange, type FolderStatus, type RevealAnswer, type WriteResult } from "./folder-link-service"
+import { FolderLinkService, type FolderChange, type FolderStatus, type RevealAnswer, type SkippedFile, type WriteResult } from "./folder-link-service"
 import { isChangeToken, isDocumentId, readChangeDone, readIds, readLayout, readRevealTarget, readWriteText } from "./folder-link-messages"
 import { FolderWatch } from "./folder-watch"
 
@@ -116,6 +116,13 @@ export interface FolderLink {
   // Asks the page for the last texts, then waits for the disk. Settles in
   // QUIT_FLUSH_LIMIT_MS at most.
   flushForQuit(): Promise<void>
+  // Unit 35C: the folder of the .md file of a document, relative to the
+  // linked folder ("" at the top), or null when it is not known.
+  documentFolder(id: string): string | null
+  // Unit 35C: the files that the picture sync keeps as they are show in the
+  // same list of Settings, Folder. `refreshStatus` sends the list again.
+  setExtraSkipped(provider: () => SkippedFile[]): void
+  refreshStatus(): void
 }
 
 const REFUSED = "The linked folder answers the x-editor page only."
@@ -125,12 +132,14 @@ export function startFolderLink(getWindow: () => BrowserWindow | null): FolderLi
     const window = getWindow()
     if (window && !window.isDestroyed()) window.webContents.send(channel, value)
   }
+  let extraSkipped: () => SkippedFile[] = () => []
   const service = new FolderLinkService({
     storePath: folderLinkFilePath(app.getPath("userData")),
     firstLinkRoot: firstLinkRoot(),
     trashItem,
     onStatus: (status) => send(IPC_FOLDER_STATUS_CHANGED, status),
     log: (message) => console.error(message),
+    extraSkipped: () => extraSkipped(),
   })
   const ready = service.start().catch((error: unknown) => {
     console.error(`[desktop] folder link did not start: ${error instanceof Error ? error.message : String(error)}`)
@@ -205,6 +214,11 @@ export function startFolderLink(getWindow: () => BrowserWindow | null): FolderLi
 
   return {
     root: () => service.root(),
+    documentFolder: (id) => service.documentFolder(id),
+    setExtraSkipped: (provider) => {
+      extraSkipped = provider
+    },
+    refreshStatus: () => service.refreshStatus(),
     async flushForQuit(): Promise<void> {
       const deadline = Date.now() + QUIT_FLUSH_LIMIT_MS
       const window = getWindow()

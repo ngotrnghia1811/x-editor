@@ -15,6 +15,12 @@ export interface HostImagesBridge {
   onToggleShown(callback: () => void): () => void
   pathForFile(file: File): string
   openFile(path: string): Promise<unknown>
+  // Unit 35C: the paths of the pictures that the open documents show from the
+  // folders of the sync folder, the folder of the .md file of a document, and
+  // the change of a picture file. See `picture-context.ts`.
+  setPictureReferences(keys: string[]): Promise<unknown>
+  documentFolder(documentId: string): Promise<unknown>
+  onPictureChanged(callback: (change: unknown) => void): () => void
 }
 
 declare global {

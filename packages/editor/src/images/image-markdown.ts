@@ -2,7 +2,7 @@ import type { Node as ProseNode, NodeType } from "@milkdown/kit/prose/model"
 import { imageSchema } from "@milkdown/kit/preset/commonmark"
 import type { ParserState, SerializerState } from "@milkdown/kit/transformer"
 import { $remark } from "@milkdown/kit/utils"
-import { buildImgTag, parseImgTag } from "./image-logic"
+import { buildImgTag, parseImgTag, rawImageMarkdown } from "./image-logic"
 
 // Unit 35A (Q-A 16.5, "HTML img width"): the `image` node with a width.
 // ADR 0001, Decision 5 (amendment of 2026-11-24), holds the reasons.
@@ -82,6 +82,13 @@ export function writeImageNode(state: SerializerState, node: ProseNode): void {
   // A resized image with a title drops it in the file only.
   if (typeof width === "number" && width > 0) {
     state.addNode("html", undefined, buildImgTag({ src: String(node.attrs["src"]), alt: String(node.attrs["alt"]), width }))
+    return
+  }
+  // Unit 35C: a path with round brackets keeps them as they are. See
+  // `rawImageMarkdown` for the cases.
+  const raw = rawImageMarkdown(String(node.attrs["src"] ?? ""), String(node.attrs["alt"] ?? ""), node.attrs["title"] as string | null | undefined)
+  if (raw !== null) {
+    state.addNode("html", undefined, raw)
     return
   }
   state.addNode("image", undefined, undefined, { title: node.attrs["title"], url: node.attrs["src"], alt: node.attrs["alt"] })

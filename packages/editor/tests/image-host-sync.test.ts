@@ -32,6 +32,9 @@ function fakeBridge(): HostImagesBridge & { toggle: () => void; hubCalls: Array<
     },
     pathForFile: () => "",
     openFile: vi.fn(),
+    setPictureReferences: vi.fn(),
+    documentFolder: vi.fn(),
+    onPictureChanged: () => () => undefined,
   }
 }
 

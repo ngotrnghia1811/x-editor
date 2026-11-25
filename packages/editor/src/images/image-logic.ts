@@ -88,6 +88,43 @@ export function hiddenImageLabel(src: string, alt: string): string {
   return `${label} (hidden)`
 }
 
+// Unit 35C (Q-A 19.5): the Markdown of a plain image whose path holds round
+// brackets, as Typora writes it: `![fig](blog-figures/fig%20(ink).png)`.
+//
+// WHY: the Markdown writer of the editor puts a backslash before each round
+// bracket of a path, so the file text would change from `(ink)` to `\(ink\)`.
+// The two texts mean the same, but a path that the user wrote must stay as the
+// user wrote it. This rule gives the text with the brackets as they are. It
+// answers null for every case that is not simple. The editor then uses the
+// normal writer, which stays correct for any text.
+//
+// The simple case is:
+// - no title,
+// - a path with no space, no `<`, `>`, or backslash, and balanced brackets,
+// - an alt text of plain letters, digits, and a few marks that have no
+//   meaning in Markdown.
+const RAW_ALT = /^[\p{L}\p{N} .,:;'"?+=@$%^/-]*$/u
+
+export function rawImageMarkdown(src: string, alt: string, title: string | null | undefined): string | null {
+  if (title !== undefined && title !== null && title !== "") return null
+  if (!src.includes("(") && !src.includes(")")) return null
+  // eslint-disable-next-line no-control-regex
+  if (/[\s<>\\\u0000-\u001f\u007f]/.test(src) || !RAW_ALT.test(alt)) return null
+  let depth = 0
+  for (const character of src) {
+    if (character === "(") depth += 1
+    else if (character === ")") depth -= 1
+    if (depth < 0) return null
+  }
+  return depth === 0 ? `![${alt}](${src})` : null
+}
+
+// Unit 35C: the alt text of a picture that did not load. It names the path,
+// so the dashed box tells the person which file is missing.
+export function brokenImageText(alt: string, src: string): string {
+  return alt === "" ? src : `${alt} (${src})`
+}
+
 export function clampImageWidth(width: number, max: number = MAX_IMAGE_WIDTH): number {
   if (!Number.isFinite(width)) return MIN_IMAGE_WIDTH
   return Math.max(MIN_IMAGE_WIDTH, Math.min(Math.round(width), Math.max(MIN_IMAGE_WIDTH, Math.round(max))))

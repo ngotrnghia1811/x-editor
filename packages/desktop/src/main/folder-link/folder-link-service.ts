@@ -131,6 +131,9 @@ export interface FolderLinkServiceOptions {
   platform?: string
   onStatus?: (status: FolderStatus) => void
   log?: (message: string) => void
+  // Unit 35C: more files that x-editor keeps as they are, for example a
+  // picture that differs from its hub copy. They show in the same list.
+  extraSkipped?: () => SkippedFile[]
 }
 
 export const SKIP_REASON_TEXT: Record<SkipReason, string> = {
@@ -281,6 +284,26 @@ export class FolderLinkService {
   // The linked folder, for the watch. Null when no folder is linked.
   root(): string | null {
     return this.data.root
+  }
+
+  // Unit 35C (Q-A 19.5): the folder of the .md file of a document, relative to
+  // the linked folder. It is "" for a file at the top. Null when no folder is
+  // linked or the document has no place yet. WHY: a picture path in a document
+  // is relative to the folder of its .md file, as in Typora and Obsidian. The
+  // real place of the file counts first. A group folder that got a number
+  // ("Notes 2") is then the real name, not the group name.
+  documentFolder(id: string): string | null {
+    if (this.data.root === null) return null
+    const record = this.documents.get(id)
+    if (record !== undefined && record.removed !== true) return parentOf(record.path)
+    const planned = this.plan?.documents.get(id)
+    return planned === undefined ? null : parentOf(planned)
+  }
+
+  // Unit 35C: sends the status to the page again. The picture sync calls it
+  // when its list of kept files changes.
+  refreshStatus(): void {
+    this.emitStatus()
   }
 
   // Unit 34C-2: a scan for the watch. It tells whether the page has work.
@@ -703,6 +726,7 @@ export class FolderLinkService {
       .filter((record) => record.skipped !== undefined)
       .map((record) => ({ path: record.path, reason: SKIP_REASON_TEXT[record.skipped ?? "changed"] }))
       .concat([...this.leftAlone.values()].map((entry) => ({ path: entry.path, reason: entry.reason })))
+      .concat(this.options.extraSkipped?.() ?? [])
       .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
     let error: string | null = null
     if (state === "missing") error = `The folder ${this.data.root ?? ""} is missing. x-editor writes no file until it is back, or until you choose another folder.`

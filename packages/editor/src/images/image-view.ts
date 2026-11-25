@@ -3,8 +3,9 @@ import { imageBlockSchema } from "@milkdown/kit/component/image-block"
 import type { Node as ProseNode } from "@milkdown/kit/prose/model"
 import type { EditorView, NodeView } from "@milkdown/kit/prose/view"
 import { imageWidthSchema } from "./image-markdown"
-import { clampImageWidth, hiddenImageLabel, MIN_IMAGE_WIDTH } from "./image-logic"
+import { brokenImageText, clampImageWidth, hiddenImageLabel, MIN_IMAGE_WIDTH } from "./image-logic"
 import { getImageVisibility, type ImageVisibility } from "./image-visibility"
+import { getPictureContext } from "./picture-context"
 
 // Unit 35A (Q-A 16.4, 16.5): the picture of an `image` node, with a handle
 // to resize it, a button "Hide image", and the line "photo.png (hidden)".
@@ -17,8 +18,10 @@ import { getImageVisibility, type ImageVisibility } from "./image-visibility"
 export interface ImageHost {
   // The id of the open document, for the hidden state of each image.
   documentId: () => string | null
-  // The address that the `img` element loads (`image-display.ts`).
-  displayUrl: (src: string) => string
+  // The address that the `img` element loads (`image-display.ts`). Unit 35C:
+  // the id of the document is the second argument, because a picture path is
+  // relative to the folder of the .md file of the document.
+  displayUrl: (src: string, documentId?: string | null) => string
 }
 
 const RESIZE_KEY_STEP = 10
@@ -32,6 +35,11 @@ class ImageNodeView implements NodeView {
   private readonly host: ImageHost
   private readonly visibility: ImageVisibility
   private readonly unsubscribe: () => void
+  // Unit 35C: the view shows a picture path of the sync folder, and the
+  // picture context keeps its file and its hub copy the same.
+  private readonly unsubscribePictures: () => void
+  private releaseTrack: (() => void) | null = null
+  private trackedFor = ""
   private readonly picture: HTMLImageElement
   private readonly handle: HTMLButtonElement
   private readonly hideButton: HTMLButtonElement
@@ -54,8 +62,16 @@ class ImageNodeView implements NodeView {
     this.picture = document.createElement("img")
     this.picture.className = "x-image-picture"
     this.picture.draggable = false
-    this.picture.addEventListener("error", () => this.dom.classList.add("x-image-broken"))
-    this.picture.addEventListener("load", () => this.dom.classList.remove("x-image-broken"))
+    // WHY the path in the alt text: a picture that does not load shows its
+    // path in the dashed box, so the person sees what is missing.
+    this.picture.addEventListener("error", () => {
+      this.dom.classList.add("x-image-broken")
+      this.picture.alt = brokenImageText(String(this.node.attrs["alt"] ?? ""), this.src())
+    })
+    this.picture.addEventListener("load", () => {
+      this.dom.classList.remove("x-image-broken")
+      this.picture.alt = String(this.node.attrs["alt"] ?? "")
+    })
 
     this.bar = document.createElement("span")
     this.bar.className = "x-image-bar"
@@ -89,6 +105,7 @@ class ImageNodeView implements NodeView {
 
     this.dom.append(this.picture, this.bar, this.handle, this.hiddenLine)
     this.unsubscribe = this.visibility.subscribe(() => this.render())
+    this.unsubscribePictures = getPictureContext().subscribe(() => this.render())
     this.render()
   }
 
@@ -122,9 +139,17 @@ class ImageNodeView implements NodeView {
     const hidden = this.visibility.isHidden(this.documentId(), src)
     this.dom.classList.toggle("x-image-is-hidden", hidden)
     this.dom.dataset["imageSrc"] = src
-    const target = this.host.displayUrl(src)
+    const documentId = this.host.documentId()
+    // A hidden image loads nothing, so it needs no file and no hub copy.
+    const wanted = hidden ? "" : `${documentId ?? ""}\n${src}`
+    if (wanted !== this.trackedFor) {
+      this.releaseTrack?.()
+      this.releaseTrack = wanted === "" ? null : getPictureContext().track(documentId, src)
+      this.trackedFor = wanted
+    }
+    const target = this.host.displayUrl(src, documentId)
     if (this.picture.getAttribute("src") !== target) this.picture.setAttribute("src", target)
-    this.picture.alt = alt
+    this.picture.alt = this.dom.classList.contains("x-image-broken") ? brokenImageText(alt, src) : alt
     const title = String(this.node.attrs["title"] ?? "")
     if (title !== "") this.picture.title = title
     else this.picture.removeAttribute("title")
@@ -212,6 +237,9 @@ class ImageNodeView implements NodeView {
 
   destroy(): void {
     this.unsubscribe()
+    this.unsubscribePictures()
+    this.releaseTrack?.()
+    this.releaseTrack = null
   }
 }
 
@@ -238,7 +266,7 @@ class LegacyImageBlockView implements NodeView {
 
   private render(): void {
     const src = String(this.node.attrs["src"] ?? "")
-    const target = this.host.displayUrl(src)
+    const target = this.host.displayUrl(src, this.host.documentId())
     if (this.picture.getAttribute("src") !== target) this.picture.setAttribute("src", target)
     this.picture.alt = String(this.node.attrs["caption"] ?? "")
   }

@@ -72,6 +72,9 @@ const IPC_IMAGES_SYNC_NOW = "images:sync-now"
 const IPC_IMAGES_SET_SHOWN = "images:set-shown"
 const IPC_MENU_TOGGLE_IMAGES = "menu:toggle-images"
 const IPC_FILE_LINK_OPEN = "file-link:open"
+const IPC_PICTURES_SET_REFERENCES = "pictures:set-references"
+const IPC_PICTURES_DOCUMENT_FOLDER = "pictures:document-folder"
+const IPC_PICTURES_CHANGED = "pictures:changed"
 const IPC_OPENED_LIST = "opened:list"
 const IPC_OPENED_LIST_CHANGED = "opened:list-changed"
 const IPC_OPENED_FETCH = "opened:fetch"
@@ -362,4 +365,17 @@ contextBridge.exposeInMainWorld("xEditorHostImages", {
     }
   },
   openFile: (filePath: string): Promise<unknown> => ipcRenderer.invoke(IPC_FILE_LINK_OPEN, filePath),
+  // Unit 35C (Q-A 19.5): the pictures that the open documents show by a path
+  // inside the sync folder. The page sends the paths. The main process keeps
+  // the files and the hub copies the same and tells the page when a file
+  // changes.
+  setPictureReferences: (keys: string[]): Promise<unknown> => ipcRenderer.invoke(IPC_PICTURES_SET_REFERENCES, keys),
+  documentFolder: (documentId: string): Promise<unknown> => ipcRenderer.invoke(IPC_PICTURES_DOCUMENT_FOLDER, documentId),
+  onPictureChanged: (callback: (change: unknown) => void): (() => void) => {
+    const listener = (_event: unknown, change: unknown): void => callback(change)
+    ipcRenderer.on(IPC_PICTURES_CHANGED, listener)
+    return (): void => {
+      ipcRenderer.removeListener(IPC_PICTURES_CHANGED, listener)
+    }
+  },
 })

@@ -81,6 +81,11 @@ export const IPC_IMAGES_SYNC_NOW = "images:sync-now"
 export const IPC_IMAGES_SET_SHOWN = "images:set-shown"
 export const IPC_MENU_TOGGLE_IMAGES = "menu:toggle-images"
 export const IPC_FILE_LINK_OPEN = "file-link:open"
+// Unit 35C: pictures from any folder of the sync folder. See
+// `../main/images/images-electron.ts` and `../main/images/picture-sync.ts`.
+export const IPC_PICTURES_SET_REFERENCES = "pictures:set-references"
+export const IPC_PICTURES_DOCUMENT_FOLDER = "pictures:document-folder"
+export const IPC_PICTURES_CHANGED = "pictures:changed"
 // Unit 35B: the Opened section, the files that the system asked the app to
 // open. See `../main/opened-link/opened-electron.ts`.
 export const IPC_OPENED_LIST = "opened:list"

@@ -1,4 +1,4 @@
-import { isImageFileName } from "@x-editor/hub"
+import { isImageFileName, pictureKeyFromUrlPath, pictureKeyToUrlPath } from "@x-editor/hub"
 
 // Unit 35A (Q-A 14.4): the custom scheme that shows a dropped image inside a
 // document. Deliberately independent of `electron`.
@@ -43,4 +43,41 @@ export function imageNameFromSchemeUrl(url: string): string | null {
     return null
   }
   return isImageFileName(name) ? name : null
+}
+
+// Unit 35C (Q-A 19.5): a picture from any folder of the sync folder. It has
+// its own host, so the address of a unit 35A image stays as it was.
+// `x-editor-image://picture/<path>?v=<version>`. The path is the relative
+// path inside the sync folder, one encoded part for each folder. The
+// version is the size and the time of the file. WHY a version: the page
+// keeps a loaded picture for its address, so a changed file needs a new
+// address to show.
+export const PICTURE_HOST = "picture"
+
+export function pictureSchemeUrl(key: string, version?: string): string {
+  const base = `${IMAGE_SCHEME}://${PICTURE_HOST}/${pictureKeyToUrlPath(key)}`
+  return version === undefined || version === "" ? base : `${base}?v=${encodeURIComponent(version)}`
+}
+
+// True for an address of the picture host, valid path or not.
+export function isPictureSchemeUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url)
+    return parsed.protocol === `${IMAGE_SCHEME}:` && parsed.hostname === PICTURE_HOST
+  } catch {
+    return false
+  }
+}
+
+// The picture path of a scheme address, or null for any other address and
+// for a path that is not safe. The query part never counts.
+export function pictureKeyFromSchemeUrl(url: string): string | null {
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return null
+  }
+  if (parsed.protocol !== `${IMAGE_SCHEME}:` || parsed.hostname !== PICTURE_HOST) return null
+  return pictureKeyFromUrlPath(parsed.pathname.replace(/^\//, ""))
 }

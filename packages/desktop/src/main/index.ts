@@ -353,7 +353,7 @@ void app.whenReady().then(() => {
   // Unit 35A: the dropped images sit in the images folder of the linked
   // folder. The scheme and the channels start before the first window.
   const linkedFolder = folderLink
-  startImages(() => mainWindow, () => linkedFolder.root())
+  startImages(() => mainWindow, () => linkedFolder.root(), linkedFolder)
   // Unit 35B: the Opened section. A file that the system gave before this
   // point waits for the service.
   openedLink = startOpenedLink(() => mainWindow, () => linkedFolder.root())

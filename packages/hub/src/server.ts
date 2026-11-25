@@ -55,6 +55,8 @@ import {
 } from "./visual-issues"
 import { createImageStore, readLimitedBytes, type ImageAnswer, type ImageStore } from "./images"
 import { IMAGE_BYTE_LIMIT } from "./image-names"
+import { pictureKeyFromUrlPath } from "./picture-paths"
+import { createPictureStore, type PictureAnswer, type PictureStore } from "./pictures"
 
 // Wire framing matches `y-websocket`'s client exactly
 // (`node_modules/y-websocket/src/y-websocket.js`, `messageSync` /
@@ -426,6 +428,12 @@ function isImagesPath(url: string | undefined): boolean {
 
 const IMAGE_ONE_PATH = /^\/images\/([^/]+)$/
 
+// Unit 35C: the picture routes follow the same origin rule as the images.
+function isPicturesPath(url: string | undefined): boolean {
+  const pathname = pathnameOf(url)
+  return pathname === "/pictures" || pathname.startsWith("/pictures/")
+}
+
 const VISUAL_ISSUE_ONE_PATH = /^\/visual-issues\/([^/]+)$/
 const VISUAL_ISSUE_PICTURE_PATH = /^\/visual-issues\/([^/]+)\/picture\.png$/
 const VISUAL_ISSUE_RESOLVE_PATH = /^\/visual-issues\/([^/]+)\/resolve$/
@@ -504,6 +512,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   const visualIssues: VisualIssueStore = createVisualIssueStore(options.dataDir, now)
   // Unit 35A: the copies of dropped images, in `<dataDir>/images/`.
   const images: ImageStore = createImageStore(options.dataDir)
+  const pictures: PictureStore = createPictureStore(options.dataDir)
   let closing = false
 
   // Unit 25A: every room name that this hub deleted: the names in
@@ -1362,6 +1371,78 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     return true
   }
 
+  // Unit 35C (Q-A 19.5): the routes of the pictures of the sync folder.
+  //   GET /pictures            the list { pictures: [{ path, bytes, sha256, mtimeMs }] }
+  //   GET /pictures/<path>     the bytes, with the type of the extension
+  //   PUT /pictures/<path>     the raw bytes, 201 created, 200 same or replaced,
+  //                            400 bad path or bytes, 409 a file blocks it,
+  //                            413 too large
+  // <path> is the relative path inside the sync folder, one URL part per
+  // folder, for example /pictures/blog-figures/fig.png. No route deletes.
+  function handlePictureRequest(request: IncomingMessage, response: ServerResponse): boolean {
+    if (!isPicturesPath(request.url)) return false
+    const pathname = pathnameOf(request.url)
+    const method = request.method
+    const answer = (result: PictureAnswer): void => {
+      response.writeHead(result.status, { "content-type": "application/json", "cache-control": "no-store" })
+      response.end(`${JSON.stringify(result.body)}\n`)
+    }
+    const fail = (error: unknown): void => {
+      console.error(`[hub] a picture request failed: ${describeError(error)}`)
+      if (!response.headersSent) sendJson(response, 500, { error: "The hub could not read or write the picture." })
+    }
+    if (pathname === "/pictures") {
+      if (method !== "GET") {
+        sendJson(response, 405, { error: "This method is not allowed here." })
+        return true
+      }
+      pictures.list().then(answer, fail)
+      return true
+    }
+    const key = pictureKeyFromUrlPath(pathname.slice("/pictures/".length))
+    if (key === null) {
+      sendJson(response, method === "GET" || method === "PUT" ? 404 : 405, { error: "No picture has this path." })
+      return true
+    }
+    if (method === "GET") {
+      pictures.read(key).then((result) => {
+        if (result.bytes) {
+          // WHY the sandbox: an SVG that a person opens as a page must not
+          // run its scripts. In an `<img>` tag it never runs them.
+          response.writeHead(200, {
+            "content-type": result.type ?? "application/octet-stream",
+            "cache-control": "no-store",
+            "x-content-type-options": "nosniff",
+            "content-security-policy": "default-src 'none'; sandbox",
+            "cross-origin-resource-policy": "cross-origin",
+            // WHY the hash: a client compares it with its own record and
+            // never reads the bytes of a picture that did not change.
+            etag: `"${result.sha256 ?? ""}"`,
+            "x-picture-sha256": result.sha256 ?? "",
+          })
+          response.end(result.bytes)
+          return
+        }
+        answer({ status: result.status, body: result.body })
+      }, fail)
+      return true
+    }
+    if (method === "PUT") {
+      void (async () => {
+        const body = await readLimitedBytes(request, IMAGE_BYTE_LIMIT)
+        // WHY no early close: the reader drains the rest of the body, so
+        // the client finishes its write and then reads the 413.
+        if (body.kind === "too-large") return answer({ status: 413, body: { error: "The picture is larger than 20 MB." } })
+        const result = await pictures.write(key, body.bytes)
+        if (result.status === 201) console.log(`[hub] picture ${key} stored`)
+        answer(result)
+      })().catch(fail)
+      return true
+    }
+    sendJson(response, 405, { error: "This method is not allowed here." })
+    return true
+  }
+
   // Unit 26C-1: the rules of one listener. The plain listener allows the
   // origins of `origin-policy.ts`. The TLS listener of the web app also
   // allows the page origins of the web app, and serves the app shell and
@@ -1442,7 +1523,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     // web page could restore a trash item. The trash routes also refuse a
     // `GET` from a disallowed origin, because the list names documents.
     const refusedMethod = req.method === "DELETE" || req.method === "OPTIONS" || req.method === "POST" || req.method === "PUT"
-    if (!originAllowed && (refusedMethod || isTrashPath(req.url) || isVersionsPath(req.url) || isVisualIssuesPath(req.url) || isImagesPath(req.url))) {
+    if (!originAllowed && (refusedMethod || isTrashPath(req.url) || isVersionsPath(req.url) || isVisualIssuesPath(req.url) || isImagesPath(req.url) || isPicturesPath(req.url))) {
       logRefusedOrigin(`an HTTP ${req.method} request`, origin)
       res.writeHead(403, { "content-type": "text/plain" })
       res.end("Forbidden origin\n")
@@ -1470,6 +1551,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     if (handleVersionRequest(req, res)) return
     if (handleVisualIssueRequest(req, res)) return
     if (handleImageRequest(req, res)) return
+    if (handlePictureRequest(req, res)) return
     if (handleSetupRequest(req, res)) return
     const web = policy.web
     if (web) {

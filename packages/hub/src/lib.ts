@@ -62,5 +62,8 @@ export {
   sniffImageExtension,
   type ImageExtension,
 } from "./image-names"
+// Exported for `packages/desktop` (Unit 35C): its main process checks the
+// relative path of a picture with the hub's own rule and builds the URL part.
+export { isPictureKey, pictureKeyFromUrlPath, pictureKeyToUrlPath, PICTURE_KEY_LIMIT } from "./picture-paths"
 export { startAnnouncing, type Announcer, type AnnouncePayload } from "./discovery"
 export type { DriveTierCredentials } from "./drive/drive-tier-runtime"

@@ -105,6 +105,9 @@ import { getHostMenuBridge } from "./settings/host-menu-bridge"
 import { getHostImagesBridge } from "./images/host-images-bridge"
 import { startImageHostSync } from "./images/image-host-sync"
 import { getImageVisibility } from "./images/image-visibility"
+import { configurePictureContext } from "./images/picture-context"
+import { groupFolderNameOf } from "./images/picture-path"
+import { effectiveGroupId } from "./documents/document-groups"
 import { createHubSection, HUB_SECTION_ID } from "./settings/hub-section"
 import { createOfflineSection } from "./settings/offline-section"
 import { createVisualIssuesSection } from "./settings/visual-issues-section"
@@ -1483,6 +1486,20 @@ async function main(): Promise<void> {
     connection: indexConnection,
     getHubUrl: () => documentIndex.syncClient.getHubUrl(),
     visibility: getImageVisibility(),
+  })
+  // Unit 35C: a picture path in a document is relative to the folder of its
+  // .md file. The desktop app knows that folder. The web app and the iPad
+  // find it from the group name, as the desktop app names the group folder.
+  configurePictureContext({
+    folderOfDocument: (id) => {
+      const summary = documentIndex.snapshotDocument(id)
+      if (!summary) return null
+      const groups = documentIndex.listGroups()
+      const groupId = effectiveGroupId(summary.groupId, new Set(groups.map((group) => group.id)))
+      if (groupId === null) return ""
+      const group = groups.find((candidate) => candidate.id === groupId)
+      return group ? groupFolderNameOf(group.name) : ""
+    },
   })
   // Unit 28D: the File menu item "Export as PDF…", and the items of the
   // right-click menu that the page runs.
