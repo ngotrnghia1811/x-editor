@@ -9,6 +9,10 @@ import { imageNameOfSrc, isImageFileName } from "./image-logic"
 // the sync folder writes `blog-figures/fig.png`. A document in the group
 // folder `Work` writes `../blog-figures/fig.png`.
 //
+// Unit 35D: a path that finds no file next to the .md file is tried again from
+// the top of the sync folder (`resolvePictureCandidates`). The text of the
+// document never changes.
+//
 // One special case stays from unit 35A: the path `images/<name>` of a dropped
 // image is relative to the sync folder, from any document.
 //
@@ -103,6 +107,54 @@ export function resolvePictureSrc(src: string, folder: string): PictureTarget | 
   const droppedByKey = imageNameOfSrc(key)
   if (droppedByKey !== null) return { kind: "images", name: droppedByKey }
   return isPictureKey(key) ? { kind: "picture", key } : { kind: "refused" }
+}
+
+export type PictureCandidates =
+  | { kind: "images"; name: string }
+  // The keys to try, in order. The first key is the one next to the .md file.
+  | { kind: "picture"; keys: string[] }
+  | { kind: "refused" }
+
+// Unit 35D (Q-A 21.2, 22.2): the keys that a path can mean, in order.
+// 1. The key from the folder of the .md file, as `resolvePictureSrc` gives it.
+// 2. The same path from the TOP of the sync folder, only for a document in a
+//    group folder. A move of a document from the top into a group then keeps
+//    its pictures, and the text of the document never changes.
+// WHY every guard stays: both keys come from `resolvePictureSrc`, so an
+// absolute path, a backslash, an encoded slash, a hidden part, and an unsafe
+// key give no key. A ".." above the sync folder is refused for key 1, and
+// then no second key exists. From the top, the same ".." is refused too, so a
+// path with ".." never gets a second key. Key 2 is never the dropped image
+// `images/<name>`: only key 1 can name it.
+export function resolvePictureCandidates(src: string, folder: string): PictureCandidates | null {
+  const first = resolvePictureSrc(src, folder)
+  if (first === null || first.kind !== "picture") return first
+  const keys = [first.key]
+  if (folder !== "") {
+    const top = resolvePictureSrc(src, "")
+    if (top !== null && top.kind === "picture" && top.key !== first.key) keys.push(top.key)
+  }
+  return { kind: "picture", keys }
+}
+
+// The key to show. `exists` tells if the key has a file: true, false, or
+// undefined while that is not known yet.
+// - One key: that key, with no question.
+// - The first key that exists wins, so a file next to the .md file beats the
+//   file at the top.
+// - null while an earlier key is not known yet. The caller shows a pending
+//   picture, so a wrong picture never flashes.
+// - No key exists: the first key, so the placeholder names the nearest path.
+export function pickPictureKey(keys: readonly string[], exists: (key: string) => boolean | undefined): string | null {
+  const first = keys[0]
+  if (first === undefined) return null
+  if (keys.length === 1) return first
+  for (const key of keys) {
+    const found = exists(key)
+    if (found === undefined) return null
+    if (found) return key
+  }
+  return first
 }
 
 // The folder name of a group, as the desktop app writes it

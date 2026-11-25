@@ -1,12 +1,12 @@
 import { readHubUrl } from "@x-editor/sync"
 import { httpOriginFromHubUrl } from "../workspace/hub-http"
 import { getHostImagesBridge, type HostImagesBridge } from "./host-images-bridge"
-import { PICTURE_SCHEME_BASE, pictureKeyToUrlPath, resolvePictureSrc } from "./picture-path"
+import { PICTURE_SCHEME_BASE, pickPictureKey, pictureKeyToUrlPath, resolvePictureCandidates, resolvePictureSrc } from "./picture-path"
 
 // Unit 35C (Q-A 19.5): what the page knows about the pictures that its open
 // documents show from any folder of the sync folder.
 //
-// The page keeps four things here:
+// The page keeps five things here:
 // - The paths that the open documents show. The desktop app gets them, so it
 //   keeps the files and the hub copies the same. The web app and the iPad
 //   watch the hub list for them.
@@ -14,6 +14,12 @@ import { PICTURE_SCHEME_BASE, pictureKeyToUrlPath, resolvePictureSrc } from "./p
 //   folder of the .md file.
 // - A version for each picture. The address of a picture holds the version, so
 //   a changed file gets a new address and the page loads the new bytes.
+// - Unit 35D (Q-A 21.2, 22.2): which keys have a file. A document in a group
+//   has two keys for one path: the key next to the .md file, and the key from
+//   the top of the sync folder. The view shows the first key that has a file.
+//   The desktop app answers the keys that have a file, and then sends a change
+//   for each file that appears or goes. The web app and the iPad read the hub
+//   list.
 // - The views that wait for a change.
 //
 // Everything that touches the world comes in through `PictureContextDeps`, so
@@ -57,6 +63,8 @@ export class PictureContext {
   private readonly folders = new Map<string, string | null>()
   private readonly asking = new Set<string>()
   private readonly tokens = new Map<string, string>()
+  // Key -> a file exists for it. A missing entry is not known yet.
+  private readonly presence = new Map<string, boolean>()
   private readonly listeners = new Set<() => void>()
   private lastSent: string | null = null
   private lastKeys: string[] = []
@@ -88,14 +96,18 @@ export class PictureContext {
   // image of unit 35A, which `imageDisplayUrl` handles).
   display(src: string, documentId: string | null): string | null {
     const folder = this.folderFor(documentId)
-    const target = resolvePictureSrc(src, folder ?? "")
+    const target = resolvePictureCandidates(src, folder ?? "")
     if (target === null || target.kind === "images") return null
     if (folder === null) return PENDING_PICTURE_URL
     const bridge = this.bridge()
     const origin = bridge ? null : this.deps.hubOrigin()
     if (!bridge && origin === null) return src
-    const path = target.kind === "picture" ? pictureKeyToUrlPath(target.key) : REFUSED_PATH
-    const token = target.kind === "picture" ? this.tokens.get(target.key) : undefined
+    // WHY the pending picture: the first key is not known yet, so a wrong
+    // picture must not flash. The answer comes in a moment.
+    const key = target.kind === "picture" ? pickPictureKey(target.keys, (candidate) => this.presence.get(candidate)) : null
+    if (target.kind === "picture" && key === null) return PENDING_PICTURE_URL
+    const path = key === null ? REFUSED_PATH : pictureKeyToUrlPath(key)
+    const token = key === null ? undefined : this.tokens.get(key)
     const query = token === undefined || token === "" ? "" : `?v=${encodeURIComponent(token)}`
     return `${bridge ? PICTURE_SCHEME_BASE : `${origin}/pictures/`}${path}${query}`
   }
@@ -147,7 +159,28 @@ export class PictureContext {
     const record = change as { key?: unknown; version?: unknown } | null
     if (typeof record?.key !== "string" || typeof record.version !== "string") return
     this.tokens.set(record.key, record.version)
+    // The version is "" for a file that is gone.
+    this.presence.set(record.key, record.version !== "")
     this.notify()
+  }
+
+  // The desktop app answered the keys that have a file, for the list that
+  // this page sent. A key of that list that the answer does not name has no
+  // file. An answer that is no list (or no answer) leaves a key that is not
+  // known as it was shown before this unit: with no file.
+  private onPresent(sent: readonly string[], answer: unknown): void {
+    const present = Array.isArray(answer) ? new Set(answer.filter((entry): entry is string => typeof entry === "string")) : null
+    let changed = false
+    for (const key of sent) {
+      // A key that no view shows now has no entry any more.
+      if (!this.lastKeys.includes(key)) continue
+      const value = present === null ? (this.presence.get(key) ?? false) : present.has(key)
+      if (this.presence.get(key) !== value) {
+        this.presence.set(key, value)
+        changed = true
+      }
+    }
+    if (changed) this.notify()
   }
 
   // The folder of a document: a text, or null while it is not known.
@@ -197,15 +230,18 @@ export class PictureContext {
   }
 
   // The picture paths that the views show now, from the folder of each
-  // document, without a repeat.
+  // document, without a repeat. A document in a group gives two keys for one
+  // path (unit 35D). Both go to the desktop app and into the hub list check,
+  // so a file at the top gets its hub copy, and a file next to the .md file
+  // wins as soon as it exists.
   private currentKeys(): string[] {
     const keys = new Set<string>()
     for (const [id, sources] of this.tracked) {
       const folder = this.folderFor(id === "" ? null : id)
       if (folder === null) continue
       for (const src of sources.keys()) {
-        const target = resolvePictureSrc(src, folder)
-        if (target?.kind === "picture") keys.add(target.key)
+        const target = resolvePictureCandidates(src, folder)
+        if (target?.kind === "picture") for (const key of target.keys) keys.add(key)
       }
     }
     return [...keys].sort()
@@ -225,14 +261,19 @@ export class PictureContext {
     // A picture that no view shows loses its version. A view that shows it
     // again then loads the file as it is.
     for (const key of this.lastKeys) {
-      if (!keys.includes(key)) this.tokens.delete(key)
+      if (!keys.includes(key)) {
+        this.tokens.delete(key)
+        this.presence.delete(key)
+      }
     }
     this.lastKeys = keys
     const bridge = this.bridge()
     if (bridge) {
       if (joined !== (this.lastSent ?? "")) {
         this.lastSent = joined
-        void Promise.resolve(bridge.setPictureReferences(keys)).catch(() => undefined)
+        void Promise.resolve(bridge.setPictureReferences(keys))
+          .then((answer) => this.onPresent(keys, answer))
+          .catch(() => this.onPresent(keys, null))
       }
       return
     }
@@ -293,7 +334,10 @@ export class PictureContext {
     this.polling = true
     try {
       const body = (await this.deps.fetchList(origin)) as { pictures?: unknown } | null
-      if (!body || !Array.isArray(body.pictures)) return
+      if (!body || !Array.isArray(body.pictures)) {
+        this.markUnknownAbsent()
+        return
+      }
       const hashes = new Map<string, string>()
       for (const item of body.pictures as unknown[]) {
         const record = item as { path?: unknown; sha256?: unknown } | null
@@ -302,6 +346,12 @@ export class PictureContext {
       let changed = false
       for (const key of this.lastKeys) {
         const hash = hashes.get(key)
+        // The hub list tells which keys have a file (unit 35D).
+        const present = hash !== undefined
+        if (this.presence.get(key) !== present) {
+          this.presence.set(key, present)
+          changed = true
+        }
         if (hash === undefined) continue
         const token = hash.slice(0, TOKEN_LENGTH)
         if (this.tokens.get(key) !== token) {
@@ -311,10 +361,25 @@ export class PictureContext {
       }
       if (changed) this.notify()
     } catch {
-      // The hub is not reachable now. The next poll tries again.
+      // The hub is not reachable now. The next poll tries again. A key that
+      // is not known stays with no file, as before unit 35D.
+      this.markUnknownAbsent()
     } finally {
       this.polling = false
     }
+  }
+
+  // The hub list is not available. A key that is not known yet gets "no
+  // file", so a view shows the key next to the .md file and does not wait for
+  // ever. The next good list corrects it.
+  private markUnknownAbsent(): void {
+    let changed = false
+    for (const key of this.lastKeys) {
+      if (this.presence.has(key)) continue
+      this.presence.set(key, false)
+      changed = true
+    }
+    if (changed) this.notify()
   }
 
   // For a test and for a page that closes.

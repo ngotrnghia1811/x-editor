@@ -33,11 +33,17 @@ export interface PictureSyncOptions {
   onSkipsChanged: () => void
   log?: (message: string) => void
   now?: () => number
+  // The most that `setReferences` waits for its pass. For a test.
+  presentWaitMs?: number
 }
 
 // A send waits until the file kept its size and its time this long, so a
 // tool that still writes the file never sends half a picture.
 export const STABLE_MS = 900
+
+// The most that `setReferences` waits for its pass before it answers the keys
+// that have a file.
+export const PRESENT_WAIT_MS = 2_000
 
 const PATH_LEAVES_FOLDER_REASON = "The path leaves the sync folder. x-editor wrote nothing."
 
@@ -54,10 +60,12 @@ export class PictureSync {
   private chain: Promise<unknown> = Promise.resolve()
   private readonly now: () => number
   private readonly log: (message: string) => void
+  private readonly presentWaitMs: number
 
   constructor(private readonly options: PictureSyncOptions) {
     this.now = options.now ?? Date.now
     this.log = options.log ?? (() => undefined)
+    this.presentWaitMs = options.presentWaitMs ?? PRESENT_WAIT_MS
   }
 
   setHubOrigin(origin: string | null): void {
@@ -68,8 +76,19 @@ export class PictureSync {
 
   // The pictures that an open document shows now. The call ends after one
   // pass over them, so the first display finds a hub copy at once.
-  setReferences(keys: readonly string[]): Promise<void> {
-    return this.run(async () => {
+  // Unit 35D (Q-A 22.2): the answer lists the keys of `keys` that have a file
+  // on this Mac after the pass. A document in a group asks for two keys for
+  // one picture, and the page shows the first key that has a file. A file
+  // that appears or goes later reaches the page as a change.
+  // WHY the wait has a cap: a hub that does not answer (the list waits 10 s)
+  // must not hold the first display. The pass goes on, and a hub copy that it
+  // writes later reaches the page as a change too.
+  // WHY a local pass comes first: it sets the base version of each local file
+  // before the hub list. A file that exists on this Mac is then in the answer
+  // even when the cap ends the wait. The base version never tells the page, so
+  // a later pass could not tell the page about that file.
+  async setReferences(keys: readonly string[]): Promise<string[]> {
+    const done = this.run(async () => {
       const next = new Set(keys)
       let skipsChanged = false
       for (const key of this.references) {
@@ -81,8 +100,20 @@ export class PictureSync {
       }
       this.references = next
       if (skipsChanged) this.options.onSkipsChanged()
+      await this.pass(false)
       await this.pass(true)
     })
+    let stopWaiting: () => void = () => undefined
+    const wait = new Promise<void>((resolve) => {
+      stopWaiting = resolve
+    })
+    const timer = setTimeout(() => stopWaiting(), this.presentWaitMs)
+    try {
+      await Promise.race([done, wait])
+    } finally {
+      clearTimeout(timer)
+    }
+    return [...new Set(keys)].filter((key) => (this.versions.get(key) ?? "") !== "")
   }
 
   // The pass of the local files, for the timer of one second.

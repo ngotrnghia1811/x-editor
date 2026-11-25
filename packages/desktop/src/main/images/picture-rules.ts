@@ -9,8 +9,11 @@ import { isPictureKey } from "@x-editor/hub"
 // of the hub copy.
 
 // The most picture paths that one page asks for. WHY a cap: a hostile page
-// must not make the main process watch thousands of files.
-export const MAX_PICTURE_REFERENCES = 200
+// must not make the main process watch thousands of files. WHY 400: a document
+// in a group asks for two paths for one picture (unit 35D), the one next to
+// the .md file and the one from the top of the sync folder. So the cap still
+// allows 200 pictures.
+export const MAX_PICTURE_REFERENCES = 400
 
 // A picture path list from the page, or null when the list is not valid.
 // A repeated path counts once.

@@ -148,11 +148,13 @@ export function startImages(getWindow: () => BrowserWindow | null, rootOf: () =>
 
   // Unit 35C: the page sends the paths of the pictures that it shows. The
   // answer comes after one pass over them.
-  handleTrusted(IPC_PICTURES_SET_REFERENCES, getWindow, REFUSED, async (_event, keys: unknown): Promise<boolean> => {
+  // Unit 35D: the answer is the list of the paths that have a file on this
+  // Mac, or null for a list that is not valid. The page shows the first path
+  // that has a file.
+  handleTrusted(IPC_PICTURES_SET_REFERENCES, getWindow, REFUSED, async (_event, keys: unknown): Promise<string[] | null> => {
     const read = readPictureReferences(keys)
-    if (read === null) return false
-    await pictures.setReferences(read)
-    return true
+    if (read === null) return null
+    return pictures.setReferences(read)
   })
 
   // Unit 35C: where the .md file of a document sits. The page resolves a
