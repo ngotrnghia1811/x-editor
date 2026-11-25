@@ -1,5 +1,5 @@
 import * as Y from "yjs"
-import { isDailyDate, isGroupId, type DocumentSummary } from "../documents/document-index"
+import { isColorTag, isDailyDate, isGroupId, type DocumentSummary } from "../documents/document-index"
 import type { HubDeleteAnswer, RoomDeleteBody, RoomDeleteMetadata } from "./hub-http"
 
 // Unit 25A: the queue of the hub deletes of this machine. Each delete of a
@@ -26,6 +26,10 @@ import type { HubDeleteAnswer, RoomDeleteBody, RoomDeleteMetadata } from "./hub-
 //   answers 409 when the room holds a change that this vector does not
 //   cover. The queue then drops the delete, and `onKept` puts the document
 //   back in the list, so the later change stays visible.
+// - Unit 34D: the delete also carries the snapshot of the same state
+//   (`seenSnapshot`, the vector and the delete set). The hub then also
+//   keeps the room when it holds a removal of text that this machine did
+//   not see. The vector stays in the body for a hub older than Unit 34D.
 // - The queue drops a delete when the index holds the document again.
 // - The undo of a delete (`discard`) turns the delete into a drop of the old
 //   room with no trash item (`copiedTo`), because the state lives in the new
@@ -96,9 +100,45 @@ export function seenStateVectorOf(state: Uint8Array | null): string | null {
   return btoa(binary)
 }
 
+// Unit 34D: the longest snapshot text that a delete carries, the same limit
+// as the desktop bridge (`packages/desktop/src/main/hub-room-delete.ts`).
+// WHY a limit: the hub reads at most 4 MiB of body. A larger snapshot is left
+// out, and the hub keeps the rule of the state vector for that delete.
+export const MAX_SEEN_SNAPSHOT_TEXT_LENGTH = 3 * 1024 * 1024
+
+function toBase64(bytes: Uint8Array): string {
+  let binary = ""
+  for (const byte of bytes) binary += String.fromCharCode(byte)
+  return btoa(binary)
+}
+
+// Unit 34D: the base64 Yjs snapshot of `state` (`Y.encodeSnapshot`: the
+// state vector and the delete set), or null for no state, a state with no
+// item, or a snapshot over `maxLength`. WHY: a change that only removes text
+// adds no item, so the state vector alone does not name it. The delete set
+// names every removal that this machine saw.
+export function seenSnapshotOf(state: Uint8Array | null, maxLength: number = MAX_SEEN_SNAPSHOT_TEXT_LENGTH): string | null {
+  if (state === null || state.byteLength === 0) return null
+  const doc = new Y.Doc()
+  try {
+    Y.applyUpdate(doc, state)
+    if (doc.store.clients.size === 0) return null
+    const text = toBase64(Y.encodeSnapshot(Y.snapshot(doc)))
+    if (text.length > maxLength) {
+      console.warn(`[x-editor] the snapshot of a deleted document is ${text.length} characters, over the limit, so the delete sends the state vector only`)
+      return null
+    }
+    return text
+  } catch {
+    return null
+  } finally {
+    doc.destroy()
+  }
+}
+
 // The index fields of a kept delete, for the entry that `onKept` adds back.
 export function summaryOfQueuedDelete(entry: QueuedHubDelete): DocumentSummary {
-  const { title, titleIsExplicit, createdAt, updatedAt, pinned, formerIds, groupId, template, dailyDate } = entry.body
+  const { title, titleIsExplicit, createdAt, updatedAt, pinned, formerIds, groupId, template, dailyDate, colorTag } = entry.body
   return {
     id: entry.room,
     title,
@@ -110,6 +150,7 @@ export function summaryOfQueuedDelete(entry: QueuedHubDelete): DocumentSummary {
     ...(groupId ? { groupId } : {}),
     ...(template === true ? { template: true } : {}),
     ...(dailyDate ? { dailyDate } : {}),
+    ...(isColorTag(colorTag) ? { colorTag } : {}),
   }
 }
 
@@ -141,6 +182,7 @@ function parseEntry(text: string | null): QueuedHubDelete | null {
     const body = value["body"] as Record<string, unknown> | undefined
     if (typeof value["room"] !== "string" || typeof body !== "object" || body === null || typeof body["title"] !== "string") return null
     const vector = body["seenStateVector"]
+    const snapshot = body["seenSnapshot"]
     const copiedTo = body["copiedTo"]
     // Unit 27C, W3.
     const formerIds = Array.isArray(body["formerIds"]) ? body["formerIds"].filter((id): id is string => typeof id === "string" && id.length > 0) : []
@@ -160,7 +202,10 @@ function parseEntry(text: string | null): QueuedHubDelete | null {
         ...(isGroupId(body["groupId"]) ? { groupId: body["groupId"] } : {}),
         ...(body["template"] === true ? { template: true } : {}),
         ...(isDailyDate(body["dailyDate"]) ? { dailyDate: body["dailyDate"] } : {}),
+        // Unit 34D.
+        ...(isColorTag(body["colorTag"]) ? { colorTag: body["colorTag"] } : {}),
         ...(typeof vector === "string" ? { seenStateVector: vector } : {}),
+        ...(typeof snapshot === "string" && snapshot.length > 0 ? { seenSnapshot: snapshot } : {}),
         ...(typeof copiedTo === "string" ? { copiedTo } : {}),
       },
     }
@@ -229,11 +274,14 @@ export function createHubDeleteQueue(options: HubDeleteQueueOptions): HubDeleteQ
   return {
     add(room, metadata, state): void {
       const seenStateVector = seenStateVectorOf(state)
+      // Unit 34D: the snapshot goes only with a vector. A state with no
+      // item has neither, and the hub then deletes as before.
+      const seenSnapshot = seenStateVector === null ? null : seenSnapshotOf(state)
       const entry: QueuedHubDelete = {
         room,
         queuedAt: now(),
         released: false,
-        body: { ...metadata, ...(seenStateVector === null ? {} : { seenStateVector }) },
+        body: { ...metadata, ...(seenStateVector === null ? {} : { seenStateVector }), ...(seenSnapshot === null ? {} : { seenSnapshot }) },
       }
       entries.set(room, entry)
       storeEntry(entry)
@@ -247,7 +295,7 @@ export function createHubDeleteQueue(options: HubDeleteQueueOptions): HubDeleteQ
     discard(room, copiedTo): void {
       const entry = entries.get(room)
       if (!entry) return
-      const { seenStateVector: _unused, ...fields } = entry.body
+      const { seenStateVector: _unusedVector, seenSnapshot: _unusedSnapshot, ...fields } = entry.body
       const discarded: QueuedHubDelete = { ...entry, released: true, body: { ...fields, copiedTo } }
       entries.set(room, discarded)
       storeEntry(discarded)

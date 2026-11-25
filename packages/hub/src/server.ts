@@ -276,7 +276,13 @@ function logRefusedOrigin(request: string, origin: string | undefined): void {
 // entry for each Yjs client that ever wrote to the document, and each open
 // of a document in the editor is a new client, so the limit leaves room for
 // many thousands of them.
-const MAX_DELETE_BODY_BYTES = 1024 * 1024
+// Unit 34D: the body can also carry the Yjs snapshot of the document
+// (`seenSnapshot`), that is, the state vector and the delete set. The delete
+// set holds one range for each run of removed text, so a long edit history
+// gives a large snapshot. The desktop bridge passes at most 900 KiB of
+// vector text and 3 MiB of snapshot text, so 4 MiB holds both and the index
+// fields.
+export const MAX_DELETE_BODY_BYTES = 4 * 1024 * 1024
 
 function sendJson(response: ServerResponse, status: number, body: unknown): void {
   response.writeHead(status, { "content-type": "application/json" })
@@ -334,6 +340,31 @@ function readSeenStateVector(body: unknown): Map<number, number> | null | "inval
   }
 }
 
+// Unit 34D: the Yjs snapshot that a delete request names (`Y.encodeSnapshot`
+// in base64: the state vector and the delete set of the document as the
+// deleting machine knew it), or `null` when it names none, or "invalid".
+export function readSeenSnapshot(body: unknown): Y.Snapshot | null | "invalid" {
+  if (typeof body !== "object" || body === null) return null
+  const raw = (body as Record<string, unknown>)["seenSnapshot"]
+  if (raw === undefined || raw === null) return null
+  if (typeof raw !== "string" || raw.length === 0) return "invalid"
+  try {
+    return Y.decodeSnapshot(new Uint8Array(Buffer.from(raw, "base64")))
+  } catch {
+    return "invalid"
+  }
+}
+
+// Unit 34D: `true` when `state` holds an item or a removal that `seen` does
+// not cover. WHY the snapshot: a change that only removes text adds no item,
+// so the state vector rule (`hasUnseenChange`) does not see it. The delete
+// set of the snapshot names every removal that the deleting machine saw.
+// `Y.snapshotContainsUpdate` checks both: every item of `state` is inside
+// the vector, and the removals of `state` add nothing to the delete set.
+export function hasUnseenChangeOrRemoval(state: Uint8Array, seen: Y.Snapshot): boolean {
+  return !Y.snapshotContainsUpdate(seen, state)
+}
+
 // Unit 25A: the room that an undo copied this room to, or null. The undo of
 // a delete in the editor puts the state of the deleted room into a new room
 // and then asks the hub to drop the old room with no trash item.
@@ -346,7 +377,9 @@ function readCopiedTo(body: unknown): string | null | "invalid" {
 
 // Unit 25A: `true` when `state` holds an item that `seen` does not cover,
 // that is, a change that the deleting machine did not have. A change that
-// only removes text adds no item, so this rule does not see it.
+// only removes text adds no item, so this rule does not see it. Unit 34D:
+// the hub uses this rule only for a delete with no snapshot, that is, from
+// an editor older than Unit 34D. `hasUnseenChangeOrRemoval` covers the rest.
 export function hasUnseenChange(state: Uint8Array, seen: Map<number, number>): boolean {
   for (const [client, clock] of Y.decodeStateVector(Y.encodeStateVectorFromUpdate(state))) {
     if (clock > (seen.get(client) ?? 0)) return true
@@ -772,15 +805,16 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     }
     const metadata = parseTrashMetadata(body.value)
     const seen = readSeenStateVector(body.value)
+    const seenSnapshot = readSeenSnapshot(body.value)
     const copiedTo = readCopiedTo(body.value)
-    if (seen === "invalid" || copiedTo === "invalid" || copiedTo === roomName) {
-      sendJson(response, 400, { error: "The state vector or the copy room of the delete request is not valid." })
+    if (seen === "invalid" || seenSnapshot === "invalid" || copiedTo === "invalid" || copiedTo === roomName) {
+      sendJson(response, 400, { error: "The state vector, the snapshot, or the copy room of the delete request is not valid." })
       return
     }
 
     // Unit 25A: the delete runs under the lock of the room name, so an
     // unload or a load of the same room cannot run in the middle of it.
-    await withRoomLock(roomName, () => deleteRoomLocked(roomName, metadata, seen, copiedTo, response))
+    await withRoomLock(roomName, () => deleteRoomLocked(roomName, metadata, { vector: seen, snapshot: seenSnapshot }, copiedTo, response))
   }
 
   // Unit 25A: the whole state of a room from memory, or else from disk and
@@ -793,7 +827,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   async function deleteRoomLocked(
     roomName: string,
     metadata: TrashMetadata,
-    seen: Map<number, number> | null,
+    seen: { vector: Map<number, number> | null; snapshot: Y.Snapshot | null },
     copiedTo: string | null,
     response: ServerResponse,
   ): Promise<void> {
@@ -809,8 +843,17 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     // the document as it knew it. A change on the hub that is not in that
     // vector came from another machine, and the delete does not remove it.
     // The room stays, and the editor puts the document back in its list.
+    // Unit 34D: an editor of Unit 34D or later also sends the snapshot of the
+    // document, so a change that only removed text keeps the room too. WHY
+    // the vector rule stays: an older editor sends only the vector, and
+    // the hub keeps the rule that it had for that editor.
     const currentState = room ? encodeNonEmptyState(room.doc) : loadedState
-    if (copiedTo === null && seen !== null && currentState !== null && hasUnseenChange(currentState, seen)) {
+    const unseen = (): boolean => {
+      if (currentState === null) return false
+      if (seen.snapshot !== null) return hasUnseenChangeOrRemoval(currentState, seen.snapshot)
+      return seen.vector !== null && hasUnseenChange(currentState, seen.vector)
+    }
+    if (copiedTo === null && unseen()) {
       console.log(`[hub] kept room "${roomName}": it holds a change that the deleting machine did not see`)
       sendJson(response, 409, { error: "The room holds a change that the delete did not see. The room was not deleted.", reason: "unseen-change" })
       return
@@ -1004,6 +1047,9 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         groupId: entry.groupId,
         template: entry.template,
         dailyDate: entry.dailyDate,
+        // Unit 34D, Q-A 9.7: the color tag, so a restore keeps it as the undo
+        // does.
+        colorTag: entry.colorTag,
         state: Buffer.from(item.state).toString("base64"),
       })
     } catch (error) {

@@ -14,7 +14,8 @@ import { validateRoomName } from "./room-name"
 //   file (`persistence.ts`).
 // - `<id>.json`, the facts of the item: the old room name, the delete time,
 //   and the index fields that the editor sent with the delete (title, title
-//   flag, the two times, and the pin).
+//   flag, the two times, the pin, the former ids, the group, the template
+//   mark, the daily date, and since Unit 34D the color tag).
 // WHY two files: a list reads the small JSON files only, never the state.
 // The state file is written first and the JSON file last, each through a
 // temporary name and a rename, so a listed item always has its state. A
@@ -52,12 +53,25 @@ export interface TrashMetadata {
   groupId: string | null
   template: boolean
   dailyDate: string | null
+  // Unit 34D, Q-A 9.7: the color tag of the document (Unit 34B), or null. A
+  // restore answers with it, so the document keeps its tag.
+  colorTag: TrashColorTag | null
 }
 
 // Unit 27D: the same shapes as the editor (`packages/editor/src/documents/
 // index-fields.ts`).
 const GROUP_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/
 const DAILY_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
+
+// Unit 34D: the 9 names of `COLOR_NAMES` in `packages/editor/src/markdown/
+// color-logic.ts`. WHY a copy: the hub does not import the editor. An
+// unknown name reads as no tag, the rule of `isColorTag` in the editor.
+export const TRASH_COLOR_TAGS = ["gray", "brown", "orange", "yellow", "green", "blue", "purple", "pink", "red"] as const
+export type TrashColorTag = (typeof TRASH_COLOR_TAGS)[number]
+
+export function isTrashColorTag(value: unknown): value is TrashColorTag {
+  return typeof value === "string" && (TRASH_COLOR_TAGS as readonly string[]).includes(value)
+}
 
 // Unit 27C: the most former ids that the hub keeps, the same limit as the
 // editor (`MAX_FORMER_IDS` in `packages/editor/src/documents/document-index.ts`).
@@ -81,6 +95,7 @@ export const EMPTY_TRASH_METADATA: TrashMetadata = {
   groupId: null,
   template: false,
   dailyDate: null,
+  colorTag: null,
 }
 
 export function trashDir(dataDir: string): string {
@@ -122,6 +137,7 @@ export function parseTrashMetadata(value: unknown): TrashMetadata {
     groupId: typeof record["groupId"] === "string" && GROUP_ID_PATTERN.test(record["groupId"]) ? record["groupId"] : null,
     template: record["template"] === true,
     dailyDate: typeof record["dailyDate"] === "string" && DAILY_DATE_PATTERN.test(record["dailyDate"]) ? record["dailyDate"] : null,
+    colorTag: isTrashColorTag(record["colorTag"]) ? record["colorTag"] : null,
   }
 }
 

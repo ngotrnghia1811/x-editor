@@ -65,9 +65,17 @@ export function buildRoomDeleteUrl(hubUrl: unknown, room: unknown): string | nul
 }
 
 // Unit 25A: the longest state vector text that the main process passes on.
-// The hub itself reads at most 1 MiB of body.
+// The hub itself reads at most 4 MiB of body (1 MiB before Unit 34D).
 const MAX_STATE_VECTOR_TEXT_LENGTH = 900 * 1024
+// Unit 34D: the longest snapshot text (`seenSnapshot`, the state vector and
+// the delete set of the document) that the main process passes on. The
+// editor sends no snapshot above the same limit (`packages/editor/src/
+// workspace/hub-delete-queue.ts`). The hub reads at most 4 MiB of body.
+export const MAX_SNAPSHOT_TEXT_LENGTH = 3 * 1024 * 1024
 const BASE64_PATTERN = /^[A-Za-z0-9+/]*={0,2}$/
+// Unit 34D: the 9 names of `COLOR_NAMES` (`packages/editor/src/markdown/
+// color-logic.ts`). The hub checks the tag again (`packages/hub/src/trash.ts`).
+const COLOR_TAGS: readonly string[] = ["gray", "brown", "orange", "yellow", "green", "blue", "purple", "pink", "red"]
 // Unit 27C: the same limit as the editor and the hub.
 const MAX_FORMER_IDS = 20
 // Unit 27D: the same shapes as the editor (`packages/editor/src/documents/
@@ -81,13 +89,19 @@ const DAILY_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
 // Unit 25A: plus `seenStateVector`, the base64 state vector of the document
 // that a queued delete names, and `copiedTo`, the new room of an undo
 // (`packages/hub/src/server.ts`). Unit 27C: plus `formerIds`. Unit 27D: plus
-// `groupId`, `template`, and `dailyDate`.
+// `groupId`, `template`, and `dailyDate`. Unit 34D: plus `colorTag` and
+// `seenSnapshot`.
 export function roomDeleteBody(metadata: unknown): string | null {
   if (typeof metadata !== "object" || metadata === null) return null
   const record = metadata as Record<string, unknown>
   const number = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) ? value : null)
   const vector = record["seenStateVector"]
   const seenStateVector = typeof vector === "string" && vector.length <= MAX_STATE_VECTOR_TEXT_LENGTH && BASE64_PATTERN.test(vector) ? vector : null
+  // Unit 34D: a snapshot over the limit is left out, and the hub then keeps
+  // the rule of the state vector.
+  const snapshot = record["seenSnapshot"]
+  const seenSnapshot = typeof snapshot === "string" && snapshot.length > 0 && snapshot.length <= MAX_SNAPSHOT_TEXT_LENGTH && BASE64_PATTERN.test(snapshot) ? snapshot : null
+  const colorTag = record["colorTag"]
   const copy = record["copiedTo"]
   const copiedTo = typeof copy === "string" && validateRoomName(copy).valid && !copy.startsWith("__") ? copy : null
   // Unit 27C, W3: the former ids of the document, for the links to them.
@@ -110,7 +124,10 @@ export function roomDeleteBody(metadata: unknown): string | null {
     ...(typeof groupId === "string" && GROUP_ID_PATTERN.test(groupId) ? { groupId } : {}),
     ...(record["template"] === true ? { template: true } : {}),
     ...(typeof dailyDate === "string" && DAILY_DATE_PATTERN.test(dailyDate) ? { dailyDate } : {}),
+    // Unit 34D, Q-A 9.7: the color tag, so a restore from the Trash keeps it.
+    ...(typeof colorTag === "string" && COLOR_TAGS.includes(colorTag) ? { colorTag } : {}),
     ...(seenStateVector === null ? {} : { seenStateVector }),
+    ...(seenSnapshot === null ? {} : { seenSnapshot }),
     ...(copiedTo === null ? {} : { copiedTo }),
   })
 }

@@ -1,7 +1,7 @@
 import { getHostHubBridge } from "../collab/host-hub-bridge"
 import { isReservedRoomName } from "../collab/room"
 import { UNTITLED } from "../documents/derive-title"
-import { isDailyDate, isGroupId, withFormerId, type DocumentSummary } from "../documents/document-index"
+import { isColorTag, isDailyDate, isGroupId, withFormerId, type DocumentSummary } from "../documents/document-index"
 import { describeError } from "./describe-error"
 import { httpOriginFromHubUrl } from "./hub-http"
 
@@ -143,6 +143,9 @@ export function parseRestoreAnswer(answer: HubAnswer | null): TrashResult<Restor
     ...(isGroupId(record["groupId"]) ? { groupId: record["groupId"] } : {}),
     ...(record["template"] === true ? { template: true } : {}),
     ...(isDailyDate(record["dailyDate"]) ? { dailyDate: record["dailyDate"] } : {}),
+    // Unit 34D, Q-A 9.7: the color tag. A hub older than Unit 34D sends
+    // none, and an unknown name reads as no tag.
+    ...(isColorTag(record["colorTag"]) ? { colorTag: record["colorTag"] } : {}),
   }
   // Unit 27C, W3: the old room and the earlier ids become former ids of the
   // new entry, so a link to any of them opens the restored document. A hub
