@@ -269,6 +269,13 @@
   - The hub delete of a document arrives up to about 7 seconds after the delete, or later while the pointer rests on the message.
   - The hub keeps one line for each deleted room name, with no purge. The editor names each document with a new random UUID, so a name never comes back.
   - An old room of an undo stays on the hub until the new room reaches the hub. A new room that never reaches the hub keeps the old room on the hub, and the queue asks again every 5 minutes.
+- **Amendment, 2026-11-24 (Unit 34D, user choice "Fix 1 and 2", Q-A 4.7):** the queued delete also carries a Yjs snapshot of the local state (`seenSnapshot`, `Y.encodeSnapshot` in base64). A snapshot holds the state vector and the delete set.
+  - The hub keeps the room, and answers 409, when `Y.snapshotContainsUpdate(seen, room state)` is false. That is the case for an item outside the vector, and also for a removal outside the delete set. This replaces the consequence "A change that only removes text adds no Yjs item, so the state vector rule does not see it" for a client of Unit 34D or later.
+  - A client older than Unit 34D sends only the vector, and the hub keeps the vector rule for it. The hub cannot know which removals such a client saw, so it keeps the behavior of 1.2.2 for it.
+  - The client sends the vector with the snapshot, so a hub older than Unit 34D keeps its vector rule. A snapshot over 3 MiB of text is left out, and the vector rule applies. The hub reads a delete body of at most 4 MiB.
+  - Reasons: the user chose to fix sync gap 2. The snapshot functions are in `yjs` already, so no new dependency exists. The rule errs on the safe side: a doubt keeps the room, and the user can delete it again.
+  - Rejected: a comparison of the document text (a format change looks like a text change, and the hub does not render Markdown), and a delete set only, with no vector (an old hub then reads no vector and deletes at once).
+  - Consequences: sync gap 3 stays. Offline edits in a document that another machine deleted do not reach the trash.
 
 ## Decision 10: The Files table, with one synced index and a Drive client in each desktop app
 
@@ -451,7 +458,7 @@
   - A daily note found by its title: a rename makes a second note.
 - **Consequences:**
   - An older build shows a flat list and keeps working. Its undo of a delete drops the group, the template mark, the daily date, and the color tag of that document. An older build that renames a document or reorders a group keeps the `colorTag` key, because each field is one `set` on a `Y.Map` (Unit 34B).
-  - A restore from the Trash gives no color tag, because the hub keeps a fixed list of fields. The undo of a delete keeps it.
+  - Since Unit 34D (user choice "Fix it in 34D", Q-A 9.7), a restore from the Trash keeps the color tag, as the undo of a delete does. The hub trash item holds `colorTag`.
   - Two machines that make the daily note of one day while apart keep two notes. The older one opens. The other one stays a normal document with the same date.
   - A placeholder that a format splits stays in the copy.
   - The `[[` picker, the **Linked from** panel, and the search keep the flat order: pinned first, then newest first.

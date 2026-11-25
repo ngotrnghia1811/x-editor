@@ -259,9 +259,10 @@ to the machine. A line under the document list shows the count, for example
 - After the message closes, the delete goes to the hub. The hub keeps the document in its Trash for 30 days.
 - A delete made while the hub is away waits in a queue, and goes to the hub later.
 - The hub keeps a document that another machine changed after your delete. The document then comes back to your list.
+  - This also holds for a change that only removes text, for example a deleted sentence. An older build sees only added text.
 - **Trash** at the top of the list shows the deleted documents. **Restore** makes a new document with the old title and text.
 - A restored document goes back to its group. If the group no longer exists, the document shows in **Ungrouped**.
-- The color tag does not come back from the Trash. **Undo** keeps the tag.
+- A restored document keeps its color tag, as **Undo** does.
 - No command empties the Trash. The hub removes each item after 30 days.
 
 ## Version history
@@ -782,7 +783,6 @@ heading, `- ` for a list, `> ` for a quote, or `**text**` for bold.
 - A link keeps the title of the time you inserted it. A rename of the target does not change the link text.
 - On the iPad, use **Move to group** in the row menu to put a document in a group, and ↑ and ↓ to reorder the groups. A drag with a finger is not tested on a real iPad.
 - The long press of half a second on the iPad is tested with simulated touch events in WebKit. A real finger is not tested.
-- The color tag of a document does not come back when you restore the document from the Trash, because the hub keeps a fixed list of fields. **Undo** of a delete keeps the tag.
 - An empty line in the text exports as a plain empty line, and two or more empty lines in a row export as one blank line. An import of that file gives one empty line there.
 - `Mod+P` with `#` first lists tags. To search the text for a word with `#`, type the word with no `#`.
 - Two machines that make the daily note of the same day while they are apart keep two notes. The older note is the daily note on every machine, and the other one stays a normal document.
@@ -812,6 +812,7 @@ heading, `- ` for a list, `> ` for a quote, or `**text**` for bold.
 - The original file of an **Opened** row must be on this Mac. A network drive is not tested.
 - x-editor saves an **Opened** file by a rename. The file gets a new file number. A hard link to the file, and its extended attributes such as Finder tags, do not carry over. The permission bits stay.
 - The first save of an edited **Opened** file writes the Export Markdown form of the text, so some marks change in form. A file with no edit is never rewritten.
+- Before that first save, x-editor keeps one exact copy of the original file in the folder `opened-backup` of its user data. Settings, **Folder** names the folder and has **Show in Finder**. x-editor never deletes a backup. If the copy fails, x-editor does not save, and the row shows a message.
 - A document that you drag out of **Opened** keeps its link only while it stays in the list of documents. After a delete and **Undo**, the document has a new id and no link.
 - An **Opened** row shows no connection control, no **Linked from** panel, and no version history, because it never syncs.
 - The iPad web app and a browser tab have no section **Opened**.

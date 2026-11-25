@@ -232,7 +232,7 @@ step 14).
 3. Click **Close**, or press Escape, to close the dialog.
 
 A restored document goes back to its group. If the group no longer exists, the
-document shows in **Ungrouped**. A restore does not bring back the color tag.
+document shows in **Ungrouped**. A restore keeps the color tag.
 
 ![The Trash dialog with one deleted document](images/trash.png)
 
@@ -695,6 +695,7 @@ The desktop app opens a Markdown file that you pick in the system.
 
 - The section **Opened** belongs to this Mac. The file is not a synced document, and it stays out of the hub and the sync folder, until you drag it into a group (step 8).
 - x-editor writes the original file only after an edit. A file that you only read keeps its bytes.
+- Before the first write, x-editor keeps one copy of the original file. To find the copies, open Settings, then **Folder**, then click **Show in Finder** next to **Backups**.
 - If the original file is gone, the row shows "The file is not there any more." The text stays in the editor. x-editor never makes the file again.
 - The file must end in `.md` or `.markdown`, hold UTF-8 text, and be 2 MB or less. Another file shows a message and makes no row.
 - x-editor stays the second choice for Markdown files on macOS and on Ubuntu. The default app does not change.

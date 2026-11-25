@@ -2,9 +2,17 @@
 
 ## Unreleased
 
-Units 33A, 34A, 34B, 34E, 34C-1, 34C-2, 34F, 35A, and 35B, from the choices of the user on 2026-10-16, 2026-11-22, 2026-11-23, and 2026-11-24.
-Unit 34E also follows Q-A 9.9 and 10.4 to 10.7. Unit 34C-1 follows Q-A 4.3, 6.3, 9.2, 9.4, 9.5, and 11.5. Unit 34C-2 follows Q-A 9.3, 9.4, 9.6, 12.5, and 12.6. Unit 35A follows Q-A 4.1, 11.7, 14.2, 14.4 to 14.6, 16.4, and 16.5. Unit 35B follows Q-A 4.1, 14.7, 17.2, and 17.5.
+Units 33A, 34A, 34B, 34E, 34C-1, 34C-2, 34F, 35A, 35B, and 34D, from the choices of the user on 2026-10-16, 2026-11-22, 2026-11-23, and 2026-11-24.
+Unit 34E also follows Q-A 9.9 and 10.4 to 10.7. Unit 34C-1 follows Q-A 4.3, 6.3, 9.2, 9.4, 9.5, and 11.5. Unit 34C-2 follows Q-A 9.3, 9.4, 9.6, 12.5, and 12.6. Unit 35A follows Q-A 4.1, 11.7, 14.2, 14.4 to 14.6, 16.4, and 16.5. Unit 35B follows Q-A 4.1, 14.7, 17.2, and 17.5. Unit 34D follows Q-A 4.7, 9.7, 18.2, and 18.5.
 The version stays 1.2.2 until the user asks for a release.
+
+### Delete, Trash, and the Opened backup
+
+- Fix (unit 34D, user choice "Fix 1 and 2", Q-A 4.7): a delete that waits in the queue no longer removes a document where another machine only removed text after your delete. The delete now carries a Yjs snapshot (`seenSnapshot`) with the delete set. The hub keeps the room and answers 409, and the document comes back to your list with a message. A client before unit 34D sends only the state vector, and the hub keeps the old rule for it. The hub reads a delete body of up to 4 MiB (1 MiB before).
+- Fix (unit 34D, user choice "Fix it in 34D", Q-A 9.7): a restore from the Trash keeps the color tag of the document. The delete body, the queue entry, the hub trash item, and the restore answer hold `colorTag`. The hub drops a value that is not one of the 9 colors and still runs the delete.
+- New (unit 34D, user choice "Add a backup", Q-A 18.2): before the first save of an **Opened** file, x-editor copies the original bytes once into `<userData>/opened-backup/<entry id>-<file name>`. It never overwrites or deletes a backup. A copy that fails blocks the save, and the row shows "x-editor did not save to the file, because it cannot make a backup copy of the original file." Settings, **Folder** shows the backup folder with **Show in Finder**.
+- Tests: 31 new unit tests (2221: sync 37, editor 1347, hub 408, desktop 429). `verify-trash-browser` has 2 new rows (11 rows) and `verify-opened-desktop` has 2 new rows (23 rows). With the text-only removal check switched off, 2 hub tests and the gap 2 row of `verify-trash-browser` fail.
+- Known limit: sync gap 3 stays. Offline edits in a document that another machine deleted do not reach the Trash.
 
 ### Images and file links
 
@@ -63,7 +71,7 @@ The version stays 1.2.2 until the user asks for a release.
 ### Sidebar
 
 - New (unit 34B, user choice "Menu plus a ... button"): each document row and each custom group header has a **...** button, and a right click on the row or the header opens the same row menu. On the iPad, a press of half a second on the row opens it. The menu of a document has **Pin**, **Mark as template**, **Rename**, **Move to group**, **Color tag**, and **Delete**. The menu of a group has **Rename**, **Move up**, **Move down**, **Color tag**, and **Delete**. The arrow keys, Enter, and Escape work, and the focus goes back to the **...** button. The second line of row buttons is gone, so each row is one line. The four icons of a group header stay.
-- New (unit 34B, user choices "Documents, 9 colors" and "Group tints header and rows"): a document and a custom group can have a color tag from the 9 text colors. A tagged document has a tinted row. A tagged group tints its header and its rows, and the tag of a document wins. The open row keeps its bar. The tags sync to every machine and the iPad. An older build ignores them. A restore from the Trash does not bring back the tag of a document.
+- New (unit 34B, user choices "Documents, 9 colors" and "Group tints header and rows"): a document and a custom group can have a color tag from the 9 text colors. A tagged document has a tinted row. A tagged group tints its header and its rows, and the tag of a document wins. The open row keeps its bar. The tags sync to every machine and the iPad. An older build ignores them. Unit 34D makes a restore from the Trash bring back the tag of a document.
 - Change (unit 34B, user choice "Documents go to Trash"): a group delete sends every document of the group to the Trash for 30 days. Before, the documents moved to **Ungrouped**. The dialog before the delete names the group and the number of its documents. One message with **Open Trash** follows. A restored document whose group is gone shows in **Ungrouped**.
 - Change (unit 34B, user choice "All five, 1.5 times"): the marks of unit 34A are 1.5 times thicker. A pinned row and the open row have a bar of 8 px. The open row has a tint of 33 percent of the accent color. A group shows a ring of 6 px while you drag a document onto it. The line of a group drag is 8 px thick.
 - Change (unit 34A, user choice of all five highlights): the marks of the document list are thicker. A pinned row has a bar of 5 px on its left edge (3 px before). The open row has the same bar and a tint of 22 percent of the accent color. A row that is open and pinned has one bar. A folded group that holds the open document has the bar on its header. A group shows a ring of 4 px (2 px before) and a stronger tint while you drag a document onto it. The line of a group drag is 5 px thick (3 px before). The marks use the accent color of each theme and move no layout.
