@@ -8,6 +8,10 @@
 // Unit 34G: two apps share one test hub, as two Macs do. A new folder with
 // the name of a group joins that group. The same new folder on both apps at
 // the same time ends as one group, and no folder gets a " 2" name.
+// Unit 34H: the other app reads the TEXT of a file that one app added with
+// no hub address, and of a file that it added while the hub was down. The
+// script stops the test hub and starts it again on the same port and data
+// folder for the second row.
 //
 // Safety rules of this script:
 // - The app gets a fresh temporary `--user-data-dir` and a temporary folder
@@ -525,12 +529,17 @@ async function twoMacRows(add, { electronPath, work, shotDir }) {
   const consoleErrors = []
   try {
     const hubPort = await freePort()
-    twoHub = spawn(process.execPath, HUB_ARGS, {
-      cwd: HUB_DIR,
-      env: { ...process.env, X_EDITOR_HUB_PORT: String(hubPort), X_EDITOR_HUB_DATA_DIR: hubData, X_EDITOR_DRIVE: "0" },
-      stdio: ["ignore", "pipe", "pipe"],
-    })
-    await waitForOutput(twoHub, "x-editor hub is running", 10000)
+    // Unit 34H: the hub-down row stops this hub and starts it again on the
+    // same port and data folder.
+    const startTwoHub = async () => {
+      twoHub = spawn(process.execPath, HUB_ARGS, {
+        cwd: HUB_DIR,
+        env: { ...process.env, X_EDITOR_HUB_PORT: String(hubPort), X_EDITOR_HUB_DATA_DIR: hubData, X_EDITOR_DRIVE: "0" },
+        stdio: ["ignore", "pipe", "pipe"],
+      })
+      await waitForOutput(twoHub, "x-editor hub is running", 10000)
+    }
+    await startTwoHub()
     const hubUrl = `ws://127.0.0.1:${hubPort}`
     // Another Mac made the group "Joined" a minute ago.
     const joinedId = randomUUID()
@@ -609,6 +618,19 @@ async function twoMacRows(add, { electronPath, work, shotDir }) {
       `synced A=${macA.synced} B=${macB.synced}, "Joined" sections A ${JSON.stringify(joined.sections[0])} B ${JSON.stringify(joined.sections[1])}, top A ${JSON.stringify(joined.tops[0])}, top B ${JSON.stringify(joined.tops[1])}, Inside.md on A=${joined.inA}, Inside.md on B kept=${joined.kept}`,
     )
 
+    // 1b. Unit 34H (Q-A 22.3): Mac B added Inside.md with no hub address,
+    //     so its first send to the hub failed. Mac A must still get the
+    //     text, not an empty file.
+    const insideOnA = path.join(macA.root, "Joined", "Inside.md")
+    const insideStarted = Date.now()
+    const insideText = await waitUntil(async () => ((await readText(insideOnA)) === insideFiles["Inside.md"] ? insideFiles["Inside.md"] : null), 60000)
+    const insideNow = await readText(insideOnA)
+    add(
+      "Two Macs, text: Mac A gets the text of Joined/Inside.md that Mac B added before it had a hub address, not an empty file",
+      insideText !== null,
+      `Mac A Joined/Inside.md ${insideNow === null ? "missing" : `${Buffer.byteLength(insideNow)} bytes ${JSON.stringify(insideNow)}`} after ${Date.now() - insideStarted} ms, Mac B ${JSON.stringify(insideFiles["Inside.md"])}`,
+    )
+
     // 2. The same new folder on both Macs at the same time.
     const figureFiles = { "Fig One.md": "Fig one body.\n", "Fig Two.md": "Fig two body.\n", "fig.png": "\u0089PNG not a real picture" }
     await Promise.all(
@@ -647,6 +669,32 @@ async function twoMacRows(add, { electronPath, work, shotDir }) {
       'Two Macs, same new folder: "blog-figures" made on both Macs at once ends as one group on both Macs, no "blog-figures 2" folder, every file stays in its folder, and no file goes to the trash',
       raceGood(raced) && trashed.every((list) => list.length === 0),
       `settled in ${raceMs} ms, "blog-figures" sections A ${JSON.stringify(raced.sections[0])} B ${JSON.stringify(raced.sections[1])}, titles A ${JSON.stringify(raced.titles[0])} B ${JSON.stringify(raced.titles[1])}, top A ${JSON.stringify(raced.tops[0])}, top B ${JSON.stringify(raced.tops[1])}, files kept A=${raced.kept[0]} B=${raced.kept[1]}, trash calls ${JSON.stringify(trashed)}`,
+    )
+
+    // 3. Unit 34H (Q-A 22.3): Mac B adds a file while the hub is DOWN. When
+    //    the hub comes back, Mac B sends the text, and Mac A writes it.
+    const offlineName = "Offline Add.md"
+    const offlineText = "Offline body.\n"
+    await stopChild(twoHub)
+    const labels = () => Promise.all(macs.map((mac) => mac.page.evaluate(() => document.querySelector(".x-connection-label")?.textContent ?? "")))
+    const hubGone = await waitUntil(async () => (await labels()).every((label) => label !== "Synced"), 20000)
+    await writeFile(path.join(macB.root, offlineName), offlineText)
+    const offlineRowB = await waitForRow(macB.page, { title: "Offline Add" })
+    // WHY the wait: the first send of the new document waits 10 s for the
+    // hub (`SEED_HUB_WAIT_MS`). It must end while the hub is down.
+    await sleep(12000)
+    const offlineOnA = path.join(macA.root, offlineName)
+    const beforeHub = await readText(offlineOnA)
+    await startTwoHub()
+    const hubBack = Date.now()
+    const offlineGot = await waitUntil(async () => ((await readText(offlineOnA)) === offlineText ? offlineText : null), 120000)
+    const offlineMs = Date.now() - hubBack
+    const offlineNow = await readText(offlineOnA)
+    const labelsAfter = await labels()
+    add(
+      'Two Macs, hub down: "Offline Add.md" that Mac B adds while the hub is down reaches Mac A with its text within 120 s after the hub comes back',
+      hubGone !== null && offlineRowB !== null && beforeHub === null && offlineGot !== null,
+      `labels while down ${hubGone === null ? "still Synced" : "not Synced"}, row on B=${offlineRowB !== null}, file on A before the hub came back ${beforeHub === null ? "missing" : JSON.stringify(beforeHub)}, file on A ${offlineNow === null ? "missing" : `${Buffer.byteLength(offlineNow)} bytes ${JSON.stringify(offlineNow)}`} ${offlineMs} ms after the hub came back, labels now ${JSON.stringify(labelsAfter)}`,
     )
 
     const folderErrors = consoleErrors.filter((text) => text.includes("folder"))
