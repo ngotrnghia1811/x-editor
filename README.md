@@ -62,7 +62,7 @@ Version 1.2.2. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
   - A desktop app for macOS and Ubuntu (Electron), with the native clipboard.
   - Hub discovery on the local network.
   - The app remembers the size and the position of its window.
-  - Open a Markdown file from Finder (macOS) or from the file manager (Ubuntu): the file becomes a new document.
+  - Open a Markdown file from Finder (macOS) or from the file manager (Ubuntu): the file shows in the sidebar section **Opened** on that machine, and your edits save to the original file. Drag it into a group to sync it and keep the link.
   - Spelling: red lines below misspelled words, and a right-click menu with suggestions, **Add to dictionary**, and the edit commands.
 
 ## Install
@@ -667,9 +667,31 @@ The desktop app opens `.md` and `.markdown` files from the system.
 
 - macOS: right-click a Markdown file in Finder, then **Open With**, then **x-editor**. x-editor does not take over the default app for Markdown files. To make x-editor the default, use **Get Info**, then **Open with**, then **Change All**.
 - Ubuntu: right-click a Markdown file in the file manager, then **Open With**, then **x-editor**. `pnpm install-fleet` writes the desktop entry with the Markdown type, and keeps the default app for Markdown files that you chose.
-- The file becomes a new document, with the file name as its title, and a notice says: "Opened <name> as a new document. Changes stay in x-editor and do not change the file."
-- The same file, with no change, opens the same document again, and makes no copy. A file that changed since becomes a new document.
-- x-editor reads the opened file once and does not change it. The new document gets its own file in the sync folder. Use **Export Markdown** to save a file in another place.
+- The file shows as a row in the sidebar section **Opened**, with the file name as its title. The title is read only.
+  - The section belongs to this Mac. The file is not a synced document. It does not go to the hub, the iPad web app, another Mac, or the sync folder.
+  - The row menu (the `⋯` button, or a right click) holds **Show in Finder** (**Show in folder** on Ubuntu) and **Close**.
+  - **Close** removes the row from the list. It never deletes the file.
+  - The list stays after you quit and start x-editor again. The section holds at most 200 rows.
+- Your edits save to the original file 2 seconds after you stop typing. x-editor also saves when you open another document, and when you quit.
+  - x-editor writes a temporary file next to the original, then renames it. A power loss cannot leave half a file.
+  - x-editor does not write a file that you did not edit. A plain open and **Close** leave the bytes of the file as they were.
+  - The first save after an edit writes the text in the form of **Export Markdown**. Some marks can change in form, for example `-` bullets become `*` bullets.
+- Another app can change the original file while the row is open. x-editor reads the change and merges it into the open text.
+  - A part that only the other app changed takes the new text.
+  - A part that both changed keeps both texts, with your text first.
+  - x-editor never overwrites a file that changed outside x-editor and that it has not read yet.
+- If the original file is gone or moved, x-editor writes nothing, and never makes the file again. The row shows "The file is not there any more." The text stays in the editor. Use **Close** to remove the row.
+  - A file that is not UTF-8 text, or is larger than 2 MB, gets a message on the row. x-editor writes nothing to it.
+  - If the file cannot be saved, the row shows "x-editor cannot save to the file."
+- **Close** on the row that is open saves the last change first. If the file changed in the meantime, **Close** shows "x-editor did not close "<name>", because the last change is not in the file yet. Try again in a moment." and keeps the row.
+- Open the same file again, and x-editor shows its row. It makes no second row.
+- Drag a row from **Opened** into a group, or into **Ungrouped**, to make a synced document.
+  - The document has the file name as its title. The row leaves **Opened**.
+  - The document keeps the link to the original file. An edit in x-editor, on any machine, writes to the original file on the Mac where the file is. An outside edit of the original file merges into the document, as for a file in the sync folder.
+  - Only the Mac where the file is writes to it. The other machines show the synced document, and never a path of another Mac.
+  - Open the same file again, and x-editor opens that document.
+  - A delete of the document ends the link. The file stays. **Undo** of the delete makes a document with a new id, so the link does not come back.
+- A file in the sync folder opens as its own document, so x-editor refuses it with a message.
 - The limits of **Import Markdown** apply: at most 2 MB, and UTF-8 text only.
 
 ## Export as PDF
@@ -786,6 +808,13 @@ heading, `- ` for a list, `> ` for a quote, or `**text**` for bold.
 - An outside edit of a file whose last x-editor text is unknown, for example a file that an older build skipped as **Changed by another app**, keeps both texts of every part that differs.
 - The file of a new document from Finder keeps its own text until x-editor writes it again. The text can then change in form, for example `-` bullets become `*` bullets, as in **Export Markdown**.
 - The Finder direction is tested on macOS with a script. Ubuntu is not tested.
+- The section **Opened** is tested on macOS with a script and a test Electron app. A real Finder double click, two Macs at the same time, and Ubuntu are not tested.
+- The original file of an **Opened** row must be on this Mac. A network drive is not tested.
+- x-editor saves an **Opened** file by a rename. The file gets a new file number. A hard link to the file, and its extended attributes such as Finder tags, do not carry over. The permission bits stay.
+- The first save of an edited **Opened** file writes the Export Markdown form of the text, so some marks change in form. A file with no edit is never rewritten.
+- A document that you drag out of **Opened** keeps its link only while it stays in the list of documents. After a delete and **Undo**, the document has a new id and no link.
+- An **Opened** row shows no connection control, no **Linked from** panel, and no version history, because it never syncs.
+- The iPad web app and a browser tab have no section **Opened**.
 - The iPad web app has no sync folder. Its documents reach the folder of each desktop machine through the hub.
 - The search of Settings finds the text that a row shows in this build. It does not find a setting by another name, and it does not search the text of a section that the app does not show, for example Spelling in a browser.
 - In a very long document, a change of the mode puts the cursor at the same share of the text and not on the same word. The limit is about 150,000 characters of Markdown when you change from **Source**, and about 400,000 characters when you change from **Editor**. A test document of 10,000 lines (183,892 characters) landed on the same word, but a document with other markup can land a few lines away.

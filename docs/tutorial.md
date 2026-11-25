@@ -684,14 +684,21 @@ The desktop app opens a Markdown file that you pick in the system.
 
 1. Make a file `Trip.md` with a heading and a few lines, in any text editor.
 2. On macOS, right-click the file in Finder, then **Open With**, then **x-editor**. On Ubuntu, right-click the file in the file manager, then **Open With**, then **x-editor**.
-3. x-editor comes to the front. A new document `Trip` shows the text of the file. The notice says "Opened Trip.md as a new document. Changes stay in x-editor and do not change the file."
-4. Open `Trip.md` the same way again. x-editor opens the same document, and makes no copy.
-5. Change the file in the text editor, and open it again. x-editor makes a new document, because the file changed.
+3. x-editor comes to the front. The sidebar shows a section **Opened** with a row `Trip.md`. The editor shows the text of the file.
+4. Type a new line, and wait 2 seconds. Open `Trip.md` in the text editor. The new line is in the file.
+5. Change the file in the text editor and save it. x-editor merges the change into the open text.
+6. Open `Trip.md` from Finder again. x-editor shows the same row, and makes no second row.
+7. Click `⋯` on the row, then **Show in Finder**. Finder selects the original file.
+8. Drag the row `Trip.md` into a group. The row leaves **Opened**. A synced document `Trip` shows in the group.
+9. Type in the document `Trip`. The original file gets the text. A change of the original file merges into the document.
+10. To remove a row from **Opened**, click `⋯`, then **Close**. The file stays on the disk.
 
-- x-editor does not change the opened file. The new document gets its own file in the sync folder (step 32). To save the document in another place, use **Export Markdown**.
-- The file must end in `.md` or `.markdown`, hold UTF-8 text, and be 2 MB or less. Another file shows a message and makes no document.
+- The section **Opened** belongs to this Mac. The file is not a synced document, and it stays out of the hub and the sync folder, until you drag it into a group (step 8).
+- x-editor writes the original file only after an edit. A file that you only read keeps its bytes.
+- If the original file is gone, the row shows "The file is not there any more." The text stays in the editor. x-editor never makes the file again.
+- The file must end in `.md` or `.markdown`, hold UTF-8 text, and be 2 MB or less. Another file shows a message and makes no row.
 - x-editor stays the second choice for Markdown files on macOS and on Ubuntu. The default app does not change.
-- The document syncs to your other machines like any document. The path of the file stays on this machine only.
+- After step 8, the document syncs to your other machines like any document. Only this Mac writes the original file. The path of the file stays on this machine only.
 
 ## 29. Export as PDF
 

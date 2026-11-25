@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-Units 33A, 34A, 34B, 34E, 34C-1, 34C-2, 34F, and 35A, from the choices of the user on 2026-10-16, 2026-11-22, 2026-11-23, and 2026-11-24.
-Unit 34E also follows Q-A 9.9 and 10.4 to 10.7. Unit 34C-1 follows Q-A 4.3, 6.3, 9.2, 9.4, 9.5, and 11.5. Unit 34C-2 follows Q-A 9.3, 9.4, 9.6, 12.5, and 12.6. Unit 35A follows Q-A 4.1, 11.7, 14.2, 14.4 to 14.6, 16.4, and 16.5.
+Units 33A, 34A, 34B, 34E, 34C-1, 34C-2, 34F, 35A, and 35B, from the choices of the user on 2026-10-16, 2026-11-22, 2026-11-23, and 2026-11-24.
+Unit 34E also follows Q-A 9.9 and 10.4 to 10.7. Unit 34C-1 follows Q-A 4.3, 6.3, 9.2, 9.4, 9.5, and 11.5. Unit 34C-2 follows Q-A 9.3, 9.4, 9.6, 12.5, and 12.6. Unit 35A follows Q-A 4.1, 11.7, 14.2, 14.4 to 14.6, 16.4, and 16.5. Unit 35B follows Q-A 4.1, 14.7, 17.2, and 17.5.
 The version stays 1.2.2 until the user asks for a release.
 
 ### Images and file links
@@ -18,8 +18,20 @@ The version stays 1.2.2 until the user asks for a release.
 - New (user choices "Link to the file where it is" and "Edit the text in place"): a dropped file that is not an image becomes `[report.pdf](/full/path/report.pdf)`. The file is not copied. A hover shows the path. `Cmd+click` (`Ctrl+click` on Ubuntu) opens the file in its default app. A machine with no file at that path says "This file is not on this machine." The app refuses programs and scripts, for example `.app`, `.command`, and `.sh`.
 - Change: the **View** menu of the desktop app is now a menu of its own with the item **Show images**, and the same roles as before (reload, zoom, full screen, developer tools).
 - Fix (unit 35A): a drop or a paste that cannot add a file shows one message and inserts nothing. This holds with no linked sync folder ("Link a sync folder in Settings before you drop or paste images."), with a file that has no path on disk, with a drop that lists no file, and when the document closes while the app reads the file. The check row of the old paste and drop test expected the messages from before unit 35A, so it now expects these.
-- Not built yet: the section **Opened** for files that Finder opens (user choice "Drag keeps the link", Q-A 14.7). An opened `.md` file still becomes a new document.
+- Built in unit 35B (next section): the section **Opened** for files that Finder opens (user choice "Drag keeps the link", Q-A 14.7).
 - Known limits: file links hold the path of one machine. The iPad needs the hub to show a new image. **Hide image** hides every use of one image file in one document. A resized image drops its title in the file. Ubuntu is not tested.
+
+### Opened files
+
+- New (unit 35B, user choice "Drag keeps the link", Q-A 14.7, and "35B next, then 34D", Q-A 17.2): a `.md` file that Finder opens (double click, **Open With**, a drag onto the Dock icon, or a start with a path) shows in the new sidebar section **Opened** on this Mac. It is not a synced document. It stays out of the hub, the iPad web app, the other Macs, and the sync folder. The title is the file name and is read only.
+- New: your edits save to the original file 2 seconds after you stop typing, when you open another document, and at quit. x-editor writes a temp file next to the original, then renames it. A file with no edit is never rewritten.
+- New: x-editor never overwrites an original file that changed outside x-editor and that it has not read. It reads the change and merges it into the open text with the rule of the sync folder (base text, three-way merge, both texts kept for a same-part conflict, your text first). The base texts and the hashes stay in the app data folder (`opened-files.json` and `opened-link-base`), never in the file.
+- New: a gone, moved, unreadable, not UTF-8, or too large (over 2 MB) file gets a message on its row, for example "The file is not there any more." x-editor writes nothing and never makes the file again. The text stays in the editor.
+- New: the list stays after a restart. The row menu has **Show in Finder** (**Show in folder** on Ubuntu) and **Close**. **Close** never deletes the file. The same file opened again shows its row, with no second row. A file inside the sync folder is refused, because its document is already in the list.
+- New: a drag of an **Opened** row into a group, or into **Ungrouped**, makes a synced document with the file name as its title, and the row leaves **Opened**. The document keeps the two-way link. An edit on any machine writes to the original file on the Mac where the file is. An outside edit merges into the document. Other machines never get the path.
+- New: the sync package has local-only rooms. A room named `__opened-<id>` opens no hub connection, never reads or stores a hub address, and `replicateRoom` and `pullFromHub` refuse it. This keeps an **Opened** document off the hub.
+- Change: the old behavior (an opened file becomes a new document, with a notice and the `localStorage` key `x-editor.opened-files`) is gone. The scripts `verify-desktop` and `verify-folder-desktop` use the new behavior.
+- Known limits: the first save of an edited file writes the Export Markdown form of the text, so some marks change in form. A save by rename gives the file a new file number, so a hard link and extended attributes do not carry over (the permission bits stay). A delete of a dragged document ends its link, and **Undo** gives it a new id. Ubuntu, a real Finder double click, and two Macs at once are not tested.
 
 ### Sync folder
 
