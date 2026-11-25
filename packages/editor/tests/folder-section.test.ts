@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { readChooseAnswer, readFolderStatus, readRevealAnswer, type FolderStatus } from "../src/folder-link/host-folder-bridge"
-import { folderNote, skippedHeading } from "../src/settings/folder-section"
+import { readBackupFolder } from "../src/opened/host-opened-bridge"
+import { BACKUP_NOTE, createOpenedBackupSetting, folderNote, skippedHeading } from "../src/settings/folder-section"
 import { matchesWords, searchWords } from "../src/settings/settings-search-logic"
 
 // Unit 34C-1: the text of Settings > Folder and the readers of the answers
@@ -62,5 +63,41 @@ describe("the readers of the answers of the desktop app", () => {
     expect(readChooseAnswer({ changed: true, status: linked })).toEqual({ changed: true, status: linked })
     expect(readChooseAnswer({ changed: false })).toEqual({ changed: false, status: null })
     expect(readChooseAnswer(7)).toEqual({ changed: false, status: null })
+  })
+})
+
+describe("the backups of opened files in Settings > Folder (unit 34D)", () => {
+  it("reads the path of the backup folder, and null for a bad answer", () => {
+    expect(readBackupFolder({ path: "/Users/me/Library/Application Support/@x-editor/desktop/opened-backup" })).toBe("/Users/me/Library/Application Support/@x-editor/desktop/opened-backup")
+    for (const value of [null, "path", { path: "" }, { path: 7 }, {}]) expect(readBackupFolder(value)).toBeNull()
+  })
+
+  it("asks the bridge for the folder and for Show in Finder, and gives the message of a failure", async () => {
+    const calls: string[] = []
+    let revealAnswer: unknown = { ok: true }
+    const setting = createOpenedBackupSetting({
+      backupFolder: async () => {
+        calls.push("folder")
+        return { path: "/tmp/opened-backup" }
+      },
+      revealBackupFolder: async () => {
+        calls.push("reveal")
+        return revealAnswer
+      },
+    })
+    expect(await setting.folder()).toBe("/tmp/opened-backup")
+    expect(await setting.reveal()).toBeNull()
+    revealAnswer = { ok: false, message: "Finder cannot open the folder." }
+    expect(await setting.reveal()).toBe("Finder cannot open the folder.")
+    revealAnswer = "bad"
+    expect(await setting.reveal()).toBe("x-editor cannot show the file.")
+    expect(calls).toEqual(["folder", "reveal", "reveal", "reveal"])
+  })
+
+  it("says that the copy comes before the first save and that x-editor never deletes it, in short sentences", () => {
+    expect(BACKUP_NOTE).toContain("before its first save")
+    expect(BACKUP_NOTE).toContain("never deletes these copies")
+    expect(matchesWords(searchWords("backup"), `Backups ${BACKUP_NOTE}`)).toBe(true)
+    for (const sentence of BACKUP_NOTE.split(". ")) expect(sentence.split(" ").length).toBeLessThanOrEqual(25)
   })
 })

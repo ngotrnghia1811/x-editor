@@ -81,6 +81,17 @@ describe("parseRestoreAnswer", () => {
     expect([snapshot?.groupId, snapshot?.template, snapshot?.dailyDate]).toEqual([undefined, undefined, undefined])
   })
 
+  // Unit 34D: the color tag comes back with a restore. A hub older than Unit
+  // 34D sends none, and an unknown color is left out.
+  it("reads the color tag of a restore, only when it is one of the 9 colors", () => {
+    const result = parseRestoreAnswer({ status: 200, body: { room: "r", deletedAt: 30, colorTag: "blue", state } })
+    expect(result.ok && result.value.snapshot.colorTag).toBe("blue")
+    for (const odd of ["teal", null, 5]) {
+      const bad = parseRestoreAnswer({ status: 200, body: { room: "r", deletedAt: 30, colorTag: odd, state } })
+      expect(bad.ok && "colorTag" in bad.value.snapshot).toBe(false)
+    }
+  })
+
   it("uses the delete time for an item from an older editor with no times", () => {
     const result = parseRestoreAnswer({ status: 200, body: { room: "r", title: null, deletedAt: 30, state } })
     expect(result.ok && result.value.snapshot).toEqual({ id: "r", title: "Untitled", titleIsExplicit: false, createdAt: 30, updatedAt: 30, pinned: false })

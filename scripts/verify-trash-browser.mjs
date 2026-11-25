@@ -14,15 +14,21 @@
 // 6. A delete while the page is disconnected waits in the queue. Another
 //    client edits the room on the hub first. At the reconnect, the hub keeps
 //    the room (409), and the document comes back to the list with the edit.
+// Unit 34D adds:
+// 7. The same flow, but the other client only removes text. The delete body
+//    carries a Yjs snapshot, so the hub keeps the room (409) here too.
+// 8. A document with a color tag goes to the hub Trash with its tag, and a
+//    restore gives the tag back.
 // The page origin is `http://localhost:<port>`, a loopback origin that the
 // hub origin policy allows, so the browser `fetch` path runs, not the
 // desktop main process path.
 //
-// Usage: node scripts/verify-trash-browser.mjs [--skip-build]
+// Usage: node scripts/verify-trash-browser.mjs [--skip-build] [--screenshots <dir>]
 // Prints one line per check and a RESULT line. Exit code 1 on a failure.
+// `--screenshots <dir>` saves a picture of the restored tagged document.
 import { spawn, spawnSync } from "node:child_process"
 import { existsSync } from "node:fs"
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises"
 import net from "node:net"
 import os from "node:os"
 import path from "node:path"
@@ -35,6 +41,8 @@ const REPO_ROOT = path.resolve(__dirname, "..")
 const HUB_DIR = path.join(REPO_ROOT, "packages/hub")
 const EDITOR_DIR = path.join(REPO_ROOT, "packages/editor")
 const TIMEOUT_MS = 15000
+const screenshotFlag = process.argv.indexOf("--screenshots")
+const screenshotDir = screenshotFlag >= 0 ? (process.argv[screenshotFlag + 1] ?? null) : null
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -327,6 +335,142 @@ async function main() {
       "A delete while disconnected waits in the queue, and does not remove a room that another client changed after it: the document comes back with the change",
       keptSaved && queued && leftList && back && queueEmpty && showsEdit && existsSync(keptFile) && keptTrash === 0,
       `room=${keptRoom}, saved=${keptSaved}, queued while disconnected=${queued}, left the list=${leftList}, back in the list after the reconnect=${back}, alert="${alertText}", queue empty=${queueEmpty}, shows the later edit=${showsEdit}, hub room file kept=${existsSync(keptFile)}, hub trash items for it=${keptTrash}`,
+    )
+
+    // 7. Unit 34D (sync gap 2): the same flow, but the other client only
+    // removes text. A removal adds no Yjs item, so only the snapshot in the
+    // delete body (vector plus delete set) lets the hub see it.
+    const gapTitle = "Browser Gap Two Target"
+    const gapKeep = "Gap two keeps this"
+    const gapRemove = ", and the other machine removes this"
+    const gapRoom = await makeDocument(page, gapTitle, `${gapKeep}${gapRemove}`)
+    const gapFile = path.join(dataDir, `${gapRoom}.ybin`)
+    const gapSaved = await poll(() => existsSync(gapFile), TIMEOUT_MS)
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+    await page.locator(".x-connection-toggle").click()
+    await page.getByRole("button", { name: "Disconnect", exact: true }).click()
+    await page.keyboard.press("Escape")
+    await deleteOpenDocument(page)
+    await page.locator(".x-undo-toast-dismiss").click({ timeout: TIMEOUT_MS })
+    const gapQueued = await page.evaluate((room) => {
+      const text = localStorage.getItem(`x-editor.hub-delete.${room}`)
+      const body = text === null ? null : JSON.parse(text).body
+      return { queued: text !== null, vector: typeof body?.seenStateVector === "string", snapshot: typeof body?.seenSnapshot === "string" }
+    }, gapRoom)
+    let removed = false
+    await editRoom(`ws://127.0.0.1:${hubPort}`, gapRoom, (doc, Y) => {
+      // Walk the body to the text node that holds the words, and remove them.
+      const visit = (node) => {
+        if (removed) return
+        if (node instanceof Y.XmlText) {
+          const text = node.toString()
+          const at = text.indexOf(gapRemove)
+          if (at >= 0) {
+            node.delete(at, gapRemove.length)
+            removed = true
+          }
+          return
+        }
+        for (const child of node.toArray()) visit(child)
+      }
+      visit(doc.getXmlFragment("prosemirror"))
+    })
+    await page.locator(".x-connection-toggle").click()
+    await page.getByRole("button", { name: "Connect", exact: true }).click()
+    await page.keyboard.press("Escape")
+    const gapBack = await page
+      .waitForFunction((id) => document.querySelector(`.x-sidebar-item[data-document-id="${id}"]`) !== null, gapRoom, { timeout: TIMEOUT_MS })
+      .then(
+        () => true,
+        () => false,
+      )
+    const gapAlert = gapBack
+      ? await page
+          .waitForFunction((want) => (document.querySelector(".x-app-alert")?.textContent ?? "").includes(want), `"${gapTitle}" is back in the list`, { timeout: TIMEOUT_MS })
+          .then(
+            () => true,
+            () => false,
+          )
+      : false
+    const gapAlertText = (await page.locator(".x-app-alert").textContent().catch(() => "")) ?? ""
+    const gapQueueEmpty = await poll(() => page.evaluate((room) => localStorage.getItem(`x-editor.hub-delete.${room}`) === null, gapRoom), TIMEOUT_MS)
+    if (gapBack) await page.locator(`.x-sidebar-item[data-document-id="${gapRoom}"] .x-sidebar-item-title`).click()
+    const showsRemoval = gapBack
+      ? await page
+          .waitForFunction(
+            ([keep, gone]) => {
+              const text = document.querySelector("#editor-root")?.textContent ?? ""
+              return text.includes(keep) && !text.includes(gone)
+            },
+            [gapKeep, gapRemove.slice(2)],
+            { timeout: TIMEOUT_MS },
+          )
+          .then(
+            () => true,
+            () => false,
+          )
+      : false
+    const gapTrash = (await hubTrash(dataDir)).filter((item) => item.room === gapRoom).length
+    record(
+      "Unit 34D: a queued delete does not remove a room where another client only removed text after it: the hub keeps the room, and the document comes back with the removal and the message",
+      gapSaved && gapQueued.queued && gapQueued.vector && gapQueued.snapshot && removed && gapBack && gapAlert && gapQueueEmpty && showsRemoval && existsSync(gapFile) && gapTrash === 0,
+      `room=${gapRoom}, saved=${gapSaved}, queued=${JSON.stringify(gapQueued)}, remote removal done=${removed}, back in the list=${gapBack}, alert="${gapAlertText}", queue empty=${gapQueueEmpty}, shows the text without the removed words=${showsRemoval}, hub room file kept=${existsSync(gapFile)}, hub trash items for it=${gapTrash}`,
+    )
+
+    // 8. Unit 34D (Q-A 9.7): a restore from the hub Trash keeps the color tag.
+    const tagTitle = "Browser Tagged Target"
+    const tagRoom = await makeDocument(page, tagTitle, "Browser tagged body text")
+    const tagFile = path.join(dataDir, `${tagRoom}.ybin`)
+    const tagSaved = await poll(() => existsSync(tagFile), TIMEOUT_MS)
+    await page.locator(".x-sidebar-item.is-current .x-sidebar-item-menu").click()
+    await page.locator('.x-row-menu-item[data-action="color"]').click()
+    await page.locator('.x-row-menu-item[data-color="green"]').click()
+    const tagRow = (id) => `.x-sidebar-item[data-document-id="${id}"]`
+    const tinted = await poll(() => page.evaluate((selector) => document.querySelector(selector)?.getAttribute("data-tint") === "green", tagRow(tagRoom)), TIMEOUT_MS)
+    // The index holds the tag on the hub before the delete.
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+    await deleteOpenDocument(page)
+    await page.locator(".x-undo-toast-dismiss").click({ timeout: TIMEOUT_MS })
+    const tagTrashed = await poll(async () => (await hubTrash(dataDir)).some((item) => item.room === tagRoom && item.colorTag === "green"), TIMEOUT_MS)
+    await page.getByRole("button", { name: "Trash", exact: true }).click()
+    const tagItem = page.locator(".x-trash-item", { hasText: tagTitle }).first()
+    const tagListed = await tagItem.waitFor({ timeout: TIMEOUT_MS }).then(
+      () => true,
+      () => false,
+    )
+    let tagRestored = null
+    if (tagListed) {
+      const openBefore = await roomOf(page)
+      await tagItem.getByRole("button", { name: `Restore ${tagTitle}`, exact: true }).click()
+      tagRestored = await page
+        .waitForFunction(
+          (skip) => {
+            const current = new URL(location.href).searchParams.get("room")
+            return current !== null && !skip.includes(current) ? current : null
+          },
+          [tagRoom, openBefore],
+          { timeout: TIMEOUT_MS },
+        )
+        .then(
+          (handle) => handle.jsonValue(),
+          () => null,
+        )
+    }
+    await page.mouse.move(900, 600)
+    const restoredTint =
+      tagRestored === null ? null : await poll(() => page.evaluate((selector) => document.querySelector(selector)?.getAttribute("data-tint") === "green", tagRow(tagRestored)), TIMEOUT_MS)
+    if (screenshotDir) {
+      await mkdir(screenshotDir, { recursive: true })
+      await page.screenshot({ path: path.join(screenshotDir, "trash-restore-color-tag.png") })
+    }
+    await page.reload()
+    await page.locator("#editor-root .milkdown").first().waitFor({ timeout: TIMEOUT_MS })
+    const tintAfterReload =
+      tagRestored === null ? null : await poll(() => page.evaluate((selector) => document.querySelector(selector)?.getAttribute("data-tint") === "green", tagRow(tagRestored)), TIMEOUT_MS)
+    record(
+      "Unit 34D: a restore from the hub Trash keeps the color tag of the document, also after a reload",
+      tagSaved && tinted && tagTrashed && tagListed && tagRestored !== null && restoredTint === true && tintAfterReload === true,
+      `room=${tagRoom}, saved=${tagSaved}, row tinted green before the delete=${tinted}, hub trash item colorTag green=${tagTrashed}, listed in Trash=${tagListed}, new room=${tagRestored}, restored row tinted green=${restoredTint}, after reload=${tintAfterReload}`,
     )
 
     // The browser logs each 4xx answer of a fetch as a console error. The

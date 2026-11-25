@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import * as Y from "yjs"
 import { roomFilePath } from "../src/persistence"
 import { startHub, type Hub, type HubOptions } from "../src/server"
-import { purgeTrash, trashDir, TRASH_RETENTION_MS, writeTrashItem, EMPTY_TRASH_METADATA, parseTrashMetadata } from "../src/trash"
+import { purgeTrash, trashDir, TRASH_RETENTION_MS, writeTrashItem, EMPTY_TRASH_METADATA, parseTrashMetadata, TRASH_COLOR_TAGS } from "../src/trash"
 import { waitFor, waitForState, wsPolyfill } from "./test-helpers"
 
 // Unit 24B, S2: a room delete moves the room into the hub trash. The trash
@@ -38,6 +38,7 @@ interface RestoreBody {
   groupId?: string | null
   template?: boolean
   dailyDate?: string | null
+  colorTag?: string | null
   state: string
 }
 
@@ -212,6 +213,29 @@ describe("hub trash", () => {
     expect(body).toMatchObject({ groupId: "group-1", template: true, dailyDate: "2026-10-05" })
   })
 
+  // Unit 34D: the color tag goes into the trash item, and a restore answers
+  // with it. An unknown color is dropped, not refused.
+  it("keeps the color tag of a delete in the trash item, and a restore answers with it", async () => {
+    await start()
+    const room = await roomWithText("tagged")
+    expect((await deleteRoom(room, { title: "Tagged", colorTag: "green" })).status).toBe(204)
+    const [item] = (await listTrash()).items
+    const stored = JSON.parse(await readFile(path.join(trashDir(dataDir), `${item?.id ?? ""}.json`), "utf-8")) as { colorTag: unknown }
+    expect(stored.colorTag).toBe("green")
+    const body = (await (await restore(item?.id ?? "")).json()) as RestoreBody
+    expect(body.colorTag).toBe("green")
+  })
+
+  it("drops an unknown color tag, still deletes the room, and a restore answers with no tag", async () => {
+    await start()
+    const room = await roomWithText("odd color")
+    expect((await deleteRoom(room, { title: "Odd", colorTag: "magenta" })).status).toBe(204)
+    expect(existsSync(roomFilePath(dataDir, room))).toBe(false)
+    const [item] = (await listTrash()).items
+    const body = (await (await restore(item?.id ?? "")).json()) as RestoreBody
+    expect(body.colorTag).toBeNull()
+  })
+
   it("answers 404 for a restore of an item that is not in the trash, and 400 for a bad id", async () => {
     await start()
     const missing = await restore(randomUUID())
@@ -320,6 +344,7 @@ describe("purgeTrash", () => {
       groupId: null,
       template: false,
       dailyDate: null,
+      colorTag: null,
     })
     expect(parseTrashMetadata({ title: 5, titleIsExplicit: "yes", createdAt: Number.NaN, pinned: 1 })).toEqual(EMPTY_TRASH_METADATA)
     expect(parseTrashMetadata("text")).toEqual(EMPTY_TRASH_METADATA)
@@ -340,5 +365,12 @@ describe("purgeTrash", () => {
     expect(parseTrashMetadata({ groupId: "g-1", template: true, dailyDate: "2026-10-05" })).toMatchObject({ groupId: "g-1", template: true, dailyDate: "2026-10-05" })
     expect(parseTrashMetadata({ groupId: "../x", template: "yes", dailyDate: "Monday" })).toMatchObject({ groupId: null, template: false, dailyDate: null })
     expect(parseTrashMetadata({ groupId: "g".repeat(129), dailyDate: "2026-10-5" })).toMatchObject({ groupId: null, dailyDate: null })
+  })
+
+  // Unit 34D: the color tag is one of the 9 colors of Unit 34B, or none.
+  it("keeps a color tag only when it is one of the 9 colors", () => {
+    for (const color of TRASH_COLOR_TAGS) expect(parseTrashMetadata({ colorTag: color }).colorTag).toBe(color)
+    expect(TRASH_COLOR_TAGS).toHaveLength(9)
+    for (const odd of ["magenta", "Green", "", 3, null, ["red"]]) expect(parseTrashMetadata({ colorTag: odd }).colorTag).toBeNull()
   })
 })

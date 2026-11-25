@@ -4,7 +4,9 @@ import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { hashText } from "../src/main/folder-link/file-guard"
 import { FolderLinkBaseStore } from "../src/main/folder-link/folder-link-base"
+import { backupFileName, MAX_BACKUP_NAME_BYTES, openedBackupDir } from "../src/main/opened-link/opened-backup"
 import {
+  BACKUP_FAILED_MESSAGE,
   BIG_TEXT_MESSAGE,
   CHANGE_JOB_TIMEOUT_MS,
   EMPTY_TEXT_MESSAGE,
@@ -255,6 +257,90 @@ describe("opened service (unit 35B)", () => {
       await chmod(files, 0o755)
       expect(await readFile(file, "utf8")).toBe("# Notes\n")
       expect(svc.list()[0]?.message).toBe(SAVE_FAILED_MESSAGE)
+    })
+  })
+
+  describe("the backup of the original file (unit 34D)", () => {
+    const backupDir = (): string => path.join(base, "user-data", "opened-backup")
+
+    it("copies the exact bytes of the original file once, before the first save, and never again", async () => {
+      const svc = service()
+      // Bytes that the export form changes: "-" bullets, CRLF, no end line.
+      const original = Buffer.from("- one\r\n- two\r\n\tcafé", "utf8")
+      const file = path.join(files, "notes.md")
+      await writeFile(file, original)
+      const { id } = await openOk(svc, file)
+      await svc.noteExport(id, "* one\n* two\n")
+      expect(await svc.write(id, "* one\n* two\n* three\n")).toBe("written")
+      const name = `${id}-notes.md`
+      expect(await readdir(backupDir())).toEqual([name])
+      expect((await readFile(path.join(backupDir(), name))).equals(original)).toBe(true)
+      expect(loadOpenedData(storePath).entries[0]?.backupName).toBe(name)
+      await touch(file)
+      await svc.scan()
+      expect(await svc.write(id, "* one\n* two\n* three\n* four\n")).toBe("written")
+      expect(await readFile(file, "utf8")).toBe("* one\n* two\n* three\n* four\n")
+      expect(await readdir(backupDir())).toEqual([name])
+      expect((await readFile(path.join(backupDir(), name))).equals(original)).toBe(true)
+    })
+
+    it("makes no backup when nothing is saved", async () => {
+      const svc = service()
+      const { id, file } = await openedAndNoted(svc, "notes.md", "# Notes\n")
+      expect(await svc.write(id, "# Notes\n")).toBe("same")
+      await writeFile(file, "# Notes\n\nan outside edit\n")
+      expect(await svc.write(id, "# Notes\n\nmy edit\n")).toBe("skipped")
+      await expect(readdir(backupDir())).rejects.toThrow()
+      expect(loadOpenedData(storePath).entries[0]?.backupName).toBeNull()
+    })
+
+    it("never writes over a backup that is there already", async () => {
+      const svc = service()
+      const { id, file } = await openedAndNoted(svc, "notes.md", "# Notes\n")
+      await mkdir(backupDir(), { recursive: true })
+      await writeFile(path.join(backupDir(), `${id}-notes.md`), "an older backup\n")
+      expect(await svc.write(id, "# Notes\n\nmy edit\n")).toBe("written")
+      expect(await readFile(path.join(backupDir(), `${id}-notes.md`), "utf8")).toBe("an older backup\n")
+      expect(await readFile(file, "utf8")).toBe("# Notes\n\nmy edit\n")
+    })
+
+    it("does not save, and shows the message on the row, when the copy fails", async () => {
+      const blocker = path.join(base, "not-a-folder")
+      await writeFile(blocker, "x")
+      const svc = service({ backupDir: path.join(blocker, "opened-backup") })
+      const { id, file } = await openedAndNoted(svc, "notes.md", "# Notes\n")
+      const before = await stat(file)
+      expect(await svc.write(id, "# Notes\n\nmy edit\n")).toBe("failed")
+      expect(await readFile(file, "utf8")).toBe("# Notes\n")
+      expect((await stat(file)).ino).toBe(before.ino)
+      expect(svc.list()[0]?.message).toBe(BACKUP_FAILED_MESSAGE)
+      expect(loadOpenedData(storePath).entries[0]?.backupName).toBeNull()
+    })
+
+    it("keeps one backup after a restart and after a drag into a group", async () => {
+      const first = service()
+      const { id, file } = await openedAndNoted(first, "notes.md", "# Notes\n")
+      expect(await first.write(id, "# Notes\n\nedit 1\n")).toBe("written")
+      const again = service()
+      await touch(file)
+      await again.scan()
+      expect(await again.write(id, "# Notes\n\nedit 2\n")).toBe("written")
+      expect(await again.convert(id, "doc-34d", "# Notes\n\nedit 2\n")).toBe(true)
+      await touch(file)
+      await again.scan()
+      expect(await again.write("doc-34d", "# Notes\n\nedit 3\n")).toBe("written")
+      expect(await readdir(backupDir())).toEqual([`${id}-notes.md`])
+      expect(await readFile(path.join(backupDir(), `${id}-notes.md`), "utf8")).toBe("# Notes\n")
+    })
+
+    it("names the backup <entry id>-<file name>, under 241 bytes, and keeps the extension", () => {
+      const id = "0a1b2c3d-1111-2222-3333-444455556666"
+      expect(backupFileName(id, "/a/b/notes.md")).toBe(`${id}-notes.md`)
+      const long = backupFileName(id, `/a/${"é".repeat(200)}.md`)
+      expect(Buffer.byteLength(long, "utf8")).toBeLessThanOrEqual(MAX_BACKUP_NAME_BYTES)
+      expect(long.startsWith(`${id}-é`)).toBe(true)
+      expect(long.endsWith(".md")).toBe(true)
+      expect(openedBackupDir(storePath)).toBe(backupDir())
     })
   })
 

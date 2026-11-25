@@ -5,7 +5,7 @@ import os from "node:os"
 import path from "node:path"
 import { startHub, type Hub } from "@x-editor/hub"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { buildRoomDeleteUrl, deleteRoomFromMain, roomDeleteBody } from "../src/main/hub-room-delete"
+import { buildRoomDeleteUrl, deleteRoomFromMain, MAX_SNAPSHOT_TEXT_LENGTH, roomDeleteBody } from "../src/main/hub-room-delete"
 
 describe("buildRoomDeleteUrl (round 19, L1)", () => {
   it("maps a ws: or wss: hub address to the HTTP delete endpoint, with the room name encoded", () => {
@@ -119,5 +119,52 @@ describe("roomDeleteBody (Unit 24B, Unit 25A)", () => {
       const body = JSON.parse(roomDeleteBody({ title: "T", seenStateVector }) ?? "null") as Record<string, unknown>
       expect(body["seenStateVector"]).toBeUndefined()
     }
+  })
+
+  // Unit 34D: the snapshot (vector plus delete set) passes on up to its own
+  // cap, which is above the cap of the vector and below the body cap of the hub.
+  it("passes on a base64 snapshot up to its cap, and drops a bad one or one above the cap", () => {
+    const atCap = "A".repeat(MAX_SNAPSHOT_TEXT_LENGTH)
+    const good = JSON.parse(roomDeleteBody({ title: "T", seenSnapshot: atCap }) ?? "null") as Record<string, unknown>
+    expect(good["seenSnapshot"]).toBe(atCap)
+    expect(MAX_SNAPSHOT_TEXT_LENGTH).toBeGreaterThan(900 * 1024)
+    // 4 MiB: `MAX_DELETE_BODY_BYTES` of `packages/hub/src/server.ts`.
+    expect(MAX_SNAPSHOT_TEXT_LENGTH + 900 * 1024 + 64 * 1024).toBeLessThan(4 * 1024 * 1024)
+    for (const seenSnapshot of [42, "", "not base64!", `${atCap}AAAA`]) {
+      const body = JSON.parse(roomDeleteBody({ title: "T", seenSnapshot }) ?? "null") as Record<string, unknown>
+      expect(body["seenSnapshot"]).toBeUndefined()
+    }
+  })
+
+  it("passes on a color tag only when it is one of the 9 colors", () => {
+    const body = JSON.parse(roomDeleteBody({ title: "T", colorTag: "purple" }) ?? "null") as Record<string, unknown>
+    expect(body["colorTag"]).toBe("purple")
+    for (const colorTag of ["teal", "Purple", 3, null]) {
+      const bad = JSON.parse(roomDeleteBody({ title: "T", colorTag }) ?? "null") as Record<string, unknown>
+      expect(bad["colorTag"]).toBeUndefined()
+    }
+  })
+})
+
+describe("deleteRoomFromMain with a snapshot (Unit 34D)", () => {
+  let dataDir: string
+  let hub: Hub
+
+  beforeEach(async () => {
+    dataDir = await mkdtemp(path.join(os.tmpdir(), "x-editor-desktop-room-delete-snapshot-"))
+    hub = await startHub({ host: "127.0.0.1", port: 0, dataDir, allowedOrigins: [], drive: null })
+  })
+
+  afterEach(async () => {
+    await hub.close()
+    await rm(dataDir, { recursive: true, force: true })
+  })
+
+  it("sends a body with a large snapshot that the hub reads, and the hub answers its own status", async () => {
+    // 2 MiB of base64 text: above the old 1 MiB body cap of the hub. A
+    // valid base64 text that is not a valid snapshot gives 400 from the hub,
+    // so the body reached the hub and was read, not refused with 413.
+    const answer = await deleteRoomFromMain(`ws://127.0.0.1:${hub.port}`, "desktop-delete-big-snapshot", { title: "x", seenSnapshot: "/".repeat(2 * 1024 * 1024) })
+    expect(answer).toEqual({ status: 400 })
   })
 })

@@ -10,7 +10,7 @@ import { isInsideFolder, isRecordId, loadOpenedData, openedBaseDir, openedFilePa
 const HASH = "a".repeat(64)
 
 function record(id: string, over: Partial<OpenedRecord> = {}): OpenedRecord {
-  return { id, kind: "opened", path: `/tmp/${id}.md`, name: `${id}.md`, pathKey: (id.charCodeAt(0) % 256).toString(16).padStart(2, "0").repeat(32), ino: 1, size: 2, mtimeMs: 3, hash: HASH, exportHash: null, openedAt: 4, ...over }
+  return { id, kind: "opened", path: `/tmp/${id}.md`, name: `${id}.md`, pathKey: (id.charCodeAt(0) % 256).toString(16).padStart(2, "0").repeat(32), ino: 1, size: 2, mtimeMs: 3, hash: HASH, exportHash: null, openedAt: 4, backupName: null, ...over }
 }
 
 describe("opened store (unit 35B)", () => {
@@ -71,6 +71,17 @@ describe("opened store (unit 35B)", () => {
     const samePath = { ...record("second"), pathKey: first.pathKey }
     await writeFile(file, JSON.stringify({ version: 1, entries: [first, sameId, samePath] }))
     expect(loadOpenedData(file).entries.map((entry) => entry.id)).toEqual(["first"])
+  })
+
+  it("keeps the backup name, reads a list of unit 35B with no backup field as null, and drops a name that is a path (unit 34D)", async () => {
+    const { backupName: _left, ...old } = record("old")
+    const kept = record("kept", { backupName: "kept-notes.md" })
+    const bad = [record("b1", { backupName: "../x.md" }), record("b2", { backupName: "a/b.md" }), record("b3", { backupName: ".." }), { ...record("b4"), backupName: 7 }]
+    await writeFile(file, JSON.stringify({ version: 1, entries: [old, kept, ...bad] }))
+    expect(loadOpenedData(file).entries.map((entry) => [entry.id, entry.backupName])).toEqual([
+      ["old", null],
+      ["kept", "kept-notes.md"],
+    ])
   })
 
   it("accepts the ids of a room and refuses the others", () => {

@@ -23,6 +23,8 @@ import {
 import { isColorTag } from "../src/documents/index-fields"
 import { COLOR_NAMES, type ColorName } from "../src/markdown/color-logic"
 import { sidebarLayout } from "../src/sidebar/sidebar-sections"
+import { roomDeleteMetadata } from "../src/workspace/hub-http"
+import { parseRestoreAnswer } from "../src/workspace/hub-trash"
 
 // Unit 34B: the color tag of a document and of a custom group lives in the
 // synced `__index` document, in the field `colorTag`. These tests run the
@@ -129,6 +131,24 @@ describe("the color tag of a document", () => {
     deleteDocumentEntry(m1.documents, id)
     const restored = restoreDocumentEntry(m1.documents, snapshot as NonNullable<typeof snapshot>, "new-id")
     expect(snapshotDocumentEntry(m1.documents, restored)?.colorTag).toBe("pink")
+  })
+
+  // Unit 34D: the delete body carries the tag to the hub Trash, and the
+  // restore answer of the hub carries it back into the new index entry.
+  it("is kept by a restore from the hub Trash: delete metadata, restore answer, new index entry", () => {
+    const m1 = machine()
+    const id = createDocumentEntry(m1.documents, { title: "Tagged" })
+    setDocumentColorTagEntry(m1.documents, id, "yellow")
+    const snapshot = snapshotDocumentEntry(m1.documents, id) as NonNullable<ReturnType<typeof snapshotDocumentEntry>>
+    const metadata = roomDeleteMetadata(snapshot)
+    expect(metadata.colorTag).toBe("yellow")
+    deleteDocumentEntry(m1.documents, id)
+    const state = btoa(String.fromCharCode(1, 2, 3))
+    const answer = parseRestoreAnswer({ status: 200, body: { room: "restored-room", ...metadata, deletedAt: 30, state } })
+    expect(answer.ok).toBe(true)
+    if (!answer.ok) return
+    const restored = restoreDocumentEntry(m1.documents, answer.value.snapshot, answer.value.room)
+    expect(snapshotDocumentEntry(m1.documents, restored)?.colorTag).toBe("yellow")
   })
 
   it("drops an invalid tag of a snapshot in a restore", () => {

@@ -11,7 +11,15 @@ import * as syncProtocol from "y-protocols/sync"
 import * as Y from "yjs"
 import { DELETED_ROOMS_FILE_NAME } from "../src/deleted-rooms"
 import { roomFilePath } from "../src/persistence"
-import { DELETED_ROOM_CLOSE_CODE, hasUnseenChange, startHub, type Hub } from "../src/server"
+import {
+  DELETED_ROOM_CLOSE_CODE,
+  MAX_DELETE_BODY_BYTES,
+  hasUnseenChange,
+  hasUnseenChangeOrRemoval,
+  readSeenSnapshot,
+  startHub,
+  type Hub,
+} from "../src/server"
 import { EMPTY_TRASH_METADATA, writeTrashItem } from "../src/trash"
 import { wsPolyfill } from "./test-helpers"
 
@@ -164,13 +172,108 @@ describe("deleted room guard", () => {
       expect(trash.items.map((item) => item.title)).toEqual(["Covered"])
     })
 
-    it("refuses a vector that is not valid with 400, and a body above 1 MiB with 413, and keeps the room", async () => {
+    it("refuses a vector that is not valid with 400, and a body above 4 MiB with 413, and keeps the room", async () => {
       const room = randomUUID()
       const doc = new Y.Doc()
       doc.getText("body").insert(0, "stays")
       await push(room, Y.encodeStateAsUpdate(doc))
       expect((await deleteRoom(room, { seenStateVector: 42 })).status).toBe(400)
-      expect((await deleteRoom(room, { title: "x".repeat(1024 * 1024 + 10) })).status).toBe(413)
+      expect((await deleteRoom(room, { title: "x".repeat(MAX_DELETE_BODY_BYTES + 10) })).status).toBe(413)
+      expect(await read(room)).toBe("stays")
+    })
+
+    it("an old client with only the state vector keeps the old rule: a remote text-only removal does not stop the delete", async () => {
+      const room = randomUUID()
+      const machineA = new Y.Doc()
+      machineA.getText("body").insert(0, "shared text")
+      await push(room, Y.encodeStateAsUpdate(machineA))
+      const seen = Y.encodeStateVector(machineA)
+
+      const machineB = new Y.Doc()
+      Y.applyUpdate(machineB, Y.encodeStateAsUpdate(machineA))
+      const before = Y.encodeStateVector(machineB)
+      machineB.getText("body").delete(6, 5)
+      await push(room, Y.encodeStateAsUpdate(machineB, before))
+
+      expect((await deleteRoom(room, { title: "Old client", seenStateVector: toBase64(seen) })).status).toBe(204)
+      expect(existsSync(roomFilePath(dataDir, room))).toBe(false)
+    })
+  })
+
+  // Unit 34D (sync gap 2): the queued delete also carries a Yjs snapshot,
+  // that is the state vector plus the delete set that this machine saw.
+  describe("a queued delete with the snapshot that the deleting machine saw", () => {
+    async function sharedRoom(text: string): Promise<{ room: string; machineA: Y.Doc }> {
+      const room = randomUUID()
+      const machineA = new Y.Doc()
+      machineA.getText("body").insert(0, text)
+      await push(room, Y.encodeStateAsUpdate(machineA))
+      return { room, machineA }
+    }
+
+    function snapshotOf(doc: Y.Doc): string {
+      return toBase64(Y.encodeSnapshot(Y.snapshot(doc)))
+    }
+
+    it("keeps the room and answers 409 when another machine only removed text later", async () => {
+      const { room, machineA } = await sharedRoom("shared text")
+      const seenVector = toBase64(Y.encodeStateVector(machineA))
+      const seenSnapshot = snapshotOf(machineA)
+
+      // Machine B removes text only. This adds no new Yjs item.
+      const machineB = new Y.Doc()
+      Y.applyUpdate(machineB, Y.encodeStateAsUpdate(machineA))
+      const before = Y.encodeStateVector(machineB)
+      machineB.getText("body").delete(6, 5)
+      await push(room, Y.encodeStateAsUpdate(machineB, before))
+
+      const answer = await deleteRoom(room, { title: "Shared", seenStateVector: seenVector, seenSnapshot })
+      expect(answer.status).toBe(409)
+      expect(((await answer.json()) as { reason: string }).reason).toBe("unseen-change")
+      expect(await read(room)).toBe("shared")
+      const trash = (await (await fetch(`${base()}/trash`)).json()) as { items: unknown[] }
+      expect(trash.items).toHaveLength(0)
+    })
+
+    it("deletes the room when the snapshot saw the removal, also with a local removal that the hub never got", async () => {
+      const { room, machineA } = await sharedRoom("shared text")
+      const machineB = new Y.Doc()
+      Y.applyUpdate(machineB, Y.encodeStateAsUpdate(machineA))
+      const before = Y.encodeStateVector(machineB)
+      machineB.getText("body").delete(6, 5)
+      const removal = Y.encodeStateAsUpdate(machineB, before)
+      await push(room, removal)
+
+      // Machine A got the removal, then removed more text offline.
+      Y.applyUpdate(machineA, removal)
+      machineA.getText("body").delete(0, 1)
+      const answer = await deleteRoom(room, {
+        title: "Seen",
+        seenStateVector: toBase64(Y.encodeStateVector(machineA)),
+        seenSnapshot: snapshotOf(machineA),
+      })
+      expect(answer.status).toBe(204)
+      expect(existsSync(roomFilePath(dataDir, room))).toBe(false)
+      const trash = (await (await fetch(`${base()}/trash`)).json()) as { items: Array<{ title: string }> }
+      expect(trash.items.map((item) => item.title)).toEqual(["Seen"])
+    })
+
+    it("keeps the room and answers 409 for an added item, as the vector rule does", async () => {
+      const { room, machineA } = await sharedRoom("text")
+      const seenSnapshot = snapshotOf(machineA)
+      const machineB = new Y.Doc()
+      Y.applyUpdate(machineB, Y.encodeStateAsUpdate(machineA))
+      const before = Y.encodeStateVector(machineB)
+      machineB.getText("body").insert(4, " more")
+      await push(room, Y.encodeStateAsUpdate(machineB, before))
+      expect((await deleteRoom(room, { seenSnapshot })).status).toBe(409)
+      expect(await read(room)).toBe("text more")
+    })
+
+    it("refuses a snapshot that is not valid with 400 and keeps the room", async () => {
+      const { room } = await sharedRoom("stays")
+      expect((await deleteRoom(room, { seenSnapshot: 42 })).status).toBe(400)
+      expect((await deleteRoom(room, { seenSnapshot: "" })).status).toBe(400)
       expect(await read(room)).toBe("stays")
     })
   })
@@ -215,5 +318,29 @@ describe("deleted room guard", () => {
     const seen = Y.decodeStateVector(Y.encodeStateVector(a))
     a.getText("body").delete(0, 1)
     expect(hasUnseenChange(Y.encodeStateAsUpdate(a), seen)).toBe(false)
+  })
+
+  it("hasUnseenChangeOrRemoval also sees a removal that the snapshot did not hold", () => {
+    const a = new Y.Doc()
+    a.getText("body").insert(0, "one two")
+    const seen = Y.snapshot(a)
+    expect(hasUnseenChangeOrRemoval(Y.encodeStateAsUpdate(a), seen)).toBe(false)
+    a.getText("body").delete(0, 1)
+    expect(hasUnseenChangeOrRemoval(Y.encodeStateAsUpdate(a), seen)).toBe(true)
+    expect(hasUnseenChangeOrRemoval(Y.encodeStateAsUpdate(a), Y.snapshot(a))).toBe(false)
+    a.getText("body").insert(0, "x")
+    expect(hasUnseenChangeOrRemoval(Y.encodeStateAsUpdate(a), seen)).toBe(true)
+  })
+
+  it("readSeenSnapshot reads a base64 snapshot, gives null when the field is absent, and refuses a bad value", () => {
+    const a = new Y.Doc()
+    a.getText("body").insert(0, "one")
+    const snapshot = Y.snapshot(a)
+    const read = readSeenSnapshot({ seenSnapshot: toBase64(Y.encodeSnapshot(snapshot)) })
+    expect(read).not.toBe("invalid")
+    expect(read !== null && read !== "invalid" && Y.equalSnapshots(read, snapshot)).toBe(true)
+    expect(readSeenSnapshot({})).toBeNull()
+    expect(readSeenSnapshot({ seenSnapshot: 7 })).toBe("invalid")
+    expect(readSeenSnapshot({ seenSnapshot: "" })).toBe("invalid")
   })
 })

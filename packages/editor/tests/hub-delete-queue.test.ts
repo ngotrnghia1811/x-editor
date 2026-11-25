@@ -4,6 +4,7 @@ import {
   classifyHubDeleteAnswer,
   createHubDeleteQueue,
   HUB_DELETE_KEY_PREFIX,
+  seenSnapshotOf,
   seenStateVectorOf,
   summaryOfQueuedDelete,
   type HubDeleteQueueOptions,
@@ -220,5 +221,76 @@ describe("createHubDeleteQueue", () => {
     world.queue.release("room-a")
     await world.queue.flush()
     expect(world.sent[0]?.body.seenStateVector).toBeUndefined()
+    expect(world.sent[0]?.body.seenSnapshot).toBeUndefined()
+  })
+
+  // Unit 34D: the delete body carries the snapshot (vector plus delete set),
+  // so the hub also sees a remote change that only removed text.
+  it("sends the snapshot of the local state with the vector, and keeps both across a restart", async () => {
+    const storage = createStorage()
+    const first = setup([], {}, storage)
+    first.setOnline(false)
+    const doc = new Y.Doc()
+    doc.getText("body").insert(0, "one two")
+    doc.getText("body").delete(0, 4)
+    const state = Y.encodeStateAsUpdate(doc)
+    first.queue.add("room-a", META, state)
+    const second = setup([], {}, storage)
+    await second.queue.flush()
+    const body = second.sent[0]?.body
+    expect(body?.seenSnapshot).toBe(seenSnapshotOf(state))
+    expect(body?.seenStateVector).toBe(seenStateVectorOf(state))
+  })
+
+  it("strips the vector and the snapshot from a drop after an undo", async () => {
+    const world = setup([])
+    world.queue.add("room-a", META, stateWithText("undone"))
+    world.queue.discard("room-a", "room-new")
+    await world.queue.flush()
+    expect(world.sent[0]?.body.seenSnapshot).toBeUndefined()
+    expect(world.sent[0]?.body.seenStateVector).toBeUndefined()
+  })
+
+  // Unit 34D: the color tag goes with the delete, so a restore from the hub
+  // Trash gives it back. A kept delete gives it back to the index too.
+  it("keeps the color tag of a delete across a restart, and in a kept delete", async () => {
+    const storage = createStorage()
+    const first = setup([], {}, storage)
+    first.setOnline(false)
+    first.queue.add("room-a", { ...META, colorTag: "red" }, null)
+    const second = setup([{ status: 409 }], {}, storage)
+    expect(second.queue.entries()[0]?.body.colorTag).toBe("red")
+    await second.queue.flush()
+    expect(second.sent[0]?.body.colorTag).toBe("red")
+    expect(summaryOfQueuedDelete(second.kept[0] as QueuedHubDelete).colorTag).toBe("red")
+  })
+
+  it("drops an unknown color tag of a stored entry", () => {
+    const storage = createStorage()
+    storage.setItem(`${HUB_DELETE_KEY_PREFIX}room-a`, JSON.stringify({ room: "room-a", released: true, queuedAt: 1, body: { ...META, colorTag: "teal" } }))
+    const world = setup([], {}, storage)
+    const [entry] = world.queue.entries()
+    expect(entry?.room).toBe("room-a")
+    expect(entry?.body.colorTag).toBeUndefined()
+  })
+})
+
+describe("seenSnapshotOf", () => {
+  it("gives the base64 snapshot of a state with its delete set, and null for no state or an empty state", () => {
+    const doc = new Y.Doc()
+    doc.getText("body").insert(0, "abc")
+    doc.getText("body").delete(0, 1)
+    const state = Y.encodeStateAsUpdate(doc)
+    const text = seenSnapshotOf(state)
+    expect(text).not.toBeNull()
+    const bytes = Uint8Array.from(atob(text ?? ""), (character) => character.charCodeAt(0))
+    expect(Y.equalSnapshots(Y.decodeSnapshot(bytes), Y.snapshot(doc))).toBe(true)
+    expect(seenSnapshotOf(null)).toBeNull()
+    expect(seenSnapshotOf(new Uint8Array())).toBeNull()
+    expect(seenSnapshotOf(Y.encodeStateAsUpdate(new Y.Doc()))).toBeNull()
+  })
+
+  it("gives null for a snapshot above the size cap, so the hub keeps the vector rule", () => {
+    expect(seenSnapshotOf(stateWithText("long text"), 4)).toBeNull()
   })
 })

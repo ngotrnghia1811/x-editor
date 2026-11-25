@@ -13,6 +13,9 @@
 // - A second open of the same file opens the same entry, with no duplicate.
 // - A drag into a group makes a synced document that keeps the two-way link.
 // - A file over 2 MB or not UTF-8 is refused with the old message.
+// - Unit 34D: the first save keeps one exact copy of the original file in
+//   `opened-backup` of the user data, a later save adds none, and Settings,
+//   Folder names the folder with Show in Finder.
 //
 // Safety rules of this script:
 // - This script writes files OUTSIDE the sync folder, so every file lives in a
@@ -418,6 +421,22 @@ async function main() {
       `file after 0.7 s has the text=${early.includes("Typed in x-editor.")}, saved after ${savedAfterMs} ms, file ${JSON.stringify(savedText)}, temp files ${JSON.stringify(tempLeft)}`,
     )
 
+    // ---- Unit 34D: the first save keeps a backup of the original -------
+    // The original bytes of Alpha Note.md, as the row "Open a .md file" wrote them.
+    const alphaOriginal = Buffer.from("# Alpha Note\n\nFirst line.\n", "utf8")
+    const backupDir = path.join(profileA, "opened-backup")
+    const backupFacts = async () => {
+      const names = (await readdir(backupDir).catch(() => [])).filter((name) => name.endsWith("-Alpha Note.md"))
+      const bytes = names.length === 1 ? await readFile(path.join(backupDir, names[0])).catch(() => null) : null
+      return { names, same: bytes !== null && bytes.equals(alphaOriginal) }
+    }
+    const firstBackup = await backupFacts()
+    add(
+      "Unit 34D backup: before the first save, the folder opened-backup of the user data gets one exact copy of the original file",
+      firstBackup.names.length === 1 && firstBackup.names[0].endsWith("-Alpha Note.md") && firstBackup.same,
+      `after the first save ${JSON.stringify(firstBackup)}, folder ${backupDir}`,
+    )
+
     // ---- Quit and start: the list and the text stay --------------------
     await app.close().catch(() => {})
     app = null
@@ -560,6 +579,38 @@ async function main() {
       "Second open: the same file opened again opens the same entry, with no duplicate row and no document",
       secondRun.code === 0 && alphaCurrent === true && rowsAfterSecond === rowsBeforeSecond && (await openedRow(page, "Alpha Note.md").count()) === 1 && docsAfterSecond.length === docsBeforeSecond.length,
       `second app exit ${secondRun.code}, Opened rows ${rowsBeforeSecond} -> ${rowsAfterSecond}, Alpha rows ${await openedRow(page, "Alpha Note.md").count()}, current=${alphaCurrent}, documents ${docsBeforeSecond.length} -> ${docsAfterSecond.length}`,
+    )
+
+    // ---- Unit 34D: a later save adds no backup, and Settings names the folder
+    await typeAtEnd(page, " Second save.")
+    const secondSaved = await waitUntil(async () => ((await readText(alphaFile))?.includes("Second save.") ? true : null), 10000)
+    const afterSecond = await backupFacts()
+    // WHY the real path: on macOS the temp folder /var is a link to
+    // /private/var, and Electron gives the user data folder as a real path.
+    const backupDirReal = path.join(await realpath(profileA), "opened-backup")
+    await page.keyboard.press(`${process.platform === "darwin" ? "Meta" : "Control"}+,`)
+    await page.locator(".x-settings-backdrop").waitFor({ state: "visible", timeout: 5000 })
+    await page.locator("#x-settings-nav-folder").click()
+    const folderPanel = page.locator(".x-settings-panel[data-section='folder']")
+    await folderPanel.waitFor({ state: "visible", timeout: 5000 })
+    const backupPath = await waitUntil(async () => {
+      const text = await folderPanel.locator(".x-settings-folder-backup-path").textContent()
+      return text !== null && text.startsWith("/") ? text : null
+    }, 5000)
+    const backupButton = folderPanel.locator(".x-settings-folder-backup-reveal")
+    const backupLabel = await backupButton.textContent()
+    await backupButton.scrollIntoViewIfNeeded()
+    await shot(page, "backup-line.png")
+    await backupButton.click()
+    const backupRevealed = await waitUntil(async () => {
+      const list = await app.evaluate(() => globalThis.__xEditorFolderReveals ?? [])
+      return list.some((entry) => entry.kind === "folder" && entry.path === backupDirReal) ? list : null
+    }, 8000)
+    await page.locator(".x-settings-close").click()
+    add(
+      "Unit 34D backup: a later save of the same file adds no copy and keeps the first one, and Settings, Folder names the backup folder with Show in Finder",
+      secondSaved === true && afterSecond.names.length === 1 && afterSecond.same && backupPath === backupDirReal && backupLabel === REVEAL_LABEL && backupRevealed !== null,
+      `second save in the file=${secondSaved === true}, Alpha copies ${JSON.stringify(afterSecond)}, Settings path ${JSON.stringify(backupPath)}, button ${JSON.stringify(backupLabel)}, recorded ${JSON.stringify(backupRevealed)}`,
     )
 
     // ---- Refused files -------------------------------------------------
