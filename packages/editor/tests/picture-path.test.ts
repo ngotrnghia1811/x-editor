@@ -1,5 +1,12 @@
-import { describe, expect, it } from "vitest"
-import { groupFolderNameOf, isPictureKey, pictureKeyToUrlPath, resolvePictureSrc } from "../src/images/picture-path"
+import { describe, expect, it, vi } from "vitest"
+import {
+  groupFolderNameOf,
+  isPictureKey,
+  pickPictureKey,
+  pictureKeyToUrlPath,
+  resolvePictureCandidates,
+  resolvePictureSrc,
+} from "../src/images/picture-path"
 
 // Unit 35C (Q-A 19.5): the pure rules for a picture path in a document.
 
@@ -129,6 +136,126 @@ describe("resolvePictureSrc", () => {
     }
     expect(resolvePictureSrc("a/fig.bmp", "")).toBe(null)
     expect(resolvePictureSrc("a/fig.tiff", "")).toBe(null)
+  })
+})
+
+// Unit 35D (Q-A 21.2, 22.2): the root fallback. A path is read from the folder
+// of the .md file first and from the top of the sync folder second.
+describe("resolvePictureCandidates", () => {
+  const keys = (...list: string[]): { kind: "picture"; keys: string[] } => ({ kind: "picture", keys: list })
+
+  it("gives one key for a document at the top", () => {
+    expect(resolvePictureCandidates("blog-figures/fig.png", "")).toEqual(keys("blog-figures/fig.png"))
+    expect(resolvePictureCandidates("fig.png", "")).toEqual(keys("fig.png"))
+  })
+
+  it("gives the key next to the document first and the key from the top second", () => {
+    // The real case: BLOGPOST/BlogPost-OComp.md holds blog-figures/<name>.png.
+    expect(resolvePictureCandidates("blog-figures/OComp-1.png", "BLOGPOST")).toEqual(
+      keys("BLOGPOST/blog-figures/OComp-1.png", "blog-figures/OComp-1.png"),
+    )
+    expect(resolvePictureCandidates("fig.png", "Work")).toEqual(keys("Work/fig.png", "fig.png"))
+    expect(resolvePictureCandidates("./a/../fig.png", "Work")).toEqual(keys("Work/fig.png", "fig.png"))
+  })
+
+  it("gives the same two keys for a document that moves from one group to another", () => {
+    expect(resolvePictureCandidates("blog-figures/f.png", "Work")).toEqual(keys("Work/blog-figures/f.png", "blog-figures/f.png"))
+    expect(resolvePictureCandidates("blog-figures/f.png", "Other")).toEqual(keys("Other/blog-figures/f.png", "blog-figures/f.png"))
+  })
+
+  it("keeps the top key when the document moves back to the top", () => {
+    expect(resolvePictureCandidates("blog-figures/f.png", "")).toEqual(keys("blog-figures/f.png"))
+  })
+
+  it("reads the encoded forms of a name the same way for both keys", () => {
+    expect(resolvePictureCandidates("blog-figures/fig%20(ink).png", "Work")).toEqual(
+      keys("Work/blog-figures/fig (ink).png", "blog-figures/fig (ink).png"),
+    )
+  })
+
+  it("gives one key for a path that goes up from the group, with no fallback", () => {
+    expect(resolvePictureCandidates("../blog-figures/fig.png", "Work")).toEqual(keys("blog-figures/fig.png"))
+  })
+
+  it("refuses a path that leaves the sync folder, and gives no fallback key", () => {
+    expect(resolvePictureCandidates("../../fig.png", "Work")).toEqual({ kind: "refused" })
+    expect(resolvePictureCandidates("../fig.png", "")).toEqual({ kind: "refused" })
+    expect(resolvePictureCandidates("a/../../../fig.png", "Work")).toEqual({ kind: "refused" })
+    expect(resolvePictureCandidates("%2e%2e/%2e%2e/fig.png", "Work")).toEqual({ kind: "refused" })
+    // One step up from a group reaches the top. The top is the only key.
+    expect(resolvePictureCandidates("a/../../fig.png", "Work")).toEqual(keys("fig.png"))
+  })
+
+  it("refuses an absolute path, a backslash and an encoded slash, with no fallback key", () => {
+    expect(resolvePictureCandidates("/etc/fig.png", "Work")).toEqual({ kind: "refused" })
+    expect(resolvePictureCandidates("a\\fig.png", "Work")).toEqual({ kind: "refused" })
+    expect(resolvePictureCandidates("a%5Cfig.png", "Work")).toEqual({ kind: "refused" })
+    expect(resolvePictureCandidates("a%2Ffig.png", "Work")).toEqual({ kind: "refused" })
+  })
+
+  it("refuses a hidden part and a name that is no safe key, with no fallback key", () => {
+    expect(resolvePictureCandidates(".git/fig.png", "Work")).toEqual({ kind: "refused" })
+    expect(resolvePictureCandidates("a/.fig.png", "Work")).toEqual({ kind: "refused" })
+    // Eight parts fit at the top, but the group folder makes the first key too long.
+    expect(resolvePictureCandidates(`${"a/".repeat(7)}fig.png`, "")).toEqual(keys(`${"a/".repeat(7)}fig.png`))
+    expect(resolvePictureCandidates(`${"a/".repeat(7)}fig.png`, "Work")).toEqual({ kind: "refused" })
+  })
+
+  it("never turns a path of unit 35A into a fallback key", () => {
+    expect(resolvePictureCandidates("images/photo.png", "Work")).toEqual({ kind: "images", name: "photo.png" })
+    expect(resolvePictureCandidates("../images/photo.png", "Work")).toEqual({ kind: "images", name: "photo.png" })
+    // A deeper path in images/ is a picture of the sync folder, in both places.
+    expect(resolvePictureCandidates("images/sub/photo.png", "Work")).toEqual(keys("Work/images/sub/photo.png", "images/sub/photo.png"))
+  })
+
+  it("gives null for a path that is no local image path", () => {
+    expect(resolvePictureCandidates("https://example.com/a.png", "Work")).toBe(null)
+    expect(resolvePictureCandidates("", "Work")).toBe(null)
+    expect(resolvePictureCandidates("notes/report.pdf", "Work")).toBe(null)
+  })
+
+  it("gives the first key of resolvePictureSrc, so a document at the top reads as before", () => {
+    for (const src of ["blog-figures/a.png", "fig.png", "../x.png", "images/p.png", "a/b/c.png"]) {
+      for (const folder of ["", "Work"]) {
+        const single = resolvePictureSrc(src, folder)
+        const many = resolvePictureCandidates(src, folder)
+        if (single?.kind === "picture" && many?.kind === "picture") expect(many.keys[0]).toBe(single.key)
+        else expect(many).toEqual(single)
+      }
+    }
+  })
+})
+
+describe("pickPictureKey", () => {
+  it("gives null for no key", () => {
+    expect(pickPictureKey([], () => true)).toBe(null)
+  })
+
+  it("gives the only key with no question", () => {
+    const exists = vi.fn(() => undefined)
+    expect(pickPictureKey(["a/f.png"], exists)).toBe("a/f.png")
+    expect(exists).not.toHaveBeenCalled()
+  })
+
+  it("gives the file next to the document when both files exist", () => {
+    expect(pickPictureKey(["Work/f.png", "f.png"], () => true)).toBe("Work/f.png")
+  })
+
+  it("gives the top file when only the top file exists", () => {
+    expect(pickPictureKey(["Work/f.png", "f.png"], (key) => key === "f.png")).toBe("f.png")
+  })
+
+  it("gives the key next to the document when no file exists, so the placeholder names it", () => {
+    expect(pickPictureKey(["Work/f.png", "f.png"], () => false)).toBe("Work/f.png")
+  })
+
+  it("gives null while the first key is not known, and while the second key is not known", () => {
+    expect(pickPictureKey(["Work/f.png", "f.png"], () => undefined)).toBe(null)
+    expect(pickPictureKey(["Work/f.png", "f.png"], (key) => (key === "Work/f.png" ? false : undefined))).toBe(null)
+  })
+
+  it("does not wait for the top file when the file next to the document exists", () => {
+    expect(pickPictureKey(["Work/f.png", "f.png"], (key) => (key === "Work/f.png" ? true : undefined))).toBe("Work/f.png")
   })
 })
 

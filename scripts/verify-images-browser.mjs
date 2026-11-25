@@ -551,6 +551,81 @@ async function main() {
         /^[0-9a-f]{64}$/.test(pictureList.pictures[0].sha256),
       `PUT ${pictureForeignPut.status}, GET ${pictureForeignGet.status}, list ${pictureForeignList.status}, missing ${pictureMissing.status}, escape ${pictureEscape}, list ${JSON.stringify(pictureList)}`,
     )
+    // 11c. Unit 35D (Q-A 21.2, 22.2): the root fallback. A document in a group
+    // shows a picture of the top-level blog-figures/ when no file sits next to
+    // the document. The real case is BLOGPOST/BlogPost-OComp.md with
+    // ![](blog-figures/<name>.png). A file with the same name next to the
+    // document wins, and one that appears later wins at the next poll.
+    const widths = { top: 31, near: 63, nearTop: 47, laterTop: 52, laterGroup: 71 }
+    const putPicture = (key, bytes) => fetch(`${hubHttp}/pictures/${key}`, { method: "PUT", body: bytes })
+    const fallbackPuts = await Promise.all([
+      putPicture("blog-figures/f.png", makePng(widths.top, 20, [220, 30, 30])),
+      putPicture("blog-figures/near.png", makePng(widths.nearTop, 20, [30, 30, 220])),
+      putPicture("Work/blog-figures/near.png", makePng(widths.near, 20, [30, 200, 30])),
+      putPicture("blog-figures/later.png", makePng(widths.laterTop, 20, [200, 200, 30])),
+    ])
+    await runPalette(page, "New group")
+    await page.locator(".x-palette-input").fill("Work")
+    await page.keyboard.press("Enter")
+    await sleep(500)
+    await newDocument(page, "Group Post")
+    const groupMarkdown = ["![f](blog-figures/f.png)", "", "![near](blog-figures/near.png)", "", "![later](blog-figures/later.png)", "", "![up](../../outside.png)", "", "![abs](/etc/leak.png)", ""].join("\n")
+    await setSourceText(page, groupMarkdown)
+    const widthsOf = (found) => found.slice(0, 3).map((entry) => entry.naturalWidth)
+    const atTop = await waitUntil(async () => {
+      const found = await imageFacts(page)
+      return found.length === 5 && JSON.stringify(widthsOf(found)) === JSON.stringify([widths.top, widths.nearTop, widths.laterTop]) ? found : null
+    }, 12000)
+    await runPalette(page, "Move to group: Work")
+    const movedAt = Date.now()
+    const inGroup = await waitUntil(async () => {
+      const found = await imageFacts(page)
+      return found.length === 5 && JSON.stringify(widthsOf(found)) === JSON.stringify([widths.top, widths.near, widths.laterTop]) ? found : null
+    }, 15000)
+    const movedTook = Date.now() - movedAt
+    const groupExport = await captureExport(page)
+    await page.screenshot({ path: path.join(outDir, "browser-group-document-top-picture.png") })
+    add(
+      "Chromium: a document that moves into the group Work keeps showing the top-level f.png (from /pictures/blog-figures/f.png) within 6 s, near.png shows the file of Work/blog-figures/ because it sits next to the document, and the Markdown keeps every path as typed",
+      fallbackPuts.every((response) => response.status === 201) &&
+        atTop !== null &&
+        inGroup !== null &&
+        movedTook <= 6000 &&
+        inGroup[0].srcAttr.split("?")[0] === `${hubHttp}/pictures/blog-figures/f.png` &&
+        inGroup[1].srcAttr.split("?")[0] === `${hubHttp}/pictures/Work/blog-figures/near.png` &&
+        inGroup[2].srcAttr.split("?")[0] === `${hubHttp}/pictures/blog-figures/later.png` &&
+        groupExport.includes("![f](blog-figures/f.png)") &&
+        groupExport.includes("![near](blog-figures/near.png)") &&
+        groupExport.includes("![later](blog-figures/later.png)"),
+      `PUT ${JSON.stringify(fallbackPuts.map((response) => response.status))}, at the top ${JSON.stringify(atTop?.map((entry) => [entry.naturalWidth, entry.srcAttr]))}, in the group after ${movedTook} ms ${JSON.stringify(inGroup?.map((entry) => [entry.naturalWidth, entry.srcAttr]))}, export ${JSON.stringify(groupExport)}`,
+    )
+    // A file that appears next to the document later wins at the next poll.
+    const laterAt = Date.now()
+    const putLaterGroup = await putPicture("Work/blog-figures/later.png", makePng(widths.laterGroup, 20, [30, 200, 200]))
+    const laterWins = await waitUntil(async () => {
+      const found = await imageFacts(page)
+      return found.length === 5 && found[2].naturalWidth === widths.laterGroup ? found : null
+    }, 15000)
+    const laterTook = Date.now() - laterAt
+    const brokenAfterMove = await page.evaluate(() =>
+      Array.from(document.querySelectorAll("#editor-root .x-image")).map((box) => ({ broken: box.classList.contains("x-image-broken"), alt: box.querySelector(".x-image-picture")?.getAttribute("alt") ?? "" })),
+    )
+    add(
+      "Chromium: a file that appears next to the document later wins within 8 s (later.png 52 px -> 71 px), the top files stay, and ../../outside.png and /etc/leak.png in the group stay refused with the broken state",
+      putLaterGroup.status === 201 &&
+        laterWins !== null &&
+        laterTook <= 8000 &&
+        laterWins[0].naturalWidth === widths.top &&
+        laterWins[1].naturalWidth === widths.near &&
+        laterWins[3].srcAttr === `${hubHttp}/pictures/refused` &&
+        laterWins[4].srcAttr === `${hubHttp}/pictures/refused` &&
+        brokenAfterMove.length === 5 &&
+        brokenAfterMove[3].broken &&
+        brokenAfterMove[4].broken &&
+        !brokenAfterMove[0].broken &&
+        !brokenAfterMove[2].broken,
+      `PUT ${putLaterGroup.status}, shown after ${laterTook} ms ${JSON.stringify(laterWins?.map((entry) => [entry.naturalWidth, entry.srcAttr]))}, boxes ${JSON.stringify(brokenAfterMove)}`,
+    )
     // WHY the split: the refused path asks the hub for /pictures/refused, and
     // the 404 of that image is the one console error that this unit expects.
     const knownPictureErrors = consoleErrors.slice(errorsBeforePictures).filter((text) => text.includes("404"))

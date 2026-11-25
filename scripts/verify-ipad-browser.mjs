@@ -41,6 +41,11 @@
 // from `/pictures/<path>` of the TLS listener. A path that leaves the top
 // shows the broken state.
 //
+// Unit 35D: one row checks the root fallback. A document that moves into the
+// group BLOGPOST keeps showing the pictures of the top-level `blog-figures/`
+// from the hub, a file with the same name next to the document wins, and a
+// path that leaves the top stays refused.
+//
 // Usage: node scripts/verify-ipad-browser.mjs [--skip-build] [--headed] [--out <dir>]
 // With --out, the check saves one screenshot of the long press menu there.
 // Prints one line per check and a RESULT line. Exit code 1 on a failure.
@@ -711,6 +716,123 @@ async function main() {
         `PUT ${putFig.status} and ${putInk.status}, pictures ${JSON.stringify(seen)}, picture requests ${JSON.stringify(pictureRequests)}, source ${JSON.stringify(sourceNow)}`,
       )
       await pictureContext.close()
+    }
+
+    // Unit 35D (Q-A 21.2, 22.2): the root fallback on the iPad page. The real
+    // case is BLOGPOST/BlogPost-OComp.md with `![](blog-figures/<name>.png)`
+    // and the files in the top-level blog-figures/. The page has no folder, so
+    // it asks the hub list. A document that moves into the group BLOGPOST
+    // keeps its picture from the top within one poll (5 s, 6 s with slack).
+    // A file with the same name next to the document wins. `../../outside.png`
+    // stays refused. The Markdown keeps every path as typed.
+    {
+      const hubHttp = `http://127.0.0.1:${hubPort}`
+      const pngWidth = (bytes) => bytes.readUInt32BE(16)
+      const topBytes = await readFile(path.join(REPO_ROOT, "packages/editor/public/icons/icon-512.png"))
+      const nearTopBytes = await readFile(path.join(REPO_ROOT, "packages/editor/public/icons/icon-192.png"))
+      const nearGroupBytes = await readFile(path.join(REPO_ROOT, "packages/editor/public/icons/apple-touch-icon.png"))
+      const widths = { top: pngWidth(topBytes), nearTop: pngWidth(nearTopBytes), nearGroup: pngWidth(nearGroupBytes) }
+      const puts = await Promise.all([
+        fetch(`${hubHttp}/pictures/blog-figures/top35d.png`, { method: "PUT", body: topBytes }),
+        fetch(`${hubHttp}/pictures/blog-figures/near35d.png`, { method: "PUT", body: nearTopBytes }),
+        fetch(`${hubHttp}/pictures/BLOGPOST/blog-figures/near35d.png`, { method: "PUT", body: nearGroupBytes }),
+      ])
+      const groupContext = await browser.newContext({ ...devices[DEVICE], ignoreHTTPSErrors: true })
+      const groupPage = await groupContext.newPage()
+      const groupRequests = []
+      groupPage.on("request", (request) => {
+        if (new URL(request.url()).pathname.startsWith("/pictures")) groupRequests.push(new URL(request.url()).pathname)
+      })
+      await groupPage.goto(`${origin}/`, { timeout: TIMEOUT_MS })
+      await groupPage.waitForSelector(".milkdown .ProseMirror", { timeout: TIMEOUT_MS })
+      await groupPage.waitForFunction(() => document.querySelector(".x-connection-label")?.textContent === "Synced", undefined, { timeout: TIMEOUT_MS })
+      // A tap on the "Search and commands" row, the way that works on an iPad.
+      const tapPalette = async (text) => {
+        await groupPage.locator(".x-sidebar-palette-row").tap()
+        await groupPage.locator(".x-palette-backdrop:not([hidden])").waitFor({ timeout: 5000 })
+        await groupPage.locator(".x-palette-input").fill(text)
+        await groupPage.locator(".x-palette-option").first().tap()
+      }
+      await tapPalette("New group")
+      await groupPage.locator(".x-palette-input").fill("BLOGPOST")
+      await groupPage.keyboard.press("Enter")
+      await sleep(500)
+      const beforeRoom = await groupPage.evaluate(() => new URL(location.href).searchParams.get("room"))
+      await groupPage.getByRole("button", { name: "New document", exact: true }).click()
+      await groupPage.waitForFunction((previous) => new URL(location.href).searchParams.get("room") !== previous, beforeRoom, { timeout: TIMEOUT_MS })
+      await groupPage.locator(".milkdown .ProseMirror").first().waitFor({ timeout: TIMEOUT_MS })
+      await groupPage.locator(".x-title-input").fill("Blog Post")
+      await groupPage.locator(".x-title-input").press("Enter")
+      const groupMarkdown = ["![top](blog-figures/top35d.png)", "", "![near](blog-figures/near35d.png)", "", "![up](../../outside.png)", ""].join("\n")
+      await groupPage.locator('.x-view-switch-option[data-mode="source"]').click()
+      await groupPage.locator(".x-source .cm-content").waitFor({ state: "visible", timeout: 5000 })
+      await groupPage.evaluate((next) => {
+        const content = document.querySelector(".x-source .cm-content")
+        const view = content?.cmTile?.root?.view ?? content?.cmView?.rootView?.view ?? null
+        if (!view) throw new Error("no CodeMirror view")
+        view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: next } })
+      }, groupMarkdown)
+      await sleep(1500)
+      await groupPage.locator('.x-view-switch-option[data-mode="editor"]').click()
+      await groupPage.locator(".milkdown .ProseMirror").first().waitFor({ state: "visible", timeout: 5000 })
+      const groupFacts = () =>
+        groupPage.evaluate(() =>
+          Array.from(document.querySelectorAll(".milkdown .x-image")).map((element) => {
+            const picture = element.querySelector(".x-image-picture")
+            return { srcAttr: picture?.getAttribute("src") ?? "", naturalWidth: picture?.naturalWidth ?? 0, broken: element.classList.contains("x-image-broken") }
+          }),
+        )
+      // At the top the first two paths resolve from the top, so the near file
+      // of the group does not count yet.
+      // WHY the variables: `waitUntil` of this script returns true or false only.
+      let atTop = null
+      await waitUntil(async () => {
+        const found = await groupFacts()
+        atTop = found.length === 3 && found[0].naturalWidth === widths.top && found[1].naturalWidth === widths.nearTop ? found : null
+        return atTop !== null
+      }, 20000)
+      await tapPalette("Move to group: BLOGPOST")
+      const movedAt = Date.now()
+      let inGroup = null
+      await waitUntil(async () => {
+        const found = await groupFacts()
+        inGroup = found.length === 3 && found[0].naturalWidth === widths.top && found[1].naturalWidth === widths.nearGroup ? found : null
+        return inGroup !== null
+      }, 20000)
+      const movedTook = Date.now() - movedAt
+      const shotAt = process.argv.indexOf("--out")
+      if (shotAt >= 0 && process.argv[shotAt + 1]) await groupPage.screenshot({ path: path.join(path.resolve(process.argv[shotAt + 1]), "ipad-group-document-top-picture.png") })
+      const finalFacts = await groupFacts()
+      const groupSource = await groupPage.evaluate(async () => {
+        document.querySelector('.x-view-switch-option[data-mode="source"]')?.click()
+        await new Promise((resolve) => setTimeout(resolve, 600))
+        const content = document.querySelector(".x-source .cm-content")
+        const view = content?.cmTile?.root?.view ?? content?.cmView?.rootView?.view ?? null
+        const text = view ? view.state.doc.toString() : ""
+        document.querySelector('.x-view-switch-option[data-mode="editor"]')?.click()
+        return text
+      })
+      add(
+        "Unit 35D: on the iPad page a document that moves into the group BLOGPOST keeps showing the top-level `blog-figures/top35d.png` within 6 s, `near35d.png` shows the file of BLOGPOST/blog-figures/ that sits next to the document, `../../outside.png` stays refused, and the Markdown keeps every path",
+        puts.every((response) => response.status === 201) &&
+          atTop !== null &&
+          inGroup !== null &&
+          movedTook <= 6000 &&
+          inGroup[0].srcAttr.split("?")[0] === `${origin}/pictures/blog-figures/top35d.png` &&
+          inGroup[1].srcAttr.split("?")[0] === `${origin}/pictures/BLOGPOST/blog-figures/near35d.png` &&
+          inGroup[1].naturalWidth !== atTop[1].naturalWidth &&
+          finalFacts.length === 3 &&
+          finalFacts[2].broken &&
+          finalFacts[2].srcAttr === `${origin}/pictures/refused` &&
+          !finalFacts[0].broken &&
+          !finalFacts[1].broken &&
+          !groupRequests.some((requested) => requested.includes("outside")) &&
+          groupSource.includes("![top](blog-figures/top35d.png)") &&
+          groupSource.includes("![near](blog-figures/near35d.png)") &&
+          groupSource.includes("![up](../../outside.png)"),
+        `PUT ${JSON.stringify(puts.map((response) => response.status))}, widths ${JSON.stringify(widths)}, at the top ${JSON.stringify(atTop?.map((entry) => [entry.naturalWidth, entry.srcAttr]))}, in the group after ${movedTook} ms ${JSON.stringify(inGroup?.map((entry) => [entry.naturalWidth, entry.srcAttr]))}, final ${JSON.stringify(finalFacts)}, source ${JSON.stringify(groupSource)}`,
+      )
+      await groupContext.close()
     }
 
     const errorsBeforeStop = [...consoleErrors]

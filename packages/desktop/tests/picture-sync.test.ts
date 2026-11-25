@@ -1,3 +1,4 @@
+import { createServer } from "node:http"
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
@@ -378,5 +379,115 @@ describe("PictureSync", () => {
     await a.sync.hubPass()
     expect(await hubHash(KEY)).toBe(null)
     expect(a.sync.skips()).toEqual([])
+  })
+
+  // Unit 35D (Q-A 21.2, 22.2): the root fallback. A document in a group asks
+  // for two keys for one picture, the key next to the document and the key from
+  // the top. The real case is BLOGPOST/BlogPost-OComp.md with blog-figures/x.png.
+  describe("root fallback", () => {
+    const TOP = "blog-figures/f.png"
+    const NEAR = "BLOGPOST/blog-figures/f.png"
+
+    it("answers the keys that have a file on this Mac", async () => {
+      await writeFile(path.join(rootA, TOP), PNG)
+      const a = mac(rootA)
+      expect(await a.sync.setReferences([NEAR, TOP])).toEqual([TOP])
+      expect(await a.sync.setReferences([TOP, NEAR, TOP])).toEqual([TOP])
+      expect(await a.sync.setReferences([])).toEqual([])
+    })
+
+    it("answers no key when no file exists, and makes no file and no folder", async () => {
+      const a = mac(rootA)
+      expect(await a.sync.setReferences([NEAR, TOP])).toEqual([])
+      await expect(readdir(path.join(rootA, "BLOGPOST"))).rejects.toThrow()
+      expect(await readdir(path.join(rootA, "blog-figures"))).toEqual([])
+    })
+
+    it("sends the top file to the hub and sends nothing for the other path", async () => {
+      await writeFile(path.join(rootA, TOP), PNG)
+      const a = mac(rootA)
+      await a.sync.setReferences([NEAR, TOP])
+      later()
+      await a.sync.hubPass()
+      expect(await hubHash(TOP)).toBe(hashBytes(PNG))
+      expect(await hubHash(NEAR)).toBe(null)
+      expect([...((await listHubPictures(origin)) ?? new Map()).keys()]).toEqual([TOP])
+      expect(a.sync.skips()).toEqual([])
+    })
+
+    it("gives a second Mac with no file the hub copy at the top path and never makes the group folder", async () => {
+      await writeFile(path.join(rootA, TOP), PNG)
+      const a = mac(rootA)
+      await a.sync.setReferences([NEAR, TOP])
+      later()
+      await a.sync.hubPass()
+      const b = mac(rootB)
+      expect(await b.sync.setReferences([NEAR, TOP])).toEqual([TOP])
+      expect((await readFile(path.join(rootB, TOP))).equals(PNG)).toBe(true)
+      await expect(readdir(path.join(rootB, "BLOGPOST"))).rejects.toThrow()
+      // The page of Mac B learns about the new top file, and only about it.
+      expect(b.versions.map((entry) => entry.key)).toEqual([TOP])
+    })
+
+    it("keeps the file next to the document apart from a top file with the same name", async () => {
+      await mkdir(path.join(rootA, "BLOGPOST", "blog-figures"), { recursive: true })
+      await writeFile(path.join(rootA, TOP), PNG)
+      await writeFile(path.join(rootA, NEAR), PNG_V2)
+      const a = mac(rootA)
+      expect(await a.sync.setReferences([NEAR, TOP])).toEqual([NEAR, TOP])
+      later()
+      await a.sync.hubPass()
+      expect(await hubHash(TOP)).toBe(hashBytes(PNG))
+      expect(await hubHash(NEAR)).toBe(hashBytes(PNG_V2))
+    })
+
+    it("tells the page when the file next to the document appears later, and when it goes", async () => {
+      await writeFile(path.join(rootA, TOP), PNG)
+      const a = mac(rootA)
+      await a.sync.setReferences([NEAR, TOP])
+      expect(a.versions).toEqual([])
+      await mkdir(path.join(rootA, "BLOGPOST", "blog-figures"), { recursive: true })
+      await writeFile(path.join(rootA, NEAR), PNG_V2)
+      await a.sync.localPass()
+      expect(a.versions.map((entry) => entry.key)).toEqual([NEAR])
+      expect(a.versions[0]?.version).not.toBe("")
+      await rm(path.join(rootA, NEAR))
+      await a.sync.localPass()
+      expect(a.versions[1]).toEqual({ key: NEAR, version: "" })
+    })
+
+    it("follows a document that moves to another group, with the same top file", async () => {
+      await writeFile(path.join(rootA, TOP), PNG)
+      const a = mac(rootA)
+      expect(await a.sync.setReferences([NEAR, TOP])).toEqual([TOP])
+      expect(await a.sync.setReferences(["Other/blog-figures/f.png", TOP])).toEqual([TOP])
+      expect(await a.sync.setReferences([TOP])).toEqual([TOP])
+      expect(a.versions).toEqual([])
+    })
+
+    it("answers after the wait cap when the hub does not answer, with the files of this Mac", async () => {
+      const silent = createServer(() => undefined)
+      await new Promise<void>((resolve) => silent.listen(0, "127.0.0.1", resolve))
+      try {
+        const address = silent.address()
+        const port = typeof address === "object" && address !== null ? address.port : 0
+        await writeFile(path.join(rootA, TOP), PNG)
+        const sync = new PictureSync({
+          rootOf: () => rootA,
+          records: new PictureRecords(null),
+          onVersion: () => undefined,
+          onSkipsChanged: () => undefined,
+          now: () => clock,
+          presentWaitMs: 150,
+        })
+        sync.setHubOrigin(`http://127.0.0.1:${port}`)
+        const started = Date.now()
+        expect(await sync.setReferences([NEAR, TOP])).toEqual([TOP])
+        expect(Date.now() - started).toBeLessThan(3_000)
+      } finally {
+        silent.closeAllConnections()
+        await new Promise<void>((resolve) => silent.close(() => resolve()))
+      }
+    })
   })
 })

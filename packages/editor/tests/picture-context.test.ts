@@ -4,11 +4,16 @@ import { PENDING_PICTURE_URL, PictureContext, type PictureBridge } from "../src/
 // Unit 35C (Q-A 19.5): what the page knows about the pictures that its open
 // documents show. Fake timers, a fake desktop bridge, and a fake hub list.
 
+// Unit 35D: the app answers a set-references call with the keys that have a
+// file on this Mac. `present` null means every key has a file. `answer` can
+// replace the whole answer, for example with a rejection or with `true`.
 interface FakeBridge extends PictureBridge {
   sent: string[][]
   folders: Map<string, string | null>
   emit: (change: unknown) => void
   questions: string[]
+  present: Set<string> | null
+  answer: ((keys: string[]) => Promise<unknown>) | null
 }
 
 function fakeBridge(): FakeBridge {
@@ -17,10 +22,13 @@ function fakeBridge(): FakeBridge {
     sent: [],
     folders: new Map(),
     questions: [],
+    present: null,
+    answer: null,
     emit: (change) => listener(change),
     setPictureReferences: (keys) => {
       bridge.sent.push([...keys])
-      return Promise.resolve(true)
+      if (bridge.answer !== null) return bridge.answer(keys)
+      return Promise.resolve(bridge.present === null ? [...keys] : keys.filter((key) => bridge.present?.has(key) === true))
     },
     documentFolder: (id) => {
       bridge.questions.push(id)
@@ -77,8 +85,10 @@ describe("PictureContext on the desktop app", () => {
 
   it("resolves a path against the group folder that the desktop app gave", async () => {
     context.display("../blog-figures/fig (ink).png", "doc-work")
-    await settle(10)
+    context.track("doc-work", "fig.png")
+    await settle()
     expect(context.display("../blog-figures/fig (ink).png", "doc-work")).toBe("x-editor-image://picture/blog-figures/fig%20(ink).png")
+    // Both paths of fig.png have a file, so the path next to the document wins.
     expect(context.display("fig.png", "doc-work")).toBe("x-editor-image://picture/Work/fig.png")
   })
 
@@ -180,8 +190,125 @@ describe("PictureContext on the desktop app", () => {
     await settle(5_100)
     expect(views).toHaveBeenCalled()
     expect(context.display("fig.png", "doc-top")).toBe("x-editor-image://picture/Work/fig.png")
-    // The paths go to the app again with the new folder.
-    expect(bridge.sent[bridge.sent.length - 1]).toEqual(["Work/fig.png"])
+    // The paths go to the app again with the new folder, both candidates.
+    expect(bridge.sent[bridge.sent.length - 1]).toEqual(["Work/fig.png", "fig.png"])
+  })
+
+  // Unit 35D (Q-A 22.2): the root fallback.
+  describe("root fallback", () => {
+    const TOP = "blog-figures/f.png"
+    const NEAR = "Work/blog-figures/f.png"
+    const NEAR_URL = "x-editor-image://picture/Work/blog-figures/f.png"
+    const TOP_URL = "x-editor-image://picture/blog-figures/f.png"
+
+    it("sends both paths of a picture in a group folder, the one next to the document first", async () => {
+      context.track("doc-work", TOP)
+      await settle()
+      expect(bridge.sent).toEqual([[NEAR, TOP]])
+    })
+
+    it("sends one path for a document at the top and for a path that goes up from the group", async () => {
+      context.track("doc-top", TOP)
+      context.track("doc-work", "../blog-figures/g.png")
+      await settle()
+      expect(bridge.sent).toEqual([["blog-figures/f.png", "blog-figures/g.png"]])
+    })
+
+    it("shows a blank picture until the app tells which file exists", async () => {
+      bridge.present = new Set([TOP])
+      expect(context.display(TOP, "doc-work")).toBe(PENDING_PICTURE_URL)
+      context.track("doc-work", TOP)
+      await settle(10)
+      // The folder is known, the answer of the app is not.
+      expect(context.display(TOP, "doc-work")).toBe(PENDING_PICTURE_URL)
+      await settle()
+      expect(context.display(TOP, "doc-work")).toBe(TOP_URL)
+    })
+
+    it("shows the top file when only the top file exists", async () => {
+      bridge.present = new Set([TOP])
+      context.track("doc-work", TOP)
+      await settle()
+      expect(context.display(TOP, "doc-work")).toBe(TOP_URL)
+    })
+
+    it("shows the file next to the document when both files exist", async () => {
+      bridge.present = new Set([TOP, NEAR])
+      context.track("doc-work", TOP)
+      await settle()
+      expect(context.display(TOP, "doc-work")).toBe(NEAR_URL)
+    })
+
+    it("shows the path next to the document when no file exists, so the placeholder names it", async () => {
+      bridge.present = new Set()
+      context.track("doc-work", TOP)
+      await settle()
+      expect(context.display(TOP, "doc-work")).toBe(NEAR_URL)
+    })
+
+    it("gives the file next to the document the win when it appears later", async () => {
+      bridge.present = new Set([TOP])
+      context.track("doc-work", TOP)
+      await settle()
+      const views = vi.fn()
+      context.subscribe(views)
+      expect(context.display(TOP, "doc-work")).toBe(TOP_URL)
+      bridge.emit({ key: NEAR, version: "10-1732450000123" })
+      expect(views).toHaveBeenCalledTimes(1)
+      expect(context.display(TOP, "doc-work")).toBe(`${NEAR_URL}?v=10-1732450000123`)
+      // The file goes away again, the top file shows again.
+      bridge.emit({ key: NEAR, version: "" })
+      expect(context.display(TOP, "doc-work")).toBe(TOP_URL)
+    })
+
+    it("shows the path next to the document when the app answers with something else or fails", async () => {
+      bridge.answer = () => Promise.resolve(true)
+      context.track("doc-work", TOP)
+      await settle()
+      expect(context.display(TOP, "doc-work")).toBe(NEAR_URL)
+      bridge.answer = () => Promise.reject(new Error("closed"))
+      bridge.folders.set("doc-work2", "Work")
+      context.track("doc-work2", "blog-figures/h.png")
+      await settle()
+      expect(context.display("blog-figures/h.png", "doc-work2")).toBe("x-editor-image://picture/Work/blog-figures/h.png")
+    })
+
+    it("ignores the answer for a path that no view shows any more", async () => {
+      let finish: (value: unknown) => void = () => undefined
+      bridge.answer = () => new Promise((resolve) => { finish = resolve })
+      const release = context.track("doc-work", TOP)
+      await settle()
+      release()
+      await settle()
+      finish([TOP])
+      await settle()
+      bridge.answer = null
+      context.track("doc-work", TOP)
+      bridge.present = new Set([TOP])
+      expect(context.display(TOP, "doc-work")).toBe(PENDING_PICTURE_URL)
+    })
+
+    it("moves a picture from the top to a group, and back, with no new text", async () => {
+      bridge.present = new Set([TOP])
+      context.track("doc-top", TOP)
+      await settle()
+      expect(context.display(TOP, "doc-top")).toBe(TOP_URL)
+      bridge.folders.set("doc-top", "Work")
+      await settle(5_100)
+      expect(context.display(TOP, "doc-top")).toBe(TOP_URL)
+      bridge.folders.set("doc-top", "")
+      await settle(5_100)
+      expect(context.display(TOP, "doc-top")).toBe(TOP_URL)
+      expect(bridge.sent[bridge.sent.length - 1]).toEqual([TOP])
+    })
+
+    it("never lets a path that goes above the sync folder fall back", async () => {
+      context.track("doc-work", "../../f.png")
+      context.track("doc-top", "../f.png")
+      await settle()
+      expect(bridge.sent).toEqual([])
+      expect(context.display("../../f.png", "doc-work")).toBe("x-editor-image://picture/refused")
+    })
   })
 })
 
@@ -209,10 +336,13 @@ describe("PictureContext in the web app and on the iPad", () => {
     vi.useRealTimers()
   })
 
-  it("loads a picture of a folder from the hub by its path inside the sync folder", () => {
+  it("loads a picture of a folder from the hub by its path inside the sync folder", async () => {
+    list = { pictures: [{ path: "Work/fig.png", sha256: "a".repeat(64), bytes: 10 }] }
+    context.track("doc-work", "fig.png")
+    await vi.advanceTimersByTimeAsync(150)
     expect(context.display("blog-figures/fig (ink).png", "doc-top")).toBe("https://hub.local:17018/pictures/blog-figures/fig%20(ink).png")
     expect(context.display("../blog-figures/fig.png", "doc-work")).toBe("https://hub.local:17018/pictures/blog-figures/fig.png")
-    expect(context.display("fig.png", "doc-work")).toBe("https://hub.local:17018/pictures/Work/fig.png")
+    expect(context.display("fig.png", "doc-work")).toBe(`https://hub.local:17018/pictures/Work/fig.png?v=${"a".repeat(12)}`)
   })
 
   it("gives a refused path an address that the hub answers with 404", () => {
@@ -231,6 +361,7 @@ describe("PictureContext in the web app and on the iPad", () => {
 
   it("shows a blank picture until the document list knows the folder, then gives the new address", async () => {
     folders.delete("doc-late")
+    list = { pictures: [{ path: "Work/fig.png", sha256: "a".repeat(64), bytes: 10 }] }
     expect(context.display("fig.png", "doc-late")).toBe(PENDING_PICTURE_URL)
     context.track("doc-late", "fig.png")
     const views = vi.fn()
@@ -238,7 +369,84 @@ describe("PictureContext in the web app and on the iPad", () => {
     folders.set("doc-late", "Work")
     await vi.advanceTimersByTimeAsync(400)
     expect(views).toHaveBeenCalled()
-    expect(context.display("fig.png", "doc-late")).toBe("https://hub.local:17018/pictures/Work/fig.png")
+    expect(context.display("fig.png", "doc-late")).toBe(`https://hub.local:17018/pictures/Work/fig.png?v=${"a".repeat(12)}`)
+  })
+
+  // Unit 35D (Q-A 22.2): the root fallback. The hub list tells which file exists.
+  describe("root fallback", () => {
+    const TOP = "blog-figures/f.png"
+    const NEAR = "Work/blog-figures/f.png"
+    const hub = "https://hub.local:17018/pictures/"
+    const entry = (path: string, letter: string) => ({ path, sha256: letter.repeat(64), bytes: 10 })
+
+    it("shows the top file of the hub for a document in a group, within one poll", async () => {
+      list = { pictures: [entry(TOP, "a")] }
+      expect(context.display(TOP, "doc-work")).toBe(PENDING_PICTURE_URL)
+      context.track("doc-work", TOP)
+      const views = vi.fn()
+      context.subscribe(views)
+      await vi.advanceTimersByTimeAsync(150)
+      expect(views).toHaveBeenCalledTimes(1)
+      expect(context.display(TOP, "doc-work")).toBe(`${hub}blog-figures/f.png?v=${"a".repeat(12)}`)
+    })
+
+    it("gives the file next to the document the win when the hub has both", async () => {
+      list = { pictures: [entry(TOP, "a"), entry(NEAR, "b")] }
+      context.track("doc-work", TOP)
+      await vi.advanceTimersByTimeAsync(150)
+      expect(context.display(TOP, "doc-work")).toBe(`${hub}Work/blog-figures/f.png?v=${"b".repeat(12)}`)
+    })
+
+    it("gives the file next to the document the win when it appears later", async () => {
+      list = { pictures: [entry(TOP, "a")] }
+      context.track("doc-work", TOP)
+      await vi.advanceTimersByTimeAsync(150)
+      const views = vi.fn()
+      context.subscribe(views)
+      list = { pictures: [entry(TOP, "a"), entry(NEAR, "b")] }
+      await vi.advanceTimersByTimeAsync(5_100)
+      expect(views).toHaveBeenCalledTimes(1)
+      expect(context.display(TOP, "doc-work")).toBe(`${hub}Work/blog-figures/f.png?v=${"b".repeat(12)}`)
+      // The file next to the document goes away, the top file shows again.
+      list = { pictures: [entry(TOP, "a")] }
+      await vi.advanceTimersByTimeAsync(5_100)
+      expect(context.display(TOP, "doc-work")).toBe(`${hub}blog-figures/f.png?v=${"a".repeat(12)}`)
+    })
+
+    it("shows the path next to the document when the hub has neither file", async () => {
+      context.track("doc-work", TOP)
+      await vi.advanceTimersByTimeAsync(150)
+      expect(context.display(TOP, "doc-work")).toBe(`${hub}Work/blog-figures/f.png`)
+    })
+
+    it("shows the path next to the document when the hub list fails", async () => {
+      const failing = new PictureContext({
+        bridge: () => undefined,
+        hubOrigin: () => origin,
+        folderOfDocument: (id) => folders.get(id) ?? null,
+        fetchList: () => Promise.reject(new Error("offline")),
+      })
+      failing.track("doc-work", TOP)
+      await vi.advanceTimersByTimeAsync(150)
+      expect(failing.display(TOP, "doc-work")).toBe(`${hub}Work/blog-figures/f.png`)
+      failing.dispose()
+    })
+
+    it("follows a document that moves from a group to the top, with the same picture", async () => {
+      list = { pictures: [entry(TOP, "a")] }
+      context.track("doc-work", TOP)
+      await vi.advanceTimersByTimeAsync(150)
+      expect(context.display(TOP, "doc-work")).toContain("/pictures/blog-figures/f.png")
+      folders.set("doc-work", "")
+      await vi.advanceTimersByTimeAsync(400)
+      expect(context.display(TOP, "doc-work")).toBe(`${hub}blog-figures/f.png?v=${"a".repeat(12)}`)
+    })
+
+    it("keeps a path that goes above the sync folder refused", async () => {
+      context.track("doc-work", "../../f.png")
+      await vi.advanceTimersByTimeAsync(150)
+      expect(context.display("../../f.png", "doc-work")).toBe(`${hub}refused`)
+    })
   })
 
   it("gives a changed hub copy a new address through the list", async () => {

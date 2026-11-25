@@ -74,4 +74,12 @@ describe("readPictureReferences", () => {
     expect(readPictureReferences(many)).toBe(null)
     expect(readPictureReferences(many.slice(0, MAX_PICTURE_REFERENCES))).toHaveLength(MAX_PICTURE_REFERENCES)
   })
+
+  // Unit 35D: a document in a group asks for two keys for one picture.
+  it("allows 200 pictures with two keys each, and no more", () => {
+    expect(MAX_PICTURE_REFERENCES).toBe(400)
+    const keys = Array.from({ length: 200 }, (_, index) => [`Work/a/${index}.png`, `a/${index}.png`]).flat()
+    expect(readPictureReferences(keys)).toHaveLength(400)
+    expect(readPictureReferences([...keys, "a/more.png"])).toBe(null)
+  })
 })

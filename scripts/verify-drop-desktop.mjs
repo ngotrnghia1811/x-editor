@@ -14,6 +14,11 @@
 //   file writes the hub copy to the same relative path, a differing file of
 //   the user is never overwritten, and a path that leaves the sync folder
 //   shows only the placeholder.
+// - Unit 35D (Q-A 21.2, 22.2): a document in a group folder, for example
+//   `BLOGPOST/Blog Post.md` with `![g](blog-figures/g.png)`, shows the file
+//   of the top-level blog-figures/ when no file sits next to the document.
+//   The second Mac writes the hub copy at the top path and makes no folder
+//   for the group path.
 //
 // Safety rules of this script:
 // - Each app gets a fresh temporary `--user-data-dir` and a temporary folder
@@ -971,6 +976,66 @@ async function main() {
         factsUserB[4]?.naturalWidth === 64,
       `hub got A copy=${hubUser !== null}, file on B kept=${sameBytes(userOnB, pngUserB)}, hub kept=${sameBytes(hubUserAfter, pngUserA)}, skip ${JSON.stringify(skipOnB)}, Settings lines ${JSON.stringify(settingsLines)}, user picture on B ${factsUserB[4]?.naturalWidth}`,
     )
+
+    // ---- Unit 35D: the root fallback (Q-A 21.2, 22.2) ------------------
+    // The real case: BLOGPOST/Blog Post.md holds ![g](blog-figures/g.png) and
+    // the file is in the top-level blog-figures/. A document in a group shows
+    // the top file when no file sits next to it. Both Macs must write the file
+    // at the same relative path, and no Mac makes BLOGPOST/blog-figures.
+    const pngGroup = makePng(90, 60, [200, 30, 120])
+    const groupDirA = path.join(rootA, "BLOGPOST")
+    const blogText = "![g](blog-figures/g.png)\n"
+    await writeFile(path.join(figDirA, "g.png"), pngGroup)
+    await mkdir(groupDirA, { recursive: true })
+    await writeFile(path.join(groupDirA, "Blog Post.md"), blogText)
+    const blogRowA = pageA.locator(".x-sidebar-item", { has: pageA.locator(".x-sidebar-item-title", { hasText: "Blog Post" }) })
+    const blogId = await waitUntil(async () => ((await blogRowA.count()) > 0 ? await blogRowA.first().getAttribute("data-document-id") : null), 40000)
+    if (blogId !== null) await openDocument(pageA, blogId)
+    let factsBlogA = []
+    await waitUntil(async () => {
+      factsBlogA = await pictureFacts(pageA)
+      return factsBlogA.length === 1 && factsBlogA[0].naturalWidth === 90 ? true : null
+    }, 25000)
+    const blogFileText = await readText(path.join(groupDirA, "Blog Post.md"))
+    const hubBlog = await waitUntil(async () => (sameBytes(await hubPicture("blog-figures/g.png"), pngGroup) ? true : null), 25000)
+    add(
+      "Pictures root fallback: a document in the group folder BLOGPOST with ![g](blog-figures/g.png) shows the top-level blog-figures/g.png, its text stays as typed, the hub gets the top key, and no BLOGPOST/blog-figures folder is made",
+      blogId !== null &&
+        factsBlogA.length === 1 &&
+        factsBlogA[0].naturalWidth === 90 &&
+        factsBlogA[0].srcAttr.includes("x-editor-image://picture/blog-figures/g.png") &&
+        !factsBlogA[0].srcAttr.includes("BLOGPOST") &&
+        blogFileText === blogText &&
+        hubBlog !== null &&
+        !(await hubPictureList()).some((entry) => entry.startsWith("BLOGPOST/")) &&
+        !existsSync(path.join(groupDirA, "blog-figures")),
+      `row id ${blogId}, pictures on A ${JSON.stringify(factsBlogA)}, text ${JSON.stringify(blogFileText)}, hub got g.png=${hubBlog !== null}, hub list ${JSON.stringify(await hubPictureList())}, folder BLOGPOST ${JSON.stringify(await listNames(groupDirA))}`,
+    )
+    if (OUT_DIR) await pageA.screenshot({ path: path.join(shotDir, "35d-01-first-app-group-document-top-picture.png") })
+
+    // The second Mac has no file at all: it fetches the hub copy at the top
+    // key and never makes the group folder for the picture.
+    const blogRowReady = blogId === null ? null : await waitUntil(async () => ((await rowOfId(pageB, blogId).count()) > 0 ? true : null), 40000)
+    if (blogId !== null && blogRowReady !== null) await openDocument(pageB, blogId)
+    let factsBlogB = []
+    await waitUntil(async () => {
+      factsBlogB = await pictureFacts(pageB)
+      return factsBlogB.length === 1 && factsBlogB[0].naturalWidth === 90 ? true : null
+    }, 40000)
+    const blogOnB = await waitUntil(async () => (sameBytes(await readBytes(path.join(figDirB, "g.png")), pngGroup) ? true : null), 20000)
+    const groupDirB = path.join(rootB, "BLOGPOST")
+    add(
+      "Pictures root fallback, second Mac: app B with no local file shows the top-level g.png from the hub copy in a document of BLOGPOST, writes it to blog-figures/g.png with the same bytes, and makes no BLOGPOST/blog-figures folder",
+      blogId !== null &&
+        blogRowReady !== null &&
+        factsBlogB.length === 1 &&
+        factsBlogB[0].naturalWidth === 90 &&
+        factsBlogB[0].srcAttr.includes("x-editor-image://picture/blog-figures/g.png") &&
+        blogOnB !== null &&
+        !existsSync(path.join(groupDirB, "blog-figures")),
+      `pictures on B ${JSON.stringify(factsBlogB)}, g.png on B equal=${blogOnB !== null}, folder blog-figures on B ${JSON.stringify(await listNames(figDirB))}, folder BLOGPOST on B ${JSON.stringify(await listNames(groupDirB))}`,
+    )
+    if (OUT_DIR) await pageB.screenshot({ path: path.join(shotDir, "35d-02-second-app-group-document-top-picture.png") })
 
     // ---- No folder linked (app C) -------------------------------------
     // A drop or a paste of an image that cannot be added must show one

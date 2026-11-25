@@ -12,6 +12,12 @@
 // no hub address, and of a file that it added while the hub was down. The
 // script stops the test hub and starts it again on the same port and data
 // folder for the second row.
+// Unit 35D (Q-A 21.2, 22.2): a document that holds `![f](blog-figures/f.png)`
+// shows the picture of the TOP blog-figures/ folder when it lives in a group
+// folder. The rows move a document from the top into a group (in the app and
+// in Finder), from a group to the top, and from a group to a group. A file of
+// the same name next to the .md file wins. A path that leaves the sync
+// folder stays refused.
 //
 // Safety rules of this script:
 // - The app gets a fresh temporary `--user-data-dir` and a temporary folder
@@ -25,7 +31,7 @@
 // - The script fails a row when ~/Documents/x-editor exists after the run
 //   and did not exist before it.
 //
-// Usage: node scripts/verify-folder-desktop.mjs [--skip-build] [--two-macs-only] [--out <dir>]
+// Usage: node scripts/verify-folder-desktop.mjs [--skip-build] [--two-macs-only] [--pictures-only] [--out <dir>]
 // Prints one line per check and a RESULT line. Exit code 1 on a failure.
 import { spawn, spawnSync } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
@@ -36,6 +42,7 @@ import net from "node:net"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import { crc32, deflateSync } from "node:zlib"
 import { _electron } from "playwright"
 import { backgroundEnv } from "./lib/desktop-launch.mjs"
 import { createRemoteDocuments, editRoom } from "./lib/remote-documents.mjs"
@@ -55,6 +62,8 @@ const args = process.argv.slice(2)
 const skipBuild = args.includes("--skip-build")
 // Unit 34G: runs only the two-Mac rows, for a short check of that part.
 const twoMacsOnly = args.includes("--two-macs-only")
+// Unit 35D: runs only the picture rows, for a short check of that part.
+const picturesOnly = args.includes("--pictures-only")
 const outIndex = args.indexOf("--out")
 const OUT_DIR = outIndex >= 0 && args[outIndex + 1] ? path.resolve(args[outIndex + 1]) : null
 
@@ -712,6 +721,281 @@ async function twoMacRows(add, { electronPath, work, shotDir }) {
 }
 
 // ---------------------------------------------------------------------------
+// Unit 35D: pictures after a move
+// ---------------------------------------------------------------------------
+
+// A real PNG of one color, `width` by `height` pixels.
+function makePng(width, height, [red, green, blue]) {
+  const chunk = (type, data) => {
+    const head = Buffer.alloc(4)
+    head.writeUInt32BE(data.length)
+    const body = Buffer.concat([Buffer.from(type, "ascii"), data])
+    const tail = Buffer.alloc(4)
+    tail.writeUInt32BE(crc32(body) >>> 0)
+    return Buffer.concat([head, body, tail])
+  }
+  const header = Buffer.alloc(13)
+  header.writeUInt32BE(width, 0)
+  header.writeUInt32BE(height, 4)
+  header[8] = 8
+  header[9] = 2
+  const row = Buffer.alloc(1 + width * 3)
+  for (let x = 0; x < width; x += 1) {
+    row[1 + x * 3] = red
+    row[2 + x * 3] = green
+    row[3 + x * 3] = blue
+  }
+  const raw = Buffer.concat(Array.from({ length: height }, () => row))
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", header), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))])
+}
+
+// The facts of every picture of the open document: the `src` attribute that
+// the editor sets and the natural width. WHY the width: a placeholder is an
+// image too, so only a distinct width tells a real picture from it.
+function pictureFacts(page) {
+  return page.evaluate(() =>
+    Array.from(document.querySelectorAll("#editor-root .x-image")).map((element) => {
+      const picture = element.querySelector(".x-image-picture")
+      return { srcAttr: picture?.getAttribute("src") ?? "", naturalWidth: picture?.naturalWidth ?? 0 }
+    }),
+  )
+}
+
+// Moves the document `id` with the "Move" picker of its row menu.
+async function moveDocumentTo(page, id, groupName) {
+  await rowMenuClick(page, id, "move")
+  await page.locator(".x-palette-backdrop:not([hidden])").waitFor({ timeout: 5000 })
+  await page.locator(".x-palette-input").fill(groupName)
+  await page.keyboard.press("Enter")
+}
+
+// Unit 35D (Q-A 21.2, 22.2): one app with its own test folder, profile and
+// hub. The top folder `blog-figures/` holds `f.png` (31 px wide). Each
+// document holds `![f](blog-figures/f.png)`. Rows:
+// - a document at the top shows the picture;
+// - a move in the app, a move in Finder, a move of a group document to the top,
+//   and a move from a group to a group all keep the picture;
+// - the text of the file never changes, and the hub holds the top-level file
+//   and no copy under the group folder;
+// - a file `blog-figures/f.png` next to the .md file (47 px wide) wins;
+// - `../../outside.png` and an absolute path stay refused.
+async function pictureMoveRows(add, { electronPath, work, shotDir }) {
+  const base = path.join(work, "picture-moves")
+  const root = path.join(base, "x-editor")
+  const profile = path.join(base, "profile")
+  const hubData = path.join(base, "hub-data")
+  assertSafeTestFolder(root)
+  await mkdir(hubData, { recursive: true })
+  await mkdir(profile, { recursive: true })
+  let hub = null
+  let app = null
+  const consoleErrors = []
+  try {
+    const outside = path.join(base, "outside.png")
+    const pngTop = makePng(31, 20, [200, 40, 40])
+    const pngNear = makePng(47, 20, [40, 160, 60])
+    await writeFile(outside, makePng(77, 20, [40, 40, 200]))
+    const text = "![f](blog-figures/f.png)\n"
+    const files = {
+      "Post Top.md": text,
+      "Post App.md": text,
+      "Post Finder.md": text,
+      "Escape Top.md": "![up](../outside.png)\n",
+      "BLOGPOST/Post Group.md": text,
+      "BLOGPOST/Post Near.md": text,
+      "BLOGPOST/Escape Group.md": `![up](../../outside.png)\n\n![abs](${outside})\n`,
+      "Other/Seed Other.md": "Seed.\n",
+    }
+    await mkdir(path.join(root, "blog-figures"), { recursive: true })
+    await writeFile(path.join(root, "blog-figures", "f.png"), pngTop)
+    for (const [name, body] of Object.entries(files)) {
+      await mkdir(path.dirname(path.join(root, name)), { recursive: true })
+      await writeFile(path.join(root, name), body)
+    }
+
+    const hubPort = await freePort()
+    hub = spawn(process.execPath, HUB_ARGS, {
+      cwd: HUB_DIR,
+      env: { ...process.env, X_EDITOR_HUB_PORT: String(hubPort), X_EDITOR_HUB_DATA_DIR: hubData, X_EDITOR_DRIVE: "0" },
+      stdio: ["ignore", "pipe", "pipe"],
+    })
+    await waitForOutput(hub, "x-editor hub is running", 10000)
+    const hubUrl = `ws://127.0.0.1:${hubPort}`
+    const hubList = async () => {
+      const response = await fetch(`http://127.0.0.1:${hubPort}/pictures`).catch(() => null)
+      if (response === null || !response.ok) return null
+      const body = await response.json().catch(() => null)
+      return Array.isArray(body?.pictures) ? body.pictures.map((entry) => entry.path).sort() : null
+    }
+
+    app = await _electron.launch({
+      executablePath: electronPath,
+      args: [".", `--user-data-dir=${profile}`, ...testKeyStoreArgs(), ...readExtraElectronArgs()],
+      cwd: DESKTOP_DIR,
+      env: backgroundEnv({
+        ...process.env,
+        X_EDITOR_DRIVE: "0",
+        X_EDITOR_TEST_SAFE_STORAGE: "1",
+        X_EDITOR_TEST_CONTEXT_MENU: "1",
+        X_EDITOR_HUB_PORT: String(await freePort()),
+        X_EDITOR_HUB_DATA_DIR: path.join(base, "in-process-hub"),
+        X_EDITOR_WEBAPP_PORT: String(await freePort()),
+        X_EDITOR_WEBAPP_TLS_DIR: path.join(base, "ipad-tls"),
+        X_EDITOR_TEST_FOLDER_DIR: root,
+      }),
+    })
+    const page = await app.firstWindow()
+    page.on("console", (message) => {
+      if (message.type() === "error") consoleErrors.push(message.text())
+    })
+    page.on("pageerror", (error) => consoleErrors.push(String(error)))
+    await page.waitForSelector("#editor-root .milkdown", { timeout: TIMEOUT_MS })
+    await page.locator(".x-app-alert-dismiss").click({ timeout: 1500 }).catch(() => {})
+    await page.locator(".x-connection-toggle").click()
+    await page.locator(".x-connection-input").fill(hubUrl)
+    await page.getByRole("button", { name: "Connect", exact: true }).click()
+    const synced = await page
+      .waitForFunction(() => document.querySelector(".x-connection-label")?.textContent === "Synced", null, { timeout: TIMEOUT_MS })
+      .then(
+        () => true,
+        () => false,
+      )
+    await closeSettings(page)
+
+    const titles = ["Post Top", "Post App", "Post Finder", "Post Group", "Post Near", "Escape Top", "Escape Group"]
+    const ids = {}
+    for (const title of titles) ids[title] = (await waitForRow(page, { title }, 60000))?.id ?? null
+
+    // Waits until the open document shows exactly `count` pictures and the
+    // first one is `width` px wide. Returns the milliseconds, or null.
+    const showsWidth = async (width, timeoutMs = 20000, count = 1) => {
+      const started = Date.now()
+      const done = await waitUntil(async () => {
+        const facts = await pictureFacts(page)
+        return facts.length === count && facts[0].naturalWidth === width ? facts : null
+      }, timeoutMs)
+      return done === null ? null : Date.now() - started
+    }
+    const factsNow = async () => JSON.stringify(await pictureFacts(page))
+    const sectionOfTitle = async (title) => findRow(await sidebarFacts(page), { title })?.section ?? null
+
+    // 1. The control: a document at the top.
+    await openDocument(page, ids["Post Top"])
+    const topMs = await showsWidth(31)
+    // WHY here: the hub copies the pictures of the open document only.
+    const topOnHub = await waitUntil(async () => (((await hubList()) ?? []).includes("blog-figures/f.png") ? true : null), 30000)
+    add(
+      'Pictures at the top: "Post Top" with ![f](blog-figures/f.png) shows the 31 px picture of the top blog-figures/ folder, and the hub gets blog-figures/f.png',
+      synced && topMs !== null && topOnHub !== null,
+      `synced=${synced}, shown after ${topMs} ms, pictures ${await factsNow()}, hub ${JSON.stringify(await hubList())}`,
+    )
+
+    // 2. A move in the app, from the top into a group.
+    await openDocument(page, ids["Post App"])
+    const appBefore = await showsWidth(31)
+    await moveDocumentTo(page, ids["Post App"], "BLOGPOST")
+    const appMoved = await waitUntil(async () => existsSync(path.join(root, "BLOGPOST", "Post App.md")) && !existsSync(path.join(root, "Post App.md")), 30000)
+    // WHY the wait: the page asks for the folder of the open document every
+    // 5 s. Before that it still shows the picture of the old place.
+    const appStarted = Date.now()
+    await sleep(7000)
+    const appMs = (await showsWidth(31, 18000)) === null ? null : Date.now() - appStarted
+    const appFacts = await factsNow()
+    await page.screenshot({ path: path.join(shotDir, "desktop-moved-document-in-group-shows-top-level-picture.png") }).catch(() => {})
+    const appText = await readText(path.join(root, "BLOGPOST", "Post App.md"))
+    add(
+      'Move in the app: "Post App" moved from the top into BLOGPOST shows the 31 px picture of the top blog-figures/ folder within 25 s, and its text stays the same',
+      appBefore !== null && appMoved !== null && appMs !== null && appText === text && !existsSync(path.join(root, "BLOGPOST", "blog-figures")),
+      `shown before the move=${appBefore !== null}, file moved=${appMoved !== null}, shown ${appMs === null ? "never" : `${appMs} ms`} after the file moved, pictures ${appFacts}, text ${JSON.stringify(appText)}, BLOGPOST/blog-figures made=${existsSync(path.join(root, "BLOGPOST", "blog-figures"))}`,
+    )
+
+    // 3. A move in Finder, from the top into a group.
+    await rename(path.join(root, "Post Finder.md"), path.join(root, "BLOGPOST", "Post Finder.md"))
+    const finderRow = await waitUntil(async () => ((await sectionOfTitle("Post Finder")) === "BLOGPOST" ? true : null), 40000)
+    await openDocument(page, ids["Post Finder"])
+    const finderMs = await showsWidth(31, 25000)
+    const finderText = await readText(path.join(root, "BLOGPOST", "Post Finder.md"))
+    add(
+      'Move in Finder: "Post Finder" moved from the top into BLOGPOST shows the 31 px picture of the top blog-figures/ folder within 25 s, and its text stays the same',
+      finderRow !== null && finderMs !== null && finderText === text,
+      `row in BLOGPOST=${finderRow !== null}, shown ${finderMs === null ? "never" : `${finderMs} ms`}, pictures ${await factsNow()}, text ${JSON.stringify(finderText)}`,
+    )
+
+    // 4. A document of a group, then a move to the top (Ungrouped).
+    await openDocument(page, ids["Post Group"])
+    const groupMs = await showsWidth(31, 25000)
+    await moveDocumentTo(page, ids["Post Group"], "Ungrouped")
+    const toTop = await waitUntil(async () => existsSync(path.join(root, "Post Group.md")) && !existsSync(path.join(root, "BLOGPOST", "Post Group.md")), 30000)
+    await sleep(7000)
+    const topAgainMs = await showsWidth(31, 18000)
+    add(
+      'Group to top: "Post Group" in BLOGPOST shows the picture of the top folder, and still shows it after a move to Ungrouped',
+      groupMs !== null && toTop !== null && topAgainMs !== null && (await readText(path.join(root, "Post Group.md"))) === text,
+      `in the group shown ${groupMs === null ? "never" : `${groupMs} ms`}, file at the top=${toTop !== null}, at the top shown ${topAgainMs === null ? "never" : `${topAgainMs} ms`}, pictures ${await factsNow()}`,
+    )
+
+    // 5. A move from a group to another group.
+    await openDocument(page, ids["Post Finder"])
+    await moveDocumentTo(page, ids["Post Finder"], "Other")
+    const toOther = await waitUntil(async () => existsSync(path.join(root, "Other", "Post Finder.md")) && !existsSync(path.join(root, "BLOGPOST", "Post Finder.md")), 30000)
+    await sleep(7000)
+    const otherMs = await showsWidth(31, 18000)
+    add(
+      'Group to group: "Post Finder" moved from BLOGPOST to Other shows the 31 px picture of the top folder within 25 s',
+      toOther !== null && otherMs !== null && !existsSync(path.join(root, "Other", "blog-figures")),
+      `file in Other=${toOther !== null}, shown ${otherMs === null ? "never" : `${otherMs} ms`}, pictures ${await factsNow()}`,
+    )
+
+    // 6. The hub holds the top-level file and no copy under a group folder.
+    const listed = await waitUntil(async () => ((await hubList()) ?? []).includes("blog-figures/f.png"), 30000)
+    const hubPaths = (await hubList()) ?? []
+    add(
+      "Hub copy: the hub holds blog-figures/f.png of the top folder and no copy of it under BLOGPOST/ or Other/",
+      listed !== null && !hubPaths.some((entry) => entry.startsWith("BLOGPOST/") || entry.startsWith("Other/")),
+      `hub pictures ${JSON.stringify(hubPaths)}`,
+    )
+
+    // 7. A file of the same name next to the .md file wins.
+    await openDocument(page, ids["Post Near"])
+    const nearFirst = await showsWidth(31, 25000)
+    await mkdir(path.join(root, "BLOGPOST", "blog-figures"), { recursive: true })
+    await writeFile(path.join(root, "BLOGPOST", "blog-figures", "f.png"), pngNear)
+    const nearMs = await showsWidth(47, 25000)
+    await page.screenshot({ path: path.join(shotDir, "desktop-same-name-file-next-to-document-wins.png") }).catch(() => {})
+    const topKept = await readFile(path.join(root, "blog-figures", "f.png")).catch(() => null)
+    add(
+      'Same name: "Post Near" in BLOGPOST first shows the 31 px top picture, then the 47 px file BLOGPOST/blog-figures/f.png within 25 s after it appears, and the top file is not changed',
+      nearFirst !== null && nearMs !== null && topKept !== null && topKept.equals(pngTop),
+      `first ${nearFirst === null ? "never" : `${nearFirst} ms`}, after the new file ${nearMs === null ? "never" : `${nearMs} ms`}, pictures ${await factsNow()}, top file kept=${topKept?.equals(pngTop) ?? false}`,
+    )
+
+    // 8. A path that leaves the sync folder stays refused.
+    await openDocument(page, ids["Escape Group"])
+    await sleep(3000)
+    const escapeGroup = await pictureFacts(page)
+    await openDocument(page, ids["Escape Top"])
+    await sleep(3000)
+    const escapeTop = await pictureFacts(page)
+    const hubAfter = (await hubList()) ?? []
+    const refusedOnly = (facts, count) => facts.length === count && facts.every((entry) => entry.naturalWidth !== 77 && entry.srcAttr.includes("/refused"))
+    add(
+      "Pictures escape: ../../outside.png from BLOGPOST, an absolute path, and ../outside.png at the top stay refused, never show the 77 px file outside the sync folder, and never reach the hub",
+      refusedOnly(escapeGroup, 2) && refusedOnly(escapeTop, 1) && !hubAfter.some((entry) => entry.includes("outside")),
+      `group ${JSON.stringify(escapeGroup)}, top ${JSON.stringify(escapeTop)}, hub ${JSON.stringify(hubAfter)}`,
+    )
+
+    const pictureErrors = consoleErrors.filter((entry) => entry.toLowerCase().includes("picture"))
+    add("Pictures console: no error of the pictures in the page", pictureErrors.length === 0, JSON.stringify(pictureErrors.slice(0, 5)))
+    await writeFile(path.join(shotDir, "picture-moves-folder.txt"), `${(await listTree(root)).join("\n")}\n`)
+  } catch (error) {
+    add("Picture moves: no FATAL error", false, error instanceof Error ? (error.stack ?? error.message) : String(error))
+  } finally {
+    if (app) await app.close().catch(() => {})
+    await stopChild(hub)
+  }
+}
+
+// ---------------------------------------------------------------------------
 // The checks
 // ---------------------------------------------------------------------------
 
@@ -753,6 +1037,10 @@ async function main() {
   try {
     if (twoMacsOnly) {
       await twoMacRows(add, { electronPath, work, shotDir })
+      return
+    }
+    if (picturesOnly) {
+      await pictureMoveRows(add, { electronPath, work, shotDir })
       return
     }
     const hubPort = await freePort()
@@ -1428,6 +1716,7 @@ async function main() {
     await app.close().catch(() => {})
     app = null
     await twoMacRows(add, { electronPath, work, shotDir })
+    await pictureMoveRows(add, { electronPath, work, shotDir })
   } catch (error) {
     add("No FATAL error", false, error instanceof Error ? (error.stack ?? error.message) : String(error))
   } finally {
