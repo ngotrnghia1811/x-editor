@@ -43,7 +43,7 @@ Version 1.2.2. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
   - One Settings dialog for the hub connection, the theme, Page setup, the offline copy, File storage, Spelling and Folder (in the desktop app), Visual issues, the keyboard shortcuts, and About. Open it with the gear (⚙) at the top of the document list, or with `Mod+,`. A search box at the top filters the rows of every section while you type.
   - A visual issue tool: a round button at the bottom right reports a problem with a picture of the screen, a red pen, and a comment. The hub stores each report, and Settings lists them with **Mark resolved**.
   - Images and file links in the desktop app: drop an image file into a document. x-editor copies it into the folder `images` of the sync folder, and the hub keeps a copy for the other Macs and the iPad. Drag the corner of an image to resize it. Hide one image, or all images, on this Mac. Drop any other file to add a link to it, and `Mod+click` opens the file in its default app.
-  - Pictures from any folder of the sync folder: write `![fig](blog-figures/fig.png)` and the document shows the file. The hub keeps a copy, the other Macs and the iPad show it, and the picture updates when the file changes.
+  - Pictures from any folder of the sync folder: write `![fig](blog-figures/fig.png)` and the document shows the file. The hub keeps a copy, the other Macs and the iPad show it, and the picture updates when the file changes. A document that moves into a group still shows the pictures of the top of the sync folder.
   - Import and export of `.md` files.
   - **Export as PDF**: the desktop app saves a PDF file of the document. A browser and the iPad web app open the print sheet, where you can save a PDF.
 - Sync and hub
@@ -674,10 +674,16 @@ A document can show a picture from any folder inside the sync folder. You write 
 
 - Write the path of the picture relative to the folder of the document file. Examples:
   - A document at the top of the sync folder: `![fig](blog-figures/fig.png)`.
-  - A document in a group folder: `![fig](../blog-figures/fig.png)`.
+  - A document in a group folder: `![fig](../blog-figures/fig.png)`, or `![fig](blog-figures/fig.png)` when `blog-figures` is at the top (see the next point).
   - A name with spaces or round brackets: `![fig](<blog-figures/fig (ink).png>)` or `![fig](blog-figures/fig%20(ink).png)`. Both forms work, as in Typora.
   - The path `images/photo.png` keeps its meaning from the section above. It is relative to the sync folder.
 - x-editor never changes the path. The file of the document and the export keep the text as you wrote it.
+- If x-editor does not find the picture next to the document file, it also looks from the top of the sync folder.
+  - Example: a document in the group `BLOGPOST` has `![fig](blog-figures/fig.png)`. It shows `blog-figures/fig.png` of the top of the sync folder when `BLOGPOST/blog-figures/fig.png` does not exist.
+  - If the same name exists in both places, the file next to the document wins.
+  - A document that you move to a new group, or back to the top, keeps its pictures. You change no path. The picture shows again in 5 seconds at most.
+  - This works on this Mac, on the other Macs, and on the iPad. A Mac that has no file gets the hub copy at the same path from the top of its sync folder.
+  - A path with `..` above the sync folder never uses this rule. It stays refused.
 - The picture types are `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, and `.svg`. The limit is 20 MB for each picture.
 - A path that leaves the sync folder shows a placeholder and nothing is read. This covers `../../secret.png`, an absolute path, and a link in the folder that points outside it.
 - A picture that does not exist shows a placeholder with its path. Nothing else happens.
@@ -689,7 +695,7 @@ A document can show a picture from any folder inside the sync folder. You write 
 - The app x-pdf will write a copy with ink as `<name> (ink).png` next to the original later. Add the path of that copy to the document once, and it shows like any other picture.
 - Limits:
   - Only the pictures of an open document go to the hub and to the other Macs.
-  - If you move a document from the top into a group, its relative paths mean a different folder.
+  - Typora and Obsidian still read a path from the folder of the document file. A path that works in x-editor through the top of the sync folder shows no picture in them.
   - If you delete a picture on one Mac, it comes back from the hub while a document shows it.
   - Ubuntu is not tested.
 

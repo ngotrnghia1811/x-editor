@@ -833,6 +833,17 @@ Use the desktop app with a sync folder from step 32. For example, you have the f
 5. For a name with spaces, type `![fig](<blog-figures/fig (ink).png>)`. The form `blog-figures/fig%20(ink).png` works too.
 6. Save the file `fig.png` again from another app. The document shows the new picture in about 1 second. You do not reload.
 7. A path that leaves the sync folder, for example `../../secret.png`, shows a placeholder. x-editor reads nothing from it.
+8. In a document in a group folder, type `![fig](blog-figures/fig.png)` with no two dots. The document still shows the picture.
+9. Move the document to another group, or back to the top. In 5 seconds at most, the document shows the picture again. The text does not change.
+
+The picture of a path that has no two dots comes from one of two places:
+
+- x-editor looks first in the folder of the document file, for example `~/Documents/x-editor/BLOGPOST/blog-figures/fig.png`.
+- If the file is not there, x-editor looks from the top of the sync folder, for example `~/Documents/x-editor/blog-figures/fig.png`.
+- If both files exist, the file next to the document wins.
+- Other Macs and the iPad use the same rule.
+- A path with two dots never goes above the sync folder.
+- Typora and Obsidian read a path from the folder of the document file only. They do not show a picture that x-editor finds from the top.
 
 Other Macs and the iPad show the picture too:
 
