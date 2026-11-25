@@ -5,6 +5,9 @@
 // Unit 34C-2: changes in the folder come back into the app: new files and
 // folders, renames, moves, deletes, outside edits (merged), and changes made
 // while the app is closed.
+// Unit 34G: two apps share one test hub, as two Macs do. A new folder with
+// the name of a group joins that group. The same new folder on both apps at
+// the same time ends as one group, and no folder gets a " 2" name.
 //
 // Safety rules of this script:
 // - The app gets a fresh temporary `--user-data-dir` and a temporary folder
@@ -18,7 +21,7 @@
 // - The script fails a row when ~/Documents/x-editor exists after the run
 //   and did not exist before it.
 //
-// Usage: node scripts/verify-folder-desktop.mjs [--skip-build] [--out <dir>]
+// Usage: node scripts/verify-folder-desktop.mjs [--skip-build] [--two-macs-only] [--out <dir>]
 // Prints one line per check and a RESULT line. Exit code 1 on a failure.
 import { spawn, spawnSync } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
@@ -46,6 +49,8 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 const args = process.argv.slice(2)
 const skipBuild = args.includes("--skip-build")
+// Unit 34G: runs only the two-Mac rows, for a short check of that part.
+const twoMacsOnly = args.includes("--two-macs-only")
 const outIndex = args.indexOf("--out")
 const OUT_DIR = outIndex >= 0 && args[outIndex + 1] ? path.resolve(args[outIndex + 1]) : null
 
@@ -480,11 +485,193 @@ async function replaceFirstParagraph(hubUrl, room, text) {
 const FINDER_TEXT = ["# Finder heading", "", "Finder body with **bold** and *italic* words.", "", "- one", "- two", ""].join("\n")
 
 // ---------------------------------------------------------------------------
+// Unit 34G: two Macs
+// ---------------------------------------------------------------------------
+
+// The names of the top entries of `dir`, a folder with a "/" at the end.
+async function topNames(dir) {
+  if (!existsSync(dir)) return []
+  return (await readdir(dir, { withFileTypes: true })).map((entry) => (entry.isDirectory() ? `${entry.name}/` : entry.name)).sort()
+}
+
+// The sections of the sidebar that carry `name`, with the ids of their rows.
+async function sectionsNamed(page, name) {
+  return (await sidebarFacts(page)).filter((section) => section.name === name).map((section) => section.rows.map((row) => row.id).sort())
+}
+
+// True when every file of `files` is in `folder` with its first bytes.
+async function filesKept(folder, files) {
+  for (const [name, bytes] of Object.entries(files)) {
+    const now = await readFile(path.join(folder, name)).catch(() => null)
+    if (now === null || !now.equals(Buffer.from(bytes))) return false
+  }
+  return true
+}
+
+// Unit 34G (Q-A 20.2): two apps with their own test folder and profile share
+// one test hub, as two Macs do. Rows:
+// - a folder with the name of a group on the hub joins that group;
+// - the same new folder on both apps at the same time ends as ONE group, no
+//   folder gets a " 2" name, and every file stays in its folder.
+async function twoMacRows(add, { electronPath, work, shotDir }) {
+  const base = path.join(work, "two-macs")
+  const hubData = path.join(base, "hub-data")
+  const macs = ["a", "b"].map((name) => ({ name, root: path.join(base, `mac-${name}`, "x-editor"), profile: path.join(base, `mac-${name}`, "profile"), app: null, page: null }))
+  for (const mac of macs) assertSafeTestFolder(mac.root)
+  await mkdir(hubData, { recursive: true })
+  for (const mac of macs) await mkdir(mac.profile, { recursive: true })
+  const [macA, macB] = macs
+  let twoHub = null
+  const consoleErrors = []
+  try {
+    const hubPort = await freePort()
+    twoHub = spawn(process.execPath, HUB_ARGS, {
+      cwd: HUB_DIR,
+      env: { ...process.env, X_EDITOR_HUB_PORT: String(hubPort), X_EDITOR_HUB_DATA_DIR: hubData, X_EDITOR_DRIVE: "0" },
+      stdio: ["ignore", "pipe", "pipe"],
+    })
+    await waitForOutput(twoHub, "x-editor hub is running", 10000)
+    const hubUrl = `ws://127.0.0.1:${hubPort}`
+    // Another Mac made the group "Joined" a minute ago.
+    const joinedId = randomUUID()
+    await editRoom(hubUrl, "__index", (doc, Y) => {
+      const group = new Y.Map()
+      group.set("name", "Joined")
+      group.set("order", 0)
+      group.set("createdAt", Date.now() - 60000)
+      doc.getMap("groups").set(joinedId, group)
+    })
+    // Mac B holds a folder "Joined" with a file before its first link.
+    const insideFiles = { "Inside.md": "Inside body.\n" }
+    await mkdir(path.join(macB.root, "Joined"), { recursive: true })
+    await writeFile(path.join(macB.root, "Joined", "Inside.md"), insideFiles["Inside.md"])
+
+    const launch = async (mac) => {
+      const appEnv = backgroundEnv({
+        ...process.env,
+        X_EDITOR_DRIVE: "0",
+        X_EDITOR_TEST_SAFE_STORAGE: "1",
+        X_EDITOR_TEST_CONTEXT_MENU: "1",
+        X_EDITOR_HUB_PORT: String(await freePort()),
+        X_EDITOR_HUB_DATA_DIR: path.join(base, `in-process-hub-${mac.name}`),
+        X_EDITOR_WEBAPP_PORT: String(await freePort()),
+        X_EDITOR_WEBAPP_TLS_DIR: path.join(base, `ipad-tls-${mac.name}`),
+        X_EDITOR_TEST_FOLDER_DIR: mac.root,
+      })
+      mac.app = await _electron.launch({
+        executablePath: electronPath,
+        args: [".", `--user-data-dir=${mac.profile}`, ...testKeyStoreArgs(), ...readExtraElectronArgs()],
+        cwd: DESKTOP_DIR,
+        env: appEnv,
+      })
+      mac.page = await mac.app.firstWindow()
+      mac.page.on("console", (message) => {
+        if (message.type() === "error") consoleErrors.push(`${mac.name}: ${message.text()}`)
+      })
+      mac.page.on("pageerror", (error) => consoleErrors.push(`${mac.name}: ${String(error)}`))
+      await mac.page.waitForSelector("#editor-root .milkdown", { timeout: TIMEOUT_MS })
+      await mac.page.locator(".x-app-alert-dismiss").click({ timeout: 1500 }).catch(() => {})
+      await mac.page.locator(".x-connection-toggle").click()
+      await mac.page.locator(".x-connection-input").fill(hubUrl)
+      await mac.page.getByRole("button", { name: "Connect", exact: true }).click()
+      mac.synced = await mac.page
+        .waitForFunction(() => document.querySelector(".x-connection-label")?.textContent === "Synced", null, { timeout: TIMEOUT_MS })
+        .then(
+          () => true,
+          () => false,
+        )
+      await closeSettings(mac.page)
+    }
+    await launch(macA)
+    await launch(macB)
+
+    // 1. The join: Mac B makes no second group "Joined", and no folder of
+    //    either Mac gets the name "Joined 2".
+    const joinState = async () => {
+      const sections = await Promise.all(macs.map((mac) => sectionsNamed(mac.page, "Joined")))
+      const tops = await Promise.all(macs.map((mac) => topNames(mac.root)))
+      const inA = existsSync(path.join(macA.root, "Joined", "Inside.md"))
+      return { sections, tops, inA, kept: await filesKept(path.join(macB.root, "Joined"), insideFiles) }
+    }
+    const joinGood = (state) =>
+      state.sections.every((list) => list.length === 1 && list[0].length === 1) &&
+      JSON.stringify(state.sections[0]) === JSON.stringify(state.sections[1]) &&
+      state.tops.every((names) => names.includes("Joined/") && !names.some((name) => name.startsWith("Joined "))) &&
+      state.inA &&
+      state.kept
+    await waitUntil(async () => joinGood(await joinState()), 40000)
+    // WHY the wait: a rename loop shows only after a few more scans.
+    await sleep(5000)
+    const joined = await joinState()
+    add(
+      'Two Macs, join: a folder "Joined" with a file on Mac B before its first link joins the group "Joined" of the hub, one group on both Macs, and no "Joined 2" folder',
+      macA.synced && macB.synced && joinGood(joined),
+      `synced A=${macA.synced} B=${macB.synced}, "Joined" sections A ${JSON.stringify(joined.sections[0])} B ${JSON.stringify(joined.sections[1])}, top A ${JSON.stringify(joined.tops[0])}, top B ${JSON.stringify(joined.tops[1])}, Inside.md on A=${joined.inA}, Inside.md on B kept=${joined.kept}`,
+    )
+
+    // 2. The same new folder on both Macs at the same time.
+    const figureFiles = { "Fig One.md": "Fig one body.\n", "Fig Two.md": "Fig two body.\n", "fig.png": "\u0089PNG not a real picture" }
+    await Promise.all(
+      macs.map(async (mac) => {
+        const folder = path.join(mac.root, "blog-figures")
+        await mkdir(folder)
+        for (const [name, text] of Object.entries(figureFiles)) await writeFile(path.join(folder, name), text)
+      }),
+    )
+    const raceState = async () => {
+      const sections = await Promise.all(macs.map((mac) => sectionsNamed(mac.page, "blog-figures")))
+      const tops = await Promise.all(macs.map((mac) => topNames(mac.root)))
+      const kept = await Promise.all(macs.map((mac) => filesKept(path.join(mac.root, "blog-figures"), figureFiles)))
+      const titles = await Promise.all(
+        macs.map(async (mac) => {
+          const section = (await sidebarFacts(mac.page)).find((entry) => entry.name === "blog-figures")
+          return (section?.rows ?? []).map((row) => row.title).sort()
+        }),
+      )
+      return { sections, tops, kept, titles }
+    }
+    const raceGood = (state) =>
+      state.sections.every((list) => list.length === 1) &&
+      JSON.stringify(state.sections[0]) === JSON.stringify(state.sections[1]) &&
+      state.titles.every((titles) => titles.includes("Fig One") && titles.includes("Fig Two")) &&
+      state.tops.every((names) => names.includes("blog-figures/") && !names.some((name) => name.startsWith("blog-figures "))) &&
+      state.kept.every(Boolean)
+    const raceStarted = Date.now()
+    await waitUntil(async () => raceGood(await raceState()), 60000)
+    const raceMs = Date.now() - raceStarted
+    await sleep(6000)
+    const raced = await raceState()
+    const trashed = await Promise.all(macs.map(async (mac) => (await hooks(mac.app)).trashed))
+    await Promise.all(macs.map((mac) => mac.page.locator("#sidebar-root").screenshot({ path: path.join(shotDir, `two-macs-sidebar-${mac.name}.png`) }).catch(() => {})))
+    add(
+      'Two Macs, same new folder: "blog-figures" made on both Macs at once ends as one group on both Macs, no "blog-figures 2" folder, every file stays in its folder, and no file goes to the trash',
+      raceGood(raced) && trashed.every((list) => list.length === 0),
+      `settled in ${raceMs} ms, "blog-figures" sections A ${JSON.stringify(raced.sections[0])} B ${JSON.stringify(raced.sections[1])}, titles A ${JSON.stringify(raced.titles[0])} B ${JSON.stringify(raced.titles[1])}, top A ${JSON.stringify(raced.tops[0])}, top B ${JSON.stringify(raced.tops[1])}, files kept A=${raced.kept[0]} B=${raced.kept[1]}, trash calls ${JSON.stringify(trashed)}`,
+    )
+
+    const folderErrors = consoleErrors.filter((text) => text.includes("folder"))
+    add("Two Macs, console: no error of the folder link in either page", folderErrors.length === 0, JSON.stringify(folderErrors.slice(0, 5)))
+    const listing = []
+    for (const mac of macs) listing.push(`Mac ${mac.name.toUpperCase()} folder ${mac.root}`, ...(await listTree(mac.root)), "")
+    await writeFile(path.join(shotDir, "folders.txt"), `${listing.join("\n")}\n`)
+    console.log(`Two-Mac folder listing written to ${path.join(shotDir, "folders.txt")}`)
+  } catch (error) {
+    add("Two Macs: no FATAL error", false, error instanceof Error ? (error.stack ?? error.message) : String(error))
+  } finally {
+    for (const mac of macs) if (mac.app) await mac.app.close().catch(() => {})
+    await stopChild(twoHub)
+  }
+}
+
+// ---------------------------------------------------------------------------
 // The checks
 // ---------------------------------------------------------------------------
 
+// WHY at the top: `main` can end early with `--two-macs-only`, and the
+// RESULT line below counts every row.
+const rows = []
+
 async function main() {
-  const rows = []
   const add = (label, passed, evidence) => {
     rows.push({ label, passed })
     console.log(`${passed ? "PASS" : "FAIL"} ${label}`)
@@ -516,6 +703,10 @@ async function main() {
   let hub = null
   let app = null
   try {
+    if (twoMacsOnly) {
+      await twoMacRows(add, { electronPath, work, shotDir })
+      return
+    }
     const hubPort = await freePort()
     hub = spawn(process.execPath, HUB_ARGS, {
       cwd: HUB_DIR,
@@ -1184,6 +1375,11 @@ async function main() {
     const tree = [`Test folder ${root}`, ...(await listTree(root)), "", `Second folder ${secondRoot}`, ...(await listTree(secondRoot)), "", `Test trash bin ${binDir}`, ...(await listTree(binDir))]
     await writeFile(path.join(shotDir, "folder-tree.txt"), `${tree.join("\n")}\n`)
     console.log(`Folder tree written to ${path.join(shotDir, "folder-tree.txt")}`)
+
+    // Unit 34G: the two-Mac rows run with two new apps, so this app quits.
+    await app.close().catch(() => {})
+    app = null
+    await twoMacRows(add, { electronPath, work, shotDir })
   } catch (error) {
     add("No FATAL error", false, error instanceof Error ? (error.stack ?? error.message) : String(error))
   } finally {
@@ -1193,11 +1389,10 @@ async function main() {
     add(`Safety: the real ${REAL_FOLDER} is untouched by this run`, realFolderBefore || !realFolderAfter, `before=${realFolderBefore}, after=${realFolderAfter}`)
     await rm(work, { recursive: true, force: true }).catch(() => {})
   }
-
-  const passed = rows.filter((row) => row.passed).length
-  const failed = rows.length - passed
-  console.log(`RESULT: ${passed} passed, ${failed} failed`)
-  process.exitCode = failed > 0 ? 1 : 0
 }
 
 await main()
+const passed = rows.filter((row) => row.passed).length
+const failed = rows.length - passed
+console.log(`RESULT: ${passed} passed, ${failed} failed`)
+process.exitCode = failed > 0 ? 1 : 0
