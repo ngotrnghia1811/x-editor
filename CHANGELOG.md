@@ -2,9 +2,18 @@
 
 ## Unreleased
 
-Units 33A, 34A, 34B, 34E, 34C-1, 34C-2, 34F, 35A, 35B, and 34D, from the choices of the user on 2026-10-16, 2026-11-22, 2026-11-23, and 2026-11-24.
-Unit 34E also follows Q-A 9.9 and 10.4 to 10.7. Unit 34C-1 follows Q-A 4.3, 6.3, 9.2, 9.4, 9.5, and 11.5. Unit 34C-2 follows Q-A 9.3, 9.4, 9.6, 12.5, and 12.6. Unit 35A follows Q-A 4.1, 11.7, 14.2, 14.4 to 14.6, 16.4, and 16.5. Unit 35B follows Q-A 4.1, 14.7, 17.2, and 17.5. Unit 34D follows Q-A 4.7, 9.7, 18.2, and 18.5.
+Units 33A, 34A, 34B, 34E, 34C-1, 34C-2, 34F, 35A, 35B, 34D, and 35C, from the choices of the user on 2026-10-16, 2026-11-22, 2026-11-23, and 2026-11-24.
+Unit 34E also follows Q-A 9.9 and 10.4 to 10.7. Unit 34C-1 follows Q-A 4.3, 6.3, 9.2, 9.4, 9.5, and 11.5. Unit 34C-2 follows Q-A 9.3, 9.4, 9.6, 12.5, and 12.6. Unit 35A follows Q-A 4.1, 11.7, 14.2, 14.4 to 14.6, 16.4, and 16.5. Unit 35B follows Q-A 4.1, 14.7, 17.2, and 17.5. Unit 34D follows Q-A 4.7, 9.7, 18.2, and 18.5. Unit 35C follows Q-A 18.6, 19.1, 19.5, and 19.6.
 The version stays 1.2.2 until the user asks for a release.
+
+### Pictures from any folder of the sync folder
+
+- New (unit 35C, user choices "Live link, both apps" and "Separate ink copy", Q-A 19.5, 19.6): a document shows a picture of any folder inside the sync folder by its path, for example `![fig](blog-figures/fig.png)`. The path is relative to the folder of the document file. A document in a group folder uses `../blog-figures/fig.png`. The forms `<blog-figures/fig (ink).png>` and `blog-figures/fig%20(ink).png` both work. The path `images/<name>` of unit 35A keeps its meaning. The file of the document and the export keep the path byte for byte.
+- New: the picture updates in about 1 second when the file changes on disk, with no reload. The address of the picture carries a version.
+- New: the hub keeps a copy of each picture that an open document shows (`GET`, `PUT`, and the list on `/pictures`, 20 MB at most, a foreign `Origin` gets 403). Another Mac writes the picture to the same path in its own sync folder, and the iPad and a browser tab load it from the hub. A new version shows on the iPad in 5 seconds at most.
+- Safety: a path that leaves the sync folder (`..`, an absolute path, or a link that points outside) shows a placeholder and nothing is read. The app never overwrites a file on a Mac that differs from the hub copy and that x-editor did not write. Settings, **Folder**, names such a file with "Differs from the hub copy. x-editor changed neither."
+- Tests: 181 new unit tests (2402: sync 37, editor 1415, hub 451, desktop 499). `verify-drop-desktop` has 6 new rows (35 rows), `verify-images-browser` has 2 new rows (21 rows), and `verify-ipad-browser` has 1 new row (19 rows). With the path guard off, 3 rows of `verify-drop-desktop` fail. With the version token off, the live update row fails.
+- Known limits: only the pictures of an open document go to the hub and to the other Macs. A moved document changes how its relative paths resolve. A picture that you delete on a Mac comes back from the hub. Ubuntu is not tested. The x-pdf side (the file `<name> (ink).png`) is in the x-pdf project.
 
 ### Delete, Trash, and the Opened backup
 

@@ -822,6 +822,26 @@ To add a link to a file:
 5. On a machine that has no file at that path, the app says "This file is not on this machine."
 6. The app does not open programs or scripts, for example `.app`, `.command`, or `.sh`. It shows a message instead.
 
+## 34. Show a picture from a folder of the sync folder
+
+Use the desktop app with a sync folder from step 32. For example, you have the folder `~/Documents/x-editor/blog-figures` with the file `fig.png`.
+
+1. Open a document at the top of the sync folder. Click M↓ **Source** to type Markdown (see step 25 for the view modes).
+2. Type `![fig](blog-figures/fig.png)`. The path is relative to the folder of the document file.
+3. Click ¶ **Editor**. The document shows the picture.
+4. For a document in a group folder, type `![fig](../blog-figures/fig.png)`. The two dots go up one folder.
+5. For a name with spaces, type `![fig](<blog-figures/fig (ink).png>)`. The form `blog-figures/fig%20(ink).png` works too.
+6. Save the file `fig.png` again from another app. The document shows the new picture in about 1 second. You do not reload.
+7. A path that leaves the sync folder, for example `../../secret.png`, shows a placeholder. x-editor reads nothing from it.
+
+Other Macs and the iPad show the picture too:
+
+- The hub keeps a copy of each picture that an open document shows.
+- Another Mac writes the picture to the same path in its own sync folder, for example `~/Documents/x-editor/blog-figures/fig.png`.
+- If that Mac has a different file at that path, x-editor keeps it and does not replace it. **Settings**, then **Folder**, lists the file with "Differs from the hub copy. x-editor changed neither."
+- The iPad web app and a browser tab load the picture from the hub. A new version shows in 5 seconds at most.
+- The text of the document keeps the path as you wrote it.
+
 ## Reference
 
 ### Title field

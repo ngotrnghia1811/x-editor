@@ -43,6 +43,7 @@ Version 1.2.2. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
   - One Settings dialog for the hub connection, the theme, Page setup, the offline copy, File storage, Spelling and Folder (in the desktop app), Visual issues, the keyboard shortcuts, and About. Open it with the gear (⚙) at the top of the document list, or with `Mod+,`. A search box at the top filters the rows of every section while you type.
   - A visual issue tool: a round button at the bottom right reports a problem with a picture of the screen, a red pen, and a comment. The hub stores each report, and Settings lists them with **Mark resolved**.
   - Images and file links in the desktop app: drop an image file into a document. x-editor copies it into the folder `images` of the sync folder, and the hub keeps a copy for the other Macs and the iPad. Drag the corner of an image to resize it. Hide one image, or all images, on this Mac. Drop any other file to add a link to it, and `Mod+click` opens the file in its default app.
+  - Pictures from any folder of the sync folder: write `![fig](blog-figures/fig.png)` and the document shows the file. The hub keeps a copy, the other Macs and the iPad show it, and the picture updates when the file changes.
   - Import and export of `.md` files.
   - **Export as PDF**: the desktop app saves a PDF file of the document. A browser and the iPad web app open the print sheet, where you can save a PDF.
 - Sync and hub
@@ -661,6 +662,32 @@ Drop a file from Finder (or the file manager) into a document in the desktop app
   - x-editor does not open programs or scripts, for example `.app`, `.command`, `.sh`, `.exe`, or a file with the execute permission. It shows a message and opens nothing.
   - A machine that has no file at that path shows "This file is not on this machine."
 - The iPad web app and a browser tab show images from the hub. They have no drop of files, and `Mod+click` on a file link shows "A link to a file opens in the x-editor desktop app only."
+
+### Pictures from any folder of the sync folder
+
+A document can show a picture from any folder inside the sync folder. You write the path in the text of the document. You do not drop the file.
+
+- Write the path of the picture relative to the folder of the document file. Examples:
+  - A document at the top of the sync folder: `![fig](blog-figures/fig.png)`.
+  - A document in a group folder: `![fig](../blog-figures/fig.png)`.
+  - A name with spaces or round brackets: `![fig](<blog-figures/fig (ink).png>)` or `![fig](blog-figures/fig%20(ink).png)`. Both forms work, as in Typora.
+  - The path `images/photo.png` keeps its meaning from the section above. It is relative to the sync folder.
+- x-editor never changes the path. The file of the document and the export keep the text as you wrote it.
+- The picture types are `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, and `.svg`. The limit is 20 MB for each picture.
+- A path that leaves the sync folder shows a placeholder and nothing is read. This covers `../../secret.png`, an absolute path, and a link in the folder that points outside it.
+- A picture that does not exist shows a placeholder with its path. Nothing else happens.
+- When the file changes on disk, the open document shows the new picture in about 1 second with no reload. For example, an app that draws on `fig.png` and saves it.
+- The hub keeps a copy of each picture that an open document shows. It does not copy the other files of the folder.
+  - Another Mac that opens the document writes the picture to the same path in its own sync folder, for example `~/Documents/x-editor/blog-figures/fig.png`.
+  - x-editor never replaces a file on that Mac that differs from the hub copy and that x-editor did not write. It keeps both files and lists the file in **Settings, Folder** with "Differs from the hub copy. x-editor changed neither."
+  - The iPad web app and a browser tab load the picture from the hub. A new version shows in 5 seconds at most.
+- The app x-pdf will write a copy with ink as `<name> (ink).png` next to the original later. Add the path of that copy to the document once, and it shows like any other picture.
+- Limits:
+  - Only the pictures of an open document go to the hub and to the other Macs.
+  - If you move a document from the top into a group, its relative paths mean a different folder.
+  - If you delete a picture on one Mac, it comes back from the hub while a document shows it.
+  - Two Macs that make the same new folder at the same time can get a folder with ` 2` in its name (unit 34C-2).
+  - Ubuntu is not tested.
 
 ## Open a Markdown file from Finder
 
