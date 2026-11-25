@@ -616,6 +616,9 @@ files.
 - Changes that you make in Finder or in another app come back into x-editor in about 1 second. The app also reads the whole folder at the start and every 30 seconds, so a change that the watch missed comes back too:
   - A new `.md` file becomes a new document. A file in a subfolder goes into the group of that subfolder.
   - A new subfolder becomes a new custom group with the folder name.
+  - A new folder with the name of a group joins that group. The case of the letters does not count. The app makes no second group and no folder with ` 2`.
+  - When two Macs make the same new folder at the same time, both Macs end with one group and the same folder name. No file moves.
+  - Two groups that you name the same in the app still get two folders, for example `Notes` and `Notes 2`.
   - A rename of a file sets the document title to the new file name without `.md`. A move into another subfolder moves the document into that group. A move to the top makes it ungrouped.
   - A rename of a subfolder renames the group.
   - A deleted file sends its document to the x-editor Trash for 30 days. A deleted subfolder removes the group and sends its documents to the x-editor Trash.
@@ -686,7 +689,6 @@ A document can show a picture from any folder inside the sync folder. You write 
   - Only the pictures of an open document go to the hub and to the other Macs.
   - If you move a document from the top into a group, its relative paths mean a different folder.
   - If you delete a picture on one Mac, it comes back from the hub while a document shows it.
-  - Two Macs that make the same new folder at the same time can get a folder with ` 2` in its name (unit 34C-2).
   - Ubuntu is not tested.
 
 ## Open a Markdown file from Finder
@@ -834,6 +836,7 @@ heading, `- ` for a list, `> ` for a quote, or `**text**` for bold.
 - A delete in Finder comes back after a second read of the folder, about 1 to 2 seconds later. An app that saves a file through a short delete does not delete the document.
 - An outside edit of a file whose last x-editor text is unknown, for example a file that an older build skipped as **Changed by another app**, keeps both texts of every part that differs.
 - The file of a new document from Finder keeps its own text until x-editor writes it again. The text can then change in form, for example `-` bullets become `*` bullets, as in **Export Markdown**.
+- Two Macs that get the same new `.md` file at the same time, for example from a copy on both Macs, make two documents. Each Mac then has `Fig One.md` and `Fig One 2.md`. No file is lost. Delete the extra document in the app.
 - The Finder direction is tested on macOS with a script. Ubuntu is not tested.
 - The section **Opened** is tested on macOS with a script and a test Electron app. A real Finder double click, two Macs at the same time, and Ubuntu are not tested.
 - The original file of an **Opened** row must be on this Mac. A network drive is not tested.

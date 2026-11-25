@@ -2,9 +2,17 @@
 
 ## Unreleased
 
-Units 33A, 34A, 34B, 34E, 34C-1, 34C-2, 34F, 35A, 35B, 34D, and 35C, from the choices of the user on 2026-10-16, 2026-11-22, 2026-11-23, and 2026-11-24.
-Unit 34E also follows Q-A 9.9 and 10.4 to 10.7. Unit 34C-1 follows Q-A 4.3, 6.3, 9.2, 9.4, 9.5, and 11.5. Unit 34C-2 follows Q-A 9.3, 9.4, 9.6, 12.5, and 12.6. Unit 35A follows Q-A 4.1, 11.7, 14.2, 14.4 to 14.6, 16.4, and 16.5. Unit 35B follows Q-A 4.1, 14.7, 17.2, and 17.5. Unit 34D follows Q-A 4.7, 9.7, 18.2, and 18.5. Unit 35C follows Q-A 18.6, 19.1, 19.5, and 19.6.
+Units 33A, 34A, 34B, 34E, 34C-1, 34C-2, 34F, 35A, 35B, 34D, 35C, and 34G, from the choices of the user on 2026-10-16, 2026-11-22, 2026-11-23, and 2026-11-24.
+Unit 34E also follows Q-A 9.9 and 10.4 to 10.7. Unit 34C-1 follows Q-A 4.3, 6.3, 9.2, 9.4, 9.5, and 11.5. Unit 34C-2 follows Q-A 9.3, 9.4, 9.6, 12.5, and 12.6. Unit 35A follows Q-A 4.1, 11.7, 14.2, 14.4 to 14.6, 16.4, and 16.5. Unit 35B follows Q-A 4.1, 14.7, 17.2, and 17.5. Unit 34D follows Q-A 4.7, 9.7, 18.2, and 18.5. Unit 35C follows Q-A 18.6, 19.1, 19.5, and 19.6. Unit 34G follows Q-A 20.2.
 The version stays 1.2.2 until the user asks for a release.
+
+### A new folder joins the group with its name
+
+- Fix (unit 34G, user choice "Fix it now (Unit 34G)", Q-A 20.2): a new folder in the sync folder whose name equals a group joins that group. The case of the letters does not count. Before, two running apps that saw the same new folder made two groups, renamed one folder to `blog-figures 2` in a loop, and moved files.
+- New: a group made from a folder has a fixed id from its name, so two Macs make the same group. A second group with that name merges into it: its documents move, and its color tag goes over when the group has none. No file goes to the trash and no folder is renamed.
+- No change: two groups that you name the same in the app still get the folders `Notes` and `Notes 2`.
+- Tests: 25 new unit tests (2427: sync 37, editor 1429, hub 451, desktop 510). `verify-folder-desktop` has 3 new rows with two apps and one hub (40 rows). The two-Mac rows failed on the code before the fix and with the join rule off.
+- Known limits: two Macs that get the same new `.md` file at the same time make two documents, for example `Fig One.md` and `Fig One 2.md`. A group renamed to the name of a folder group joins that group.
 
 ### Pictures from any folder of the sync folder
 
