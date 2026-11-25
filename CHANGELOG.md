@@ -2,9 +2,17 @@
 
 ## Unreleased
 
-Units 33A, 34A, 34B, 34E, 34C-1, 34C-2, 34F, 35A, 35B, 34D, 35C, and 34G, from the choices of the user on 2026-10-16, 2026-11-22, 2026-11-23, and 2026-11-24.
-Unit 34E also follows Q-A 9.9 and 10.4 to 10.7. Unit 34C-1 follows Q-A 4.3, 6.3, 9.2, 9.4, 9.5, and 11.5. Unit 34C-2 follows Q-A 9.3, 9.4, 9.6, 12.5, and 12.6. Unit 35A follows Q-A 4.1, 11.7, 14.2, 14.4 to 14.6, 16.4, and 16.5. Unit 35B follows Q-A 4.1, 14.7, 17.2, and 17.5. Unit 34D follows Q-A 4.7, 9.7, 18.2, and 18.5. Unit 35C follows Q-A 18.6, 19.1, 19.5, and 19.6. Unit 34G follows Q-A 20.2.
+Units 33A, 34A, 34B, 34E, 34C-1, 34C-2, 34F, 35A, 35B, 34D, 35C, 34G, and 34H, from the choices of the user on 2026-10-16, 2026-11-22, 2026-11-23, 2026-11-24, and 2026-11-25.
+Unit 34E also follows Q-A 9.9 and 10.4 to 10.7. Unit 34C-1 follows Q-A 4.3, 6.3, 9.2, 9.4, 9.5, and 11.5. Unit 34C-2 follows Q-A 9.3, 9.4, 9.6, 12.5, and 12.6. Unit 35A follows Q-A 4.1, 11.7, 14.2, 14.4 to 14.6, 16.4, and 16.5. Unit 35B follows Q-A 4.1, 14.7, 17.2, and 17.5. Unit 34D follows Q-A 4.7, 9.7, 18.2, and 18.5. Unit 35C follows Q-A 18.6, 19.1, 19.5, and 19.6. Unit 34G follows Q-A 20.2. Unit 34H follows Q-A 21.1 and 22.3.
 The version stays 1.2.2 until the user asks for a release.
+
+### A document added while the hub is away reaches the other Macs
+
+- Fix (unit 34H, user choice "Fix it (Unit 34H)", Q-A 22.3): the app sends every document text that the hub does not have when the hub comes back. Before, a `.md` file that a Mac added to the sync folder while the hub was away kept its text on that Mac only, and the other Macs wrote an empty file.
+- New: the app keeps a list of these documents on each machine. It sends them at start, when the hub connection comes back, and every 5 minutes. A sent document gets a new change time, so the other Macs update its file at once.
+- Fix: an edit in a document that you closed while the hub was away now reaches the hub too. Before, it waited until you opened the document again.
+- No change: the app never sends a document that you deleted. The hub still refuses a deleted document.
+- Tests: 14 new unit tests (2441: sync 37, editor 1443, hub 451, desktop 510). `verify-folder-desktop` has 2 new rows with two apps and one hub (42 rows). In the second row the hub stops and starts again, and Mac A got the text about 13 s later. Both rows failed on the code before the fix and with the resend off.
 
 ### A new folder joins the group with its name
 

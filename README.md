@@ -250,6 +250,7 @@ to the machine. A line under the document list shows the count, for example
 
 - With the hub away, you can open, edit, and search every document that has a copy.
 - Edits wait on the machine. They go to the hub when the connection comes back.
+- A document that you add while the hub is away reaches the other Macs and the iPad when the hub comes back. This also holds for a document that you never open again on that Mac, for example a `.md` file that you put into the sync folder.
 - The queue pauses while you type, and it only reads from the hub.
 
 ## Trash and delete
@@ -615,6 +616,7 @@ files.
 - The app never overwrites a file that it did not write. When a file of that name is there, the new file gets the next free name, for example `Notes 2.md`.
 - Changes that you make in Finder or in another app come back into x-editor in about 1 second. The app also reads the whole folder at the start and every 30 seconds, so a change that the watch missed comes back too:
   - A new `.md` file becomes a new document. A file in a subfolder goes into the group of that subfolder.
+  - If the hub is away when you add the file, the other Macs get its text when the hub comes back. Before, they kept an empty file.
   - A new subfolder becomes a new custom group with the folder name.
   - A new folder with the name of a group joins that group. The case of the letters does not count. The app makes no second group and no folder with ` 2`.
   - When two Macs make the same new folder at the same time, both Macs end with one group and the same folder name. No file moves.

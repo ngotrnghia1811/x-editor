@@ -238,7 +238,22 @@
   - A search text store on disk: a second copy of every text that must follow every delete, for a start that the local pass already makes fast (204 documents in about 0.4 s).
   - A search library, for example a token index: a new dependency for a list of about 200 documents.
 - **Consequences:**
-  - An edit that a machine made while the hub was away, in a document that is closed now, reaches the hub only when the document opens again. That is the behavior from before this decision.
+  - An edit that a machine made while the hub was away, in a document that is closed now, reaches the hub only when the document opens again. That is the behavior from before this decision. The amendment of 2026-11-25 below changes it.
+- **Amendment, 2026-11-25 (Unit 34H, user choice "Fix it (Unit 34H)", Q-A 22.3):** the editor keeps a list of unsent rooms, and sends each one when the hub comes back.
+  - The list: local storage of the page, one key for each room (`x-editor.unsent-room.<room>`, `packages/editor/src/workspace/unsent-rooms.ts`). The editor marks a room before each seed of a closed room, on a merge of the sync folder into a closed room that the hub did not sync, and on a close of a document while the index connection is not `synced`. A seed that the hub syncs within 10 s clears the mark.
+  - The send: at start, when the index connection becomes `synced`, and every 5 minutes, one room at a time. A short provider client opens the room and waits 10 s for `synced` or a close. After `synced`, the entry goes and the change time of the document in the index moves 1 ms, so the other machines pull the room at once.
+  - The guard: a room that is not in the index gets no send, and its entry goes after 60 s. A close with a code from 4400 to 4499, for example 4404 for a deleted room (Decision 9), drops the entry. The pull-only copy queue stays as it is.
+  - Reasons:
+    - A `.md` file that a Mac added to the sync folder while the hub was away kept its text on that Mac only. The other Macs wrote an empty file and kept it. The user chose: "When the hub comes back, the app sends every document text that the hub does not have."
+    - The provider path is the path that an open document uses, so the deleted room guard of the hub applies with no change.
+  - Rejected alternatives:
+    - A compare of the state vectors of every document with the hub: one request for each document on each connection, and the hub has no route for a list of vectors.
+    - A rule on the other Mac that writes no file for an empty pull: it cannot tell a room that the hub never saw from a real empty document.
+    - A push in the copy queue: it brings back the deleted text that this decision avoids.
+  - Consequences:
+    - The other Macs get the text within about 13 s after the hub comes back, in the two-Mac row of `scripts/verify-folder-desktop.mjs`.
+    - A machine that deleted a document after the mark never sends it, because the room left the index.
+    - The list lives in the local storage of one profile. A machine that loses its profile loses its marks, but the text stays in its local copy and its sync folder file.
   - A search right after the start can miss a document that the first pass did not reach yet. Quick open says how many documents are not ready.
   - The page memory grows with the text of all documents: 7.2 MB and 9.2 MB in two runs for 2.8 MB of text, because the page keeps a lower-case copy too.
 
