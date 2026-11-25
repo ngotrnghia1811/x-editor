@@ -15,6 +15,10 @@
 // bridge (a dropped image file inserts nothing, Cmd+click on a file link
 // shows the desktop-only message), no Opened section, an old Crepe image
 // block that still loads, and the origin rules of the hub routes.
+// Unit 35C adds two Chromium rows: a picture of a sub folder by a relative
+// path from the hub route `/pictures/<path>` (a new PUT shows with no reload,
+// a path above the top shows the broken state), and the origin rules and the
+// path rules of the `/pictures` routes.
 // WebKit rows, iPad Pro 11 profile over https: the picture from the https
 // hub route, a tap that shows the handle, a resize by key, Hide image by tap,
 // Show images from the palette, no Opened section, and a tap on a file link.
@@ -27,6 +31,7 @@
 // Prints one line per check and a RESULT line. Exit code 1 on a failure.
 import { spawn, spawnSync } from "node:child_process"
 import { mkdir, mkdtemp, rm } from "node:fs/promises"
+import http from "node:http"
 import { createRequire } from "node:module"
 import net from "node:net"
 import os from "node:os"
@@ -475,7 +480,86 @@ async function main() {
       foreignPut.status === 403 && foreignGet.status === 403 && missing.status === 404 && JSON.stringify(list.images?.map((entry) => entry.name).sort()) === JSON.stringify(["photo-two.png", "photo.png"]),
       `PUT ${foreignPut.status}, GET ${foreignGet.status}, missing ${missing.status}, list ${JSON.stringify(list)}`,
     )
-    add("Chromium: no console error", consoleErrors.length === 0, `errors ${JSON.stringify(consoleErrors.slice(0, 5))}`)
+    // 11b. Unit 35C: a picture of a sub folder, by a relative path, from the
+    // hub route `/pictures/<path>`. A later PUT of other bytes to the same
+    // path shows in the open page with no reload (the page polls the hub list
+    // and adds `?v=<version>` to the URL). The web build has no folder, so it
+    // never reads a file of this Mac.
+    const errorsBeforePictures = consoleErrors.length
+    const figOne = makePng(200, 120, [30, 140, 60])
+    const figTwo = makePng(120, 80, [140, 30, 120])
+    const putFig = await fetch(`${hubHttp}/pictures/blog-figures/fig.png`, { method: "PUT", body: figOne })
+    await newDocument(page, "Figures")
+    await setSourceText(page, "![fig](blog-figures/fig.png)\n\n![out](../../outside.png)\n")
+    const figFacts = await waitUntil(async () => {
+      const found = await imageFacts(page)
+      return found.length === 2 && found[0].naturalWidth === 200 ? found : null
+    }, 12000)
+    const figSrcFirst = figFacts?.[0]?.srcAttr ?? ""
+    const changedAt = Date.now()
+    const putFigTwo = await fetch(`${hubHttp}/pictures/blog-figures/fig.png`, { method: "PUT", body: figTwo })
+    const figChanged = await waitUntil(async () => {
+      const found = await imageFacts(page)
+      return found.length === 2 && found[0].naturalWidth === 120 ? found : null
+    }, 15000)
+    const changeTook = Date.now() - changedAt
+    const brokenBox = await page.evaluate(() => {
+      const boxes = Array.from(document.querySelectorAll("#editor-root .x-image"))
+      return boxes.map((box) => ({ broken: box.classList.contains("x-image-broken"), alt: box.querySelector(".x-image-picture")?.getAttribute("alt") ?? "" }))
+    })
+    const figExport = await captureExport(page)
+    await page.screenshot({ path: path.join(outDir, "browser-subfolder-picture.png") })
+    add(
+      "Chromium: ![fig](blog-figures/fig.png) shows the picture from /pictures/blog-figures/fig.png, a new PUT to that path shows in the open page with no reload, ../../outside.png shows the broken state, and the Markdown keeps both paths",
+      putFig.status === 201 &&
+        putFigTwo.status === 200 &&
+        figFacts !== null &&
+        figSrcFirst.split("?")[0] === `${hubHttp}/pictures/blog-figures/fig.png` &&
+        figChanged !== null &&
+        figChanged[0].srcAttr.includes("?v=") &&
+        brokenBox.length === 2 &&
+        !brokenBox[0].broken &&
+        brokenBox[1].broken &&
+        brokenBox[1].alt.includes("../../outside.png") &&
+        figExport.includes("![fig](blog-figures/fig.png)") &&
+        figExport.includes("![out](../../outside.png)"),
+      `PUT ${putFig.status} then ${putFigTwo.status}, first ${JSON.stringify(figFacts)}, after the change (${changeTook} ms) ${JSON.stringify(figChanged)}, boxes ${JSON.stringify(brokenBox)}, export ${JSON.stringify(figExport)}`,
+    )
+    const pictureForeignPut = await fetch(`${hubHttp}/pictures/blog-figures/evil.png`, { method: "PUT", body: figOne, headers: { origin: "https://evil.example" } })
+    const pictureForeignGet = await fetch(`${hubHttp}/pictures/blog-figures/fig.png`, { headers: { origin: "https://evil.example" } })
+    const pictureForeignList = await fetch(`${hubHttp}/pictures`, { headers: { origin: "https://evil.example" } })
+    const pictureMissing = await fetch(`${hubHttp}/pictures/blog-figures/none.png`)
+    // WHY a raw request: `fetch` cleans `%2e%2e` into `..` and drops the segment before the request leaves.
+    const pictureEscape = await new Promise((resolve) => {
+      const request = http.request({ host: "127.0.0.1", port: hubPort, method: "GET", path: "/pictures/%2e%2e/fig.png" }, (response) => {
+        response.resume()
+        resolve(response.statusCode ?? 0)
+      })
+      request.on("error", () => resolve(0))
+      request.end()
+    })
+    const pictureList = await (await fetch(`${hubHttp}/pictures`)).json()
+    add(
+      "Hub routes of pictures: a foreign Origin gets 403 on PUT, GET and the list, a missing picture gets 404, a path with %2e%2e gets 404, and the list holds the one stored picture with its sha256",
+      pictureForeignPut.status === 403 &&
+        pictureForeignGet.status === 403 &&
+        pictureForeignList.status === 403 &&
+        pictureMissing.status === 404 &&
+        pictureEscape === 404 &&
+        pictureList.pictures?.length === 1 &&
+        pictureList.pictures[0].path === "blog-figures/fig.png" &&
+        /^[0-9a-f]{64}$/.test(pictureList.pictures[0].sha256),
+      `PUT ${pictureForeignPut.status}, GET ${pictureForeignGet.status}, list ${pictureForeignList.status}, missing ${pictureMissing.status}, escape ${pictureEscape}, list ${JSON.stringify(pictureList)}`,
+    )
+    // WHY the split: the refused path asks the hub for /pictures/refused, and
+    // the 404 of that image is the one console error that this unit expects.
+    const knownPictureErrors = consoleErrors.slice(errorsBeforePictures).filter((text) => text.includes("404"))
+    const otherConsoleErrors = [...consoleErrors.slice(0, errorsBeforePictures), ...consoleErrors.slice(errorsBeforePictures).filter((text) => !text.includes("404"))]
+    add(
+      "Chromium: no console error, except the 404 of the picture that the page refuses to resolve",
+      otherConsoleErrors.length === 0,
+      `errors ${JSON.stringify(otherConsoleErrors.slice(0, 5))}, known picture 404 entries ${knownPictureErrors.length}`,
+    )
     await context.close()
 
     // 12. The iPad web app over https in WebKit.
@@ -576,8 +660,10 @@ async function main() {
     )
     // WHY the filter: a hub listener that has no Files routes answers 404 to
     // `/files/status`, as in `verify-links-browser.mjs`. Nothing else may fail.
-    const otherIpadErrors = ipadErrors.filter((text) => !text.includes("/files/status"))
-    add("WebKit: no console error and no failed request, except the known 404 of /files/status of a listener with no Files routes", otherIpadErrors.length === 0, `errors ${JSON.stringify(otherIpadErrors.slice(0, 5))}, known 404 entries ${ipadErrors.length - otherIpadErrors.length}`)
+    // Unit 35C: the page starts on the newest document, "Figures". Its refused
+    // path ../../outside.png asks for /pictures/refused, and the hub answers 404.
+    const otherIpadErrors = ipadErrors.filter((text) => !text.includes("/files/status") && !text.includes("/pictures/refused"))
+    add("WebKit: no console error and no failed request, except the known 404 of /files/status of a listener with no Files routes and the 404 of the refused picture path", otherIpadErrors.length === 0, `errors ${JSON.stringify(otherIpadErrors.slice(0, 5))}, known 404 entries ${ipadErrors.length - otherIpadErrors.length}`)
   } finally {
     for (const browser of browsers) await browser.close().catch(() => {})
     await stop(preview)

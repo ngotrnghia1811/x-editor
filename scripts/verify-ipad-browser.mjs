@@ -35,6 +35,12 @@
 // two files in the data folder of the hub. The full flow (drag, pen, send) has
 // its own check, `scripts/verify-visual-issues-browser.mjs`.
 //
+// Unit 35C: one row checks the pictures of a sub folder. The hub holds
+// `blog-figures/fig.png` and `blog-figures/fig (ink).png`. A document of the
+// iPad web app points at them by a relative path, and the page loads them
+// from `/pictures/<path>` of the TLS listener. A path that leaves the top
+// shows the broken state.
+//
 // Usage: node scripts/verify-ipad-browser.mjs [--skip-build] [--headed] [--out <dir>]
 // With --out, the check saves one screenshot of the long press menu there.
 // Prints one line per check and a RESULT line. Exit code 1 on a failure.
@@ -617,6 +623,95 @@ async function main() {
         freshStarts.every((fact) => fact.arrived && fact.rows === hubBefore.length && fact.untitledRows === untitledOnHub && fact.startRoomOnHub && fact.hubDocuments === hubBefore.length && fact.newOnHub.length === 0),
       `hub before ${JSON.stringify(hubBefore.map((entry) => entry.title))}, fresh starts ${JSON.stringify(freshStarts)}`,
     )
+
+    // Unit 35C: the iPad web app shows a picture of a sub folder from the hub.
+    // The hub holds `blog-figures/fig.png` and `blog-figures/fig (ink).png`,
+    // as a desktop app would upload them. A new document points at them by a
+    // relative path. The page has no folder, so the picture must come from
+    // `<web app origin>/pictures/<path>` over https. A path that leaves the
+    // top (`../secret.png`) must show the broken state and fetch nothing from
+    // the hub. A fresh context keeps this row apart from the other rows.
+    {
+      const hubHttp = `http://127.0.0.1:${hubPort}`
+      const figBytes = await readFile(path.join(REPO_ROOT, "packages/editor/public/icons/icon-512.png"))
+      const inkBytes = await readFile(path.join(REPO_ROOT, "packages/editor/public/icons/icon-192.png"))
+      const putFig = await fetch(`${hubHttp}/pictures/blog-figures/fig.png`, { method: "PUT", body: figBytes })
+      const putInk = await fetch(`${hubHttp}/pictures/blog-figures/fig%20(ink).png`, { method: "PUT", body: inkBytes })
+      const pictureContext = await browser.newContext({ ...devices[DEVICE], ignoreHTTPSErrors: true })
+      const picturePage = await pictureContext.newPage()
+      const pictureRequests = []
+      picturePage.on("request", (request) => {
+        if (new URL(request.url()).pathname.startsWith("/pictures")) pictureRequests.push(new URL(request.url()).pathname)
+      })
+      await picturePage.goto(`${origin}/`, { timeout: TIMEOUT_MS })
+      await picturePage.waitForSelector(".milkdown .ProseMirror", { timeout: TIMEOUT_MS })
+      await picturePage.waitForFunction(() => document.querySelector(".x-connection-label")?.textContent === "Synced", undefined, { timeout: TIMEOUT_MS })
+      const startRoom = await picturePage.evaluate(() => new URL(location.href).searchParams.get("room"))
+      await picturePage.getByRole("button", { name: "New document", exact: true }).click()
+      await picturePage.waitForFunction((previous) => new URL(location.href).searchParams.get("room") !== previous, startRoom, { timeout: TIMEOUT_MS })
+      await picturePage.locator(".milkdown .ProseMirror").first().waitFor({ timeout: TIMEOUT_MS })
+      await picturePage.locator(".x-title-input").fill("Pictures")
+      await picturePage.locator(".x-title-input").press("Enter")
+      const pictureMarkdown = ["![fig](blog-figures/fig.png)", "", "![ink](<blog-figures/fig (ink).png>)", "", "![out](../secret.png)", ""].join("\n")
+      await picturePage.locator('.x-view-switch-option[data-mode="source"]').click()
+      await picturePage.locator(".x-source .cm-content").waitFor({ state: "visible", timeout: 5000 })
+      await picturePage.evaluate((next) => {
+        const content = document.querySelector(".x-source .cm-content")
+        const view = content?.cmTile?.root?.view ?? content?.cmView?.rootView?.view ?? null
+        if (!view) throw new Error("no CodeMirror view")
+        view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: next } })
+      }, pictureMarkdown)
+      await sleep(1500)
+      await picturePage.locator('.x-view-switch-option[data-mode="editor"]').click()
+      await picturePage.locator(".milkdown .ProseMirror").first().waitFor({ state: "visible", timeout: 5000 })
+      const pictureFacts = () =>
+        picturePage.evaluate(() =>
+          Array.from(document.querySelectorAll(".milkdown .x-image")).map((element) => {
+            const picture = element.querySelector(".x-image-picture")
+            // WHY the class of the wrapper: the picture node view puts `x-image-broken` on `.x-image`.
+            return { srcAttr: picture?.getAttribute("src") ?? "", naturalWidth: picture?.naturalWidth ?? 0, broken: element.classList.contains("x-image-broken"), alt: picture?.getAttribute("alt") ?? "" }
+          }),
+        )
+      let seen = []
+      await waitUntil(async () => {
+        seen = await pictureFacts()
+        return seen.length === 3 && seen[0].naturalWidth === 512 && seen[1].naturalWidth === 192 && seen[2].broken
+      }, 20000)
+      const shotIndex = process.argv.indexOf("--out")
+      if (shotIndex >= 0 && process.argv[shotIndex + 1]) await picturePage.screenshot({ path: path.join(path.resolve(process.argv[shotIndex + 1]), "ipad-picture-from-hub.png") })
+      const figSrc = `${origin}/pictures/blog-figures/fig.png`
+      const inkSrc = `${origin}/pictures/blog-figures/fig%20(ink).png`
+      const sourceNow = await picturePage.evaluate(async () => {
+        document.querySelector('.x-view-switch-option[data-mode="source"]')?.click()
+        await new Promise((resolve) => setTimeout(resolve, 600))
+        const content = document.querySelector(".x-source .cm-content")
+        const view = content?.cmTile?.root?.view ?? content?.cmView?.rootView?.view ?? null
+        const text = view ? view.state.doc.toString() : ""
+        document.querySelector('.x-view-switch-option[data-mode="editor"]')?.click()
+        return text
+      })
+      const escapeRequests = pictureRequests.filter((requested) => requested.includes("secret"))
+      add(
+        "Unit 35C: the iPad web app shows `blog-figures/fig.png` and `<blog-figures/fig (ink).png>` of a document from the hub over https, refuses `../secret.png` with the broken state, and keeps the three paths in the Markdown source",
+        putFig.status === 201 &&
+          putInk.status === 201 &&
+          seen.length === 3 &&
+          // WHY the split: after the first poll of the hub list, the page adds `?v=<version>` to the URL.
+          seen[0].srcAttr.split("?")[0] === figSrc &&
+          seen[0].naturalWidth === 512 &&
+          seen[1].srcAttr.split("?")[0] === inkSrc &&
+          seen[1].naturalWidth === 192 &&
+          seen[2].broken &&
+          seen[2].naturalWidth === 0 &&
+          seen[2].alt.includes("../secret.png") &&
+          escapeRequests.length === 0 &&
+          sourceNow.includes("![fig](blog-figures/fig.png)") &&
+          sourceNow.includes("![ink](<blog-figures/fig (ink).png>)") &&
+          sourceNow.includes("![out](../secret.png)"),
+        `PUT ${putFig.status} and ${putInk.status}, pictures ${JSON.stringify(seen)}, picture requests ${JSON.stringify(pictureRequests)}, source ${JSON.stringify(sourceNow)}`,
+      )
+      await pictureContext.close()
+    }
 
     const errorsBeforeStop = [...consoleErrors]
     const failedBeforeStop = [...failedResponses]

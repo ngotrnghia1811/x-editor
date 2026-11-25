@@ -7,6 +7,13 @@
 // - Hide image and Show images change this Mac only, never the file text.
 // - A dropped file that is not an image becomes a link to the file where it
 //   is. Cmd+click (Ctrl+click on Ubuntu) opens it in the default app.
+// - Unit 35C: a document shows a picture from any folder of the sync folder
+//   by its path relative to the document, for example
+//   `![fig](blog-figures/fig.png)`. The hub keeps a copy of each referenced
+//   picture, a file change shows within about 2 s, a second Mac with no local
+//   file writes the hub copy to the same relative path, a differing file of
+//   the user is never overwritten, and a path that leaves the sync folder
+//   shows only the placeholder.
 //
 // Safety rules of this script:
 // - Each app gets a fresh temporary `--user-data-dir` and a temporary folder
@@ -27,7 +34,7 @@
 import { spawn, spawnSync } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
-import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, unlink, writeFile } from "node:fs/promises"
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, unlink, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import net from "node:net"
 import os from "node:os"
@@ -343,6 +350,50 @@ async function sourceText(page) {
   await page.locator("#editor-root .milkdown").first().waitFor({ state: "visible", timeout: 5000 })
   return text
 }
+
+// Replaces the Markdown of the open document in Source mode. WHY a
+// CodeMirror dispatch: it is the same change as a person typing the text.
+async function setSourceText(page, text) {
+  await page.locator('.x-view-switch-option[data-mode="source"]').click()
+  await page.locator(".x-source .cm-content").waitFor({ state: "visible", timeout: 5000 })
+  await sleep(300)
+  await page.evaluate((next) => {
+    const content = document.querySelector(".x-source .cm-content")
+    const view = content?.cmTile?.root?.view ?? content?.cmView?.rootView?.view ?? null
+    if (!view) throw new Error("no CodeMirror view")
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: next } })
+  }, text)
+  await sleep(1200)
+  await page.locator('.x-view-switch-option[data-mode="editor"]').click()
+  await page.locator("#editor-root .milkdown").first().waitFor({ state: "visible", timeout: 5000 })
+}
+
+// The facts of every picture of the open document: the `src` attribute that
+// the editor sets, the natural width, and the broken state of the wrapper.
+function pictureFacts(page) {
+  return page.evaluate(() =>
+    Array.from(document.querySelectorAll("#editor-root .x-image")).map((element) => {
+      const picture = element.querySelector(".x-image-picture")
+      return { srcAttr: picture?.getAttribute("src") ?? "", naturalWidth: picture?.naturalWidth ?? 0, broken: element.classList.contains("x-image-broken"), alt: picture?.getAttribute("alt") ?? "" }
+    }),
+  )
+}
+
+const folderStatus = (page) => page.evaluate(() => window.xEditorHostFolder?.getStatus() ?? null)
+
+async function openFolderSettings(page) {
+  if (!(await page.locator(".x-settings-backdrop").isVisible())) await page.keyboard.press(`${MOD}+,`)
+  await page.locator(".x-settings-backdrop").waitFor({ state: "visible", timeout: 5000 })
+  await page.locator("#x-settings-nav-folder").click()
+  await page.locator(".x-settings-panel[data-section='folder']").waitFor({ state: "visible", timeout: 5000 })
+}
+
+const skippedLines = (page) =>
+  page.evaluate(() =>
+    Array.from(document.querySelectorAll(".x-settings-folder-skipped li"))
+      .filter((item) => item instanceof HTMLElement && item.getClientRects().length > 0)
+      .map((item) => item.textContent ?? ""),
+  )
 
 // ---------------------------------------------------------------------------
 // The checks
@@ -751,6 +802,175 @@ async function main() {
       `messages ${JSON.stringify([scriptMessage, commandMessage])}, open calls ${countBefore} -> ${(await openedPaths(appA)).length}`,
     )
     await dismissAlert(pageA)
+
+    // ---- Unit 35C: pictures from any folder of the sync folder --------
+    // WHY the order of the rows: the first Mac that shows a picture puts it on
+    // the hub. So app B leaves the document before app A adds the
+    // `user.png` reference. Then app B meets a hub copy that differs from its
+    // own file, and it must keep its file.
+    const figDirA = path.join(rootA, "blog-figures")
+    const figDirB = path.join(rootB, "blog-figures")
+    const outsideA = path.join(work, "mac-a", "outside.png")
+    const outsideB = path.join(work, "mac-b", "outside.png")
+    const pngFig = makePng(200, 120, [40, 170, 60])
+    const pngInk = makePng(160, 90, [40, 60, 200])
+    const pngFigNew = makePng(120, 80, [220, 140, 20])
+    const pngUserA = makePng(50, 40, [10, 10, 10])
+    const pngUserB = makePng(64, 48, [250, 250, 0])
+    const pngOutside = makePng(77, 33, [9, 9, 9])
+    await mkdir(figDirA, { recursive: true })
+    await writeFile(path.join(figDirA, "fig.png"), pngFig)
+    await writeFile(path.join(figDirA, "fig (ink).png"), pngInk)
+    await writeFile(path.join(figDirA, "unused.png"), makePng(30, 30, [1, 2, 3]))
+    await writeFile(outsideA, pngOutside)
+    // A link inside the sync folder that points outside it.
+    await symlink(outsideA, path.join(figDirA, "link.png"))
+
+    const hubPicture = async (key) => {
+      const response = await fetch(`${hubHttp}/pictures/${key.split("/").map(encodeURIComponent).join("/")}`).catch(() => null)
+      if (!response || response.status !== 200) return null
+      return Buffer.from(await response.arrayBuffer())
+    }
+    const hubPictureList = async () => {
+      const response = await fetch(`${hubHttp}/pictures`).catch(() => null)
+      if (!response || response.status !== 200) return []
+      const body = await response.json()
+      return (body.pictures ?? []).map((entry) => entry.path).sort()
+    }
+    const listNames = async (dir) => ((await readdir(dir).catch(() => [])).slice().sort())
+
+    const figuresMarkdown = ["![fig](blog-figures/fig.png)", "", "![ink](<blog-figures/fig (ink).png>)", "", "![out](../outside.png)", "", "![link](blog-figures/link.png)", ""].join("\n")
+    const figuresId = await newTitledDocument(pageA, "Figures", "")
+    await setSourceText(pageA, figuresMarkdown)
+    let figuresFacts = []
+    await waitUntil(async () => {
+      figuresFacts = await pictureFacts(pageA)
+      return figuresFacts.length === 4 && figuresFacts[0].naturalWidth === 200 && figuresFacts[1].naturalWidth === 160
+    }, 15000)
+    await sleep(600)
+    figuresFacts = await pictureFacts(pageA)
+    const figuresFile = path.join(rootA, "Figures.md")
+    const figuresText = await waitUntil(async () => {
+      const text = (await readText(figuresFile)) ?? ""
+      return text.includes("![ink](<blog-figures/fig (ink).png>)") && text.includes("![link](blog-figures/link.png)") ? text : null
+    }, 15000)
+    add(
+      "Pictures: a document at the top shows ![fig](blog-figures/fig.png) and ![ink](<blog-figures/fig (ink).png>) from a sub folder, and Figures.md keeps all four paths as typed",
+      figuresFacts.length === 4 &&
+        figuresFacts[0].naturalWidth === 200 &&
+        figuresFacts[0].srcAttr.startsWith("x-editor-image://picture/blog-figures/fig.png") &&
+        figuresFacts[1].naturalWidth === 160 &&
+        figuresFacts[1].srcAttr.includes("blog-figures/fig%20(ink).png") &&
+        figuresText !== null &&
+        figuresText.includes("![fig](blog-figures/fig.png)") &&
+        figuresText.includes("![out](../outside.png)") &&
+        !figuresText.includes("\\("),
+      `pictures in page ${JSON.stringify(figuresFacts)}, Figures.md ${JSON.stringify(figuresText)}, folder on A ${JSON.stringify(await listNames(figDirA))}`,
+    )
+    if (OUT_DIR) await pageA.screenshot({ path: path.join(shotDir, "35c-01-subfolder-pictures.png") })
+
+    // The hub copy: only the referenced pictures that stay inside the folder.
+    const hubFig = await waitUntil(async () => (sameBytes(await hubPicture("blog-figures/fig.png"), pngFig) ? true : null), 20000)
+    const hubInk = await waitUntil(async () => (sameBytes(await hubPicture("blog-figures/fig (ink).png"), pngInk) ? true : null), 20000)
+    const hubListed = await hubPictureList()
+    const hubFolderNames = await listNames(path.join(hubDataDir, "pictures", "blog-figures"))
+    add(
+      "Pictures hub copy: the hub keeps blog-figures/fig.png and blog-figures/fig (ink).png with the same bytes in its data folder, and no unused, outside, or linked file",
+      hubFig !== null && hubInk !== null && JSON.stringify(hubListed) === JSON.stringify(["blog-figures/fig (ink).png", "blog-figures/fig.png"]) && JSON.stringify(hubFolderNames) === JSON.stringify(["fig (ink).png", "fig.png"]),
+      `fig equal=${hubFig !== null}, ink equal=${hubInk !== null}, list ${JSON.stringify(hubListed)}, hub folder ${JSON.stringify(hubFolderNames)}`,
+    )
+
+    // A change of the file shows in the open document with no reload.
+    const changeStart = Date.now()
+    await writeFile(path.join(figDirA, "fig.png"), pngFigNew)
+    const shownAfterMs = await waitUntil(async () => ((await pictureFacts(pageA))[0]?.naturalWidth === 120 ? Date.now() - changeStart : null), 8000)
+    const afterChange = await pictureFacts(pageA)
+    const hubFigNew = await waitUntil(async () => (sameBytes(await hubPicture("blog-figures/fig.png"), pngFigNew) ? true : null), 20000)
+    add(
+      "Pictures live update: a new fig.png on disk shows in the open document within 3 s with no reload, the URL carries a version, and the hub copy gets the new bytes",
+      shownAfterMs !== null && shownAfterMs <= 3000 && afterChange[0].srcAttr.includes("?v=") && hubFigNew !== null,
+      `shown after ${shownAfterMs} ms, src ${afterChange[0]?.srcAttr}, hub copy new=${hubFigNew !== null}`,
+    )
+    if (OUT_DIR) await pageA.screenshot({ path: path.join(shotDir, "35c-02-after-change.png") })
+
+    // The second Mac has no local file: it shows the hub copy and writes it to
+    // the same relative path.
+    await waitUntil(async () => ((await rowOfId(pageB, figuresId).count()) > 0 ? true : null), 30000)
+    // WHY the wait: app B makes the folder blog-figures itself, because the
+    // group of app A reaches it through the hub. Then the user file lands in it.
+    // WHY not a mkdir by this script: a folder that two running apps both see
+    // as new makes two groups with one name. The numbered folder names that
+    // follow move the files. This is a limit of unit 34C-2, not of pictures.
+    const folderOnB = await waitUntil(() => (existsSync(figDirB) ? true : null), 40000)
+    if (folderOnB !== null) await writeFile(path.join(figDirB, "user.png"), pngUserB)
+    await openDocument(pageB, figuresId)
+    let factsFigB = []
+    await waitUntil(async () => {
+      factsFigB = await pictureFacts(pageB)
+      return factsFigB.length === 4 && factsFigB[0].naturalWidth === 120 && factsFigB[1].naturalWidth === 160
+    }, 30000)
+    await sleep(600)
+    factsFigB = await pictureFacts(pageB)
+    const figB = await waitUntil(async () => (sameBytes(await readBytes(path.join(figDirB, "fig.png")), pngFigNew) ? true : null), 20000)
+    const inkB = await waitUntil(async () => (sameBytes(await readBytes(path.join(figDirB, "fig (ink).png")), pngInk) ? true : null), 20000)
+    const namesB = await listNames(figDirB)
+    add(
+      "Pictures second Mac: with no local file, app B shows the hub copy and writes it to the same relative path blog-figures/fig.png, and writes no unused, outside, or linked file",
+      figB !== null && inkB !== null && factsFigB[0]?.naturalWidth === 120 && factsFigB[1]?.naturalWidth === 160 && JSON.stringify(namesB) === JSON.stringify(["fig (ink).png", "fig.png", "user.png"]) && !existsSync(outsideB),
+      `fig equal=${figB !== null}, ink equal=${inkB !== null}, pictures on B ${JSON.stringify(factsFigB.map((entry) => entry.naturalWidth))}, folder on B ${JSON.stringify(namesB)}, outside on B ${existsSync(outsideB)}`,
+    )
+    if (OUT_DIR) await pageB.screenshot({ path: path.join(shotDir, "35c-03-second-app-hub-copy.png") })
+
+    // A path that leaves the sync folder, and a link that leaves it, show
+    // only the placeholder. They never reach the hub.
+    const factsEscape = await pictureFacts(pageA)
+    const hubAfterEscape = await hubPictureList()
+    const outsideBytes = await readBytes(outsideA)
+    add(
+      "Pictures escape: ../outside.png and a link inside the folder that points outside show only the placeholder, the hub never gets them, and nothing is written outside the sync folder",
+      factsEscape.length === 4 &&
+        factsEscape[2].srcAttr === "x-editor-image://picture/refused" &&
+        factsEscape[2].naturalWidth !== 77 &&
+        factsEscape[3].naturalWidth !== 77 &&
+        !hubAfterEscape.some((entry) => entry.includes("outside") || entry.includes("link") || entry.includes("unused")) &&
+        sameBytes(outsideBytes, pngOutside) &&
+        !existsSync(path.join(figDirB, "link.png")) &&
+        !existsSync(outsideB),
+      `pictures 3 and 4 on A ${JSON.stringify(factsEscape.slice(2))}, hub list ${JSON.stringify(hubAfterEscape)}, outside file unchanged=${sameBytes(outsideBytes, pngOutside)}`,
+    )
+
+    // A file of the user on the second Mac that differs from the hub copy is
+    // never overwritten. Only an open document counts, so app B leaves the
+    // document first and returns after app A put its user.png on the hub.
+    await openDocument(pageB, dropId)
+    await writeFile(path.join(figDirA, "user.png"), pngUserA)
+    await setSourceText(pageA, `${(await sourceText(pageA)).trimEnd()}\n\n![user](blog-figures/user.png)\n`)
+    const hubUser = await waitUntil(async () => (sameBytes(await hubPicture("blog-figures/user.png"), pngUserA) ? true : null), 25000)
+    await openDocument(pageB, figuresId)
+    let factsUserB = []
+    await waitUntil(async () => {
+      factsUserB = await pictureFacts(pageB)
+      return factsUserB.length === 5 ? true : null
+    }, 30000)
+    const skipOnB = await waitUntil(async () => ((await folderStatus(pageB))?.skipped ?? []).find((entry) => entry.path === "blog-figures/user.png") ?? null, 20000)
+    await sleep(2500)
+    const userOnB = await readBytes(path.join(figDirB, "user.png"))
+    const hubUserAfter = await hubPicture("blog-figures/user.png")
+    await openFolderSettings(pageB)
+    const settingsLines = await skippedLines(pageB)
+    if (OUT_DIR) await pageB.screenshot({ path: path.join(shotDir, "35c-04-settings-folder-skip.png") })
+    await pageB.locator(".x-settings-close").click().catch(() => {})
+    add(
+      "Pictures skip rule: a user.png on the second Mac that differs from the hub copy stays as it is, the hub copy stays, and Settings, Folder names the file",
+      hubUser !== null &&
+        sameBytes(userOnB, pngUserB) &&
+        sameBytes(hubUserAfter, pngUserA) &&
+        skipOnB !== null &&
+        skipOnB.reason === "Differs from the hub copy. x-editor changed neither." &&
+        settingsLines.some((line) => line.includes("blog-figures/user.png") && line.includes("Differs from the hub copy")) &&
+        factsUserB[4]?.naturalWidth === 64,
+      `hub got A copy=${hubUser !== null}, file on B kept=${sameBytes(userOnB, pngUserB)}, hub kept=${sameBytes(hubUserAfter, pngUserA)}, skip ${JSON.stringify(skipOnB)}, Settings lines ${JSON.stringify(settingsLines)}, user picture on B ${factsUserB[4]?.naturalWidth}`,
+    )
 
     // ---- No folder linked (app C) -------------------------------------
     // A drop or a paste of an image that cannot be added must show one
