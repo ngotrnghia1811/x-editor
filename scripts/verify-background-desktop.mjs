@@ -50,7 +50,9 @@ const MOD = process.platform === "darwin" ? "Meta" : "Control"
 const REAL_FOLDER = path.join(os.homedir(), "Documents", "x-editor")
 const SAMPLE_EVERY_MS = 200
 const SETTLE_MS = 700
-const OPEN_FILE_NOTICE = (name) => `Opened ${name} as a new document. Changes stay in x-editor and do not change the file.`
+// Since unit 35B an opened .md file shows as the current row of the section
+// Opened. The old notice "Opened <name> as a new document" is gone.
+const OPENED_ROW_TITLE = "section.x-sidebar-opened li.x-opened-item.is-current .x-sidebar-item-title"
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 const skipBuild = process.argv.slice(2).includes("--skip-build")
@@ -109,11 +111,12 @@ function readExtraElectronArgs() {
 
 const roomOf = (page) => page.evaluate(() => new URL(location.href).searchParams.get("room"))
 
-function readAlertText(page) {
-  return page.evaluate(() => {
-    const alert = document.querySelector(".x-app-alert")
-    return alert instanceof HTMLElement && !alert.hidden ? (alert.querySelector(".x-app-alert-text")?.textContent ?? "") : ""
-  })
+// The title of the current row in the section Opened, or "" when no such row shows.
+function readOpenedRowTitle(page) {
+  return page.evaluate((selector) => {
+    const title = document.querySelector(selector)
+    return title instanceof HTMLElement ? (title.textContent ?? "").trim() : ""
+  }, OPENED_ROW_TITLE)
 }
 
 // The log of requests that the app keeps in a background run.
@@ -318,7 +321,6 @@ async function main() {
     await page.locator(".x-app-alert-dismiss").click({ timeout: 1500 }).catch(() => {})
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.minimize())
     const minimized = await waitUntil(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isMinimized() ?? false), 5000)
-    const startRoom = await roomOf(page)
     const presentsBefore = (await backgroundLog(app))?.presents.length ?? 0
     const during = { total: 0, test: 0 }
     const watch = canReadFront
@@ -328,18 +330,17 @@ async function main() {
         })
       : null
     const run = await runSecondInstance({ electronPath, userDataDir, files: [note] })
-    const notice = await waitUntil(async () => (await readAlertText(page)) === OPEN_FILE_NOTICE("Background Note.md"), 15000)
+    const openedRow = await waitUntil(async () => (await readOpenedRowTitle(page)) === "Background Note.md", 15000)
     await sleep(SETTLE_MS)
     watch?.stop()
     const afterLog = await backgroundLog(app)
     const asked = (afterLog?.presents.slice(presentsBefore) ?? []).filter((entry) => entry.reason === "show-main-window")
     const afterWindow = await windowFacts(app)
-    const importedRoom = await roomOf(page)
     add(
       "Second start: a .md path restores the minimized window, and the app asks to show it with focus and restore",
       minimized !== null &&
         run.code === 0 &&
-        notice !== null &&
+        openedRow !== null &&
         afterWindow !== null &&
         !afterWindow.minimized &&
         afterWindow.visible &&
@@ -348,9 +349,8 @@ async function main() {
         // import each ask once. Every request asks for focus and restore.
         asked.length >= 1 &&
         asked.every((entry) => entry.focus === true && entry.restore === true) &&
-        asked[0].minimizedBefore === true &&
-        importedRoom !== startRoom,
-      `minimized before=${minimized !== null}, second app exit ${run.code} after ${run.ms} ms${run.code === 0 ? "" : `, output ${JSON.stringify(run.output)}`}, notice=${notice !== null}, window after=${JSON.stringify(afterWindow)}, requests=${JSON.stringify(asked)}, document changed=${importedRoom !== startRoom}`,
+        asked[0].minimizedBefore === true,
+      `minimized before=${minimized !== null}, second app exit ${run.code} after ${run.ms} ms${run.code === 0 ? "" : `, output ${JSON.stringify(run.output)}`}, current Opened row=${JSON.stringify(openedRow ? "Background Note.md" : "")}, window after=${JSON.stringify(afterWindow)}, requests=${JSON.stringify(asked)}`,
     )
     if (canReadFront) {
       add(
