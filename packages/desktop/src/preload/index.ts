@@ -72,6 +72,19 @@ const IPC_IMAGES_SYNC_NOW = "images:sync-now"
 const IPC_IMAGES_SET_SHOWN = "images:set-shown"
 const IPC_MENU_TOGGLE_IMAGES = "menu:toggle-images"
 const IPC_FILE_LINK_OPEN = "file-link:open"
+const IPC_OPENED_LIST = "opened:list"
+const IPC_OPENED_LIST_CHANGED = "opened:list-changed"
+const IPC_OPENED_FETCH = "opened:fetch"
+const IPC_OPENED_NOTE_EXPORT = "opened:note-export"
+const IPC_OPENED_WRITE = "opened:write"
+const IPC_OPENED_REMOVE = "opened:remove"
+const IPC_OPENED_CONVERT = "opened:convert"
+const IPC_OPENED_REVEAL = "opened:reveal"
+const IPC_OPENED_CHANGES_READY = "opened:changes-ready"
+const IPC_OPENED_TAKE_CHANGES = "opened:take-changes"
+const IPC_OPENED_CHANGE_DONE = "opened:change-done"
+const IPC_OPENED_FLUSH_REQUEST = "opened:flush-request"
+const IPC_OPENED_FLUSH_DONE = "opened:flush-done"
 
 // WHY narrow, named functions only, never `ipcRenderer` itself: exposing
 // `ipcRenderer` directly would let renderer code send or listen on ANY
@@ -167,10 +180,11 @@ contextBridge.exposeInMainWorld("xEditorHostMenu", {
 })
 
 // Unit 28D, D3: a Markdown file that the system asked the app to open
-// (`../main/open-file-electron.ts`). The page gets the name, the text, and
-// hashes, never the path. The listener first, then the request: the main
-// process sends the files that wait as soon as the page asks. The shape must
-// match `packages/editor/src/file-transfer/host-open-file-bridge.ts`.
+// (`../main/open-file-electron.ts`). Unit 35B: the page gets the id, the kind,
+// and the name of the Opened entry, never the path and never the text. The
+// listener first, then the request: the main process sends the files that
+// wait as soon as the page asks. The shape must match
+// `packages/editor/src/file-transfer/host-open-file-bridge.ts`.
 contextBridge.exposeInMainWorld("xEditorHostOpenFile", {
   onOpenFile: (callback: (message: unknown) => void): (() => void) => {
     const listener = (_event: IpcRendererEvent, message: unknown): void => callback(message)
@@ -241,6 +255,43 @@ contextBridge.exposeInMainWorld("xEditorHostFolder", {
   },
   takeChanges: (): Promise<unknown> => ipcRenderer.invoke(IPC_FOLDER_TAKE_CHANGES),
   changeDone: (token: string, outcome: unknown): Promise<unknown> => ipcRenderer.invoke(IPC_FOLDER_CHANGE_DONE, token, outcome),
+})
+
+// Unit 35B: the Opened section (`../main/opened-link/opened-electron.ts`).
+// The page sends an entry id and a text. It never gives a path, and it never
+// gets one. The shape must match `packages/editor/src/opened/host-opened-bridge.ts`.
+contextBridge.exposeInMainWorld("xEditorHostOpened", {
+  list: (): Promise<unknown> => ipcRenderer.invoke(IPC_OPENED_LIST),
+  onListChanged: (callback: () => void): (() => void) => {
+    const listener = (): void => callback()
+    ipcRenderer.on(IPC_OPENED_LIST_CHANGED, listener)
+    return (): void => {
+      ipcRenderer.removeListener(IPC_OPENED_LIST_CHANGED, listener)
+    }
+  },
+  fetch: (id: string): Promise<unknown> => ipcRenderer.invoke(IPC_OPENED_FETCH, id),
+  noteExport: (id: string, text: string): Promise<unknown> => ipcRenderer.invoke(IPC_OPENED_NOTE_EXPORT, id, text),
+  write: (id: string, text: string): Promise<unknown> => ipcRenderer.invoke(IPC_OPENED_WRITE, id, text),
+  remove: (id: string): Promise<unknown> => ipcRenderer.invoke(IPC_OPENED_REMOVE, id),
+  convert: (openedId: string, documentId: string, text: string): Promise<unknown> => ipcRenderer.invoke(IPC_OPENED_CONVERT, openedId, documentId, text),
+  reveal: (id: string): Promise<unknown> => ipcRenderer.invoke(IPC_OPENED_REVEAL, id),
+  onChangesReady: (callback: () => void): (() => void) => {
+    const listener = (): void => callback()
+    ipcRenderer.on(IPC_OPENED_CHANGES_READY, listener)
+    return (): void => {
+      ipcRenderer.removeListener(IPC_OPENED_CHANGES_READY, listener)
+    }
+  },
+  takeChanges: (): Promise<unknown> => ipcRenderer.invoke(IPC_OPENED_TAKE_CHANGES),
+  changeDone: (token: string, outcome: unknown): Promise<unknown> => ipcRenderer.invoke(IPC_OPENED_CHANGE_DONE, token, outcome),
+  onFlushRequest: (callback: () => void): (() => void) => {
+    const listener = (): void => callback()
+    ipcRenderer.on(IPC_OPENED_FLUSH_REQUEST, listener)
+    return (): void => {
+      ipcRenderer.removeListener(IPC_OPENED_FLUSH_REQUEST, listener)
+    }
+  },
+  flushDone: (): Promise<unknown> => ipcRenderer.invoke(IPC_OPENED_FLUSH_DONE),
 })
 
 // Unit 26B: the desktop Drive client of the Files table and of the "File

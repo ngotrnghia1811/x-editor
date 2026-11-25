@@ -25,6 +25,7 @@ import { createHubFileRoutes } from "./web-app/hub-file-routes"
 import { DEFAULT_WEB_APP_PORT, WEB_APP_TLS_FOLDER_NAME } from "./web-app/web-app-tls"
 import { boundsToSave, canSetWindowPosition, loadWindowBounds, resolveInitialWindowBounds, saveWindowBounds } from "./window-bounds"
 import { startOpenFileHandling } from "./open-file-electron"
+import { startOpenedLink, type OpenedLink } from "./opened-link/opened-electron"
 import { startPdfExport } from "./print-electron"
 import { startSpelling } from "./spelling-electron"
 import { startFolderLink, type FolderLink } from "./folder-link/folder-link-electron"
@@ -73,9 +74,17 @@ if (!hasSingleInstanceLock) app.quit()
 // Unit 28D, D3: the Markdown files that the system asks the app to open.
 // Before `ready`, because macOS sends the `open-file` event of the file
 // that started the app before `ready`.
+//
+// Unit 35B: each file goes to the Opened service, which starts at `ready`.
+// A file that arrives earlier waits for it.
+let resolveOpenedLink: (link: OpenedLink) => void = () => undefined
+const openedLinkReady = new Promise<OpenedLink>((resolve) => {
+  resolveOpenedLink = resolve
+})
 const openFiles = startOpenFileHandling({
   getWindow: () => mainWindow,
   showWindow: () => showMainWindow(),
+  open: async (filePath) => (await openedLinkReady).open(filePath),
 })
 
 // Shows the window and gives it the focus, or makes a window when none
@@ -310,6 +319,7 @@ function createWindow(): void {
 // Unit 28D, D2: set once `app` is ready.
 let spelling: ReturnType<typeof startSpelling> | null = null
 let folderLink: FolderLink | null = null
+let openedLink: OpenedLink | null = null
 
 void app.whenReady().then(() => {
   // Unit 28D, D3: a second start quits at once and opens nothing.
@@ -344,6 +354,10 @@ void app.whenReady().then(() => {
   // folder. The scheme and the channels start before the first window.
   const linkedFolder = folderLink
   startImages(() => mainWindow, () => linkedFolder.root())
+  // Unit 35B: the Opened section. A file that the system gave before this
+  // point waits for the service.
+  openedLink = startOpenedLink(() => mainWindow, () => linkedFolder.root())
+  resolveOpenedLink(openedLink)
   // Unit 26B: the desktop Drive client of the Files table. Its IPC handlers
   // register at once, before the window loads the page.
   driveFilesReady = startDriveFiles(() => mainWindow)
@@ -413,11 +427,12 @@ app.on("window-all-closed", () => {
 let isQuittingHub = false
 let folderFlushed = false
 app.on("before-quit", (event) => {
-  if (!folderFlushed && folderLink) {
+  if (!folderFlushed && (folderLink || openedLink)) {
     event.preventDefault()
     folderFlushed = true
-    const link = folderLink
-    void link.flushForQuit().finally(() => app.quit())
+    // Unit 35B: the Opened section flushes at the same time, so the quit
+    // waits for the longer of the two, not for their sum.
+    void Promise.all([folderLink?.flushForQuit(), openedLink?.flushForQuit()]).finally(() => app.quit())
     return
   }
   if (isQuittingHub || !hubController.getState().enabled) return

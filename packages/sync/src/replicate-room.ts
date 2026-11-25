@@ -4,6 +4,7 @@ import * as decoding from "lib0/decoding"
 import * as encoding from "lib0/encoding"
 import * as syncProtocol from "y-protocols/sync"
 import { roomDatabaseName } from "./local-room-data"
+import { isLocalOnlyRoom } from "./local-only-room"
 
 // Unit 24C, S1: the offline copy of a document that is not open. The
 // replication queue of the editor calls `replicateRoom` for one document
@@ -90,7 +91,8 @@ export async function replicateRoom<T>(options: ReplicateRoomOptions<T>): Promis
 
     let pulled = false
     let pullError: string | null = null
-    if (options.hubUrl !== null) {
+    // Unit 35B: a local-only room never asks the hub (`./local-only-room.ts`).
+    if (options.hubUrl !== null && !isLocalOnlyRoom(room)) {
       try {
         await pullFromHub(options.hubUrl, room, doc, options.timeoutMs ?? DEFAULT_PULL_TIMEOUT_MS, signal, options.webSocketPolyfill)
         pulled = true
@@ -154,6 +156,9 @@ export function pullFromHub(
   signal?: AbortSignal,
   webSocketPolyfill?: WebSocketPolyfill,
 ): Promise<void> {
+  // Unit 35B: the last line of the guard, for a caller that skips
+  // `replicateRoom`.
+  if (isLocalOnlyRoom(room)) return Promise.reject(new Error(`"${room}" is a local-only room. It never reaches the hub.`))
   return new Promise((resolve, reject) => {
     const SocketClass = webSocketPolyfill ?? WebSocket
     // The same address form as `y-websocket`: the room name after one slash.

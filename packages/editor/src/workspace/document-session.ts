@@ -3,7 +3,7 @@ import { insertImageCommand, linkSchema } from "@milkdown/kit/preset/commonmark"
 import { TextSelection, type EditorState, type Transaction } from "@milkdown/kit/prose/state"
 import { insert, replaceAll } from "@milkdown/kit/utils"
 import * as Y from "yjs"
-import { createSyncClient, type SyncClient } from "@x-editor/sync"
+import { createSyncClient, isLocalOnlyRoom, type SyncClient } from "@x-editor/sync"
 import { pastePlainText } from "../clipboard/paste-plain-text"
 import { readClipboardText } from "../clipboard/read-text"
 import { enhanceCodeBlockCopyButtons } from "../code-block/copy-button-enhancer"
@@ -56,6 +56,7 @@ import { COLOR_LABELS, COLOR_NAMES, type ColorKind, type ColorName } from "../ma
 import { buildToolbarItems, type ToolbarContext } from "../toolbar/toolbar-items"
 import { createWordCountBar } from "../word-count/word-count-bar"
 import { createSourceSession } from "../view-mode/source-session"
+import { isEmptyDocument } from "./empty-document"
 import { createSwitchPosition } from "../view-mode/switch-position"
 import { indentBlocks, outdentBlocks } from "../toggle/nest-commands"
 import { ownUndoStep } from "../collab/undo-boundary"
@@ -99,6 +100,11 @@ export interface DocumentSessionOptions {
   // session must seed instead of starting empty. Every other open (new
   // document, sidebar click, page load, popstate) leaves this undefined.
   initialContent?: { markdown: string; theme: ThemeName; frontmatterExtras?: FrontmatterExtras }
+  // Unit 35B: a seed for a room that holds no text yet. The session asks for
+  // it only when the room is empty after the stored copy loaded. A room that
+  // holds text keeps it, so a reopen never overwrites an edit. Null means no
+  // seed. WHY not `initialContent`: that one replaces the text of the room.
+  seedWhenEmpty?: () => Promise<{ markdown: string; theme: ThemeName; frontmatterExtras?: FrontmatterExtras } | null>
   onImportFile: (seed: ImportedDocumentSeed) => Promise<void>
   // Round 22: shows a message that does not block work, for example a
   // clipboard that the browser did not let the editor read.
@@ -120,6 +126,10 @@ export interface DocumentSessionOptions {
 
 export interface DocumentSession {
   readonly room: string
+  // Unit 35B: the Yjs document of this session. A merge of an outside edit
+  // of an Opened file applies to it, because a local-only room has no hub to
+  // give the change to the open editor.
+  readonly doc: Y.Doc
   // Unit 26A: the hub controls of this document, for the "Hub connection"
   // section of Settings. `destroy()` removes them from the page.
   readonly connectionSettings: HTMLElement
@@ -332,6 +342,16 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
   // from scratch and bypassing that sync path.
   if (options.initialContent) {
     crepe.editor.action(replaceAll(options.initialContent.markdown))
+  } else if (options.seedWhenEmpty && isEmptyDocument(loadedView.state.doc)) {
+    // Unit 35B: the same landing, for a room that is empty. The check reads
+    // the editor after the stored copy loaded, so a room with text never
+    // gets a seed.
+    const seed = await options.seedWhenEmpty()
+    if (seed) {
+      themeState.set(seed.theme)
+      if (seed.frontmatterExtras) writeFrontmatterExtrasToMeta(meta, seed.frontmatterExtras)
+      crepe.editor.action(replaceAll(seed.markdown))
+    }
   }
 
   // Unit 30D: the colour menu of the toolbar. It refreshes the toolbar
@@ -437,7 +457,10 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
   const connectionPanel = createConnectionPanel(connectionClient, {
     openSettings: options.openConnectionSettings,
   })
-  wordCountBar.element.appendChild(connectionPanel.element)
+  // Unit 35B: a room of the Opened section never has a hub (`@x-editor/sync`,
+  // `local-only-room.ts`). The control would say "Offline" and suggest a
+  // fault, so the status row leaves it out. Settings still shows the panel.
+  if (!isLocalOnlyRoom(options.room)) wordCountBar.element.appendChild(connectionPanel.element)
 
   // Unit 28B: in Source mode, `Mod-f` opens the search of the source.
   const findReplacePanel = createFindReplacePanel({
@@ -614,6 +637,8 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
 
   return {
     room,
+
+    doc: syncClient.doc,
 
     connectionSettings: connectionPanel.settingsElement,
 

@@ -6,6 +6,7 @@ import { getOrCreateLocalUser, type LocalUser } from "./local-user"
 import { isValidHubUrl, readHubUrl, writeHubUrl, clearHubUrl } from "./hub-address"
 import { createConnectionStateStore, type ConnectionStateStore } from "./connection-state"
 import { roomDatabaseName } from "./local-room-data"
+import { isLocalOnlyRoom } from "./local-only-room"
 import type { StorageLike } from "./storage"
 import {
   createWriteTracker,
@@ -83,9 +84,16 @@ export function createSyncClient(options: SyncClientOptions): SyncClient {
   const stateStore = createConnectionStateStore("offline")
   const maxBackoffTime = options.maxBackoffTimeMs ?? DEFAULT_MAX_BACKOFF_MS
 
+  // Unit 35B: a local-only room has no hub address and no provider, whatever
+  // the options or the stored address say (`./local-only-room.ts`).
+  const localOnly = isLocalOnlyRoom(options.room)
+
   let provider: WebsocketProvider | null = null
-  let hubUrl: string | null =
-    options.initialHubUrl !== undefined ? options.initialHubUrl : readHubUrl(options.storage)
+  let hubUrl: string | null = localOnly
+    ? null
+    : options.initialHubUrl !== undefined
+      ? options.initialHubUrl
+      : readHubUrl(options.storage)
 
   function detachProvider(): void {
     if (!provider) return
@@ -94,6 +102,8 @@ export function createSyncClient(options: SyncClientOptions): SyncClient {
   }
 
   function attachProvider(url: string): void {
+    // The last line of the guard: no path opens a socket for this room.
+    if (localOnly) return
     detachProvider()
     stateStore.setState("connecting")
     const nextProvider = new WebsocketProvider(url, options.room, doc, {
@@ -128,6 +138,9 @@ export function createSyncClient(options: SyncClientOptions): SyncClient {
   }
 
   function applyHubUrl(nextUrl: string | null, persist: boolean): void {
+    // The hub address is an app-wide setting. A local-only room ignores a new
+    // address, and never writes it to the storage.
+    if (localOnly) return
     if (nextUrl !== null && !isValidHubUrl(nextUrl)) {
       throw new Error(`Hub address must start with ws:// or wss://. Got: ${nextUrl}`)
     }

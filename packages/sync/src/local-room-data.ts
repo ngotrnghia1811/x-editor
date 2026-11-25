@@ -1,6 +1,7 @@
 import { clearDocument } from "y-indexeddb"
 import type { StorageLike } from "./storage"
 import { unloadJournalKey } from "./unload-journal"
+import { isLocalOnlyRoom } from "./local-only-room"
 
 // The IndexedDB database name of one room's local copy. WHY one exported
 // function: `createSyncClient` opens this database and
@@ -31,8 +32,10 @@ const RESERVED_ROOM_PREFIX = "__"
 // `idb.deleteDB` promise.
 export async function clearLocalRoomData(room: string): Promise<void> {
   // WHY a hard refusal: clearing `__index` deletes this machine's list of
-  // every document, not one document.
-  if (room.startsWith(RESERVED_ROOM_PREFIX)) {
+  // every document, not one document. Unit 35B: the room of one opened
+  // entry (`./local-only-room.ts`) is the one reserved name that this
+  // function clears. It holds the text of one entry, and Close removes it.
+  if (room.startsWith(RESERVED_ROOM_PREFIX) && !isLocalOnlyRoom(room)) {
     throw new Error(`"${room}" is a reserved room. Its local data is never cleared.`)
   }
   await clearDocument(roomDatabaseName(room))

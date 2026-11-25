@@ -1,5 +1,5 @@
 import type { ColorName } from "../markdown/color-logic"
-import { colorChoices, firstEnabledIndex, lastEnabledIndex, LONG_PRESS_MS, movedTooFar, nextEnabledIndex, openerMoved, placeMenu, type MenuItemSpec, type Rect } from "./row-menu-logic"
+import { colorChoices, firstEnabledIndex, lastEnabledIndex, LONG_PRESS_MS, movedTooFar, nextEnabledIndex, openerMoved, placeMenu, pointRect, type MenuItemSpec, type Rect } from "./row-menu-logic"
 
 // Unit 34B: the menu of a sidebar row and of a group header, drawn by the page.
 // WHY the page and not Electron: it must work in a browser and on the iPad
@@ -407,4 +407,22 @@ export function bindLongPress(element: HTMLElement, options: LongPressOptions): 
     event.stopImmediatePropagation()
   }, true)
   return { suppressing }
+}
+
+// ---------------------------------------------------------------------
+// Where a menu opens
+// ---------------------------------------------------------------------
+
+// The box of a "..." button. Unit 35B: the sidebar and the Opened section
+// share these two helpers.
+export function buttonRect(button: HTMLElement): Rect {
+  const box = button.getBoundingClientRect()
+  return { left: box.left, top: box.top, right: box.right, bottom: box.bottom }
+}
+
+// The place of a right click. A click that the keyboard made (the menu key)
+// has no place, so the menu opens at the "..." button.
+export function anchorOfContextMenu(event: MouseEvent, fallback: HTMLElement): Rect {
+  if (event.clientX === 0 && event.clientY === 0) return buttonRect(fallback)
+  return pointRect(event.clientX, event.clientY)
 }

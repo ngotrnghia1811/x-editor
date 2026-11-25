@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto"
-import { mkdir, readdir, readFile, rename, rmdir, link, lstat, stat, unlink, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, rename, rmdir, link, lstat, stat, unlink } from "node:fs/promises"
 import path from "node:path"
 import {
   EMPTY_FOLDER_LINK_DATA,
@@ -12,6 +12,7 @@ import {
 } from "./folder-link-store"
 import { groupFolderName, isSafeRelativePath, joinRelative, parentOf, pathKey, planFolder, type FolderLayout, type FolderPlan, type PathHolder } from "./folder-plan"
 import { FolderLinkBaseStore, folderLinkBaseDir } from "./folder-link-base"
+import { checkFileAt, errorCode, hashText, replaceFileAtomic, TEMP_PREFIX, writeTempFile, type FileCheck } from "./file-guard"
 import {
   deleteConfirmed,
   documentsOfMissingGroups,
@@ -141,21 +142,15 @@ export const SKIP_REASON_TEXT: Record<SkipReason, string> = {
 // Finder writes this file into each folder that it shows. A group folder
 // that holds only this file counts as empty.
 const FINDER_FILE = ".DS_Store"
-const TEMP_PREFIX = ".x-editor-"
 
-export function hashText(text: string): string {
-  return createHash("sha256").update(text, "utf8").digest("hex")
-}
-
-function errorCode(error: unknown): string | undefined {
-  return typeof error === "object" && error !== null && "code" in error ? String((error as { code: unknown }).code) : undefined
-}
+// Unit 35B: the hash, the file check, and the atomic write moved to
+// `./file-guard.ts`, so the Opened section uses the same rules. The name stays
+// exported here for the tests of unit 34C.
+export { hashText }
 
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
-
-type FileCheck = { kind: "same"; ino: number; size: number; mtimeMs: number } | { kind: "changed" } | { kind: "missing" }
 
 export class FolderLinkService {
   private data: FolderLinkData
@@ -739,20 +734,7 @@ export class FolderLinkService {
   // most cases, with no read. WHY the hash after that: a copy or a save
   // with the same text gives a new time, and the file is still ours.
   private async checkFile(record: FolderRecord): Promise<FileCheck> {
-    let info
-    try {
-      info = await lstat(this.absolute(record.path))
-    } catch (error) {
-      if (errorCode(error) === "ENOENT" || errorCode(error) === "ENOTDIR") return { kind: "missing" }
-      throw error
-    }
-    if (!info.isFile()) return { kind: "changed" }
-    if (info.ino === record.ino && info.size === record.size && info.mtimeMs === record.mtimeMs) {
-      return { kind: "same", ino: info.ino, size: info.size, mtimeMs: info.mtimeMs }
-    }
-    const text = await readFile(this.absolute(record.path))
-    if (createHash("sha256").update(text).digest("hex") !== record.hash) return { kind: "changed" }
-    return { kind: "same", ino: info.ino, size: info.size, mtimeMs: info.mtimeMs }
+    return checkFileAt(this.absolute(record.path), record)
   }
 
   // Marks the record by the check. True when the file is ours and current.
@@ -970,24 +952,14 @@ export class FolderLinkService {
   }
 
   private async writeTemp(folder: string, text: string): Promise<string> {
-    const temp = path.join(folder, `${TEMP_PREFIX}write-${randomUUID()}.tmp`)
-    await writeFile(temp, text, "utf8")
-    return temp
+    return writeTempFile(folder, text)
   }
 
   // Writes the new text of a file of the hidden list: a temp file, then a
   // rename over the file, so a cut write never leaves half a file.
   private async replaceOwnFile(record: FolderRecord, text: string, hash: string): Promise<void> {
-    const absolute = this.absolute(record.path)
-    const temp = await this.writeTemp(path.dirname(absolute), text)
-    try {
-      await rename(temp, absolute)
-    } catch (error) {
-      await unlink(temp).catch(() => undefined)
-      throw error
-    }
-    const info = await lstat(absolute)
-    Object.assign(record, { ino: info.ino, size: info.size, mtimeMs: info.mtimeMs, hash })
+    const facts = await replaceFileAtomic(this.absolute(record.path), text)
+    Object.assign(record, { ino: facts.ino, size: facts.size, mtimeMs: facts.mtimeMs, hash })
     this.bases.write(record.id, text)
   }
 

@@ -281,6 +281,40 @@
   opacity: 0.5;
 }
 
+/* Unit 35B: the section "Opened" above the documents. It holds the files that
+   you opened from Finder, on this Mac only. With no rows it is hidden. */
+.x-sidebar-opened {
+  border-bottom: 1px solid var(--x-border-color, #d0d0d0);
+}
+
+.x-sidebar-opened[hidden] {
+  display: none;
+}
+
+/* A row with a message gets a second line. WHY a line of its own: the
+   message is a sentence, for example "The file is not there any more.", and
+   the file name must stay readable. The message uses the text color of the
+   chrome, so it keeps its contrast on a tinted or open row. */
+.x-opened-item.has-message {
+  flex-wrap: wrap;
+}
+
+.x-opened-message {
+  flex: 1 0 100%;
+  padding-right: 0.3rem;
+  color: var(--x-chrome-text-color, #1a1a1a);
+  font-size: 0.7rem;
+  font-style: italic;
+  overflow-wrap: anywhere;
+}
+
+/* A drop of an Opened row on the list when it has no sections. */
+.x-sidebar-list.is-drop-target {
+  background: var(--x-chrome-selected-color, rgba(30, 111, 217, 0.12));
+  background: color-mix(in srgb, var(--x-accent-color, #1e6fd9) 24%, transparent);
+  box-shadow: inset 0 0 0 6px var(--x-accent-color, #1e6fd9);
+}
+
 /* Unit 27D: the button that adds a group, below the sections. */
 .x-sidebar-new-group {
   flex: none;

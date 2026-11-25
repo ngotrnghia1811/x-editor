@@ -43,8 +43,9 @@ import "./print/print.css"
 import "./visual-issues/visual-issues.css"
 import "./images/images.css"
 
-import { clearLocalRoomData, createSyncClient, replicateRoom, waitForConnectionState } from "@x-editor/sync"
+import { clearLocalRoomData, createSyncClient, isLocalOnlyRoom, replicateRoom, waitForConnectionState } from "@x-editor/sync"
 import type * as Y from "yjs"
+import { encodeStateAsUpdate } from "yjs"
 import { APP_VERSION } from "./about/about"
 import { getRoomParamFromUrl, isReservedRoomName, urlWithRoom } from "./collab/room"
 import { isDiagnosticsRequested } from "./diagnostics/diagnostics-flag"
@@ -65,7 +66,12 @@ import {
 import type { ImportedDocumentSeed } from "./file-transfer/file-transfer-controls"
 import { getHostOpenFileBridge, readHostOpenFileMessage, type HostOpenFileMessage } from "./file-transfer/host-open-file-bridge"
 import { deriveImportTitle, parseImportedMarkdown } from "./file-transfer/import-content"
-import { decideOpenedFile, openedFileNotice, OPENED_FILES_STORAGE_KEY, parseOpenedFiles, rememberOpenedFile } from "./file-transfer/opened-files"
+import { getHostOpenedBridge, readFetchResult, readRevealAnswer as readOpenedRevealAnswer, readWriteResult, type OpenedChange, type OpenedOutcome } from "./opened/host-opened-bridge"
+import { createOpenedChangeRunner } from "./opened/opened-changes"
+import { convertOpenedEntry, type ConvertTarget, type RoomCopy } from "./opened/opened-convert"
+import { mergeFileIntoRoom } from "./opened/opened-merge"
+import { createOpenedState, openedIdOfRoom, openedRoomName } from "./opened/opened-state"
+import { createOpenedWriter } from "./opened/opened-writer"
 import { watchCodeMirrorMeasure } from "./code-block/code-mirror-remeasure"
 import { getHostPrintBridge } from "./print/host-print-bridge"
 import { createPrintDocument } from "./print/print-document"
@@ -252,10 +258,35 @@ async function main(): Promise<void> {
         listGroups: () => documentIndex.listGroups(),
         openDocument: () => {
           const session = currentSession
-          return session ? { id: session.room, text: session.exportMarkdown() } : null
+          // Unit 35B: a row of the Opened section is no document of the
+          // list, so the sync folder never gets it.
+          return session && !isLocalOnlyRoom(session.room) ? { id: session.room, text: session.exportMarkdown() } : null
         },
       })
     : null
+  // Unit 35B: the Opened section of the desktop app. With no bridge (a browser
+  // tab, the iPad web app) nothing below runs. `openedState` is the copy of
+  // the list that the main process keeps. `openedWriter` sends the text of a
+  // document that has a file on this Mac (`opened/opened-writer.ts`).
+  const openedBridge = getHostOpenedBridge()
+  const openedState = openedBridge ? createOpenedState(openedBridge) : null
+  const openedWriter = openedBridge
+    ? createOpenedWriter({
+        bridge: openedBridge,
+        openDocument: () => {
+          const session = currentSession
+          const link = session ? (openedState?.linkOfRoom(session.room) ?? null) : null
+          return session && link !== null ? { id: link, text: session.exportMarkdown() } : null
+        },
+      })
+    : null
+  // The name that the title field, the window, and the PDF show for the open
+  // room: the file name for a row of the Opened section, else the title.
+  function titleOfRoom(room: string): string | null {
+    const openedId = openedIdOfRoom(room)
+    if (openedId !== null) return openedState?.entry(openedId)?.name ?? null
+    return documentIndex.snapshotDocument(room)?.title ?? null
+  }
   // Show in Finder of the row menu. The open document writes its file
   // first, so a new document has a file to show. Another document that has
   // no file yet gets a short message (`folder-link-service.ts`).
@@ -273,7 +304,9 @@ async function main(): Promise<void> {
   // convert them. They go back to the queue after the next mount.
   const folderUnconverted = new Set<string>()
   function folderMarkdownOf(id: string, doc: Y.Doc): string | undefined {
-    if (!folderWriter) return undefined
+    // Unit 35B: a document that keeps a link to a file on this Mac needs its
+    // text too, for the file.
+    if (!folderWriter && openedState?.isLinked(id) !== true) return undefined
     const session = currentSession
     if (!session) {
       folderUnconverted.add(id)
@@ -317,7 +350,13 @@ async function main(): Promise<void> {
       backlinks.setSource(id, documentBacklinksOf(content))
       tagIndex.setSource(id, documentTagsOf(content))
       // Unit 34C-1: the open document writes its own file, from the editor.
-      if (result.markdown !== undefined && !sessionRooms.has(id)) folderWriter?.writeText(id, result.markdown)
+      if (result.markdown !== undefined && !sessionRooms.has(id)) {
+        folderWriter?.writeText(id, result.markdown)
+        // Unit 35B: the file of a linked document follows the offline copy,
+        // so an edit from another machine reaches it. The main process
+        // writes nothing when the text did not change.
+        if (openedState?.isLinked(id) === true) openedWriter?.writeText(id, result.markdown)
+      }
     },
     onChange: refreshOfflineStatus,
     onError: (id, error) => console.error(`[x-editor] the offline copy of "${id}" failed: ${describeError(error)}`),
@@ -374,6 +413,44 @@ async function main(): Promise<void> {
     if (result.outcome.outcome === "done" && !sessionRooms.has(change.id)) replication.enqueue(change.id)
     return result.outcome
   }
+  // Unit 35B: merges an outside edit of a listed file into its document
+  // (`opened/opened-merge.ts`). The merge rule is the one of the sync folder.
+  // - A row of the Opened section lives in a local-only room with no hub, so
+  //   nothing waits for the hub. The open row takes the change in its own
+  //   `Y.Doc`. A closed row takes it in a short local client.
+  // - A linked document is a normal synced document. It waits for the hub
+  //   when its editor is open, the same as `mergeFolderEdit` does, so the
+  //   change never reaches the local copy only.
+  async function mergeOpenedEdit(change: OpenedChange): Promise<OpenedOutcome> {
+    const converter = await folderConverter()
+    const local = change.entryKind === "opened"
+    const room = local ? openedRoomName(change.id) : change.id
+    const result: { outcome: OpenedOutcome } = { outcome: { outcome: "later" } }
+    await switchQueue.run(async () => {
+      await replication.yieldRoom(room)
+      const live = currentSession?.room === room ? currentSession : null
+      if (live && local) {
+        result.outcome = mergeFileIntoRoom(change, live.doc, converter)
+        return
+      }
+      const open = sessionRooms.has(room)
+      const client = createSyncClient({ room })
+      try {
+        await client.whenIndexedDbSynced
+        if (!local) {
+          const synced = client.getHubUrl() !== null && (await waitForConnectionState(client.connectionState, "synced", FOLDER_HUB_WAIT_MS))
+          if (open && !synced) return
+        }
+        result.outcome = mergeFileIntoRoom(change, client.doc, converter)
+      } finally {
+        await client.destroy().catch((error: unknown) => {
+          console.error(`[x-editor] opened files: the sync client of "${room}" did not close: ${describeError(error)}`)
+        })
+      }
+    })
+    if (result.outcome.outcome === "done" && !local && !sessionRooms.has(room)) replication.enqueue(room)
+    return result.outcome
+  }
   // The hub is back: every document gets a new pull.
   indexConnection.subscribe((state) => {
     if (state === "synced") replication.refreshAll()
@@ -395,9 +472,9 @@ async function main(): Promise<void> {
   // shows `document.title` as the title of its window.
   function refreshWindowTitle(): void {
     const room = currentSession?.room
-    const summary = room ? documentIndex.snapshotDocument(room) : null
-    document.title = windowTitleFor(summary?.title ?? null)
-    printDocument.setTitle(summary?.title ?? UNTITLED)
+    const title = room ? titleOfRoom(room) : null
+    document.title = windowTitleFor(title)
+    printDocument.setTitle(title ?? UNTITLED)
   }
 
   // Unit 28D, D4: "Export as PDF". The desktop app saves a PDF file, and a
@@ -407,7 +484,7 @@ async function main(): Promise<void> {
     beforePrint: () => currentSession?.flushSource(),
     title: () => {
       const room = currentSession?.room
-      return (room ? documentIndex.snapshotDocument(room)?.title : null) ?? UNTITLED
+      return (room ? titleOfRoom(room) : null) ?? UNTITLED
     },
     onNotice: (message) => appAlert.show(message),
   })
@@ -446,7 +523,8 @@ async function main(): Promise<void> {
     if (openLinksTimer !== null) clearTimeout(openLinksTimer)
     openLinksTimer = null
     const session = currentSession
-    if (!session) return
+    // Unit 35B: a row of the Opened section is in no list of links or tags.
+    if (!session || isLocalOnlyRoom(session.room)) return
     // Unit 28A, O3: one read of the open document gives its links and its
     // tags.
     const content = session.linkContent()
@@ -522,18 +600,38 @@ async function main(): Promise<void> {
       if (previous) {
         // Unit 34C-1: the last typing of the closing document reaches its
         // file before its editor goes.
-        await folderWriter?.flushOpenDocument(false, () => ({ id: previous.room, text: previous.exportMarkdown() }))
+        await folderWriter?.flushOpenDocument(false, () => (isLocalOnlyRoom(previous.room) ? null : { id: previous.room, text: previous.exportMarkdown() }))
+        // Unit 35B: the same for the file of an Opened row or a linked document.
+        await openedWriter?.flushOpenDocument(() => {
+          const link = openedState?.linkOfRoom(previous.room) ?? null
+          return link === null ? null : { id: link, text: previous.exportMarkdown() }
+        })
         await previous.destroy()
         // Unit 24C: the closed document goes back to the queue, so its
         // search text and its offline copy follow the last edits.
         if (previous.room !== id) {
           sessionRooms.delete(previous.room)
-          replication.enqueue(previous.room)
+          if (!isLocalOnlyRoom(previous.room)) replication.enqueue(previous.room)
         }
       }
       // Unit 24C, S1: a replication job for this room ends before the
       // session opens its own provider.
       await replication.yieldRoom(id)
+      // Unit 35B: the first time that a row of the Opened section opens, its
+      // room is empty, and the text comes from the file. A room that holds
+      // text never gets the file text, so no edit is lost.
+      const openedId = openedBridge ? openedIdOfRoom(id) : null
+      let seededFromFile = false
+      const seedWhenEmpty =
+        openedBridge && openedId !== null
+          ? async () => {
+              const fetched = readFetchResult(await openedBridge.fetch(openedId))
+              if (!fetched.ok) return null
+              const { theme, body, frontmatterExtras } = parseImportedMarkdown(fetched.text)
+              seededFromFile = true
+              return { markdown: body, theme, frontmatterExtras }
+            }
+          : undefined
       const session = await openDocumentSession({
         room: id,
         toolbarRoot,
@@ -548,6 +646,7 @@ async function main(): Promise<void> {
         lineNumbers,
         leftMargin,
         initialContent,
+        ...(seedWhenEmpty ? { seedWhenEmpty } : {}),
         onImportFile: importMarkdownFile,
         onNotice: (message) => appAlert.show(message),
         openConnectionSettings: () => settingsDialog.open(HUB_SECTION_ID),
@@ -555,11 +654,20 @@ async function main(): Promise<void> {
         documentLinks: documentLinkHost,
         onContentChange: () => {
           scheduleOpenDocumentLinks()
-          folderWriter?.openDocumentChanged()
+          if (!isLocalOnlyRoom(id)) folderWriter?.openDocumentChanged()
+          // Unit 35B: only a room with a file on this Mac writes to it.
+          if (openedState !== null && openedState.linkOfRoom(id) !== null) openedWriter?.openDocumentChanged()
         },
         tags: tagHost,
       })
       currentSession = session
+      // Unit 35B: the text that the file gave is the text that the file holds
+      // now (after the conversion to the document and back). Telling the main
+      // process makes sure that an unedited row never rewrites the file.
+      if (seededFromFile && openedBridge && openedId !== null) {
+        const exported = session.exportMarkdown()
+        if (exported !== null) void openedBridge.noteExport(openedId, exported)
+      }
       // Unit 34C-1: the file of the new open document, and the documents
       // that waited for an editor to convert them.
       void folderWriter?.flushOpenDocument(true)
@@ -582,8 +690,17 @@ async function main(): Promise<void> {
       throw error
     }
     appAlert.clear()
-    sidebar.setCurrent(id)
-    titleField.setDocument(id)
+    // Unit 35B: a row of the Opened section is the current row of its own
+    // section, and its title is the file name, read only.
+    const openedRowId = openedIdOfRoom(id)
+    sidebar.setCurrentOpened(openedRowId)
+    if (openedRowId === null) {
+      sidebar.setCurrent(id)
+      titleField.setDocument(id)
+    } else {
+      sidebar.setCurrent(null)
+      titleField.setFixedTitle(openedState?.entry(openedRowId)?.name ?? "")
+    }
     refreshWindowTitle()
     // Unit 27C: the links of the open document, and the panel of the
     // documents that link to it.
@@ -620,35 +737,179 @@ async function main(): Promise<void> {
     })
   }
 
-  // Unit 28D, D3: one Markdown file that the desktop app opened. The same
-  // unchanged file opens its document of before (`file-transfer/opened-files.ts`).
-  // Never rejects: a failure shows in the alert.
+  // Unit 35B: opens a row of the Opened section. It never rejects.
+  // WHY no history entry: the room has no address of its own, so the URL of
+  // the document before stays valid for a reload.
+  async function openOpenedRow(entryId: string): Promise<void> {
+    filesWorkspace.close()
+    if (currentSession?.room === openedRoomName(entryId)) return
+    await openDocument(openedRoomName(entryId), false)
+  }
+
+  // Unit 28D, D3 and Unit 35B: one Markdown file that the desktop app opened
+  // (Finder, Open With, the Dock icon, a second start with a path, File >
+  // Open). The main process listed it in the Opened section on this Mac
+  // (Q-A 14.7). The same file never makes a second entry. Never rejects: a
+  // failure shows in the alert.
   async function openHostFile(message: HostOpenFileMessage): Promise<void> {
     if (!message.ok) {
       appAlert.show(message.message)
       return
     }
-    const { file } = message
     try {
-      const storage = pageStorage()
-      const known = parseOpenedFiles(storage?.getItem(OPENED_FILES_STORAGE_KEY) ?? null)
-      const decision = decideOpenedFile(known, file, (id) => documentIndex.documents.has(id))
-      let id: string
-      if (decision.kind === "reuse") {
-        id = decision.id
-        await openAndFocus(id)
-      } else {
-        const { theme, body, frontmatterExtras } = parseImportedMarkdown(file.text)
-        filesWorkspace.close()
-        id = documentIndex.createDocument(deriveImportTitle(file.name))
-        await openDocument(id, true, { markdown: body, theme, frontmatterExtras })
-        currentSession?.focusEditor()
+      await openedState?.refresh()
+      if (message.kind === "linked") {
+        if (documentIndex.documents.has(message.id)) {
+          await openAndFocus(message.id)
+        } else {
+          // The document is gone, so the link ends. The next open of the
+          // file makes a new row.
+          await openedBridge?.remove(message.id)
+          await openedState?.refresh()
+          appAlert.show(`The document of "${message.name}" is not in x-editor any more, so x-editor ended the link. Open the file again.`)
+        }
+        return
       }
-      storage?.setItem(OPENED_FILES_STORAGE_KEY, JSON.stringify(rememberOpenedFile(known, file, id, Date.now())))
-      if (currentSession?.room === id) appAlert.show(openedFileNotice(file.name, decision))
+      await openOpenedRow(message.id)
+      currentSession?.focusEditor()
     } catch (error) {
-      appAlert.show(`x-editor did not open "${file.name}". ${describeError(error)}`)
+      appAlert.show(`x-editor did not open "${message.name}". ${describeError(error)}`)
       console.error(`[x-editor] failed to open a file that the system gave: ${describeError(error)}`)
+    }
+  }
+
+  // Unit 35B: Close in the row menu. The file stays on disk. The last typing
+  // reaches the file first. A change that the file did not take (the file
+  // changed outside, or a write waits) stops the close, so no text is lost.
+  // Never rejects: a failure shows in the alert.
+  async function closeOpenedRow(entryId: string): Promise<void> {
+    if (!openedBridge || !openedState || !openedWriter) return
+    const room = openedRoomName(entryId)
+    const name = openedState.entry(entryId)?.name ?? "the file"
+    try {
+      let keepRoom = false
+      if (currentSession?.room === room) {
+        currentSession.flushSource()
+        const text = currentSession.exportMarkdown()
+        if (text !== null) {
+          const answer = readWriteResult(await openedBridge.write(entryId, text))
+          if (answer === "skipped" || answer === "waiting") {
+            appAlert.show(`x-editor did not close "${name}", because the last change is not in the file yet. Try again in a moment.`)
+            return
+          }
+          // A failed write keeps the local text, so a later fix loses nothing.
+          keepRoom = answer === "failed"
+        }
+      }
+      if ((await openedBridge.remove(entryId)) !== true) {
+        appAlert.show(`x-editor did not close "${name}".`)
+        return
+      }
+      await openedState.refresh()
+      await switchQueue.run(async () => {
+        if (currentSession?.room === room) await mountNextDocumentAfter(room)
+      })
+      if (!keepRoom) await clearLocalRoomData(room)
+    } catch (error) {
+      appAlert.show(`x-editor did not close "${name}". ${describeError(error)}`)
+      console.error(`[x-editor] opened files: failed to close "${entryId}": ${describeError(error)}`)
+    }
+  }
+
+  // Unit 35B: Show in Finder for a row of the Opened section.
+  async function revealOpenedRow(entryId: string): Promise<void> {
+    if (!openedBridge) return
+    try {
+      const answer = readOpenedRevealAnswer(await openedBridge.reveal(entryId))
+      if (!answer.ok) appAlert.show(answer.message)
+    } catch (error) {
+      appAlert.show(`The folder did not open. ${describeError(error)}`)
+    }
+  }
+
+  // Unit 35B: the Yjs state and the Export Markdown text of the local room of
+  // a row. The open row gives its live editor. A closed row gives its local
+  // copy, read in a short client. A row that never opened has an empty room,
+  // so its text comes from the file, as the first open does.
+  async function readOpenedRoom(entryId: string, converter: FolderConverter): Promise<RoomCopy | null> {
+    const room = openedRoomName(entryId)
+    const live = currentSession?.room === room ? currentSession : null
+    if (live) {
+      const text = live.exportMarkdown()
+      return text === null ? null : { state: live.encodeState(), text }
+    }
+    const result: { copy: RoomCopy | null } = { copy: null }
+    await switchQueue.run(async () => {
+      const client = createSyncClient({ room })
+      try {
+        await client.whenIndexedDbSynced
+        if (converter.markdownOf(client.doc).trim().length === 0 && openedBridge) {
+          const fetched = readFetchResult(await openedBridge.fetch(entryId))
+          if (!fetched.ok) return
+          converter.applyMarkdown(client.doc, fetched.text)
+        }
+        result.copy = { state: encodeStateAsUpdate(client.doc), text: converter.markdownOf(client.doc) }
+      } finally {
+        await client.destroy().catch((error: unknown) => {
+          console.error(`[x-editor] opened files: the local copy of "${room}" did not close: ${describeError(error)}`)
+        })
+      }
+    })
+    return result.copy
+  }
+
+  // Unit 35B: the drag of a row into a group or into Ungrouped (Q-A 14.7).
+  // `opened/opened-convert.ts` holds the order of the steps and why. Never
+  // rejects: a failure shows in the alert, and the row stays.
+  async function convertOpenedRow(entryId: string, target: ConvertTarget): Promise<void> {
+    if (!openedBridge || !openedState || !openedWriter) return
+    const bridge = openedBridge
+    const state = openedState
+    const writer = openedWriter
+    try {
+      const converter = await folderConverter()
+      const result = await convertOpenedEntry(entryId, target, {
+        nameOf: (id) => {
+          const entry = state.entry(id)
+          return entry && entry.kind === "opened" ? entry.name : null
+        },
+        hasGroup: (groupId) => documentIndex.listGroups().some((group) => group.id === groupId),
+        newId: () => crypto.randomUUID(),
+        flushOpen: async (id) => {
+          if (currentSession?.room !== openedRoomName(id)) return
+          currentSession.flushSource()
+          await writer.flushOpenDocument()
+        },
+        readRoom: (id) => readOpenedRoom(id, converter),
+        seedRoom: (documentId, bytes) => seedRoomState(documentId, bytes),
+        moveLink: async (id, documentId, text) => (await bridge.convert(id, documentId, text)) === true,
+        discardRoom: (documentId) => clearLocalRoomData(documentId),
+        addToIndex: (documentId, title, groupId) => {
+          documentIndex.createDocument(title, { id: documentId })
+          if (groupId !== null) documentIndex.setDocumentGroup(documentId, groupId)
+        },
+        openDocument: async (documentId) => {
+          filesWorkspace.close()
+          await openDocument(documentId, true)
+          if (currentSession?.room !== documentId) throw new Error("The new document did not open.")
+          // The text between the flush and the read reaches the file too.
+          writer.openDocumentChanged()
+        },
+        clearOldRoom: async (id) => {
+          try {
+            await clearLocalRoomData(openedRoomName(id))
+          } catch (error) {
+            console.error(`[x-editor] opened files: failed to clear the local copy of "${id}": ${describeError(error)}`)
+          }
+        },
+        titleOfFile: deriveImportTitle,
+        log: (message) => console.error(message),
+      })
+      await state.refresh()
+      if (!result.ok) appAlert.show(result.message)
+    } catch (error) {
+      appAlert.show(`x-editor did not move the file to the group. ${describeError(error)}`)
+      console.error(`[x-editor] opened files: failed to move a row: ${describeError(error)}`)
     }
   }
 
@@ -814,6 +1075,9 @@ async function main(): Promise<void> {
       // Unit 28A, O3: and holds no tag any more.
       tagIndex.removeSource(id)
       void removeLocalCopy(id)
+      // Unit 35B: a deleted document ends its link to the file. The file
+      // stays on disk.
+      if (openedState?.isLinked(id) === true) void openedBridge?.remove(id)
     }
     // Unit 34C-1: the files go to the system trash (Q-A 9.6).
     folderWriter?.removed(ids)
@@ -886,7 +1150,8 @@ async function main(): Promise<void> {
   const historyPanel = createHistoryPanel({
     document: () => {
       const room = currentSession?.room
-      if (!room) return null
+      // Unit 35B: the hub keeps no versions of a local-only room.
+      if (!room || isLocalOnlyRoom(room)) return null
       return { room, title: documentIndex.snapshotDocument(room)?.title ?? UNTITLED }
     },
     load: (room) => listVersionsOnHub(documentIndex.syncClient.getHubUrl(), room),
@@ -991,6 +1256,20 @@ async function main(): Promise<void> {
     onDeleteGroup: (group, opener) => confirmGroupDelete(group.id, { index: group.index, opener }),
     // Unit 34C-1: Show in Finder, in the desktop app only.
     ...(folderBridge ? { reveal: { label: revealLabelFor(isMac ? "darwin" : "linux"), run: (target) => void revealInFolder(target) } } : {}),
+    // Unit 35B: the Opened section, in the desktop app only (Q-A 14.7).
+    ...(openedState
+      ? {
+          opened: {
+            rows: () => openedState.rows(),
+            subscribe: (listener: () => void) => openedState.subscribe(listener),
+            onOpen: (id: string) => void openOpenedRow(id),
+            onClose: (id: string) => void closeOpenedRow(id),
+            onReveal: (id: string) => void revealOpenedRow(id),
+            revealLabel: revealLabelFor(isMac ? "darwin" : "linux"),
+            onDrop: (id: string, target: ConvertTarget) => void convertOpenedRow(id, target),
+          },
+        }
+      : {}),
   })
   // Unit 24C, S1: below the document list, above the outline.
   sidebarRoot.appendChild(offlineStatus.element)
@@ -1134,6 +1413,30 @@ async function main(): Promise<void> {
     folderBridge.onChangesReady(() => void folderChanges.run())
     void folderChanges.run()
   }
+  // Unit 35B: the files of the Opened section and the linked documents flow
+  // both ways. The quit of the app waits for the last texts
+  // (`opened-electron.ts`). A scan of the main process says when an outside
+  // edit of a file waits. The page also takes them once at the start, for the
+  // edits made while the app was closed.
+  if (openedBridge && openedState && openedWriter) {
+    const writer = openedWriter
+    const bridge = openedBridge
+    bridge.onFlushRequest(() => {
+      currentSession?.flushSource()
+      void writer.flushAll().finally(() => void bridge.flushDone())
+    })
+    const openedChanges = createOpenedChangeRunner({
+      bridge,
+      hasTarget: (change) => (change.entryKind === "opened" ? openedState.entry(change.id)?.kind === "opened" : documentIndex.documents.has(change.id)),
+      mergeEdit: (change) => mergeOpenedEdit(change),
+      log: (message) => console.error(message),
+    })
+    // WHY after the first read of the list: a change for a row that the page
+    // does not know yet would end as "not in x-editor".
+    const listLoaded = openedState.refresh()
+    bridge.onChangesReady(() => void listLoaded.then(() => openedChanges.run()))
+    void listLoaded.then(() => openedChanges.run())
+  }
   // Unit 34E: the reports of the visual issue tool, read from the hub.
   settingsRegistry.register(createVisualIssuesSection({ hubUrl: () => documentIndex.syncClient.getHubUrl() }))
   settingsRegistry.register(createShortcutsSection(shortcutRows(buildToolbarItems()), isMac))
@@ -1230,7 +1533,10 @@ async function main(): Promise<void> {
   // of the list for now, for example Delete with no document open. The
   // label names the action that the command does now.
   function commandPaletteItems(): PaletteItem[] {
-    const openRoom = currentSession?.room ?? null
+    // Unit 35B: a row of the Opened section is no document of the list. The
+    // commands that act on a document of the list (history, pin, delete,
+    // move) stay out while such a row is open.
+    const openRoom = currentSession && !isLocalOnlyRoom(currentSession.room) ? currentSession.room : null
     const openSummary = openRoom ? documentIndex.snapshotDocument(openRoom) : null
     const groups = documentIndex.listGroups()
     const groupIds = new Set(groups.map((group) => group.id))

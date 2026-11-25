@@ -5,9 +5,10 @@ import { fileURLToPath } from "node:url"
 
 // Unit 28D, D3: a Markdown file that the operating system asks the app to
 // open: a double-click or "Open With" in Finder (macOS) or in the file
-// manager (Ubuntu). The main process reads the file, and the page imports
-// the text as a new synced document through the Markdown import path
-// (`packages/editor/src/main.ts`).
+// manager (Ubuntu). The main process reads the file. Unit 35B: the Opened
+// service (`./opened-link/opened-service.ts`) lists it in the Opened section
+// of this Mac, and the page gets the id of that entry. Before unit 35B the
+// page imported the text as a new synced document.
 //
 // Rules of this module:
 // - Only a path that the operating system gave is read: the command line
@@ -16,11 +17,10 @@ import { fileURLToPath } from "node:url"
 // - Only a file with the extension .md or .markdown is read, at most
 //   `MAX_OPENED_FILE_BYTES`, and only valid UTF-8 text. These are the rules
 //   of the Import button (`packages/editor/src/file-transfer/import-content.ts`).
-// - The page gets the name of the file, the text, a hash of the content,
-//   and a key of the path. The key is a hash, so the path itself never
-//   leaves the main process. The page keeps the key with the id of the new
-//   document on this machine only, and opens that document again when the
-//   same unchanged file opens again.
+// - `resolveOpenedFile` gives the real path, the text, a hash of the bytes,
+//   and a key of the path. The key is a hash. The service uses the key to
+//   find a file that is open already, so a second open never makes a
+//   duplicate. The path itself never leaves the main process.
 //
 // No Electron import, so `tests/opened-file.test.ts` runs under plain Node.
 
@@ -94,8 +94,20 @@ export function pathKeyOf(realPath: string): string {
   return hashHex(`x-editor opened file:${realPath}`)
 }
 
+// Unit 35B: the same answer with the real path of the file. WHY a second
+// type: the Opened service (`./opened-link/opened-service.ts`) keeps the real
+// path in the main process. The page never gets it.
+export type ResolvedFileMessage = { ok: true; file: OpenedFile; realPath: string } | { ok: false; name: string; message: string }
+
 // Reads one file that the operating system gave. Never throws.
 export async function readOpenedFile(filePath: string, fs: OpenedFileFs = NODE_OPENED_FILE_FS): Promise<OpenedFileMessage> {
+  const resolved = await resolveOpenedFile(filePath, fs)
+  return resolved.ok ? { ok: true, file: resolved.file } : resolved
+}
+
+// Reads one file that the operating system gave, and keeps its real path.
+// Never throws.
+export async function resolveOpenedFile(filePath: string, fs: OpenedFileFs = NODE_OPENED_FILE_FS): Promise<ResolvedFileMessage> {
   const name = path.basename(filePath)
   if (!path.isAbsolute(filePath)) return { ok: false, name, message: `x-editor did not open "${name}", because the path is not complete.` }
   if (!isMarkdownFileName(name)) {
@@ -132,19 +144,21 @@ export async function readOpenedFile(filePath: string, fs: OpenedFileFs = NODE_O
   } catch {
     return { ok: false, name, message: `The file "${name}" is not valid UTF-8 text. x-editor cannot import a binary file.` }
   }
-  return { ok: true, file: { name, text, contentHash: hashHex(bytes), pathKey: pathKeyOf(realPath) } }
+  return { ok: true, file: { name, text, contentHash: hashHex(bytes), pathKey: pathKeyOf(realPath) }, realPath }
 }
 
-// Holds the files that arrive before the page can take them: a file of the
+// Holds the messages that arrive before the page can take them: a file of the
 // first start arrives before the page loads. `ready(target)` marks the page
 // that listens now and sends what waits. A new page (a reload) must call
-// `ready` again, and `reset` forgets the page that went away.
-export class OpenedFileQueue {
-  #pending: OpenedFileMessage[] = []
-  #send: ((message: OpenedFileMessage) => boolean) | null = null
+// `ready` again, and `reset` forgets the page that went away. Unit 35B: the
+// message type is a parameter, because the page gets an Opened entry now
+// and not the text of the file.
+export class OpenedFileQueue<Message = OpenedFileMessage> {
+  #pending: Message[] = []
+  #send: ((message: Message) => boolean) | null = null
 
   // `send` answers false when the page is gone. The message then waits.
-  ready(send: (message: OpenedFileMessage) => boolean): void {
+  ready(send: (message: Message) => boolean): void {
     this.#send = send
     this.#flush()
   }
@@ -153,7 +167,7 @@ export class OpenedFileQueue {
     this.#send = null
   }
 
-  push(message: OpenedFileMessage): void {
+  push(message: Message): void {
     this.#pending.push(message)
     this.#flush()
   }
@@ -164,7 +178,7 @@ export class OpenedFileQueue {
 
   #flush(): void {
     while (this.#send !== null && this.#pending.length > 0) {
-      const next = this.#pending[0] as OpenedFileMessage
+      const next = this.#pending[0] as Message
       if (!this.#send(next)) {
         this.#send = null
         return

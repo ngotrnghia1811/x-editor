@@ -49,6 +49,18 @@ export function documentMenuItems(facts: DocumentMenuFacts): MenuItemSpec<Docume
   return items
 }
 
+// Unit 35B: the items of a row of the Opened section, in this order: Show in
+// Finder (desktop only, and the section exists on the desktop only), Close.
+// Close removes the row from the list. It never deletes the file (Q-A 14.7).
+export type OpenedMenuAction = "reveal" | "close"
+
+export function openedMenuItems(revealLabel: string | null): MenuItemSpec<OpenedMenuAction>[] {
+  const items: MenuItemSpec<OpenedMenuAction>[] = []
+  if (revealLabel) items.push({ action: "reveal", label: revealLabel })
+  items.push({ action: "close", label: "Close" })
+  return items
+}
+
 export interface GroupMenuFacts {
   // The place of the group among the custom groups, from 0.
   index: number
@@ -116,6 +128,11 @@ export interface Rect {
 export interface Size {
   width: number
   height: number
+}
+
+// A point as a rect with no size, for a right click or a long press.
+export function pointRect(x: number, y: number): Rect {
+  return { left: x, top: y, right: x, bottom: y }
 }
 
 // The room that the menu keeps to the edge of the window.

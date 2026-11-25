@@ -1,11 +1,14 @@
 import { describeError } from "@x-editor/hub"
 import { app, type BrowserWindow } from "electron"
 import { IPC_OPEN_FILE_OPENED, IPC_OPEN_FILE_READY } from "../shared/ipc-channels"
-import { filePathsFromArgv, OpenedFileQueue, readOpenedFile } from "./opened-file"
+import { filePathsFromArgv, OpenedFileQueue } from "./opened-file"
+import type { OpenedEntryMessage } from "./opened-link/opened-service"
 import { handleTrusted } from "./trusted-ipc"
 
 // Unit 28D, D3: the Electron side of "open a Markdown file from Finder or
 // the file manager". `./opened-file.ts` holds the rules and the reasons.
+// Unit 35B: the file goes to the Opened service (`./opened-link/`), and the
+// page gets the id of its entry, never the path and never the text.
 //
 // The three ways a path arrives:
 // - macOS: the `open-file` event of `app`. It can fire before `ready`, for
@@ -29,17 +32,20 @@ export interface OpenFileOptions {
   // Shows the window, or makes one when none exists (macOS keeps the app
   // with no window).
   showWindow: () => void
+  // Lists one file in the Opened section. Waits until the service exists:
+  // the `open-file` event of macOS comes before `ready`.
+  open: (filePath: string) => Promise<OpenedEntryMessage>
 }
 
 export function startOpenFileHandling(options: OpenFileOptions): OpenFileHandling {
-  const queue = new OpenedFileQueue()
+  const queue = new OpenedFileQueue<OpenedEntryMessage>()
   // One read at a time, so the files keep the order of the operating system.
   let chain: Promise<void> = Promise.resolve()
 
   function openPath(filePath: string): void {
     chain = chain
       .then(async () => {
-        queue.push(await readOpenedFile(filePath))
+        queue.push(await options.open(filePath))
         // WHY after the read: the window shows when the message waits, so
         // the user sees the notice of the page.
         if (app.isReady()) options.showWindow()

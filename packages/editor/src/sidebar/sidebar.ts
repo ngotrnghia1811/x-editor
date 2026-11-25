@@ -2,8 +2,9 @@ import type { DocumentIndexClient, DocumentSummary } from "../documents/document
 import { formatRelativeTime } from "../documents/relative-time"
 import { createInlineEditSession, inlineEditBlurAction, inlineEditKeyAction, resolveRenameTitle } from "../editor/inline-edit-logic"
 import type { ColorName } from "../markdown/color-logic"
-import { bindLongPress, createRowMenu } from "./row-menu"
-import { documentMenuItems, groupMenuItems, tintOf, type DocumentMenuAction, type GroupMenuAction, type Rect } from "./row-menu-logic"
+import { createOpenedSection, OPENED_DRAG_TYPE, type OpenedSection, type OpenedSidebarOptions } from "./opened-section"
+import { anchorOfContextMenu, bindLongPress, buttonRect, createRowMenu } from "./row-menu"
+import { documentMenuItems, groupMenuItems, pointRect, tintOf, type DocumentMenuAction, type GroupMenuAction, type Rect } from "./row-menu-logic"
 import {
   COLLAPSED_SECTIONS_STORAGE_KEY,
   dropPlaceAt,
@@ -115,11 +116,18 @@ export interface SidebarOptions {
   // Unit 34C-1: "Show in Finder" of the row menu. Only the desktop app gives
   // it, with the label of the system. With no value the item does not show.
   reveal?: { label: string; run: (target: { kind: "document" | "group"; id: string }) => void }
+  // Unit 35B: the section "Opened" of the desktop app (`opened-section.ts`).
+  // With no value the section does not exist.
+  opened?: OpenedSidebarOptions
 }
 
 export interface Sidebar {
   element: HTMLElement
-  setCurrent(id: string): void
+  // Null when an Opened row is the open one (Unit 35B).
+  setCurrent(id: string | null): void
+  // Unit 35B: marks the open row of the Opened section, or none.
+  setCurrentOpened(id: string | null): void
+  focusOpenedRow(id: string): void
   // The same action as the collapse button. The command palette (round
   // 19, I1) calls this.
   toggleCollapsed(): void
@@ -445,25 +453,6 @@ export function createSidebar(options: SidebarOptions): Sidebar {
     menuButtonOf(target)?.focus()
   }
 
-  function pointRect(x: number, y: number): Rect {
-    return { left: x, top: y, right: x, bottom: y }
-  }
-
-  // The place of a right click. A click that the keyboard made (the menu
-  // key) has no place, so the menu opens at the "..." button.
-  function anchorOfContextMenu(event: MouseEvent, fallback: HTMLElement): Rect {
-    if (event.clientX === 0 && event.clientY === 0) {
-      const box = fallback.getBoundingClientRect()
-      return { left: box.left, top: box.top, right: box.right, bottom: box.bottom }
-    }
-    return pointRect(event.clientX, event.clientY)
-  }
-
-  function buttonRect(button: HTMLElement): Rect {
-    const box = button.getBoundingClientRect()
-    return { left: box.left, top: box.top, right: box.right, bottom: box.bottom }
-  }
-
   function runDocumentAction(summary: DocumentSummary, action: DocumentMenuAction, byKeyboard: boolean): void {
     const id = summary.id
     const target: MenuTarget = { kind: "document", id }
@@ -673,7 +662,12 @@ export function createSidebar(options: SidebarOptions): Sidebar {
   }
 
   function bindDrop(element: HTMLElement, target: MoveTarget): void {
-    const accepts = (event: DragEvent): boolean => event.dataTransfer?.types.includes(DOCUMENT_DRAG_TYPE) === true
+    // Unit 35B: an Opened row drops on a group or on Ungrouped. Templates and
+    // Pinned take no Opened row, because a template is a synced document that
+    // keeps no file.
+    const acceptsOpened = (event: DragEvent): boolean =>
+      options.opened !== undefined && (target.kind === "group" || target.kind === "ungrouped") && event.dataTransfer?.types.includes(OPENED_DRAG_TYPE) === true
+    const accepts = (event: DragEvent): boolean => event.dataTransfer?.types.includes(DOCUMENT_DRAG_TYPE) === true || acceptsOpened(event)
     element.addEventListener("dragover", (event) => {
       if (!accepts(event)) return
       event.preventDefault()
@@ -688,6 +682,11 @@ export function createSidebar(options: SidebarOptions): Sidebar {
       element.classList.remove("is-drop-target")
       if (!accepts(event)) return
       event.preventDefault()
+      if (acceptsOpened(event)) {
+        const openedId = event.dataTransfer?.getData(OPENED_DRAG_TYPE) ?? ""
+        if (openedId.length > 0) options.opened?.onDrop(openedId, target.kind === "group" ? { kind: "group", groupId: target.groupId } : { kind: "ungrouped" })
+        return
+      }
       const id = event.dataTransfer?.getData(DOCUMENT_DRAG_TYPE) ?? ""
       if (id.length > 0) moveDocument(id, target)
     })
@@ -973,15 +972,53 @@ export function createSidebar(options: SidebarOptions): Sidebar {
     render()
   }
 
+  // Unit 35B: the section "Opened", above the documents. WHY here: it uses
+  // the one menu of the sidebar and the "..." button above.
+  const openedSection: OpenedSection | null = options.opened ? createOpenedSection(options.opened, { rowMenu, menuButton }) : null
+  if (openedSection) root.insertBefore(openedSection.element, list)
+
+  // Unit 35B: with no group and no template the list has no section, so a
+  // drop of an Opened row on the list means Ungrouped. With sections, each
+  // section takes its own drop (`bindDrop`).
+  function opened(): OpenedSidebarOptions | undefined {
+    return options.opened
+  }
+  const acceptsOpenedOnList = (event: DragEvent): boolean => opened() !== undefined && !list.classList.contains("has-sections") && event.dataTransfer?.types.includes(OPENED_DRAG_TYPE) === true
+  list.addEventListener("dragover", (event) => {
+    if (!acceptsOpenedOnList(event)) return
+    event.preventDefault()
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "move"
+    list.classList.add("is-drop-target")
+  })
+  list.addEventListener("dragleave", (event) => {
+    if (event.relatedTarget instanceof Node && list.contains(event.relatedTarget)) return
+    list.classList.remove("is-drop-target")
+  })
+  list.addEventListener("drop", (event) => {
+    list.classList.remove("is-drop-target")
+    if (!acceptsOpenedOnList(event)) return
+    event.preventDefault()
+    const id = event.dataTransfer?.getData(OPENED_DRAG_TYPE) ?? ""
+    if (id.length > 0) opened()?.onDrop(id, { kind: "ungrouped" })
+  })
+
   const unsubscribe = documentIndex.subscribe(render)
   render()
 
   return {
     element: root,
 
-    setCurrent(id: string): void {
+    setCurrent(id: string | null): void {
       currentId = id
       render()
+    },
+
+    setCurrentOpened(id: string | null): void {
+      openedSection?.setCurrent(id)
+    },
+
+    focusOpenedRow(id: string): void {
+      openedSection?.focusRow(id)
     },
 
     toggleCollapsed,
@@ -1030,6 +1067,7 @@ export function createSidebar(options: SidebarOptions): Sidebar {
 
     destroy(): void {
       rowMenu.close("outside")
+      openedSection?.destroy()
       unsubscribe()
     },
   }

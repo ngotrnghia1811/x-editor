@@ -75,7 +75,9 @@ async function trashItem(absolutePath: string): Promise<void> {
   await shell.trashItem(absolutePath)
 }
 
-async function showItem(answer: Extract<RevealAnswer, { ok: true }>): Promise<void> {
+// Unit 35B: the Opened section shows a file in Finder the same way, with the
+// same test hook.
+export async function showItem(answer: Extract<RevealAnswer, { ok: true }>): Promise<void> {
   if (TEST_MODE) {
     const hooks = testHooks()
     hooks.__xEditorFolderReveals = [...(hooks.__xEditorFolderReveals ?? []), { kind: answer.kind, path: answer.path }]

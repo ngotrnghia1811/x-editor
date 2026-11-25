@@ -19,6 +19,10 @@ export interface TitleField {
   // Binds the field to one document, or to none after a switch that
   // failed. A text that is not saved yet goes to the old document first.
   setDocument(id: string | null): void
+  // Unit 35B: binds the field to no document and shows `text`, read only.
+  // An Opened row has no entry in the index. Its title is the name of its
+  // file, and a rename of the file belongs to Finder.
+  setFixedTitle(text: string): void
   // Unit 27A: puts the focus in the field with its text selected, for the
   // palette command "Rename this document". Enter saves, Escape keeps the
   // old title.
@@ -131,6 +135,14 @@ export function createTitleField(options: TitleFieldOptions): TitleField {
       dirty = false
       input.readOnly = id === null
       paint()
+    },
+
+    setFixedTitle(text: string): void {
+      commit()
+      currentId = null
+      dirty = false
+      input.readOnly = true
+      input.value = text
     },
 
     focusForRename(): void {
