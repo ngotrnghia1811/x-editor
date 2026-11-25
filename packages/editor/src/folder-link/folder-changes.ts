@@ -19,6 +19,10 @@ export interface FolderChangeDependencies {
   hasDocument(id: string): boolean
   hasGroup(id: string): boolean
   createGroup(name: string): string | null
+  // Unit 34G: the group of a new folder (`createFolderGroup` of the index).
+  // A folder with the name of a group joins that group (Q-A 20.2). Without
+  // it, a new folder makes a group with `createGroup`, as before 34G.
+  createFolderGroup?(name: string): string | null
   renameGroup(id: string, name: string): boolean
   renameDocument(id: string, title: string): boolean
   setDocumentGroup(id: string, groupId: string | null): boolean
@@ -63,7 +67,7 @@ export function createFolderChangeRunner(deps: FolderChangeDependencies): Folder
   async function apply(change: FolderChange): Promise<ChangeOutcome> {
     switch (change.kind) {
       case "group-new": {
-        const id = deps.createGroup(change.name)
+        const id = deps.createFolderGroup ? deps.createFolderGroup(change.name) : deps.createGroup(change.name)
         if (id === null) return { outcome: "failed", reason: "x-editor did not make a group for this folder." }
         await deps.flushLayout()
         return { outcome: "done", id }

@@ -1399,6 +1399,7 @@ async function main(): Promise<void> {
       hasDocument: (id) => documentIndex.documents.has(id),
       hasGroup: (id) => documentIndex.listGroups().some((group) => group.id === id),
       createGroup: (name) => documentIndex.createGroup(name),
+      createFolderGroup: (name) => documentIndex.createFolderGroup(name),
       renameGroup: (id, name) => documentIndex.renameGroup(id, name),
       renameDocument: (id, title) => documentIndex.renameDocument(id, title),
       setDocumentGroup: (id, groupId) => documentIndex.setDocumentGroup(id, groupId),

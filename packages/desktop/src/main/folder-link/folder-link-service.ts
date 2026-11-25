@@ -10,7 +10,7 @@ import {
   type GroupRecord,
   type SkipReason,
 } from "./folder-link-store"
-import { groupFolderName, isSafeRelativePath, joinRelative, parentOf, pathKey, planFolder, type FolderLayout, type FolderPlan, type PathHolder } from "./folder-plan"
+import { adoptGroupFolders, groupFolderName, isSafeRelativePath, joinRelative, parentOf, pathKey, planFolder, type FolderLayout, type FolderPlan, type PathHolder } from "./folder-plan"
 import { FolderLinkBaseStore, folderLinkBaseDir } from "./folder-link-base"
 import { checkFileAt, errorCode, hashText, replaceFileAtomic, TEMP_PREFIX, writeTempFile, type FileCheck } from "./file-guard"
 import {
@@ -438,6 +438,32 @@ export class FolderLinkService {
     return undefined
   }
 
+  // Unit 34G: gives each folder on the disk with the name of a group of the
+  // layout that has no record to that group (`adoptGroupFolders`). It changes
+  // only the hidden list. No file or folder moves. A folder or a group that a
+  // job of the page holds waits for the job.
+  private adoptFolders(folders: readonly { path: string; ino?: number }[]): void {
+    if (!this.layout) return
+    const busy = this.busyEntries()
+    const skip = new Set(busy.paths)
+    for (const record of this.groups.values()) {
+      if (busy.groups.has(record.id)) skip.add(pathKey(record.path))
+    }
+    const adoptions = adoptGroupFolders(
+      this.layout.groups,
+      [...this.groups.values()],
+      folders.map((folder) => folder.path),
+      skip,
+    )
+    for (const adoption of adoptions) {
+      const old = adoption.fromRecord !== undefined ? this.groups.get(adoption.fromRecord) : undefined
+      if (adoption.fromRecord !== undefined) this.groups.delete(adoption.fromRecord)
+      const ino = folders.find((folder) => pathKey(folder.path) === pathKey(adoption.path))?.ino ?? old?.ino
+      this.groups.set(adoption.groupId, { id: adoption.groupId, path: adoption.path, ...(ino !== undefined ? { ino } : {}) })
+      this.options.log?.(`[desktop] folder link: the folder ${adoption.path} joins the group ${adoption.groupId}`)
+    }
+  }
+
   private isBusy(id: string): boolean {
     return this.jobs.size > 0 && this.busyEntries().documents.has(id)
   }
@@ -535,6 +561,9 @@ export class FolderLinkService {
     if ((await this.rootState()) !== "linked") return { changes: [], waitingDeletes: false }
     this.expireJobs()
     const listing = await this.listDisk()
+    // Unit 34G: a new folder with the name of a group joins that group here,
+    // so the scan gives no `group-new` for it.
+    this.adoptFolders(listing.folders)
     const documents = [...this.documents.values()]
     const groups = [...this.groups.values()]
     const findings = scanFolder(documents, groups, listing, this.busyEntries())
@@ -777,25 +806,31 @@ export class FolderLinkService {
 
   // The names of the disk: every entry at the top of the folder and in each
   // folder at the top, as path keys. One read of each folder.
-  private async scanDisk(): Promise<Set<string>> {
+  private async scanDisk(): Promise<{ keys: Set<string>; folders: string[] }> {
     const keys = new Set<string>()
+    const folders: string[] = []
     const root = this.data.root
-    if (root === null) return keys
+    if (root === null) return { keys, folders }
     for (const entry of await readdir(root, { withFileTypes: true })) {
       keys.add(pathKey(entry.name))
       if (!entry.isDirectory() || entry.name.startsWith(".")) continue
+      if (isGroupFolderName(entry.name)) folders.push(entry.name)
       try {
         for (const inner of await readdir(path.join(root, entry.name))) keys.add(pathKey(joinRelative(entry.name, inner)))
       } catch {
         // A folder that went away between the two reads holds nothing.
       }
     }
-    return keys
+    return { keys, folders }
   }
 
   private async replan(): Promise<FolderPlan | null> {
     if (!this.layout) return null
-    const onDisk = await this.scanDisk()
+    const { keys: onDisk, folders } = await this.scanDisk()
+    // Unit 34G: before the plan, a group with no record takes the folder of
+    // its name. WHY: else the plan sees that folder as a folder of the user
+    // and gives the group "Notes 2".
+    this.adoptFolders(folders.map((folder) => ({ path: folder })))
     const holders = new Map<string, PathHolder>()
     const inLayout = new Set(this.layout.documents.map((document) => document.id))
     for (const record of this.documents.values()) {

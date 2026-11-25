@@ -3,7 +3,7 @@ import { createSyncClient, type SyncClient } from "@x-editor/sync"
 import { INDEX_ROOM_NAME } from "../collab/room"
 import { UNTITLED } from "./derive-title"
 import type { ColorName } from "../markdown/color-logic"
-import { createGroupEntry, deleteGroupEntry, GROUPS_MAP_NAME, listGroups, moveGroupEntry, renameGroupEntry, setGroupColorTagEntry, type GroupsMap, type GroupSummary } from "./document-groups"
+import { createFolderGroupEntry, createGroupEntry, deleteGroupEntry, GROUPS_MAP_NAME, listGroups, mergeGroupEntry, moveGroupEntry, planGroupMerges, renameGroupEntry, setGroupColorTagEntry, type GroupsMap, type GroupSummary } from "./document-groups"
 import { isColorTag, isDailyDate, isGroupId } from "./index-fields"
 
 export { isColorTag, isDailyDate, isGroupId }
@@ -425,6 +425,9 @@ export interface DocumentIndexClient {
   setDocumentColorTag(id: string, color: ColorName | null): boolean
   setGroupColorTag(id: string, color: ColorName | null): boolean
   createGroup(name: string): string | null
+  // Unit 34G: the group of a new folder of the sync folder. It joins a group
+  // with the same name, else makes the group of the folder id.
+  createFolderGroup(name: string): string | null
   renameGroup(id: string, name: string): boolean
   deleteGroup(id: string): boolean
   moveGroup(id: string, toIndex: number): boolean
@@ -440,6 +443,31 @@ export interface DocumentIndexClient {
   destroy(): Promise<void>
 }
 
+// Unit 34G: joins each group with the name of a folder group into that
+// folder group (`planGroupMerges`), after every change of the groups. It
+// runs one microtask later, outside the observer, in one transaction. Every
+// machine computes the same merges, so two machines that merge at the same
+// time write the same values. Returns a stop function for tests.
+export function watchGroupMerges(doc: Y.Doc, groups: GroupsMap, documents: DocumentsMap): () => void {
+  let queued = false
+  const run = (): void => {
+    queued = false
+    const merges = planGroupMerges(groups)
+    if (merges.length === 0) return
+    doc.transact(() => {
+      for (const merge of merges) mergeGroupEntry(groups, documents, merge.from, merge.into)
+    })
+  }
+  const handler = (): void => {
+    if (queued) return
+    queued = true
+    queueMicrotask(run)
+  }
+  groups.observeDeep(handler)
+  handler()
+  return () => groups.unobserveDeep(handler)
+}
+
 export function createDocumentIndexClient(): DocumentIndexClient {
   // Unit 24A fix: the unload journal keeps an index change (a pin, a rename,
   // a delete) that is less than one IndexedDB commit old when the page
@@ -448,6 +476,7 @@ export function createDocumentIndexClient(): DocumentIndexClient {
   const documents: DocumentsMap = syncClient.doc.getMap(DOCUMENTS_MAP_NAME)
   const groups: GroupsMap = syncClient.doc.getMap(GROUPS_MAP_NAME)
   const scheduler = createBodyChangeScheduler(documents)
+  watchGroupMerges(syncClient.doc, groups, documents)
 
   return {
     syncClient,
@@ -531,6 +560,10 @@ export function createDocumentIndexClient(): DocumentIndexClient {
 
     createGroup(name) {
       return createGroupEntry(groups, name)
+    },
+
+    createFolderGroup(name) {
+      return createFolderGroupEntry(groups, name)
     },
 
     renameGroup(id, name) {

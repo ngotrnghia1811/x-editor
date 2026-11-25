@@ -159,6 +159,54 @@ export function planFolder(layout: FolderLayout, holderOf: (relativePath: string
   return { groups, documents }
 }
 
+// Unit 34G: a folder on the disk that becomes the folder of a group of the
+// layout with no record. `fromRecord` names the record of a group that left
+// the layout, for example a group that joined another group on a second Mac.
+export interface GroupFolderAdoption {
+  groupId: string
+  path: string
+  fromRecord?: string
+}
+
+// Unit 34G (Q-A 20.2): a folder whose name equals a group joins that group.
+// Each group of the layout with no record takes the folder of its name when
+// that folder is on the disk and no record of the layout holds it. WHY: the
+// plan then gives the group that folder, and never "Notes 2" next to the
+// folder "Notes" of the user. No file moves and no folder gets a new name.
+// The first group in plan order wins, the group that gets the name without
+// " 2". `skip` holds path keys that a job of the page holds now.
+export function adoptGroupFolders(groups: readonly LayoutGroup[], records: readonly { id: string; path: string }[], folders: readonly string[], skip: ReadonlySet<string> = new Set()): GroupFolderAdoption[] {
+  const inLayout = new Set(groups.map((group) => group.id))
+  const recorded = new Set<string>()
+  const held = new Set<string>()
+  const stale = new Map<string, string>()
+  for (const record of records) {
+    const key = pathKey(record.path)
+    if (inLayout.has(record.id)) {
+      recorded.add(record.id)
+      held.add(key)
+    } else if (!stale.has(key)) {
+      stale.set(key, record.id)
+    }
+  }
+  const free = new Map<string, string>()
+  for (const folder of folders) {
+    const key = pathKey(folder)
+    if (!held.has(key) && !skip.has(key) && !free.has(key) && isSafeRelativePath(folder) && !folder.includes("/")) free.set(key, folder)
+  }
+  const adoptions: GroupFolderAdoption[] = []
+  for (const group of [...groups].sort(byOrderThenId)) {
+    if (recorded.has(group.id)) continue
+    const key = pathKey(groupFolderName(group.name))
+    const folder = free.get(key)
+    if (folder === undefined) continue
+    free.delete(key)
+    const fromRecord = stale.get(key)
+    adoptions.push({ groupId: group.id, path: folder, ...(fromRecord !== undefined ? { fromRecord } : {}) })
+  }
+  return adoptions
+}
+
 // The folder part of a relative path, "" for the top.
 export function parentOf(relativePath: string): string {
   const index = relativePath.lastIndexOf("/")

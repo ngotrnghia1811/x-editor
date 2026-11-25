@@ -163,6 +163,102 @@ export function moveGroupEntry(groups: GroupsMap, id: string, toIndex: number): 
   return true
 }
 
+// Unit 34G: the key that two group names share when they name the same
+// folder. No case and NFC, the same compare as `pathKey` of the desktop
+// plan, because the disk of macOS compares names the same way. Null for a
+// blank name.
+export function groupNameKey(name: string): string | null {
+  const clean = cleanGroupName(name)
+  return clean === null ? null : clean.normalize("NFC").toLowerCase()
+}
+
+// Unit 34G: the id of the group that a new folder makes. It comes from the
+// name key only. WHY: two Macs that see the same new folder before the index
+// syncs make the same key in the `groups` map, so Yjs keeps one group, and
+// every document of both Macs names that one group. Two FNV-1a hashes of 32
+// bits with two seeds give 16 hex digits, inside the shape of `isGroupId`.
+export function folderGroupId(name: string): string | null {
+  const key = groupNameKey(name)
+  if (key === null) return null
+  const hash = (seed: number): string => {
+    let value = seed
+    for (let index = 0; index < key.length; index += 1) {
+      value ^= key.charCodeAt(index)
+      value = Math.imul(value, 0x01000193) >>> 0
+    }
+    return value.toString(16).padStart(8, "0")
+  }
+  return `folder-${hash(0x811c9dc5)}${hash(0x9747b28c)}`
+}
+
+function isFolderGroup(id: string, name: string): boolean {
+  return folderGroupId(name) === id
+}
+
+// Unit 34G: the group that a new folder with this name joins, or null. The
+// group of the folder id wins, else the first group in sidebar order, which
+// is the group that the desktop plan gives the folder name without " 2".
+export function findGroupByName(groups: GroupsMap, name: string): string | null {
+  const key = groupNameKey(name)
+  if (key === null) return null
+  const same = listGroups(groups).filter((group) => groupNameKey(group.name) === key)
+  return (same.find((group) => isFolderGroup(group.id, group.name)) ?? same[0])?.id ?? null
+}
+
+// Unit 34G: the group of a new folder of the sync folder. A folder whose
+// name equals a group joins that group (Q-A 20.2). Else the group gets the
+// folder id. A folder id that a renamed group holds gives a random id.
+export function createFolderGroupEntry(groups: GroupsMap, name: string): string | null {
+  const joined = findGroupByName(groups, name)
+  if (joined !== null) return joined
+  const id = folderGroupId(name)
+  if (id === null) return null
+  return createGroupEntry(groups, name, groups.has(id) ? crypto.randomUUID() : id)
+}
+
+export interface GroupMerge {
+  from: string
+  into: string
+}
+
+// Unit 34G: the groups that join a folder group. When a name key holds the
+// group of the folder id and other groups, each other group joins the folder
+// group. This ends the race of a new folder on one Mac and a join on another
+// Mac. Groups with the same name and no folder group stay apart. WHY: the
+// user made them in the app on purpose, and they keep the " 2" folder names.
+export function planGroupMerges(groups: GroupsMap): GroupMerge[] {
+  const byKey = new Map<string, GroupSummary[]>()
+  for (const group of listGroups(groups)) {
+    const key = groupNameKey(group.name)
+    if (key === null) continue
+    byKey.set(key, [...(byKey.get(key) ?? []), group])
+  }
+  const merges: GroupMerge[] = []
+  for (const same of byKey.values()) {
+    const into = same.find((group) => isFolderGroup(group.id, group.name))
+    if (!into) continue
+    for (const group of same) if (group.id !== into.id) merges.push({ from: group.id, into: into.id })
+  }
+  return merges
+}
+
+// Unit 34G: moves every document of `from` into `into`, keeps the color tag
+// of `from` when `into` has none, and removes `from`. Never deletes a
+// document and never sends one to the Trash. The caller runs this inside one
+// Yjs transaction.
+export function mergeGroupEntry(groups: GroupsMap, documents: DocumentsMap, from: string, into: string): boolean {
+  const source = groups.get(from)
+  const target = groups.get(into)
+  if (!source || !target || from === into) return false
+  documents.forEach((entry) => {
+    if (entry.get("groupId") === from) entry.set("groupId", into)
+  })
+  const colorTag = source.get("colorTag")
+  if (isColorTag(colorTag) && !isColorTag(target.get("colorTag"))) target.set("colorTag", colorTag)
+  groups.delete(from)
+  return true
+}
+
 // The group that a document shows in: its own group when that group exists,
 // else null (no group).
 export function effectiveGroupId(groupId: string | undefined, groups: ReadonlySet<string>): string | null {
