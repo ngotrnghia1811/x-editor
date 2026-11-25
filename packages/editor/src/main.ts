@@ -159,7 +159,8 @@ import { nextDocumentIdAfter } from "./workspace/start-document"
 import { resolveStartRoom } from "./workspace/start-wait"
 import { listTrashOnHub, restoreTrashOnHub, type TrashListItem } from "./workspace/hub-trash"
 import { listVersionsOnHub, readVersionOnHub, saveVersionOnHub, type VersionContent } from "./workspace/hub-versions"
-import { captureRoomState, SEED_HUB_WAIT_MS, seedRoomState } from "./workspace/room-state"
+import { captureRoomState, SEED_HUB_WAIT_MS, seedRoomState, sendRoomState } from "./workspace/room-state"
+import { createUnsentRoomList, nudgeUpdatedAt, UNSENT_ROOM_RETRY_MS } from "./workspace/unsent-rooms"
 import { openDocumentSession, type DocumentSession } from "./workspace/document-session"
 import { createSwitchQueue } from "./workspace/switch-queue"
 
@@ -365,6 +366,32 @@ async function main(): Promise<void> {
     onError: (id, error) => console.error(`[x-editor] the offline copy of "${id}" failed: ${describeError(error)}`),
   })
   documentIndex.subscribe(() => replication.syncWithIndex())
+  // Unit 34H: the rooms whose local state did not reach the hub yet
+  // (`workspace/unsent-rooms.ts`, Q-A 22.3). The list sends them when the
+  // index connection reaches the hub, at start, and every 5 minutes.
+  const unsentRooms = createUnsentRoomList({
+    storage: pageStorage(),
+    send: (room) => sendRoomState(room),
+    hasDocument: (id) => documentIndex.documents.has(id),
+    canSend: () => indexConnection.getState() === "synced",
+    // WHY the nudge: another machine pulls the closed document again only
+    // when its `updatedAt` changes, and it can hold an empty pull.
+    onSent: (room) => nudgeUpdatedAt(documentIndex.documents, room),
+  })
+  // Writes a new state into the local copy of `room`, and keeps the room on
+  // the unsent list until the hub has the state. The mark comes first, so a
+  // quit during the hub wait keeps it.
+  function seedRoomWithResend(room: string, update: Uint8Array, onHubWaitEnd?: () => void): Promise<void> {
+    const token = unsentRooms.mark(room)
+    return seedRoomState(room, update, SEED_HUB_WAIT_MS, (sentToHub) => {
+      if (sentToHub && token !== null) unsentRooms.clear(room, token)
+      onHubWaitEnd?.()
+    })
+  }
+  indexConnection.subscribe((state) => {
+    if (state === "synced") void unsentRooms.flush()
+  })
+  setInterval(() => void unsentRooms.flush(), UNSENT_ROOM_RETRY_MS)
   if (folderWriter) {
     documentIndex.subscribe(() => folderWriter.layoutChanged())
     folderWriter.layoutChanged()
@@ -403,6 +430,9 @@ async function main(): Promise<void> {
         await client.whenIndexedDbSynced
         const synced = client.getHubUrl() !== null && (await waitForConnectionState(client.connectionState, "synced", FOLDER_HUB_WAIT_MS))
         if (open && !synced) return
+        // Unit 34H: a closed document takes the change in its local copy
+        // only. The unsent list gives it to the hub later.
+        if (!synced) unsentRooms.mark(change.id)
         const merged = mergeFileIntoDocument(change.base, change.text, converter.markdownOf(client.doc))
         converter.applyMarkdown(client.doc, merged.text)
         result.outcome = { outcome: "done", text: converter.markdownOf(client.doc) }
@@ -443,6 +473,8 @@ async function main(): Promise<void> {
         if (!local) {
           const synced = client.getHubUrl() !== null && (await waitForConnectionState(client.connectionState, "synced", FOLDER_HUB_WAIT_MS))
           if (open && !synced) return
+          // Unit 34H: as in `mergeFolderEdit`.
+          if (!synced) unsentRooms.mark(room)
         }
         result.outcome = mergeFileIntoRoom(change, client.doc, converter)
       } finally {
@@ -615,6 +647,9 @@ async function main(): Promise<void> {
         if (previous.room !== id) {
           sessionRooms.delete(previous.room)
           if (!isLocalOnlyRoom(previous.room)) replication.enqueue(previous.room)
+          // Unit 34H: an edit made while the hub was away is in the local
+          // copy only. Before, it reached the hub only at the next open.
+          if (indexConnection.getState() !== "synced") unsentRooms.mark(previous.room)
         }
       }
       // Unit 24C, S1: a replication job for this room ends before the
@@ -884,7 +919,7 @@ async function main(): Promise<void> {
           await writer.flushOpenDocument()
         },
         readRoom: (id) => readOpenedRoom(id, converter),
-        seedRoom: (documentId, bytes) => seedRoomState(documentId, bytes),
+        seedRoom: (documentId, bytes) => seedRoomWithResend(documentId, bytes),
         moveLink: async (id, documentId, text) => (await bridge.convert(id, documentId, text)) === true,
         discardRoom: (documentId) => clearLocalRoomData(documentId),
         addToIndex: (documentId, title, groupId) => {
@@ -990,7 +1025,7 @@ async function main(): Promise<void> {
     newId: () => crypto.randomUUID(),
     // Unit 25A: the queue asks the hub again once the restored copy reached
     // it, for the drop of the old room after an undo.
-    seedState: (id, state) => seedRoomState(id, state, SEED_HUB_WAIT_MS, () => void hubDeletes.flush()),
+    seedState: (id, state) => seedRoomWithResend(id, state, () => void hubDeletes.flush()),
     restoreEntry: (snapshot, id) => {
       documentIndex.restoreDocument(snapshot, id)
     },
@@ -1097,7 +1132,7 @@ async function main(): Promise<void> {
     if (!result.ok) return result.message
     const { room, snapshot, state } = result.value
     try {
-      await seedRoomState(room, state)
+      await seedRoomWithResend(room, state)
       documentIndex.restoreDocument(snapshot, room)
     } catch (error) {
       console.error(`[x-editor] failed to add restored document "${room}": ${describeError(error)}`)
@@ -1411,7 +1446,7 @@ async function main(): Promise<void> {
         if (group) await runGroupDelete({ id: group.id, name: group.name }, null)
       },
       mergeEdit: (change) => mergeFolderEdit(change),
-      seedDocument: async (id, text) => seedRoomState(id, (await folderConverter()).newDocumentState(text)),
+      seedDocument: async (id, text) => seedRoomWithResend(id, (await folderConverter()).newDocumentState(text)),
       newId: () => crypto.randomUUID(),
       log: (message) => console.error(message),
     })
@@ -1782,7 +1817,7 @@ async function main(): Promise<void> {
   async function createFromTemplate(template: DocumentSummary, title: string, options: CreateDocumentOptions, adopt: () => string | null = () => null): Promise<string> {
     const state = documentStateFromTemplate(await readDocumentState(template.id), placeholderValues(new Date(), title))
     const id = crypto.randomUUID()
-    await seedRoomState(id, state)
+    await seedRoomWithResend(id, state)
     const other = adopt()
     if (other !== null) {
       void clearLocalRoomData(id).catch(() => undefined)
@@ -1977,6 +2012,9 @@ async function main(): Promise<void> {
   // Unit 25A: a delete that an earlier page queued goes out now, when the
   // hub answers already.
   void hubDeletes.flush()
+  // Unit 34H: a document text that an earlier page could not give to the
+  // hub goes out now, when the hub answers already.
+  void unsentRooms.flush()
 
   // Unit 28D, D3: the Markdown files that the desktop app opens from Finder
   // or from the file manager. After the first document opened, so the file
