@@ -277,7 +277,8 @@
 
 /* Unit 34C-1: Settings > Folder. A long path breaks at any place, so the
    section never scrolls sideways. */
-.x-settings-folder-path {
+.x-settings-folder-path,
+.x-settings-folder-backup-path {
   overflow-wrap: anywhere;
   font-size: 0.85em;
 }

@@ -108,7 +108,7 @@ import { getImageVisibility } from "./images/image-visibility"
 import { createHubSection, HUB_SECTION_ID } from "./settings/hub-section"
 import { createOfflineSection } from "./settings/offline-section"
 import { createVisualIssuesSection } from "./settings/visual-issues-section"
-import { createFolderSection, createFolderSetting } from "./settings/folder-section"
+import { createFolderSection, createFolderSetting, createOpenedBackupSetting } from "./settings/folder-section"
 import { createFolderWriter } from "./folder-link/folder-writer"
 import { getHostFolderBridge, readRevealAnswer, type ChangeOutcome } from "./folder-link/host-folder-bridge"
 import { createFolderChangeRunner } from "./folder-link/folder-changes"
@@ -1379,7 +1379,8 @@ async function main(): Promise<void> {
         createFolderSetting(folderBridge, () => {
           void folderWriter?.flushOpenDocument(true)
           replication.refreshAll()
-        })
+        }),
+        openedBridge ? createOpenedBackupSetting(openedBridge) : null
       )
     )
     // The quit of the app waits for the last texts (`folder-link-electron.ts`).

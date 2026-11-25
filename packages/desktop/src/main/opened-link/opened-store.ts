@@ -39,6 +39,9 @@ export interface OpenedRecord {
   // text with this hash is not an edit, so it is never written.
   exportHash: string | null
   openedAt: number
+  // Unit 34D: the name of the backup of the original file in the folder
+  // `opened-backup` (`./opened-backup.ts`), or null before the first save.
+  backupName: string | null
 }
 
 export interface OpenedData {
@@ -73,7 +76,16 @@ function readRecord(value: unknown): OpenedRecord | null {
   if (typeof hash !== "string" || !HASH.test(hash)) return null
   if (exportHash !== null && (typeof exportHash !== "string" || !HASH.test(exportHash))) return null
   if (typeof openedAt !== "number" || !Number.isFinite(openedAt)) return null
-  return { id, kind, path: filePath, name, pathKey, ino, size, mtimeMs, hash, exportHash, openedAt }
+  // WHY a missing field is null: a list of unit 35B has no backup field. Its
+  // entries get a backup before their next save.
+  const backupName = item["backupName"] ?? null
+  if (backupName !== null && !isBackupName(backupName)) return null
+  return { id, kind, path: filePath, name, pathKey, ino, size, mtimeMs, hash, exportHash, openedAt, backupName }
+}
+
+// A plain file name, never a path.
+function isBackupName(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value !== "." && value !== ".." && path.basename(value) === value && !value.includes("\\")
 }
 
 export const EMPTY_OPENED_DATA: OpenedData = { version: 1, entries: [] }

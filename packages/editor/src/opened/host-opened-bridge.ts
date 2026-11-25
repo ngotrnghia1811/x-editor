@@ -54,6 +54,10 @@ export interface HostOpenedBridge {
   changeDone: (token: string, outcome: OpenedOutcome) => Promise<unknown>
   onFlushRequest: (callback: () => void) => () => void
   flushDone: () => Promise<unknown>
+  // Unit 34D: the folder of the backups of the original files (a folder of
+  // x-editor in the user data), and Show in Finder for it.
+  backupFolder: () => Promise<unknown>
+  revealBackupFolder: () => Promise<unknown>
 }
 
 declare global {
@@ -121,6 +125,13 @@ export function readRevealAnswer(value: unknown): RevealAnswer {
     if (record["ok"] === false && isString(record["message"])) return { ok: false, message: record["message"] }
   }
   return { ok: false, message: "x-editor cannot show the file." }
+}
+
+// The answer of `backupFolder`: the path of the folder, or null.
+export function readBackupFolder(value: unknown): string | null {
+  if (typeof value !== "object" || value === null) return null
+  const folder = (value as Record<string, unknown>)["path"]
+  return isString(folder) && folder.length > 0 ? folder : null
 }
 
 function readChange(value: unknown): OpenedChange | null {

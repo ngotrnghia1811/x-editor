@@ -1,7 +1,8 @@
-import { realpath } from "node:fs/promises"
+import { mkdir, realpath } from "node:fs/promises"
 import path from "node:path"
 import { app, type BrowserWindow } from "electron"
 import {
+  IPC_OPENED_BACKUP_FOLDER,
   IPC_OPENED_CHANGE_DONE,
   IPC_OPENED_CHANGES_READY,
   IPC_OPENED_CONVERT,
@@ -13,6 +14,7 @@ import {
   IPC_OPENED_NOTE_EXPORT,
   IPC_OPENED_REMOVE,
   IPC_OPENED_REVEAL,
+  IPC_OPENED_REVEAL_BACKUPS,
   IPC_OPENED_TAKE_CHANGES,
   IPC_OPENED_WRITE,
 } from "../../shared/ipc-channels"
@@ -112,6 +114,21 @@ export function startOpenedLink(getWindow: () => BrowserWindow | null, syncRoot:
     if (filePath === null) return { ok: false, message: "x-editor does not list this file." }
     try {
       await showItem({ ok: true, kind: "file", path: filePath })
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : String(error) }
+    }
+  })
+  // Unit 34D: the backup folder of the original files. The path is a folder
+  // of x-editor in the user data, not a file of the user.
+  handleTrusted(IPC_OPENED_BACKUP_FOLDER, getWindow, REFUSED, (): { path: string } => ({ path: service.backupFolder() }))
+  handleTrusted(IPC_OPENED_REVEAL_BACKUPS, getWindow, REFUSED, async (): Promise<RevealResult> => {
+    const folder = service.backupFolder()
+    try {
+      // WHY make it: before the first save the folder is not there, and
+      // Finder cannot open a folder that is not there.
+      await mkdir(folder, { recursive: true })
+      await showItem({ ok: true, kind: "folder", path: folder })
       return { ok: true }
     } catch (error) {
       return { ok: false, message: error instanceof Error ? error.message : String(error) }

@@ -5,6 +5,7 @@ import { checkFileAt, errorCode, hashText, replaceFileAtomic } from "../folder-l
 import { FolderLinkBaseStore } from "../folder-link/folder-link-base"
 import { MAX_NEW_FILE_BYTES, readMarkdownBytes } from "../folder-link/folder-scan"
 import { hashHex, NODE_OPENED_FILE_FS, resolveOpenedFile, type OpenedFileFs } from "../opened-file"
+import { backupFileName, backupOriginal, openedBackupDir } from "./opened-backup"
 import { isRecordId, loadOpenedData, openedBaseDir, saveOpenedData, type OpenedKind, type OpenedRecord } from "./opened-store"
 
 // Unit 35B, Q-A 14.7 "Drag keeps the link": the rules of the Opened section.
@@ -26,6 +27,9 @@ import { isRecordId, loadOpenedData, openedBaseDir, saveOpenedData, type OpenedK
 // 5. Each write is a temp file in the same folder and a rename.
 // 6. The path never leaves this module. `list` gives the page the name and
 //    the message only.
+// 7. Before the first write of an entry, a copy of the original file goes
+//    to the backup folder (`./opened-backup.ts`). A failed copy stops the
+//    write.
 //
 // WHY one chain of tasks (`run`): a scan and a write must not read and
 // change a record at the same time.
@@ -40,6 +44,7 @@ export const UNREADABLE_MESSAGE = "x-editor cannot read the file."
 export const SAVE_FAILED_MESSAGE = "x-editor cannot save to the file."
 export const EMPTY_TEXT_MESSAGE = "x-editor did not save an empty text over the file."
 export const BIG_TEXT_MESSAGE = "The text is over 2 MB. x-editor did not save it to the file."
+export const BACKUP_FAILED_MESSAGE = "x-editor did not save to the file, because it cannot make a backup copy of the original file."
 
 export type WriteResult = "written" | "same" | "skipped" | "waiting" | "gone" | "no-link" | "failed"
 
@@ -74,6 +79,9 @@ export type FetchResult = { ok: true; text: string } | { ok: false; message: str
 export interface OpenedServiceOptions {
   storePath: string
   baseDir?: string
+  // The folder of the backups of the original files. The default is
+  // `opened-backup` next to the store (`./opened-backup.ts`).
+  backupDir?: string
   fs?: OpenedFileFs
   now?: () => number
   // The most files of the Opened section. The default is MAX_OPENED_ENTRIES.
@@ -184,6 +192,11 @@ export class OpenedService {
     return this.records.get(id)?.kind ?? null
   }
 
+  // The folder of the backups, for Settings and Show in Finder.
+  backupFolder(): string {
+    return this.options.backupDir ?? openedBackupDir(this.options.storePath)
+  }
+
   // The path of one entry, for the main process only (Show in Finder).
   pathOf(id: string): string | null {
     return this.records.get(id)?.path ?? null
@@ -222,6 +235,7 @@ export class OpenedService {
         hash: file.contentHash,
         exportHash: null,
         openedAt: this.now(),
+        backupName: null,
       }
       this.bases.write(id, file.text)
       this.records.set(id, record)
@@ -381,6 +395,21 @@ export class OpenedService {
     // Rule 1: a changed file is not written. The scan reads it and the page
     // merges it, so the edit of the page stays.
     if (check.kind === "changed") return "skipped"
+    // Rule 7 (unit 34D, Q-A 18.2): the first save keeps a copy of the
+    // original bytes. No copy means no save.
+    if (record.backupName === null) {
+      const name = backupFileName(record.id, record.path)
+      try {
+        await backupOriginal(record.path, this.backupFolder(), name)
+      } catch (error) {
+        this.options.log?.(`[desktop] opened file: the backup of ${record.name} failed: ${describe(error)}`)
+        this.setMessage(record.id, BACKUP_FAILED_MESSAGE)
+        this.emit()
+        return "failed"
+      }
+      record.backupName = name
+      this.save()
+    }
     try {
       const info = await lstat(record.path)
       const facts = await replaceFileAtomic(record.path, text, info.mode & 0o7777)

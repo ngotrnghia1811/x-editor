@@ -96,3 +96,6 @@ export const IPC_OPENED_TAKE_CHANGES = "opened:take-changes"
 export const IPC_OPENED_CHANGE_DONE = "opened:change-done"
 export const IPC_OPENED_FLUSH_REQUEST = "opened:flush-request"
 export const IPC_OPENED_FLUSH_DONE = "opened:flush-done"
+// Unit 34D: the folder of the backups of opened files, for Settings, Folder.
+export const IPC_OPENED_BACKUP_FOLDER = "opened:backup-folder"
+export const IPC_OPENED_REVEAL_BACKUPS = "opened:reveal-backups"

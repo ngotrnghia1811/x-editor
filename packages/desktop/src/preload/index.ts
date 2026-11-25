@@ -85,6 +85,8 @@ const IPC_OPENED_TAKE_CHANGES = "opened:take-changes"
 const IPC_OPENED_CHANGE_DONE = "opened:change-done"
 const IPC_OPENED_FLUSH_REQUEST = "opened:flush-request"
 const IPC_OPENED_FLUSH_DONE = "opened:flush-done"
+const IPC_OPENED_BACKUP_FOLDER = "opened:backup-folder"
+const IPC_OPENED_REVEAL_BACKUPS = "opened:reveal-backups"
 
 // WHY narrow, named functions only, never `ipcRenderer` itself: exposing
 // `ipcRenderer` directly would let renderer code send or listen on ANY
@@ -292,6 +294,8 @@ contextBridge.exposeInMainWorld("xEditorHostOpened", {
     }
   },
   flushDone: (): Promise<unknown> => ipcRenderer.invoke(IPC_OPENED_FLUSH_DONE),
+  backupFolder: (): Promise<unknown> => ipcRenderer.invoke(IPC_OPENED_BACKUP_FOLDER),
+  revealBackupFolder: (): Promise<unknown> => ipcRenderer.invoke(IPC_OPENED_REVEAL_BACKUPS),
 })
 
 // Unit 26B: the desktop Drive client of the Files table and of the "File
