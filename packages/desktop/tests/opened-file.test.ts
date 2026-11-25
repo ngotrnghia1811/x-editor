@@ -1,8 +1,8 @@
-import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { filePathsFromArgv, hashHex, isMarkdownFileName, MAX_OPENED_FILE_BYTES, OpenedFileQueue, pathKeyOf, readOpenedFile, type OpenedFileMessage } from "../src/main/opened-file"
+import { filePathsFromArgv, hashHex, isMarkdownFileName, MAX_OPENED_FILE_BYTES, OpenedFileQueue, pathKeyOf, readOpenedFile, resolveOpenedFile, type OpenedFileMessage } from "../src/main/opened-file"
 
 // Unit 28D, D3: the rules of a Markdown file that the system asks the app
 // to open (`src/main/opened-file.ts`).
@@ -90,8 +90,51 @@ describe("readOpenedFile (unit 28D)", () => {
   })
 })
 
+describe("resolveOpenedFile (unit 35B)", () => {
+  let folder = ""
+  beforeEach(async () => {
+    folder = await mkdtemp(path.join(os.tmpdir(), "x-editor-resolve-file-test-"))
+  })
+  afterEach(async () => {
+    await rm(folder, { recursive: true, force: true })
+  })
+
+  it("gives the real path with the file, and readOpenedFile never gives it to the page", async () => {
+    const file = path.join(folder, "real.md")
+    const link = path.join(folder, "link.md")
+    await writeFile(file, "# Real\n")
+    await symlink(file, link)
+    const real = await realpath(file)
+    const resolved = await resolveOpenedFile(link)
+    expect(resolved.ok && resolved.realPath).toBe(real)
+    expect(resolved.ok && resolved.file.pathKey).toBe(pathKeyOf(real))
+    const page = await readOpenedFile(link)
+    expect(JSON.stringify(page)).not.toContain(folder)
+    expect(page.ok && "realPath" in page).toBe(false)
+  })
+
+  it("refuses with the same messages as readOpenedFile", async () => {
+    const file = path.join(folder, "list.txt")
+    await writeFile(file, "x")
+    expect(await resolveOpenedFile(file)).toEqual(await readOpenedFile(file))
+    expect(await resolveOpenedFile(path.join(folder, "missing.md"))).toEqual(await readOpenedFile(path.join(folder, "missing.md")))
+  })
+})
+
 describe("OpenedFileQueue (unit 28D)", () => {
   const message = (name: string): OpenedFileMessage => ({ ok: false, name, message: name })
+
+  it("holds any message type, for the Opened entries of unit 35B", () => {
+    const queue = new OpenedFileQueue<{ id: string }>()
+    queue.push({ id: "one" })
+    const sent: string[] = []
+    queue.ready((next) => {
+      sent.push(next.id)
+      return true
+    })
+    queue.push({ id: "two" })
+    expect(sent).toEqual(["one", "two"])
+  })
 
   it("keeps the files until the page is ready, then sends them in order", () => {
     const queue = new OpenedFileQueue()

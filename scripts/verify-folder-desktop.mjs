@@ -530,8 +530,9 @@ async function main() {
     await seedHub(hubUrl, documents, groupId)
     console.log(`Seeded documents: ${documents.map((document) => `${document.title}=${document.id}`).join(", ")}`)
 
-    const richFile = path.join(filesDir, "Rich Note.md")
-    await writeFile(richFile, RICH_FILE_TEXT)
+    // Unit 35B: a .md path in the command line now opens the file in the
+    // Opened section. This run needs a rich SYNCED document, so it imports
+    // the text through the Import file field, which makes a new document.
     // Unit 34C-2: a file of the user that waits in the folder before the
     // first link. The first link must take it and trash nothing.
     await mkdir(root)
@@ -557,7 +558,7 @@ async function main() {
           X_EDITOR_TEST_FOLDER_DIR: root,
         }),
       })
-    app = await launchApp([richFile])
+    app = await launchApp([])
     let page = await app.firstWindow()
     const consoleErrors = []
     // Unit 34C-2: the log lines of the folder link, for the evidence of a
@@ -580,6 +581,7 @@ async function main() {
     }
     watchMain(app)
     await page.waitForSelector("#editor-root .milkdown", { timeout: TIMEOUT_MS })
+    await page.locator(".x-file-transfer-input").setInputFiles({ name: "Rich Note.md", mimeType: "text/markdown", buffer: Buffer.from(RICH_FILE_TEXT) })
     await page.waitForFunction(() => document.querySelector(".x-title-input")?.value === "Rich Note", null, { timeout: TIMEOUT_MS })
     const richId = await roomOf(page)
     await page.locator(".x-app-alert-dismiss").click({ timeout: 2000 }).catch(() => {})

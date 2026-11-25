@@ -5737,7 +5737,41 @@ async function runEmptyLineAndTagChecks(rows, page) {
 // as PDF (D4), and the spellchecker with its right-click menu (D2).
 // ---------------------------------------------------------------------------
 
-const OPEN_FILE_NOTICE = (name) => `Opened ${name} as a new document. Changes stay in x-editor and do not change the file.`
+// Unit 35B: a .md file that Finder opens goes to the Opened section of the
+// sidebar. It is not a synced document, and the page shows no notice.
+// The rows of the Opened section: `data-opened-id`, not `data-document-id`.
+function openedItems(page) {
+  return page.evaluate(() =>
+    [...document.querySelectorAll("section.x-sidebar-opened li.x-opened-item")].map((item) => ({
+      id: item.dataset.openedId ?? "",
+      title: item.querySelector(".x-sidebar-item-title")?.textContent ?? "",
+      current: item.classList.contains("is-current"),
+    })),
+  )
+}
+
+// WHY a helper: an Opened row does not change the address of the page, so
+// `reopenRoom` sees the old room and does nothing. The click on the row of
+// the start document leaves the Opened row.
+async function leaveOpenedRows(page, room) {
+  if (!room) return
+  await page.locator(`.x-sidebar-item[data-document-id="${room}"] .x-sidebar-item-title`).click()
+  await waitForAsync(async () => !(await openedItems(page)).some((item) => item.current), 10000)
+  await page.locator("#editor-root .milkdown").first().waitFor({ timeout: WINDOW_READY_TIMEOUT_MS })
+}
+
+// Closes every row of the Opened section through its row menu. The file stays
+// on disk. The later rows then see the sidebar of the old runs.
+async function closeAllOpenedRows(page) {
+  for (let guard = 0; guard < 20; guard += 1) {
+    const rows = page.locator("section.x-sidebar-opened li.x-opened-item")
+    const before = await rows.count()
+    if (before === 0) return
+    await rows.first().locator(".x-sidebar-item-menu").click()
+    await page.locator(".x-row-menu-item", { hasText: "Close" }).first().click()
+    await waitForAsync(async () => (await rows.count()) < before, 5000)
+  }
+}
 
 function readAlertText(page) {
   return page.evaluate(() => {
@@ -5777,7 +5811,7 @@ function runSecondInstance({ electronExecutablePath, userDataDir, extraElectronA
 // A .md path in the command line of the first start, with a profile of its
 // own (so a lock of its own).
 async function runOpenFileAtStartCheck(rows, { electronExecutablePath, extraElectronArgs, filesDir }) {
-  const label = "Open a Markdown file: a .md path in the command line of the first start imports it as a new document with the file name as the title, and shows the notice"
+  const label = "Open a Markdown file: a .md path in the command line of the first start shows the file in the Opened section with the file name as the title, and makes no synced document"
   const profile = await mkdtemp(path.join(os.tmpdir(), "x-editor-verify-desktop-open-start-"))
   const file = path.join(filesDir, "First Start Note.md")
   await writeFile(file, "# Start heading\n\nThe body of the first start file.\n")
@@ -5791,11 +5825,11 @@ async function runOpenFileAtStartCheck(rows, { electronExecutablePath, extraElec
     })
     const page = await app.firstWindow()
     await page.locator("#editor-root .milkdown").first().waitFor({ timeout: WINDOW_READY_TIMEOUT_MS })
-    const opened = await waitForAsync(async () => (await readAlertText(page)) === OPEN_FILE_NOTICE("First Start Note.md"), 15000)
+    const opened = await waitForAsync(async () => (await openedItems(page)).some((item) => item.title === "First Start Note.md" && item.current), 15000)
     const title = await page.locator(".x-title-input").inputValue().catch(() => null)
-    const text = await page.locator("#editor-root .ProseMirror").first().textContent().catch(() => null)
+    const text = await waitForAsync(async () => ((await page.locator("#editor-root .ProseMirror").first().textContent().catch(() => "")) ?? "").includes("The body of the first start file."), 15000)
     const titles = (await sidebarDocuments(page)).map((entry) => entry.title)
-    addResult(rows, label, opened && title === "First Start Note" && String(text).includes("The body of the first start file.") && titles.includes("First Start Note"), `notice shown=${opened}, title field=${JSON.stringify(title)}, text=${JSON.stringify(String(text).slice(0, 80))}, sidebar=${JSON.stringify(titles)}`)
+    addResult(rows, label, opened && title === "First Start Note.md" && text && !titles.includes("First Start Note"), `Opened row current=${opened}, title field=${JSON.stringify(title)}, text found=${text}, synced documents=${JSON.stringify(titles)}`)
   } catch (error) {
     addResult(rows, label, false, `error: ${error instanceof Error ? error.message : String(error)}`)
   } finally {
@@ -5811,14 +5845,15 @@ async function runOpenFileChecks(rows, page, electronApp, { electronExecutablePa
   await writeFile(note, "# Second heading\n\nA line of the second instance file.\n")
   await page.locator(".x-app-alert-dismiss").click().catch(() => {})
 
-  // 1. A second start with a file: the first window comes back and imports it.
+  // 1. A second start with a file: the first window comes back and shows the
+  // file in the Opened section.
   await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.minimize())
   await new Promise((resolve) => setTimeout(resolve, 500))
   const minimizedBefore = await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isMinimized() ?? null)
   const countBefore = (await sidebarDocuments(page)).length
   const presentsBefore = await electronApp.evaluate(() => globalThis.__xEditorBackground?.presents.length ?? null)
   const run = await second([note])
-  const notice = await waitForAsync(async () => (await readAlertText(page)) === OPEN_FILE_NOTICE("Second Instance Note.md"), 15000)
+  const notice = await waitForAsync(async () => (await openedItems(page)).some((item) => item.title === "Second Instance Note.md" && item.current), 15000)
   const window = await electronApp.evaluate(({ BrowserWindow }) => {
     const found = BrowserWindow.getAllWindows()[0]
     return found ? { minimized: found.isMinimized(), visible: found.isVisible(), count: BrowserWindow.getAllWindows().length } : null
@@ -5833,34 +5868,39 @@ async function runOpenFileChecks(rows, page, electronApp, { electronExecutablePa
   // WHY at least one: the second-instance event and the open-file import each
   // ask once. Every request asks for focus and restore.
   const askedToFront = Array.isArray(asked) && asked.length >= 1 && asked.every((entry) => entry.focus === true && entry.restore === true) && asked[0].minimizedBefore === true
-  const importedRoom = await currentRoom(page)
   const title = await page.locator(".x-title-input").inputValue().catch(() => null)
   const docsAfter = await sidebarDocuments(page)
   addResult(
     rows,
-    "Open a Markdown file: a second start with a .md path gives the path to the first app and quits, and the first window comes back and imports the file with the file name as the title",
-    run.code === 0 && notice && window !== null && !window.minimized && window.visible && window.count === 1 && askedToFront && title === "Second Instance Note" && importedRoom !== startRoom && docsAfter.length === countBefore + 1,
-    `second app exit ${run.code} after ${run.ms} ms, notice=${notice}, minimized before=${minimizedBefore}, window after=${JSON.stringify(window)}, app asked to show and focus=${JSON.stringify(asked)}, title=${JSON.stringify(title)}, documents ${countBefore} -> ${docsAfter.length}${run.code === 0 ? "" : `, output ${JSON.stringify(run.output)}`}`,
+    "Open a Markdown file: a second start with a .md path gives the path to the first app and quits, and the first window comes back and shows the file in the Opened section, with no synced document",
+    run.code === 0 && notice && window !== null && !window.minimized && window.visible && window.count === 1 && askedToFront && title === "Second Instance Note.md" && docsAfter.length === countBefore,
+    `second app exit ${run.code} after ${run.ms} ms, Opened row current=${notice}, minimized before=${minimizedBefore}, window after=${JSON.stringify(window)}, app asked to show and focus=${JSON.stringify(asked)}, title=${JSON.stringify(title)}, documents ${countBefore} -> ${docsAfter.length}${run.code === 0 ? "" : `, output ${JSON.stringify(run.output)}`}`,
   )
 
-  // 2. The same unchanged file again: the same document, no copy.
-  await reopenRoom(page, startRoom)
+  // 2. The same file again: the same Opened entry, no copy. The click on the
+  // start document leaves the Opened row first, so the second start must open
+  // the entry again.
+  await leaveOpenedRows(page, startRoom)
   const again = await second([note])
-  const reopened = await waitForAsync(async () => (await currentRoom(page)) === importedRoom, 15000)
-  const againNotice = await readAlertText(page)
+  const reopened = await waitForAsync(async () => (await openedItems(page)).some((item) => item.title === "Second Instance Note.md" && item.current), 15000)
+  const itemsAgain = await openedItems(page)
   const docsAgain = await sidebarDocuments(page)
   addResult(
     rows,
-    "Open a Markdown file: the same unchanged file opened again opens the same document, and makes no copy",
-    again.code === 0 && reopened && docsAgain.length === docsAfter.length && againNotice.startsWith("Opened Second Instance Note.md again."),
-    `second app exit ${again.code}, room ${JSON.stringify(await currentRoom(page))} (want ${importedRoom}), documents ${docsAfter.length} -> ${docsAgain.length}, notice ${JSON.stringify(againNotice)}`,
+    "Open a Markdown file: the same file opened again opens the same Opened entry, and makes no copy and no synced document",
+    again.code === 0 && reopened && itemsAgain.filter((item) => item.title === "Second Instance Note.md").length === 1 && docsAgain.length === docsAfter.length,
+    `second app exit ${again.code}, Opened rows ${JSON.stringify(itemsAgain.map((item) => item.title))}, current=${reopened}, documents ${docsAfter.length} -> ${docsAgain.length}`,
   )
-  const stored = await page.evaluate(() => localStorage.getItem("x-editor.opened-files") ?? "")
+  // The path stays in the main process. The page list holds no path, and the
+  // old page key of unit 28D is not used any more.
+  const stored = await page.evaluate(() => localStorage.getItem("x-editor.opened-files"))
+  const pageList = await page.evaluate(() => window.xEditorHostOpened?.list() ?? null)
+  const listText = JSON.stringify(pageList)
   addResult(
     rows,
-    "Open a Markdown file: the page keeps a hash key of the path on this machine, never the path, and the synced index holds no path",
-    stored.length > 0 && !stored.includes(filesDir) && !stored.includes("Second Instance Note.md") && /"[0-9a-f]{64}"/.test(stored),
-    `localStorage x-editor.opened-files=${JSON.stringify(stored.slice(0, 160))}`,
+    "Open a Markdown file: the main process keeps the path, the page gets only the id, the kind, the name and the message, and the page keeps no list in localStorage",
+    stored === null && Array.isArray(pageList) && pageList.length > 0 && !listText.includes(filesDir) && !listText.includes("/"),
+    `localStorage x-editor.opened-files=${JSON.stringify(stored)}, list from the main process=${listText.slice(0, 200)}`,
   )
 
   // 3. A path that is not Markdown: refused with a message, no document.
@@ -5870,14 +5910,15 @@ async function runOpenFileChecks(rows, page, electronApp, { electronExecutablePa
   const refusedRun = await second([text])
   const refused = await waitForAsync(async () => (await readAlertText(page)).startsWith('x-editor did not open "list.txt".'), 15000)
   const docsRefused = await sidebarDocuments(page)
+  const itemsRefused = await openedItems(page)
   addResult(
     rows,
-    "Open a Markdown file: a path that is not Markdown is refused with a message, and makes no document",
-    refusedRun.code === 0 && refused && docsRefused.length === docsAgain.length,
-    `second app exit ${refusedRun.code}, message ${JSON.stringify(await readAlertText(page))}, documents ${docsAgain.length} -> ${docsRefused.length}`,
+    "Open a Markdown file: a path that is not Markdown is refused with a message, and makes no document and no Opened row",
+    refusedRun.code === 0 && refused && docsRefused.length === docsAgain.length && itemsRefused.length === itemsAgain.length,
+    `second app exit ${refusedRun.code}, message ${JSON.stringify(await readAlertText(page))}, documents ${docsAgain.length} -> ${docsRefused.length}, Opened rows ${itemsAgain.length} -> ${itemsRefused.length}`,
   )
   await page.locator(".x-app-alert-dismiss").click().catch(() => {})
-  await reopenRoom(page, startRoom)
+  await leaveOpenedRows(page, startRoom)
 }
 
 async function readPdf(file) {
@@ -5965,7 +6006,7 @@ async function runPdfExportChecks(rows, page, electronApp, { electronExecutableP
     const longFile = path.join(filesDir, "Thousand Lines.md")
     await writeFile(longFile, `${lines.join("\n\n")}\n`)
     await runSecondInstance({ electronExecutablePath, userDataDir, extraElectronArgs, files: [longFile] })
-    const longOpen = await waitForAsync(async () => (await readAlertText(page)) === OPEN_FILE_NOTICE("Thousand Lines.md"), 30000)
+    const longOpen = await waitForAsync(async () => (await openedItems(page)).some((item) => item.title === "Thousand Lines.md" && item.current), 30000)
     await new Promise((resolve) => setTimeout(resolve, 1500))
     const long = path.join(pdfDir, "long.pdf")
     await stubSaveDialog(electronApp, long)
@@ -5984,6 +6025,10 @@ async function runPdfExportChecks(rows, page, electronApp, { electronExecutableP
     await page.locator(".x-app-alert-dismiss").click().catch(() => {})
   } finally {
     await rm(pdfDir, { recursive: true, force: true })
+    // Unit 35B: leave the Opened row, close the rows, and come back to the
+    // start document. The later rows then see the sidebar of the old runs.
+    await leaveOpenedRows(page, startRoom).catch(() => {})
+    await closeAllOpenedRows(page).catch(() => {})
     await reopenRoom(page, startRoom)
   }
 }
