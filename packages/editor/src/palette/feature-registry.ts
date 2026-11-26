@@ -128,6 +128,7 @@ export const FEATURES: readonly FeatureEntry[] = [
   { feature: "Toolbar: the view switch, Editor", reach: { command: "app:view-editor" } },
   { feature: "Toolbar: the view switch, Source", reach: { command: "app:view-source" } },
   { feature: "Toolbar: the view switch, Side by side", reach: { command: "app:view-side-by-side" } },
+  { feature: "Toolbar: the view switch, Web (the document as a web page)", reach: { command: "app:view-web" } },
   { feature: "The key for the next view mode", reach: { command: "app:view-next" } },
   { feature: "Markdown source: the Copy button", reach: { command: "source:copy" } },
   // Folds and the toggle block (Unit 28C).
@@ -152,6 +153,8 @@ export const FEATURES: readonly FeatureEntry[] = [
   },
   { feature: "Export as PDF: a PDF file in the desktop app, the print sheet in a browser and on the iPad", reach: { command: "app:export-pdf" } },
   { feature: "Desktop app menu: File, Export as PDF…", reach: { command: "app:export-pdf" } },
+  // Unit 37A: the Web view bar button and the palette command.
+  { feature: "Web view: the Export HTML button, a page file in the desktop app, a download in a browser", reach: { command: "app:export-html" } },
   { feature: "Desktop app: the red lines of the spellchecker, and Spelling On or Off in Settings", reach: { command: "app:toggle-spellcheck" } },
   { feature: "Settings: Spelling section, with the language of the dictionary on Linux", reach: { command: "app:settings-spelling" } },
   // Images and links to files (Unit 35A).

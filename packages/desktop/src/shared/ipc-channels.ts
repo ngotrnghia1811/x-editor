@@ -52,6 +52,8 @@ export const IPC_OPEN_FILE_OPENED = "open-file:opened"
 // Unit 28D, D4: "Export as PDF". See `../main/print-electron.ts`.
 export const IPC_PRINT_EXPORT_PDF = "print:export-pdf"
 export const IPC_MENU_EXPORT_PDF = "menu:export-pdf"
+// Unit 37A: "Export HTML". See `../main/html-export-electron.ts`.
+export const IPC_EXPORT_HTML = "export:html"
 // Unit 28D, D2: the spellchecker and the right-click menu. See
 // `../main/spelling-electron.ts`.
 export const IPC_SPELLING_GET_STATE = "spelling:get-state"

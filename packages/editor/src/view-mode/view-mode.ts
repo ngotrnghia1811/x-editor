@@ -18,7 +18,7 @@ import {
 export interface ViewModeController {
   get(): ViewMode
   set(mode: ViewMode, how?: { focus?: boolean }): void
-  // The key: Editor, Source, Side by side, then Editor again.
+  // The key: Editor, Source, Side by side, Web, then Editor again.
   cycle(): void
   // Calls `listener` after each change of the mode.
   subscribe(listener: (mode: ViewMode, how: { focus: boolean }) => void): () => void
@@ -26,7 +26,7 @@ export interface ViewModeController {
   // shows the new mode, so a listener can read the caret and the scroll
   // position of the old mode.
   subscribeBefore(listener: (from: ViewMode, to: ViewMode) => void): () => void
-  // The three-part switch. The session moves it into its toolbar.
+  // The four-part switch. The session moves it into its toolbar.
   readonly switchElement: HTMLElement
 }
 

@@ -1,0 +1,256 @@
+/* Unit 37A (Q-A 25.3): the look of the post as a web page. The same rules
+   style the Web view in the app and the page of Export HTML, which holds
+   this file inside its `<style>`. So a rule here names theme variables
+   only (`--x-text-color` and the others of `style.css`), and the export
+   sets the same names for the default theme and a dark system setting
+   (`web-export.ts`). All 14 themes work in the app.
+   WHY a column of 720px: it is the width of a blog post that reads well.
+   The colour shades of `markdown/colors.css` serve the coloured text and
+   the coloured toggles. */
+
+.x-web-page {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 2rem 1.25rem 4rem;
+  color: var(--x-text-color, #1a1a1a);
+  font-family: var(--x-font-family, sans-serif);
+  font-size: calc(var(--x-font-size, 16px) * 1.0625);
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+  container-type: inline-size;
+}
+
+.x-web-page > :first-child {
+  margin-top: 0;
+}
+
+.x-web-page :is(h1, h2, h3, h4, h5, h6) {
+  margin: 1.8em 0 0.5em;
+  line-height: 1.25;
+  font-weight: 700;
+}
+
+.x-web-page h1 { font-size: 2em; }
+.x-web-page h2 { font-size: 1.5em; }
+.x-web-page h3 { font-size: 1.25em; }
+.x-web-page h4 { font-size: 1.1em; }
+.x-web-page :is(h5, h6) { font-size: 1em; }
+
+.x-web-page p,
+.x-web-page ul,
+.x-web-page ol,
+.x-web-page blockquote,
+.x-web-page pre,
+.x-web-page table,
+.x-web-page details,
+.x-web-page figure {
+  margin: 0 0 1em;
+}
+
+.x-web-page a {
+  color: var(--x-accent-color, #1e6fd9);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.x-web-page .x-web-doc-link {
+  color: var(--x-accent-color, #1e6fd9);
+}
+
+.x-web-page ul,
+.x-web-page ol {
+  padding-left: 1.6em;
+}
+
+.x-web-page li > :is(ul, ol) {
+  margin: 0.25em 0 0;
+}
+
+.x-web-page li.x-web-task {
+  list-style: none;
+  margin-left: -1.4em;
+}
+
+.x-web-page li.x-web-task > input {
+  margin: 0 0.5em 0 0;
+  vertical-align: middle;
+}
+
+.x-web-page blockquote {
+  margin-left: 0;
+  padding: 0.1em 0 0.1em 1em;
+  border-left: 4px solid var(--x-border-color, #d0d0d0);
+  color: var(--x-chrome-muted-color, #666666);
+}
+
+.x-web-page hr {
+  margin: 2em 0;
+  border: 0;
+  border-top: 1px solid var(--x-border-color, #d0d0d0);
+}
+
+.x-web-page code {
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
+  background: var(--x-surface-color, #f6f6f6);
+  font-family: var(--x-font-family-code, monospace);
+  font-size: 0.9em;
+}
+
+.x-web-page pre {
+  padding: 0.9em 1em;
+  overflow-x: auto;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 6px;
+  background: var(--x-surface-color, #f6f6f6);
+  line-height: 1.5;
+}
+
+.x-web-page pre > code {
+  padding: 0;
+  background: none;
+  font-size: 0.875em;
+}
+
+.x-web-page mark {
+  padding: 0 0.15em;
+  border-radius: 3px;
+  background: rgb(255 214 10 / 0.4);
+  color: inherit;
+}
+
+.x-web-page :is([data-background-color]):not(details) {
+  padding: 0 0.15em;
+  border-radius: 3px;
+}
+
+.x-web-page table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+
+.x-web-page :is(th, td) {
+  padding: 0.4em 0.75em;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  text-align: left;
+}
+
+.x-web-page th {
+  background: var(--x-surface-color, #f6f6f6);
+  font-weight: 600;
+}
+
+.x-web-page :is(th, td)[data-align="center"] { text-align: center; }
+.x-web-page :is(th, td)[data-align="right"] { text-align: right; }
+
+.x-web-page img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 4px;
+}
+
+.x-web-page .x-web-figure {
+  margin: 1.5em 0;
+}
+
+.x-web-page .x-web-figure[data-align="center"] {
+  text-align: center;
+}
+
+.x-web-page .x-web-figure[data-align="right"] {
+  text-align: right;
+}
+
+.x-web-page figcaption {
+  margin-top: 0.4em;
+  color: var(--x-chrome-muted-color, #666666);
+  font-size: 0.875em;
+  line-height: 1.4;
+}
+
+.x-web-page .x-web-broken {
+  display: inline-block;
+  min-width: 8rem;
+  padding: 0.5em 0.75em;
+  border: 1px dashed var(--x-border-color, #d0d0d0);
+  border-radius: 4px;
+  color: var(--x-chrome-muted-color, #666666);
+  font-size: 0.8em;
+}
+
+.x-web-page .x-web-raw {
+  color: var(--x-chrome-muted-color, #666666);
+  font-family: var(--x-font-family-code, monospace);
+  font-size: 0.85em;
+  white-space: pre-wrap;
+}
+
+.x-web-page .x-web-footnote {
+  font-size: 0.875em;
+  color: var(--x-chrome-muted-color, #666666);
+}
+
+.x-web-page .x-web-toggle {
+  padding: 0.35em 0.75em;
+  border-radius: 6px;
+}
+
+.x-web-page .x-web-toggle > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.x-web-page .x-web-toggle[open] > summary {
+  margin-bottom: 0.5em;
+}
+
+.x-web-page .x-web-columns {
+  display: grid;
+  gap: 1.5em;
+  margin: 0 0 1em;
+}
+
+.x-web-page .x-web-column {
+  min-width: 0;
+}
+
+.x-web-page .x-web-column > :first-child {
+  margin-top: 0;
+}
+
+.x-web-page .x-web-column > :last-child {
+  margin-bottom: 0;
+}
+
+/* The line between two columns (Q-A 25.2 note). */
+.x-web-page .x-web-column + .x-web-column {
+  padding-left: 1.5em;
+  border-left: 1px solid var(--x-border-color, #d0d0d0);
+}
+
+/* Narrow: the columns stack, one under the other. The page is the container,
+   so the same rule works in the app and in the exported file. */
+@container (max-width: 600px) {
+  .x-web-page .x-web-columns {
+    grid-template-columns: minmax(0, 1fr) !important;
+    gap: 1em;
+  }
+
+  .x-web-page .x-web-column + .x-web-column {
+    padding-top: 1em;
+    padding-left: 0;
+    border-top: 1px solid var(--x-border-color, #d0d0d0);
+    border-left: 0;
+  }
+}
+
+@media print {
+  .x-web-page {
+    max-width: none;
+    padding: 0;
+  }
+}

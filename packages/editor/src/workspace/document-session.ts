@@ -555,7 +555,8 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
   const unsubscribeViewMode = options.viewMode.subscribe((mode, how) => {
     toolbar.refresh()
     if (destroyed) return
-    if (how.focus) {
+    // The Web view (unit 37A) is read only, so it takes no focus.
+    if (how.focus && mode !== "web") {
       if (mode === "source") source?.view.focus()
       else if (mode === "editor") crepe.editor.ctx.get(editorViewCtx).focus()
       else focusSessionEditor()
@@ -567,7 +568,7 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
   // source. In Side by side, the editor jumps, and the source shows the
   // same heading.
   options.outlinePanel.setJumpHandler((_entry, index) => {
-    if (!source || source.mode() === "editor") return false
+    if (!source || source.mode() === "editor" || source.mode() === "web") return false
     const start = source.view.headingStart(index)
     if (start === null) return false
     source.view.select(start, start)
@@ -859,7 +860,7 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
         "columns:insert-4": source?.mode() === "source" ? null : () => insertColumnsCommand(4),
         "source:copy": () => {
           if (!source) return
-          if (source.mode() !== "editor") {
+          if (source.mode() !== "editor" && source.mode() !== "web") {
             void source.view.copy()
             return
           }

@@ -26,6 +26,7 @@ import { DEFAULT_WEB_APP_PORT, WEB_APP_TLS_FOLDER_NAME } from "./web-app/web-app
 import { boundsToSave, canSetWindowPosition, loadWindowBounds, resolveInitialWindowBounds, saveWindowBounds } from "./window-bounds"
 import { startOpenFileHandling } from "./open-file-electron"
 import { startOpenedLink, type OpenedLink } from "./opened-link/opened-electron"
+import { startHtmlExport } from "./html-export-electron"
 import { startPdfExport } from "./print-electron"
 import { startSpelling } from "./spelling-electron"
 import { startFolderLink, type FolderLink } from "./folder-link/folder-link-electron"
@@ -346,6 +347,7 @@ void app.whenReady().then(() => {
   )
   // Unit 28D: the PDF export and the spellchecker, before the first window.
   startPdfExport(() => mainWindow)
+  startHtmlExport(() => mainWindow)
   spelling = startSpelling(() => mainWindow)
   // Unit 34C-1: the linked folder. Its IPC handlers register before the
   // window loads the page.

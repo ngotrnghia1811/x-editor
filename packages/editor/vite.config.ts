@@ -106,5 +106,9 @@ export default defineConfig(({ command }) => ({
   test: {
     environment: "node",
     include: ["tests/**/*.test.ts"],
+    // Unit 37A: the page of Export HTML imports its style with `?raw`.
+    // WHY: vitest turns every CSS file into an empty string unless it is
+    // listed here, and an empty style would hide a lost rule in the tests.
+    css: { include: [/\.css\?raw$/] },
   },
 }))

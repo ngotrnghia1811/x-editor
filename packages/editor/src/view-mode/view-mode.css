@@ -157,18 +157,20 @@
   outline-offset: -2px;
 }
 
-/* The three-part switch at the right end of the toolbar. Each part has the
+/* The four-part switch at the right end of the toolbar. Each part has the
    height of a toolbar button (2rem) and draws its own border, so its top
-   edge lines up with the buttons of the row. WHY a fixed width of 24px for
-   each part: the switch must fit the room at the end of the one toolbar row
-   in a window 1200 pixels wide. */
+   edge lines up with the buttons of the row. WHY a fixed width for each part
+   (18px, and 22px for the two-character Source glyph, 76px for four): the
+   switch must fit the room at the end of the one toolbar row in a window 1200
+   pixels wide. That room is 81px, and 80px (four parts of 20px) already moved
+   the switch to a second row. */
 .x-view-switch {
   display: inline-flex;
   margin-left: auto;
 }
 
 .x-view-switch-option {
-  width: 24px;
+  width: 18px;
   height: 2rem;
   padding: 0;
   border: 1px solid var(--x-border-color, #d0d0d0);
@@ -176,10 +178,14 @@
   background: transparent;
   color: var(--x-chrome-text-color, #1a1a1a);
   font: inherit;
-  font-size: 0.8rem;
+  font-size: 0.75rem;
   line-height: 1;
   cursor: pointer;
   white-space: nowrap;
+}
+
+.x-view-switch-option[data-mode="source"] {
+  width: 22px;
 }
 
 .x-view-switch-option + .x-view-switch-option {

@@ -50,6 +50,7 @@ const IPC_OPEN_FILE_READY = "open-file:ready"
 const IPC_OPEN_FILE_OPENED = "open-file:opened"
 const IPC_PRINT_EXPORT_PDF = "print:export-pdf"
 const IPC_MENU_EXPORT_PDF = "menu:export-pdf"
+const IPC_EXPORT_HTML = "export:html"
 const IPC_SPELLING_GET_STATE = "spelling:get-state"
 const IPC_SPELLING_SET_ENABLED = "spelling:set-enabled"
 const IPC_SPELLING_SET_LANGUAGE = "spelling:set-language"
@@ -217,6 +218,12 @@ contextBridge.exposeInMainWorld("xEditorHostPrint", {
       ipcRenderer.removeListener(IPC_MENU_EXPORT_PDF, listener)
     }
   },
+})
+
+// Unit 37A: "Export HTML" (`../main/html-export-electron.ts`). The shape must
+// match `packages/editor/src/web-view/host-html-bridge.ts`.
+contextBridge.exposeInMainWorld("xEditorHostHtml", {
+  exportHtml: (request: unknown): Promise<unknown> => ipcRenderer.invoke(IPC_EXPORT_HTML, request),
 })
 
 // Unit 28D, D2: the Spelling section of Settings (`../main/spelling-electron.ts`).

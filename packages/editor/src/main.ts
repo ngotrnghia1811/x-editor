@@ -27,6 +27,8 @@ import "./undo-toast/undo-toast.css"
 import "./focus-mode/focus-mode.css"
 import "./title/title-field.css"
 import "./view-mode/view-mode.css"
+import "./web-view/web-page.css"
+import "./web-view/web-view.css"
 import "./theme-picker/theme-picker.css"
 import "./line-numbers/line-numbers.css"
 import "./trash/trash.css"
@@ -76,6 +78,7 @@ import { createOpenedWriter } from "./opened/opened-writer"
 import { watchCodeMirrorMeasure } from "./code-block/code-mirror-remeasure"
 import { getHostPrintBridge } from "./print/host-print-bridge"
 import { createPrintDocument } from "./print/print-document"
+import { createWebView } from "./web-view/web-view"
 import { getHostSpellingBridge, readContextMenuCommand } from "./spelling/host-spelling-bridge"
 import { createSpellingSection, createSpellingSetting, type SpellingSetting } from "./settings/spelling-section"
 import { createFilesIndexClient } from "./files/files-index"
@@ -692,6 +695,8 @@ async function main(): Promise<void> {
         mirroredClients: [filesIndex.syncClient],
         documentLinks: documentLinkHost,
         onContentChange: () => {
+          // Unit 37A: the Web view shows the new text after 300 ms.
+          webView.notifyChange()
           scheduleOpenDocumentLinks()
           if (!isLocalOnlyRoom(id)) folderWriter?.openDocumentChanged()
           // Unit 35B: only a room with a file on this Mac writes to it.
@@ -700,6 +705,7 @@ async function main(): Promise<void> {
         tags: tagHost,
       })
       currentSession = session
+      webView.refresh()
       // Unit 35B: the text that the file gave is the text that the file holds
       // now (after the conversion to the document and back). Telling the main
       // process makes sure that an unedited row never rewrites the file.
@@ -1358,6 +1364,24 @@ async function main(): Promise<void> {
   // (`x-editor.view-mode`), Editor by default.
   const viewMode = createViewMode(documentRow)
 
+  // Unit 37A (Q-A 25.3): the Web view mode and Export HTML. The page holds
+  // one view. It shows the open document as a web page from the same
+  // Markdown that Export Markdown writes.
+  const webView = createWebView({
+    documentRow,
+    viewMode,
+    documentId: () => currentSession?.room ?? null,
+    markdown: () => {
+      currentSession?.flushSource()
+      return currentSession?.exportMarkdown() ?? null
+    },
+    title: () => {
+      const room = currentSession?.room
+      return (room ? titleOfRoom(room) : null) ?? UNTITLED
+    },
+    onNotice: (message) => appAlert.show(message),
+  })
+
   // Round 22 (Unit 22C): the theme on the page, and the theme picker with
   // its live preview. Both are created once for the whole page, like the
   // palette. Each session gives its committed theme to the display.
@@ -1652,6 +1676,7 @@ async function main(): Promise<void> {
       "app:view-editor": viewMode.get() === "editor" ? null : () => viewMode.set("editor"),
       "app:view-source": viewMode.get() === "source" ? null : () => viewMode.set("source"),
       "app:view-side-by-side": viewMode.get() === "side" ? null : () => viewMode.set("side"),
+      "app:view-web": viewMode.get() === "web" ? null : () => viewMode.set("web"),
       "app:view-next": () => viewMode.cycle(),
       // Unit 28C: only while a field differs from its default.
       "app:reset-page-setup":
@@ -1668,6 +1693,8 @@ async function main(): Promise<void> {
       },
       // Unit 28D, D4 and D2.
       "app:export-pdf": () => void printDocument.run(),
+      // Unit 37A (Q-A 25.3): the web page of the document as a .html file.
+      "app:export-html": () => void webView.exportHtml(),
       // Unit 35A (Q-A 16.4): "Show images" for the whole page.
       "app:toggle-images": {
         label: getImageVisibility().showAll() ? "Show images: On" : "Show images: Off",

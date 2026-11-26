@@ -215,6 +215,12 @@ export function createSwitchPosition(options: SwitchPositionOptions): SwitchPosi
   function captureNow(from: ViewMode, to: ViewMode): void {
     captured = null
     if (from === to) return
+    // Unit 37A: the Web view has no caret and no scroll position to carry.
+    // Typed text in the source still goes into the document first.
+    if (from === "web" || to === "web") {
+      if (from === "source" || (from === "side" && source.wasLastFocused())) sync.flush()
+      return
+    }
     // In Side by side, the pane that had the focus last holds the caret.
     const origin: "editor" | "source" = from === "source" ? "source" : from === "side" && source.wasLastFocused() ? "source" : "editor"
     // Editor to Side by side: the editor keeps the caret, so the focus stays there.

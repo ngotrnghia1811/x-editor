@@ -74,6 +74,8 @@ export const APP_COMMANDS = {
   "app:view-editor": { label: "View: Editor" },
   "app:view-source": { label: "View: Source" },
   "app:view-side-by-side": { label: "View: Side by side" },
+  // Unit 37A: the fourth mode shows the post as a web page (read only).
+  "app:view-web": { label: "View: Web" },
   "app:view-next": { label: "View: Next mode", shortcut: CYCLE_VIEW_MODE_SHORTCUT },
   // Unit 28C: the Page setup of this machine (and its indent guides) back to
   // the defaults, the same as "Reset all" in Settings.
@@ -83,6 +85,9 @@ export const APP_COMMANDS = {
   // Unit 28D, D4: the desktop app saves a PDF file. A browser and the iPad
   // web app open the print sheet. No key: Cmd+P (Ctrl+P) opens the palette.
   "app:export-pdf": { label: "Export as PDF" },
+  // Unit 37A: the desktop app saves <name>.html with a <name> files folder.
+  // A browser and the iPad web app download one self-contained page.
+  "app:export-html": { label: "Export HTML" },
   // Unit 28D, D2: the desktop app only. The label of now is "Turn spellcheck
   // off" or "Turn spellcheck on".
   "app:toggle-spellcheck": { label: "Turn spellcheck on or off" },
