@@ -1,5 +1,6 @@
 import type { Node as PMNode } from "@milkdown/kit/prose/model"
 import { EditorState, Selection } from "@milkdown/kit/prose/state"
+import { markerOf } from "../columns/columns-markdown"
 import { extractFrontmatter } from "../markdown/frontmatter"
 import { isEmptyParagraph } from "./block-apply"
 
@@ -240,6 +241,28 @@ function snapInToggleLine(body: string, lineStart: number, line: string): number
   return null
 }
 
+// Unit 36A: the marker lines of a column layout (`<!-- columns -->`,
+// `<!-- column 40% -->`, `<!-- /columns -->`). A caret marker on such a line
+// would turn the comment into other HTML, so the layout would break for the
+// parser. The offset moves into the text, as for a toggle: to the start of
+// the next text line for an opening or a next-column marker, and to the end
+// of the text above for the closing marker. Returns null for any other line,
+// and for an opening marker with no text behind it.
+function snapInColumnsLine(body: string, lineStart: number, line: string): number | null {
+  const mark = markerOf(line.trim())
+  if (!mark) return null
+  if (mark.kind === "close") {
+    let end = lineStart
+    while (end > 0 && /\s/.test(body[end - 1] ?? "")) end -= 1
+    return end
+  }
+  let start = lineStart + line.length
+  while (start < body.length && /\s/.test(body[start] ?? "")) start += 1
+  if (start >= body.length) return null
+  const nextLine = body.slice(start, lineEndOf(body, start))
+  return start + (LINE_PREFIX.exec(nextLine)?.[0] ?? "").length
+}
+
 // The text that goes into the body for a marker at `at`. A marker on an empty
 // line stands alone between two blocks, so it gets its own lines. The parser
 // then reads a paragraph that holds only the marker.
@@ -272,6 +295,8 @@ export function snapToTextEdge(body: string, offset: number): number {
   if (row !== null) return row
   const toggle = snapInToggleLine(body, lineStart, line)
   if (toggle !== null) return toggle
+  const columnsLine = snapInColumnsLine(body, lineStart, line)
+  if (columnsLine !== null) return columnsLine
   const prefix = (LINE_PREFIX.exec(line)?.[0] ?? "").length
   if (at - lineStart < prefix) return lineStart + prefix
   const tagStart = body.lastIndexOf("<", at - 1)

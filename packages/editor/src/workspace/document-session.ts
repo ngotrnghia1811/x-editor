@@ -63,6 +63,7 @@ import { ownUndoStep } from "../collab/undo-boundary"
 import { FOLD_LOADED_META, foldAllHeadings, hasFolds, hasFoldTargets, toggleBlockAtCursor, toggleFoldAtCursor, unfoldAll } from "../folding/fold-plugin"
 import { createFoldStore } from "../folding/fold-store"
 import { insertToggleBlock } from "../toggle/toggle-plugin"
+import { insertColumnsBlock } from "../columns/columns-plugin"
 import type { ViewModeController } from "../view-mode/view-mode"
 import { describeError } from "./describe-error"
 
@@ -813,6 +814,10 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
         command(view.state, (tr) => view.dispatch(tr))
         view.focus()
       }
+      // Unit 36A: a row goes in the document or in a toggle body, never in a column.
+      const insertColumnsCommand = (count: number): void => {
+        if (!insertColumnsBlock(crepe.editor.ctx, count)) options.onNotice("Columns go after a paragraph, a heading, or a list item, and not inside a column. Put the cursor there.")
+      }
       // Unit 27A: Connect with no hub address opens Hub connection, where
       // the user types one. With an address, it starts a new attempt now,
       // the same as Retry now. Disconnect shows only while a hub address
@@ -848,6 +853,10 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
         "toggle:insert": source?.mode() === "source" ? null : () => {
           if (!insertToggleBlock(crepe.editor.ctx)) options.onNotice("A toggle block goes after a paragraph, a heading, or a list item. Put the cursor there.")
         },
+        // Unit 36A: 2, 3, or 4 columns at the caret.
+        "columns:insert-2": source?.mode() === "source" ? null : () => insertColumnsCommand(2),
+        "columns:insert-3": source?.mode() === "source" ? null : () => insertColumnsCommand(3),
+        "columns:insert-4": source?.mode() === "source" ? null : () => insertColumnsCommand(4),
         "source:copy": () => {
           if (!source) return
           if (source.mode() !== "editor") {

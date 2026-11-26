@@ -137,6 +137,34 @@
     - Old files: a tag `<img ... width="300" title="t">` was HTML text before Unit 36B. It now loads as an image with the caption `t`, and it saves in the same text.
     - Replace and Crop (desktop app only) change only the `src` of the image. A crop writes a new file `<name> (crop).<ext>` next to the source, then `(crop 2)` and so on. It never overwrites a file, and the original stays. The new `src` keeps the style of the old one, with spaces and round brackets as `%20`, `%28`, and `%29`.
     - Decision 18 (desktop IPC): five new trusted channels, `images:read`, `images:copy`, `images:show`, `images:replace`, and `images:crop`. Each answers the x-editor page only (`handleTrusted`). A key must pass `isPictureKey`, a file stays inside the real sync folder, and the bytes have a cap (20 MB to read and to write, 64 MB for the clipboard). The write uses a hidden temp file and a hard link, so an existing file is never replaced. The page reads the bytes through `images:read` because the picture scheme has no CORS headers, and it decodes them from a `data:` address because the window policy allows no `blob:` image (`tests/image-csp-guard.test.ts`).
+
+  - Amendment, 2026-11-25 (Unit 36A, user choice "Hidden markers", Q-A 24.2): a layout of 2 to 4 columns is saved with HTML comment markers. A comment shows nothing in other Markdown tools, so they show the blocks one after the other, as the Markdown export of Notion does.
+    - The grammar has three markers. Each marker is the only content of its line, and the write form has a blank line around it.
+      - Open: `<!-- columns -->` or `<!-- columns NN% -->`. The number is the width of the first column.
+      - Next column: `<!-- column -->` or `<!-- column NN% -->`. The number is the width of the column that starts there.
+      - Close: `<!-- /columns -->`.
+    - A width is a whole number from 10 to 90, with no leading zero. Equal widths write no number. The file holds the widths as typed, so each machine and the iPad show the same widths.
+    - Example of the canonical form:
+      ```
+      <!-- columns -->
+
+      ## Left
+
+      Text A
+
+      <!-- column 40% -->
+
+      ## Right
+
+      Text B
+
+      <!-- /columns -->
+      ```
+    - The parse reads the markers at the top level and in a toggle body. An open marker takes the first close marker after it. A layout needs 2 to 4 columns. Any marker that forms no valid layout stays HTML byte for byte: a close with no open, an open with no close, 1 column, 5 columns, a width of 5% or 95%, and a marker with other text. A marker inside a list, a quote, or a column makes no layout. A toggle in a column stays a toggle, and a layout in a toggle is allowed.
+    - A file with the markers on adjacent lines and no blank line (the compact form) loads as the same layout. The next save writes the canonical form.
+    - The node form: `columns_block` (content `column_block+`) and `column_block` (content `block+`, attribute `width`, a number or null). The width syncs through Yjs as an attribute. The editor repairs the layout after each local edit: a column with no block goes away, a layout with one column turns back into plain blocks, a layout inside a column turns into plain blocks, and the blocks of a fifth column join the fourth.
+    - Fidelity row: `parse(serialize(doc))` equals `doc`, and `serialize(parse(text))` equals `text` for the canonical form. `tests/columns-markdown.test.ts` proves both, with the invalid markers.
+    - Old builds and an iPad that is not updated show each marker as a line of plain text, for example `<!-- column -->`, and show the blocks stacked. They keep the markers when they save. Other Markdown tools hide the comments. The same happens in x-editor for a marker that forms no layout (`verify-columns-browser.mjs`, the stray marker row).
 - **Reasons:**
   - `remark` with `remark-stringify` serialises a parsed document back into Markdown text. `markdown-it` and `marked` offer no such round trip, so the pipeline builds on `remark`.
   - `remark-gfm` covers tables, task lists, strikethrough, autolinks, and footnotes. This covers most of the locked block and mark list directly.

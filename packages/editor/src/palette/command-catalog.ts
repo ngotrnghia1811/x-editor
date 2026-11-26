@@ -139,6 +139,11 @@ export const SESSION_COMMANDS = {
   "fold:fold-all": { label: "Fold all headings" },
   "fold:unfold-all": { label: "Unfold all" },
   "toggle:insert": { label: "Insert toggle block" },
+  // Unit 36A (Q-A 24.3): the same as the slash items "2 columns", "3 columns",
+  // and "4 columns".
+  "columns:insert-2": { label: "Insert 2 columns" },
+  "columns:insert-3": { label: "Insert 3 columns" },
+  "columns:insert-4": { label: "Insert 4 columns" },
   // Unit 30B: the same as Cmd+Enter (Ctrl+Enter), Tab, and Shift+Tab in
   // the editor.
   "toggle:act-at-cursor": { label: "Open or close the toggle, fold or unfold, or tick the task at the cursor", shortcut: TOGGLE_BLOCK_SHORTCUT },
