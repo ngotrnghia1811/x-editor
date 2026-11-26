@@ -5,12 +5,14 @@ import {
   DEFAULT_ORDER,
   EXPORT_ENTRY_ID,
   IMPORT_ENTRY_ID,
+  SPLIT_LAYOUT_ENTRY_ID,
   VIEW_SWITCH_ENTRY_ID,
   barSlots,
   groupOf,
   moveButton,
   parseHiddenButtons,
   parseToolbarOrder,
+  trailingSwitchStart,
   visibleIds,
   withHidden,
 } from "../src/toolbar/toolbar-layout"
@@ -22,8 +24,14 @@ describe("the bar registry", () => {
     const fromItems = buildToolbarItems()
       .filter((item) => item.kind !== "separator" && item.barless !== true)
       .map((item) => (item.kind === "separator" ? "" : item.id))
-    const extra = [EXPORT_ENTRY_ID, IMPORT_ENTRY_ID, VIEW_SWITCH_ENTRY_ID]
+    const extra = [EXPORT_ENTRY_ID, IMPORT_ENTRY_ID, SPLIT_LAYOUT_ENTRY_ID, VIEW_SWITCH_ENTRY_ID]
     expect([...DEFAULT_ORDER].sort()).toEqual([...fromItems, ...extra].sort())
+  })
+
+  it("puts the split layout button just before the view switch, both in the switch group", () => {
+    expect(DEFAULT_ORDER.slice(-2)).toEqual([SPLIT_LAYOUT_ENTRY_ID, VIEW_SWITCH_ENTRY_ID])
+    expect(groupOf(SPLIT_LAYOUT_ENTRY_ID)).toBe("switch")
+    expect(groupOf(VIEW_SWITCH_ENTRY_ID)).toBe("switch")
   })
 
   it("leaves the theme list and the theme button off the bar", () => {
@@ -139,11 +147,41 @@ describe("barSlots", () => {
     expect(kinds(barSlots(order, []))).toEqual(["bold", VIEW_SWITCH_ENTRY_ID, "link"])
   })
 
+  it("puts no separator next to the split layout button either", () => {
+    const order = ["bold", SPLIT_LAYOUT_ENTRY_ID, VIEW_SWITCH_ENTRY_ID]
+    expect(kinds(barSlots(order, []))).toEqual(["bold", SPLIT_LAYOUT_ENTRY_ID, VIEW_SWITCH_ENTRY_ID])
+  })
+
   it("gives no slot for a hidden or an unknown id", () => {
     expect(kinds(barSlots(["bold", "no-such-button", "italic"], ["italic"]))).toEqual(["bold"])
   })
 
   it("lists the visible ids in order", () => {
     expect(visibleIds(["bold", "italic", "link"], ["italic"])).toEqual(["bold", "link"])
+  })
+})
+
+describe("trailingSwitchStart", () => {
+  it("is the split layout button when both switch buttons end the row", () => {
+    expect(trailingSwitchStart(DEFAULT_ORDER, [])).toBe(SPLIT_LAYOUT_ENTRY_ID)
+  })
+
+  it("is the view switch when the split layout button is hidden", () => {
+    expect(trailingSwitchStart(DEFAULT_ORDER, [SPLIT_LAYOUT_ENTRY_ID])).toBe(VIEW_SWITCH_ENTRY_ID)
+  })
+
+  it("is the split layout button when the view switch is hidden", () => {
+    expect(trailingSwitchStart(DEFAULT_ORDER, [VIEW_SWITCH_ENTRY_ID])).toBe(SPLIT_LAYOUT_ENTRY_ID)
+  })
+
+  it("is null when a normal button ends the row or no switch button shows", () => {
+    expect(trailingSwitchStart(["bold", SPLIT_LAYOUT_ENTRY_ID, VIEW_SWITCH_ENTRY_ID, "link"], [])).toBeNull()
+    expect(trailingSwitchStart(DEFAULT_ORDER, [SPLIT_LAYOUT_ENTRY_ID, VIEW_SWITCH_ENTRY_ID])).toBeNull()
+    expect(trailingSwitchStart([], [])).toBeNull()
+  })
+
+  it("starts the run in the middle of the row when the user drags the two buttons together at the end", () => {
+    const order = ["bold", VIEW_SWITCH_ENTRY_ID, SPLIT_LAYOUT_ENTRY_ID]
+    expect(trailingSwitchStart(order, [])).toBe(VIEW_SWITCH_ENTRY_ID)
   })
 })

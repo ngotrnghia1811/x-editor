@@ -72,6 +72,7 @@ describe("the names and icons of the toolbar list (unit 38A)", () => {
     expect(infos.get("export")?.name).toBe("Export Markdown")
     expect(infos.get("import")?.name).toBe("Import Markdown")
     expect(infos.get("view-switch")?.name).toBe("View mode")
+    expect(infos.get("split-layout")?.name).toBe("Split view")
     // The theme items stay in the palette only.
     expect(infos.has("theme")).toBe(false)
     expect(infos.has("theme-picker")).toBe(false)

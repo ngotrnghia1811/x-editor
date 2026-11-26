@@ -99,4 +99,34 @@ describe("createSwitchQueue", () => {
     await Promise.all([blocker, cleanup])
     expect(await toA).toBe("ran")
   })
+  // Unit 38C: each pane of the split view is a lane.
+  it("a newer switch of another lane does not skip an older switch", async () => {
+    const queue = createSwitchQueue()
+    const gate = deferred()
+    const mounted: string[] = []
+    const blocker = queue.run(() => gate.promise)
+    const toPaneA = queue.runSwitch(async () => void mounted.push("a"), true, "a")
+    const toPaneB = queue.runSwitch(async () => void mounted.push("b"), true, "b")
+
+    gate.resolve()
+    await blocker
+    expect(await toPaneA).toBe("ran")
+    expect(await toPaneB).toBe("ran")
+    expect(mounted).toEqual(["a", "b"])
+  })
+
+  it("a newer switch of the same lane still skips an older switch", async () => {
+    const queue = createSwitchQueue()
+    const gate = deferred()
+    const mounted: string[] = []
+    const blocker = queue.run(() => gate.promise)
+    const first = queue.runSwitch(async () => void mounted.push("first"), true, "a")
+    const second = queue.runSwitch(async () => void mounted.push("second"), true, "a")
+
+    gate.resolve()
+    await blocker
+    expect(await first).toBe("skipped")
+    expect(await second).toBe("ran")
+    expect(mounted).toEqual(["second"])
+  })
 })

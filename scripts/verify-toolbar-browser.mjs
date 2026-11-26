@@ -67,6 +67,7 @@ const DEFAULT_ORDER = [
   "line-numbers",
   "export",
   "import",
+  "split-layout",
   "view-switch",
 ]
 const FLOATING_DEFAULT = ["bold", "italic", "highlight", "color", "size", "link", "heading"]
@@ -350,7 +351,7 @@ async function main() {
     // 1. The three controls are gone, and the bar holds every button once.
     const start = await barState(page)
     add(
-      "The toolbar has no Document theme list, no theme button, no Page setup note, and no native list: the bar holds the 23 entries in the default order, with 8 separators between the groups",
+      "The toolbar has no Document theme list, no theme button, no Page setup note, and no native list: the bar holds the 24 entries in the default order, with 8 separators between the groups",
       start.selects === 0 &&
         start.notes === 0 &&
         start.themeControls === 0 &&
@@ -583,7 +584,7 @@ async function main() {
     await page.locator('.x-toolbar > .x-toolbar-button[data-toolbar-id="bold"]').focus()
     await page.keyboard.press("ArrowRight")
     const rovingFocus = await page.evaluate(() => document.activeElement?.getAttribute("data-toolbar-id"))
-    const tabStops = await page.evaluate(() => [...document.querySelectorAll(".x-toolbar > .x-toolbar-button")].filter((button) => button.tabIndex === 0 && button.dataset.toolbarId !== "export" && button.dataset.toolbarId !== "import").length)
+    const tabStops = await page.evaluate(() => [...document.querySelectorAll(".x-toolbar > .x-toolbar-button")].filter((button) => button.tabIndex === 0 && button.dataset.toolbarId !== "export" && button.dataset.toolbarId !== "import" && button.dataset.toolbarId !== "split-layout").length)
     await setHeading(page, "0")
     add(
       "The heading menu by keyboard: Enter opens it with the focus on the current item, the arrow keys, Home, and End move, Enter picks (H1), Space opens, Escape closes and returns the focus to the button; the roving Tab stop works (ArrowRight from Bold goes to Italic, one Tab stop)",
@@ -625,10 +626,11 @@ async function main() {
     const settingsOrder = await page.evaluate(() => [...document.querySelectorAll('[data-toolbar-list="bar"] [data-toolbar-row]')].map((row) => row.getAttribute("data-toolbar-row")))
     const savedOrder = JSON.parse((await stored(page, ORDER_KEY)) ?? "null")
     add(
-      "Settings, Toolbar lists the 23 bar buttons and 22 floating buttons (each with a grip named Move <name> and a Show switch); a mouse drag of Bold above Undo shows a drop line, moves the button in the bar and the list, and saves the order",
+      "Settings, Toolbar lists the 24 bar buttons and 22 floating buttons (no view switch and no split layout button) (each with a grip named Move <name> and a Show switch); a mouse drag of Bold above Undo shows a drop line, moves the button in the bar and the list, and saves the order",
       JSON.stringify(listFacts.bar) === JSON.stringify(DEFAULT_ORDER) &&
         listFacts.floating.length === 22 &&
         !listFacts.floating.includes("view-switch") &&
+        !listFacts.floating.includes("split-layout") &&
         listFacts.grip === "Move Bold" &&
         listFacts.show === "Show Bold" &&
         listFacts.floatingSwitch === "Show the floating toolbar" &&
@@ -676,13 +678,13 @@ async function main() {
     await openSettings(page, "Settings: Toolbar", "toolbar")
     const switchAfterReload = await showSwitch(page, "Strikethrough").isChecked()
     add(
-      "The Show switch hides one button (Strikethrough): the bar loses it and keeps the other 22, the order stays, the choice is saved and stays after a reload, and the switch stays off",
+      "The Show switch hides one button (Strikethrough): the bar loses it and keeps the other 23, the order stays, the choice is saved and stays after a reload, and the switch stays off",
       afterHide.hidden.length === 1 &&
         afterHide.hidden[0] === "strikethrough" &&
-        afterHide.visible.length === 22 &&
+        afterHide.visible.length === 23 &&
         JSON.stringify(savedHidden) === '["strikethrough"]' &&
         JSON.stringify(hiddenAfterReload.hidden) === '["strikethrough"]' &&
-        hiddenAfterReload.visible.length === 22 &&
+        hiddenAfterReload.visible.length === 23 &&
         switchAfterReload === false,
       `hidden ${JSON.stringify(afterHide.hidden)}, saved ${JSON.stringify(savedHidden)}, after reload ${JSON.stringify(hiddenAfterReload.hidden)}, switch ${switchAfterReload}`,
     )
@@ -700,10 +702,10 @@ async function main() {
     const withGhost = await barState(page)
     const all = [...withGhost.visible, ...withGhost.hidden]
     add(
-      "A saved order with an unknown id (ghost) drops it: the bar holds each of the 23 entries once, keeps the saved order of Bold and Undo, puts the new buttons at their default place (Redo after Undo), and keeps the hidden Strikethrough",
+      "A saved order with an unknown id (ghost) drops it: the bar holds each of the 24 entries once, keeps the saved order of Bold and Undo, puts the new buttons at their default place (Redo after Undo), and keeps the hidden Strikethrough",
       !all.includes("ghost") &&
-        new Set(all).size === 23 &&
-        all.length === 23 &&
+        new Set(all).size === 24 &&
+        all.length === 24 &&
         withGhost.visible.indexOf("bold") < withGhost.visible.indexOf("undo") &&
         withGhost.visible.indexOf("redo") === withGhost.visible.indexOf("undo") + 1 &&
         JSON.stringify(withGhost.hidden) === '["strikethrough"]',
@@ -1029,8 +1031,8 @@ async function main() {
     const ipadBold = await ipadPage.evaluate(() => document.querySelectorAll("#editor-root .ProseMirror strong").length)
     await shot(ipadPage, "floating-ipad.png")
     add(
-      `WebKit, "${DEVICE}": Settings has the Toolbar section with 23 rows; a tap on the switch shows the floating bar inside the window, a tap on Fold makes a dot, a tap on the dot unfolds it, and Bold from the bar makes text bold`,
-      ipadRows === 23 &&
+      `WebKit, "${DEVICE}": Settings has the Toolbar section with 24 rows; a tap on the switch shows the floating bar inside the window, a tap on Fold makes a dot, a tap on the dot unfolds it, and Bold from the bar makes text bold`,
+      ipadRows === 24 &&
         ipadFloat !== null &&
         !ipadFloat.hidden &&
         ipadFloat.left >= 0 &&

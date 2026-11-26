@@ -10,7 +10,7 @@ import {
   parseFloatingPrefs,
   withFloatingButton,
 } from "../src/toolbar/floating-prefs"
-import { VIEW_SWITCH_ENTRY_ID } from "../src/toolbar/toolbar-layout"
+import { SPLIT_LAYOUT_ENTRY_ID, VIEW_SWITCH_ENTRY_ID } from "../src/toolbar/toolbar-layout"
 
 // Unit 38A: the saved state and the place of the floating toolbar.
 
@@ -23,10 +23,11 @@ describe("the default floating prefs", () => {
     expect(prefs.vertical).toBe(false)
   })
 
-  it("lists every bar button except the view switch in the order", () => {
+  it("lists every bar button except the view switch and the split layout button in the order", () => {
     const prefs = defaultFloatingPrefs()
     expect([...prefs.order].sort()).toEqual([...FLOATING_IDS].sort())
     expect(prefs.order).not.toContain(VIEW_SWITCH_ENTRY_ID)
+    expect(prefs.order).not.toContain(SPLIT_LAYOUT_ENTRY_ID)
     expect(prefs.order.slice(0, DEFAULT_FLOATING_BUTTONS.length)).toEqual([...DEFAULT_FLOATING_BUTTONS])
   })
 })
@@ -54,11 +55,15 @@ describe("parseFloatingPrefs", () => {
     expect(parseFloatingPrefs({ x: Number.NaN, y: "a" }).x).toBe(0.5)
   })
 
-  it("drops unknown ids, the view switch, and repeats", () => {
-    const prefs = parseFloatingPrefs({ buttons: ["bold", "bold", "theme", VIEW_SWITCH_ENTRY_ID, 4], order: ["bold", "no-such", VIEW_SWITCH_ENTRY_ID] })
+  it("drops unknown ids, the view switch, the split layout button, and repeats", () => {
+    const prefs = parseFloatingPrefs({
+      buttons: ["bold", "bold", "theme", VIEW_SWITCH_ENTRY_ID, SPLIT_LAYOUT_ENTRY_ID, 4],
+      order: ["bold", "no-such", VIEW_SWITCH_ENTRY_ID, SPLIT_LAYOUT_ENTRY_ID],
+    })
     expect(prefs.buttons).toEqual(["bold"])
     expect(prefs.order).not.toContain("no-such")
     expect(prefs.order).not.toContain(VIEW_SWITCH_ENTRY_ID)
+    expect(prefs.order).not.toContain(SPLIT_LAYOUT_ENTRY_ID)
     expect(new Set(prefs.order).size).toBe(prefs.order.length)
   })
 
@@ -85,6 +90,7 @@ describe("the shown buttons", () => {
     expect(floatingVisible(shown)).toContain("table")
     expect(floatingVisible(withFloatingButton(shown, "table", false))).not.toContain("table")
     expect(withFloatingButton(prefs, VIEW_SWITCH_ENTRY_ID, true)).toBe(prefs)
+    expect(withFloatingButton(prefs, SPLIT_LAYOUT_ENTRY_ID, true)).toBe(prefs)
   })
 })
 
