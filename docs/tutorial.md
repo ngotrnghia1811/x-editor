@@ -967,6 +967,26 @@ Use this to keep the buttons that you need, in the order that you like.
 - Click **Rotate the floating toolbar** to make the bar vertical.
 - The order and the hidden buttons belong to this device. Another machine keeps its own toolbar.
 
+## 37. Split the view into panes
+
+Use this to read or write in two to four documents at once. Each pane has its own document and its own view mode.
+
+1. Click the layout button next to the view switch at the right end of the toolbar. Pick **Two panes side by side (1x2)**. A second pane opens on the right, and it is empty.
+2. Click **Pick a document** in the second pane. Type a part of a title in the list, and press Enter. The document opens in the second pane.
+3. Click the ◫ **Side by side** part of the view switch, or ‹› **Web**. The mode changes in the active pane only. The other pane keeps its mode.
+4. Click in the first pane. A thin accent line moves to it. Click **Bold** in the toolbar. The change goes to the first pane only.
+5. Click a document in the document list. It opens in the active pane.
+6. Drag the line between the two panes to the left or to the right. Each pane keeps at least 20 percent of the space.
+7. Press `Mod+Shift+S` to go to the next layout: **Single**, **1x2**, **2x1**, **2x2**, and again **Single**.
+
+- The layout button and the palette (`Mod+P`) have the four layouts: **View: Single pane**, **View: Two panes side by side (1x2)**, **View: Two panes top and bottom (2x1)**, and **View: Four panes (2x2)**. **View: Go to the next pane** moves the focus to the next pane.
+- The layout, the sizes, the document and the mode of each pane stay after a restart. They belong to this machine and this iPad.
+- In a window under 900 px wide, for example an iPad in portrait, **1x2** and **2x2** show two panes, one above the other. The saved layout stays, and it comes back in a wide window.
+- Open the same document in two panes to see two places of one text. Both panes edit the same live text, and the text stays in sync.
+- A smaller layout closes the panes that do not fit and forgets their documents. A larger layout adds empty panes.
+- **Export Markdown**, **Export as PDF**, **Export HTML**, Find and replace, the outline, and the status row act on the active pane.
+- Move or hide the layout button in **Settings**, **Toolbar**.
+
 ## Reference
 
 ### Title field

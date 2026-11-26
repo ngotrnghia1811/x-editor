@@ -21,6 +21,7 @@ Version 1.2.2. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
   - 15 themes for each document, with a picker that shows a live preview. **Master** is a dark theme with a green accent.
   - Find and replace, a word count, a document outline, and line numbers next to the text, with a Normal or a Minimal left margin.
   - Four view modes: Editor, Source (an editable Markdown source), Side by side, and Web. Type Markdown in the source, and the editor follows after a short pause.
+  - Split view: 1 to 4 panes (Single, 1x2, 2x1, 2x2). Each pane holds its own document and its own view mode. Drag the lines between the panes to change the sizes. See "Split view" below.
   - Web view: the document as a clean web page, for a blog post. **Export HTML** saves it as a page file with its pictures. The Markdown file stays the source.
   - Folds: fold a heading with its section, or a list item with its sub-items. The folds belong to each machine and stay after a restart.
   - A toggle block: a title line and a body that opens and closes. The Markdown is `<details>` with `<summary>`.
@@ -407,6 +408,25 @@ iPad, for all documents, and it stays after a restart.
 - Markdown that the editor has no place for, for example a link reference definition `[ref]: https://…`, stays in the source with a note above it. The document, the export, and the other machines do not get that text.
 - In Source mode, `Mod+F` searches the source, and **Go to heading** puts the cursor on the heading line.
 - The **Copy** button above the source copies the Markdown for use outside x-editor. A link to a document becomes its title. The command **Copy the document as Markdown** does the same in every mode.
+
+## Split view
+
+Split view shows 1 to 4 documents at once. Each pane has its own document and its own
+view mode (Editor, Source, Side by side, or Web). The layout button sits next to the view
+switch at the right end of the toolbar. You can move or hide it in Settings, **Toolbar**.
+
+- **Single** shows one pane, as before. **1x2** puts two panes side by side. **2x1** puts one pane above the other. **2x2** shows four panes in a grid.
+- Pick a layout with the layout button or with the palette (`Mod+P`): **View: Single pane**, **View: Two panes side by side (1x2)**, **View: Two panes top and bottom (2x1)**, and **View: Four panes (2x2)**. `Mod+Shift+S` moves to the next layout. **View: Go to the next pane** moves the focus to the next pane.
+- A new pane is empty. It shows a **Pick a document** button that opens the `Mod+P` list. A pane with no document holds no editor.
+- A click or the focus in a pane makes it the active pane. A thin accent line marks it. The sidebar opens a document into the active pane.
+- The toolbar, the floating toolbar, the palette commands, **Export Markdown**, **Export as PDF**, **Export HTML**, Find and replace, the outline, the status row, the window title, and the selection in the sidebar all follow the active pane.
+- Drag the line between two panes to change the sizes. Each pane keeps at least 20 percent of the width or of the height. You can also focus a line and press the arrow keys.
+- The layout, the sizes, the document and the mode of each pane, and the active pane stay after a restart. They belong to each machine and each iPad.
+- A narrow window folds the grid. In a window under 900 px wide, for example an iPad in portrait, **1x2** and **2x2** show two panes, one above the other. **2x2** shows the first pane and the active pane. The saved layout stays, and it comes back when the window is wide again.
+- The same document can be open in two panes. Both panes edit the same live text over one connection, and the text stays in sync.
+- A smaller layout closes the panes that do not fit and forgets their documents. The active pane stays. A larger layout adds empty panes.
+- If a saved pane holds a document that is gone, for example deleted on another machine, the pane is empty after the start.
+- **Export as PDF** and the print sheet print the active pane only.
 
 ## Web view and Export HTML
 
@@ -975,6 +995,7 @@ The desktop app checks the spelling of the document as you type.
 | Import Markdown | Mod+O |
 | Paste as plain text | Mod+Shift+V |
 | Next view mode (Editor, Source, Side by side, Web) | Mod+Shift+E |
+| Next split layout (Single, 1x2, 2x1, 2x2) | Mod+Shift+S |
 | Focus mode | Mod+Shift+Enter |
 | Fold or unfold the block at the cursor | Mod+Alt+Enter |
 | Enter in a toggle title: go into the toggle | Enter |
@@ -994,6 +1015,13 @@ heading, `- ` for a list, `> ` for a quote, or `**text**` for bold.
 
 ## Known limits
 
+- Split view: two panes of one document can share their undo history. An undo in one pane can undo a change that you made in the other pane.
+- Split view: the page shows one theme, the theme of the document in the active pane. The theme of a document in another pane shows when you make that pane active.
+- Split view: the outline, the hub connection row of Settings, and the selection in the document list show the active pane only. Each pane has its own **Linked from** panel.
+- Split view: each open pane holds a live editor, so four large documents use more memory than one.
+- Split view: a drag of a line in a folded grid changes the sizes only until the window gets wide again. A folded grid does not save its sizes.
+- Split view: the crossing of the two lines in a 2x2 grid drags the line between the rows. Drag the column line above or below the crossing.
+- Split view: a tap on the layout button, on a pane, and on **Pick a document** is tested with simulated touch events in WebKit. A drag of a line with a finger, and a real finger on an iPad, are not tested.
 - Web view: the page is a mode of its own. Web and Source do not show side by side.
 - Web view: the formatting buttons stay on in Web mode and act on the hidden editor. `Mod+F` opens the find panel of the hidden editor, and a click in the outline does not move the page.
 - Web view: a link to another document is plain text on the page. The exported page draws a formula with the KaTeX fonts, and the LaTeX source is its only text version for a screen reader.
