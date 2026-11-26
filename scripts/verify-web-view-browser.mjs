@@ -203,6 +203,36 @@ function webFacts(page) {
   })
 }
 
+// Unit 37D: the facts of the math in a page (the Web view or the exported
+// file). `root` is the element that holds the page.
+function mathFacts(page, rootSelector) {
+  return page.evaluate(async (selector) => {
+    const article = document.querySelector(selector)
+    if (!article) return null
+    await document.fonts.ready
+    const box = (element) => {
+      const rect = element.getBoundingClientRect()
+      return { width: Math.round(rect.width), height: Math.round(rect.height) }
+    }
+    const inline = article.querySelector("p .x-web-math .katex")
+    const block = article.querySelector(".x-web-math-block .katex-display .katex")
+    const loaded = (family) => [...document.fonts].some((face) => face.family.replace(/["']/g, "") === family && face.status === "loaded")
+    return {
+      count: article.querySelectorAll(".katex").length,
+      inline: inline ? { ...box(inline), family: getComputedStyle(inline).fontFamily, hasHtml: inline.querySelector(".katex-html") !== null, hasSuperscript: inline.querySelector(".msupsub") !== null } : null,
+      block: block ? { ...box(block), hasFraction: block.querySelector(".mfrac") !== null, hasRoot: block.querySelector(".sqrt") !== null } : null,
+      errors: [...article.querySelectorAll(".x-web-math-error")].map((element) => element.textContent ?? ""),
+      moneyText: (article.textContent ?? "").includes("costs $5 and $10 stays text"),
+      rawFormula: (article.textContent ?? "").includes("$x^2"),
+      mainLoaded: loaded("KaTeX_Main"),
+      mathLoaded: loaded("KaTeX_Math"),
+      pwned: window.__pwned ?? null,
+      dangerous: article.querySelectorAll(".katex a, .katex [href], .katex script, .katex iframe, .katex img, .katex foreignObject").length,
+      eventAttributes: [...article.querySelectorAll(".katex, .katex *")].flatMap((element) => [...element.attributes].filter((attribute) => attribute.name.startsWith("on")).map((attribute) => attribute.name)),
+    }
+  }, rootSelector)
+}
+
 const rows = []
 
 const PIC_ONE = makePng(200, 80, [220, 30, 30])
@@ -278,6 +308,18 @@ const BLOG_DOC = [
   "```js",
   "const answer = 42",
   "```",
+  "",
+  "## Math",
+  "",
+  "Inline math $x^2 + y^2 = z^2$ sits in a line, and money costs $5 and $10 stays text.",
+  "",
+  "$$",
+  "\\frac{a}{b} + \\sqrt{c}",
+  "$$",
+  "",
+  "A bad formula $\\frac{$ shows its error.",
+  "",
+  "A link formula $\\href{javascript:window.__pwned=4}{click}$ never links.",
   "",
   "## Safety",
   "",
@@ -456,6 +498,43 @@ async function main() {
       JSON.stringify({ closed, opened }),
     )
 
+    // B2. Unit 37D: math in the Web view, drawn with KaTeX.
+    // WHY `behavior: "instant"`: the page scrolls smooth by default, and a picture taken at 500 ms showed the lines above the formulas.
+    await page.evaluate(() => document.querySelector("#web-root .x-web-math-block")?.scrollIntoView({ block: "center", behavior: "instant" }))
+    await sleep(500)
+    const math = await mathFacts(page, "#web-root .x-web-page")
+    await shot(page, "web-view-math")
+    add(
+      "Math shows drawn with KaTeX in the Web mode: an inline formula with a superscript in a line, a block formula with a fraction and a root, the KaTeX font, and no raw $ formula in the text",
+      math !== null &&
+        math.count >= 3 &&
+        math.inline !== null &&
+        math.inline.hasHtml &&
+        math.inline.hasSuperscript &&
+        math.inline.width > 20 &&
+        math.inline.family.includes("KaTeX_Main") &&
+        math.block !== null &&
+        math.block.hasFraction &&
+        math.block.hasRoot &&
+        math.block.height > 20 &&
+        math.mainLoaded &&
+        math.mathLoaded &&
+        !math.rawFormula,
+      JSON.stringify(math),
+    )
+    add(
+      "Money stays text in the Web mode ($5 and $10), a bad formula shows the KaTeX error text and does not break the page, and a \\href formula with a javascript: address makes no link and runs nothing",
+      math !== null &&
+        math.moneyText &&
+        math.errors.length === 1 &&
+        math.errors[0].includes("KaTeX parse error") &&
+        math.dangerous === 0 &&
+        math.eventAttributes.length === 0 &&
+        math.pwned === null &&
+        (await webFacts(page))?.text.includes("shows its error"),
+      JSON.stringify({ moneyText: math?.moneyText, errors: math?.errors, dangerous: math?.dangerous, events: math?.eventAttributes, pwned: math?.pwned }),
+    )
+
     // C. Safety.
     const after = await webFacts(page)
     const hrefs = after?.links ?? []
@@ -606,6 +685,35 @@ async function main() {
       view.title !== "" && view.pictures.filter(([alt]) => ["Figure one", "two", "ink", "linked", "remote"].includes(alt)).every(([, width]) => width > 0) && view.sameTop && view.details === 1 && view.articleWidth <= 760 && view.pwned === null && lightness(viewDark.background) < 200 && lightness(viewDark.text) > 450,
       JSON.stringify({ view, viewDark }),
     )
+    // Unit 37D: the exported page draws the math with no app and no network. The KaTeX style and the 20 woff2 fonts are inside the file as data: addresses.
+    const exportedMath = await mathFacts(viewPage, ".x-web-page")
+    await viewPage.evaluate(() => document.querySelector(".x-web-math-block")?.scrollIntoView({ block: "center", behavior: "instant" }))
+    await sleep(200)
+    await shot(viewPage, "web-view-exported-math")
+    const fontUris = (exported.text.match(/url\(data:font\/woff2;base64,/g) ?? []).length
+    add(
+      "Export HTML with math carries the KaTeX markup, the KaTeX style, and the fonts as data: addresses (one self-contained file, no script, no font file next to it), and the exported page draws the formulas with the KaTeX fonts",
+      exported.text.includes('class="katex"') &&
+        exported.text.includes(".katex") &&
+        fontUris === 20 &&
+        !/url\(fonts\//.test(exported.text) &&
+        !/\.(woff|ttf)\b/.test(exported.text.replace(/data:font\/woff2;base64,[A-Za-z0-9+/=]+/g, "")) &&
+        !/<script/i.test(exported.text) &&
+        !/javascript:/i.test(exported.text.replace(/<style>[\s\S]*?<\/style>/, "")) &&
+        exportedMath !== null &&
+        exportedMath.count >= 3 &&
+        exportedMath.inline !== null &&
+        exportedMath.inline.width > 20 &&
+        exportedMath.block !== null &&
+        exportedMath.block.hasFraction &&
+        exportedMath.mainLoaded &&
+        exportedMath.mathLoaded &&
+        exportedMath.errors.length === 1 &&
+        exportedMath.moneyText &&
+        exportedMath.pwned === null &&
+        exportedMath.dangerous === 0,
+      JSON.stringify({ fontUris, bytes: exported.text.length, exportedMath }),
+    )
     await viewer.close()
     // WHY these three are allowed: a 404 for a picture that does not exist (the gone file) or for /files/status of a listener with no Files routes, the CSP block of the remote picture (the page allows only its own pictures, as the editor does), and the service worker script under the test certificate.
     const expectedFailed = (entry) => entry === "404 /files/status" || entry === "404 /pictures/BLOGPOST/blog-figures/gone.png" || entry === "404 /pictures/blog-figures/gone.png"
@@ -652,11 +760,33 @@ async function main() {
       ipadMode === "web" && ipadFacts !== null && ipadFacts.visible && ipadFacts.layouts.length === 1 && ipadFacts.layouts[0].columns.length === 2 && ipadFacts.details.length === 1 && ipadFacts.scripts === 0 && ipadFacts.pwned === null && ipadFacts.captions.includes("First figure caption"),
       JSON.stringify({ ipadMode, visible: (ipadFacts ?? lastIpad)?.visible, layouts: (ipadFacts ?? lastIpad)?.layouts.length, columns: (ipadFacts ?? lastIpad)?.layouts[0]?.columns.length, details: (ipadFacts ?? lastIpad)?.details.length, scripts: (ipadFacts ?? lastIpad)?.scripts, pwned: (ipadFacts ?? lastIpad)?.pwned, captions: (ipadFacts ?? lastIpad)?.captions, pictures: (ipadFacts ?? lastIpad)?.pictures.map((picture) => [picture.alt, picture.naturalWidth]) }),
     )
+    // Unit 37D: the math in WebKit, drawn with KaTeX.
+    await ipadPage.evaluate(() => document.querySelector("#web-root .x-web-math-block")?.scrollIntoView({ block: "center", behavior: "instant" }))
+    await sleep(500)
+    const ipadMath = await mathFacts(ipadPage, "#web-root .x-web-page")
+    await shot(ipadPage, "web-view-ipad-math")
+    add(
+      `WebKit, "${DEVICE}" over https: the Web mode draws the inline and the block formulas with KaTeX and its fonts, shows the bad formula as error text, keeps money as text, and makes no link from a \\href formula`,
+      ipadMath !== null &&
+        ipadMath.count >= 3 &&
+        ipadMath.inline !== null &&
+        ipadMath.inline.hasSuperscript &&
+        ipadMath.inline.width > 20 &&
+        ipadMath.block !== null &&
+        ipadMath.block.hasFraction &&
+        ipadMath.block.hasRoot &&
+        ipadMath.mainLoaded &&
+        ipadMath.errors.length === 1 &&
+        ipadMath.moneyText &&
+        ipadMath.dangerous === 0 &&
+        ipadMath.pwned === null,
+      JSON.stringify(ipadMath),
+    )
     const ipadExport = await exportOnce(ipadPage).catch((error) => ({ name: "", text: "", saved: "", error: String(error) }))
     add(
-      "WebKit iPad: the Export HTML button downloads a .html page with the pictures inside it",
-      /\.html$/.test(ipadExport.name) && ipadExport.text.startsWith("<!doctype html>") && (ipadExport.text.match(/src="data:image\/png;base64,/g) ?? []).length === 4,
-      JSON.stringify({ name: ipadExport.name, bytes: ipadExport.text.length, error: ipadExport.error ?? null }),
+      "WebKit iPad: the Export HTML button downloads a .html page with the pictures inside it, the KaTeX markup, and the 20 KaTeX fonts as data: addresses",
+      /\.html$/.test(ipadExport.name) && ipadExport.text.startsWith("<!doctype html>") && (ipadExport.text.match(/src="data:image\/png;base64,/g) ?? []).length === 4 && ipadExport.text.includes('class="katex"') && (ipadExport.text.match(/url\(data:font\/woff2;base64,/g) ?? []).length === 20 && !/<script/i.test(ipadExport.text),
+      JSON.stringify({ name: ipadExport.name, bytes: ipadExport.text.length, fontUris: (ipadExport.text.match(/url\(data:font\/woff2;base64,/g) ?? []).length, error: ipadExport.error ?? null }),
     )
     // WHY the gone file and the remote picture: the post names a file that does not exist, and the page blocks a remote picture by its CSP, as the editor does.
     const failedAfterWeb = ipadFailed.slice(ipadFailedBeforeWeb.length)
