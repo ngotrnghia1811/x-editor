@@ -247,6 +247,20 @@ function sizeSpans(page) {
   )
 }
 
+// The math in the page: each math in a line, each code block with its
+// preview, and each paragraph with its text, its colour, and its math count.
+function mathState(page) {
+  return page.evaluate(() => {
+    const root = document.querySelector("#editor-root .ProseMirror")
+    const colorOf = (element) => getComputedStyle(element).color
+    return {
+      inline: [...root.querySelectorAll('span[data-type="math_inline"]')].map((span) => ({ value: span.getAttribute("data-value"), katex: span.querySelectorAll(".katex").length, color: colorOf(span.querySelector(".katex") ?? span) })),
+      blocks: [...root.querySelectorAll(".milkdown-code-block")].map((block) => ({ katex: block.querySelectorAll(".preview .katex").length, display: block.querySelectorAll(".preview .katex-display").length, color: colorOf(block.querySelector(".preview .katex") ?? block) })),
+      paragraphs: [...root.querySelectorAll("p")].map((paragraph) => ({ text: paragraph.textContent ?? "", math: paragraph.querySelectorAll('span[data-type="math_inline"], .katex').length, color: colorOf(paragraph) })),
+    }
+  })
+}
+
 const boxValue = (page) => page.locator('.x-toolbar-button[data-toolbar-id="size"] .x-toolbar-value').textContent()
 
 async function exportMarkdown(page) {
@@ -330,6 +344,34 @@ const SIZE_ROUND_TRIP_MD = [
   "",
 ].join("\n")
 
+// A file with math and dollar text, in the one form that x-editor writes:
+// a math in the line, a math block, dollar amounts and shell names that stay
+// text, a dollar pair with backslashes that stays text, and a fenced block
+// of the language `latex`, which stays a fence.
+const MATH_MD = [
+  "# Math",
+  "",
+  "Inline: the area is $x^2 + y^2$ here and more.",
+  "",
+  "$$",
+  "\\int_0^1 x\\,dx = \\frac{1}{2}",
+  "$$",
+  "",
+  "Price: costs $5 and $10 today.",
+  "",
+  "Dollars: $HOME and $PATH and US$5 to US$10, $20,000 and $30,000.",
+  "",
+  "Escaped: \\$x\\$ stays text.",
+  "",
+  "```latex",
+  "\\alpha",
+  "```",
+  "",
+].join("\n")
+
+// The paragraphs of MATH_MD that hold dollar text and no math.
+const DOLLAR_LINES = ["Price: costs $5 and $10 today.", "Dollars: $HOME and $PATH and US$5 to US$10, $20,000 and $30,000.", "Escaped: $x$ stays text."]
+
 async function main() {
   const add = (check, passed, evidence) => {
     rows.push({ check, passed })
@@ -376,6 +418,10 @@ async function main() {
       if (message.type() === "error") consoleErrors.push(message.text())
     })
     page.on("pageerror", (error) => consoleErrors.push(String(error)))
+    const katexFonts = []
+    page.on("response", (response) => {
+      if (/KaTeX_[^/]+\.(woff2|woff|ttf)$/.test(response.url())) katexFonts.push(`${response.status()} ${response.url().split("/").pop()}`)
+    })
     await page.goto(`${appOrigin}/`)
     await editor(page).waitFor({ timeout: TIMEOUT_MS })
     const synced = await connectPage(page, hubUrl)
@@ -697,6 +743,148 @@ async function main() {
     await page.setViewportSize({ width: 1280, height: 900 })
     add("The toolbar with the size box stays on one row in a window 1200 pixels wide, with the sidebar open", toolbarRows.rows === 1, JSON.stringify(toolbarRows))
 
+    // ---- Part 2: the math (Unit 37C) ----
+
+    // A file with math and dollar text: it renders, and Export and the source write the same bytes.
+    const mathRoom = await importDocument(page, "Math Check.md", MATH_MD)
+    const rendered = await waitUntil(async () => {
+      const state = await mathState(page)
+      return state.blocks.length === 2 && state.blocks.every((block) => block.katex >= 1) && state.inline.length === 1 ? state : null
+    })
+    const loadedFonts = await page.evaluate(() => [...document.fonts].filter((font) => font.family.includes("KaTeX") && font.status === "loaded").map((font) => font.family))
+    await page.screenshot({ path: path.join(outDir, "math-light.png") })
+    add(
+      "A file with $x^2 + y^2$ in a line, a $$ block, and a fenced latex block renders with KaTeX: one math in the line, two blocks with a preview, display math in the block, and the KaTeX fonts load (status 200)",
+      rendered !== null && rendered.inline[0]?.katex === 1 && rendered.inline[0]?.value === "x^2 + y^2" && rendered.blocks.some((block) => block.display >= 1) && loadedFonts.length >= 1 && katexFonts.length >= 1 && katexFonts.every((entry) => entry.startsWith("200 ")),
+      JSON.stringify({ inline: rendered?.inline, blocks: rendered?.blocks.map((block) => block.katex), loadedFonts, katexFonts }),
+    )
+    const dollarParagraphs = rendered?.paragraphs.filter((paragraph) => DOLLAR_LINES.includes(paragraph.text)) ?? []
+    add(
+      "Dollar text stays text: costs $5 and $10, $HOME and $PATH, US$5 to US$10, $20,000 and $30,000, and \\$x\\$ show their dollar signs and hold no math",
+      dollarParagraphs.length === DOLLAR_LINES.length && dollarParagraphs.every((paragraph) => paragraph.math === 0),
+      JSON.stringify(dollarParagraphs.map((paragraph) => [paragraph.text.slice(0, 24), paragraph.math])),
+    )
+    const mathExport = await exportMarkdown(page)
+    await runPalette(page, "View: Source")
+    const mathSource = await waitUntil(async () => {
+      const text = await sourceText(page)
+      return text && text.includes("# Math") ? text : null
+    })
+    await runPalette(page, "View: Editor")
+    const mathAgain = await waitUntil(async () => ((await mathState(page)).inline.length === 1 ? await exportMarkdown(page) : null))
+    add(
+      "The Markdown of Export and of the Source mode is the file, byte for byte: $x^2 + y^2$, the $$ block, the dollar text, \\$x\\$, and the fenced latex block, also after a switch to Source and back",
+      mathExport.endsWith(MATH_MD) && mathSource === MATH_MD && mathAgain !== null && mathAgain.endsWith(MATH_MD),
+      `export ${mathExport.endsWith(MATH_MD)}, source ${mathSource === MATH_MD}, again ${mathAgain?.endsWith(MATH_MD)}${mathExport.endsWith(MATH_MD) ? "" : `, export ${JSON.stringify(mathExport)}`}${mathSource === MATH_MD ? "" : `, source ${JSON.stringify(mathSource)}`}`,
+    )
+
+    // Typing: a dollar amount stays text, $y^3$ makes a math, the slash item Math and the palette make blocks and a math.
+    await importDocument(page, "Math Edit.md", ["# Edit", "", "start", "", "last", ""].join("\n"))
+    await caretAtEnd(page, "start")
+    await page.keyboard.press("Enter")
+    await page.keyboard.type("Typed: costs $7 and $", { delay: 15 })
+    await page.keyboard.type("10 dollars", { delay: 15 })
+    await page.keyboard.press("Enter")
+    await page.keyboard.type("Math: $y^3$ end", { delay: 15 })
+    await sleep(300)
+    const typedState = await mathState(page)
+    await page.keyboard.press("Enter")
+    await page.keyboard.type("/math", { delay: 30 })
+    await sleep(500)
+    const slashItems = await page.evaluate(() => [...document.querySelectorAll(".milkdown-slash-menu li")].map((item) => item.textContent?.trim()))
+    await page.keyboard.press("Enter")
+    await sleep(500)
+    await page.keyboard.type("a+b", { delay: 30 })
+    await sleep(600)
+    const typedExport = await exportMarkdown(page)
+    const afterSlash = await mathState(page)
+    await page.screenshot({ path: path.join(outDir, "math-typed.png") })
+    add(
+      "Typing: costs $7 and $ then 10 stays text (the closing $ does not make a math), $y^3$ makes a math as the $ is typed, and the Markdown lines are the typed text",
+      typedState.inline.length === 1 && typedState.inline[0]?.value === "y^3" && typedState.paragraphs.some((paragraph) => paragraph.text === "Typed: costs $7 and $10 dollars" && paragraph.math === 0) && typedExport.includes("\nTyped: costs $7 and $10 dollars\n") && typedExport.includes("\nMath: $y^3$ end\n"),
+      JSON.stringify({ inline: typedState.inline.map((math) => math.value), lines: typedExport.split("\n").filter((line) => line.startsWith("Typed") || line.startsWith("Math")) }),
+    )
+    add(
+      'The slash menu lists "Math", and the item makes a math block that holds the typed a+b, shows it with KaTeX, and writes the lines $$, a+b, $$',
+      slashItems.some((item) => item?.includes("Math")) && afterSlash.blocks.length === 1 && afterSlash.blocks[0]?.katex >= 1 && typedExport.includes("\n$$\na+b\n$$\n"),
+      JSON.stringify({ slashItems, blocks: afterSlash.blocks.length, exportLines: typedExport.split("\n").slice(-8) }),
+    )
+
+    // The palette: a math block, then a math in the line, in a new empty paragraph each.
+    await caretAtEnd(page, "last")
+    await page.keyboard.press("Enter")
+    const paletteBlock = await runPalette(page, "Insert a math block")
+    await sleep(400)
+    const blocksAfterPalette = (await mathState(page)).blocks.length
+    await caretAtEnd(page, "last")
+    await page.keyboard.press("Enter")
+    const paletteInline = await runPalette(page, "Insert inline math")
+    await sleep(500)
+    const popup = await page.evaluate(() => document.querySelector(".milkdown-latex-inline-edit")?.getAttribute("data-show") ?? null)
+    await page.screenshot({ path: path.join(outDir, "math-palette.png") })
+    await page.keyboard.press("Escape")
+    const paletteExport = await exportMarkdown(page)
+    add(
+      'The palette rows "Insert a math block" and "Insert inline math" make a block of the language LaTeX and the math x in an empty line, and the edit box of Crepe opens on the math',
+      paletteBlock.ran && paletteInline.ran && blocksAfterPalette === 2 && (await mathState(page)).inline.length === 2 && popup === "true" && paletteExport.split("\n").includes("$x$"),
+      JSON.stringify({ blocksAfterPalette, popup, ran: [paletteBlock.ran, paletteInline.ran], lines: paletteExport.split("\n").filter((line) => line.includes("$")) }),
+    )
+
+    // A second client sees the math.
+    const mathSecond = await chromiumBrowser.newContext({ viewport: { width: 1280, height: 900 } })
+    const mathOther = await mathSecond.newPage()
+    await mathOther.goto(`${appOrigin}/?room=${mathRoom}`)
+    await editor(mathOther).waitFor({ timeout: TIMEOUT_MS })
+    const mathOtherSynced = await connectPage(mathOther, hubUrl)
+    const otherMath = await waitUntil(async () => {
+      const state = await mathState(mathOther)
+      return state.inline.length === 1 && state.blocks.length === 2 && state.blocks.every((block) => block.katex >= 1) ? state : null
+    })
+    add("A second client of the math document sees the math in the line and both blocks, drawn with KaTeX", mathOtherSynced && otherMath !== null, `synced ${mathOtherSynced}, inline ${otherMath?.inline.length ?? 0}, blocks ${otherMath?.blocks.length ?? 0}`)
+    await mathSecond.close()
+
+    // The 14 themes: the math takes the text colour of the theme, in the line and in the block.
+    await page.goto(`${appOrigin}/?room=${mathRoom}`)
+    await editor(page).waitFor({ timeout: TIMEOUT_MS })
+    await waitUntil(async () => ((await mathState(page)).blocks.length === 2 ? true : null))
+    const themeSelect = page.locator('.x-toolbar-select[aria-label="Document theme"]')
+    const themeResults = []
+    for (const theme of THEMES) {
+      await themeSelect.selectOption(theme)
+      await sleep(250)
+      const state = await mathState(page)
+      const reference = state.paragraphs.find((paragraph) => paragraph.text === "Price: costs $5 and $10 today.")?.color ?? null
+      themeResults.push({ theme, reference, inline: state.inline[0]?.color ?? null, blocks: state.blocks.map((block) => block.color) })
+      if (theme === "high-contrast-dark") await page.screenshot({ path: path.join(outDir, "math-dark.png") })
+    }
+    const badThemes = themeResults.filter((entry) => entry.reference === null || entry.inline !== entry.reference || entry.blocks.some((color) => color !== entry.reference))
+    add("In all 14 themes the math in the line and in the block has the text colour of the paragraph beside it", themeResults.length === 14 && badThemes.length === 0, badThemes.length === 0 ? `${themeResults.length} themes, for example ${JSON.stringify(themeResults[3])}` : JSON.stringify(badThemes))
+
+    // Print and Export as PDF: the math shows, in dark text, also from a dark theme.
+    await themeSelect.selectOption("high-contrast-dark")
+    await sleep(250)
+    await page.emulateMedia({ media: "print" })
+    await sleep(300)
+    const printMath = await page.evaluate(() => {
+      const root = document.querySelector("#editor-root .ProseMirror")
+      const measure = (element) => {
+        const box = element.getBoundingClientRect()
+        return { color: getComputedStyle(element).color, width: Math.round(box.width), height: Math.round(box.height), shown: getComputedStyle(element).visibility !== "hidden" && getComputedStyle(element).display !== "none" }
+      }
+      return {
+        inline: [...root.querySelectorAll('span[data-type="math_inline"] .katex')].map(measure),
+        blocks: [...root.querySelectorAll(".milkdown-code-block .preview .katex")].map(measure),
+      }
+    })
+    await page.screenshot({ path: path.join(outDir, "math-print.png") })
+    await page.emulateMedia({ media: "screen" })
+    await themeSelect.selectOption("default")
+    add(
+      "The print media shows the math in the line and in both blocks (size above 0), in dark text (rgb 17, 17, 17) from the theme High contrast dark",
+      printMath.inline.length === 1 && printMath.blocks.length === 2 && [...printMath.inline, ...printMath.blocks].every((entry) => entry.shown && entry.width > 0 && entry.height > 0 && entry.color === "rgb(17, 17, 17)"),
+      JSON.stringify(printMath),
+    )
+
     add("No console error in the Chromium page", consoleErrors.length === 0, JSON.stringify(consoleErrors))
     await context.close()
 
@@ -748,6 +936,70 @@ async function main() {
     const otherFailed = ipadFailed.filter((entry) => entry !== "404 /files/status")
     const otherErrors = ipadErrors.filter((text) => !text.includes("status of 404")).length + Math.max(0, ipadErrors.filter((text) => text.includes("status of 404")).length - filesStatus)
     add("No console error and no failed request in the iPad page, except the 404 of /files/status of a listener with no Files routes", otherFailed.length === 0 && otherErrors === 0, JSON.stringify({ errors: ipadErrors, failed: ipadFailed }))
+
+    // Unit 37C: math in the iPad web app, then the same page offline. The shell
+    // cache of the service worker must hold the KaTeX fonts.
+    await ipadPage.goto(`${webOrigin}/?room=${mathRoom}`, { timeout: TIMEOUT_MS })
+    await ipadPage.waitForSelector(".milkdown .ProseMirror h1", { timeout: TIMEOUT_MS })
+    await ipadPage.waitForFunction(() => document.querySelector(".x-connection-label")?.textContent === "Synced", undefined, { timeout: TIMEOUT_MS })
+    const ipadMath = await waitUntil(async () => {
+      const state = await mathState(ipadPage)
+      return state.inline.length === 1 && state.blocks.length === 2 ? state : null
+    })
+    const ipadFonts = await ipadPage.evaluate(async () => {
+      await document.fonts.ready
+      return [...document.fonts].filter((face) => face.family.startsWith("KaTeX") && face.status === "loaded").length
+    })
+    await ipadPage.screenshot({ path: path.join(outDir, "math-ipad.png") })
+    add(
+      `WebKit, "${DEVICE}" over https: the math of the second client renders (1 in the line, 2 blocks) with KaTeX fonts loaded`,
+      ipadMath !== null && ipadMath.inline[0]?.katex === 1 && ipadMath.blocks.every((block) => block.katex >= 1) && ipadFonts > 0,
+      JSON.stringify({ ipadMath, ipadFonts }),
+    )
+    const shellFonts = await ipadPage.evaluate(async () => {
+      await navigator.serviceWorker.ready
+      const keys = await caches.keys()
+      const shell = keys.find((key) => key.startsWith("x-editor-shell-"))
+      const cached = shell ? (await (await caches.open(shell)).keys()).map((request) => new URL(request.url).pathname) : []
+      return cached.filter((pathname) => /\/KaTeX_[^/]+\.(woff2|woff|ttf)$/.test(pathname))
+    })
+    add(
+      "The shell cache of the service worker lists the KaTeX font files (woff2, woff and ttf), so the iPad page shows math offline after the first load",
+      shellFonts.some((pathname) => pathname.endsWith(".woff2")) && shellFonts.some((pathname) => pathname.endsWith(".woff")) && shellFonts.some((pathname) => pathname.endsWith(".ttf")),
+      `${shellFonts.length} font files, for example ${JSON.stringify(shellFonts.slice(0, 3))}`,
+    )
+    // The hub stops, as in verify-ipad-browser.mjs. WebKit `setOffline` blocks
+    // the page before the service worker answers, so it cannot show this.
+    await hub.close()
+    hub = null
+    const offlineFont = await ipadPage.evaluate(async (pathname) => {
+      try {
+        const response = await fetch(pathname)
+        return { status: response.status, bytes: (await response.arrayBuffer()).byteLength }
+      } catch (error) {
+        return { error: String(error) }
+      }
+    }, shellFonts.find((pathname) => pathname.endsWith(".woff2")) ?? "/missing.woff2")
+    let offlineReload = null
+    try {
+      await ipadPage.reload({ timeout: TIMEOUT_MS })
+      await ipadPage.waitForSelector(".milkdown .ProseMirror h1", { timeout: TIMEOUT_MS })
+      offlineReload = await waitUntil(async () => {
+        const state = await mathState(ipadPage)
+        return state.inline.length === 1 && state.blocks.length === 2 ? state : null
+      })
+    } catch (error) {
+      offlineReload = { error: String(error) }
+    }
+    const offlineFonts = await ipadPage.evaluate(async () => {
+      await document.fonts.ready
+      return [...document.fonts].filter((face) => face.family.startsWith("KaTeX") && face.status === "loaded").length
+    })
+    add(
+      "With the hub stopped, the iPad page loads a KaTeX font from the cache, and a reload still shows the math with the fonts loaded",
+      offlineFont.status === 200 && offlineFont.bytes > 1000 && offlineReload !== null && !offlineReload.error && offlineReload.inline[0]?.katex === 1 && offlineReload.blocks.every((block) => block.katex >= 1) && offlineFonts > 0,
+      JSON.stringify({ offlineFont, offlineReload, offlineFonts }),
+    )
     await ipad.close()
     await writeFile(path.join(outDir, "sizes-check.md"), SIZES_MD)
     await writeFile(path.join(outDir, "round-trip-sizes.md"), SIZE_ROUND_TRIP_MD)

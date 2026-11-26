@@ -156,6 +156,10 @@ export const SESSION_COMMANDS = {
   // Unit 37B: one step up or down the size list, the same as the two keys.
   "size:larger": { label: "Make the text one size larger", shortcut: SIZE_LARGER_SHORTCUT },
   "size:smaller": { label: "Make the text one size smaller", shortcut: SIZE_SMALLER_SHORTCUT },
+  // Unit 37C: the same as typing $x$ and the slash item "Math". Crepe makes
+  // both of them, and these two reach them from the palette.
+  "math:inline": { label: "Insert inline math" },
+  "math:block": { label: "Insert a math block" },
 } as const satisfies Record<string, CommandSpec>
 
 export type SessionCommandId = keyof typeof SESSION_COMMANDS

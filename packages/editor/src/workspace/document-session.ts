@@ -53,6 +53,7 @@ import { createToolbar } from "../toolbar/toolbar"
 import { createColorMenu } from "../toolbar/color-menu"
 import { createSizeMenu } from "../toolbar/size-menu"
 import { setSizeCommand, stepSizeCommand } from "../markdown/size-commands"
+import { insertInlineMathCommand, insertMathBlockCommand } from "../markdown/math-commands"
 import { sizeCommandName, sizeMenuEntries } from "../markdown/size-logic"
 import { applyLastColorCommand, rememberPickedColor, setColorCommand } from "../markdown/color-commands"
 import { COLOR_LABELS, COLOR_NAMES, type ColorKind, type ColorName } from "../markdown/color-logic"
@@ -870,6 +871,9 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
         // Unit 37B: one step up or down the size list, the same as the keys.
         "size:larger": source?.mode() === "source" ? null : () => runOnEditor(stepSizeCommand(1)),
         "size:smaller": source?.mode() === "source" ? null : () => runOnEditor(stepSizeCommand(-1)),
+        // Unit 37C: a math in the line, or a math block, at the caret.
+        "math:inline": source?.mode() === "source" ? null : () => runOnEditor(insertInlineMathCommand),
+        "math:block": source?.mode() === "source" ? null : () => runOnEditor(insertMathBlockCommand),
         "toggle:insert": source?.mode() === "source" ? null : () => {
           if (!insertToggleBlock(crepe.editor.ctx)) options.onNotice("A toggle block goes after a paragraph, a heading, or a list item. Put the cursor there.")
         },

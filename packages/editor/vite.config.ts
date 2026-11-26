@@ -32,9 +32,10 @@ function packages(names: string): RegExp {
 // alias of `build.rolldownOptions`, and the installed rolldown 1.2.8 marks
 // `output.manualChunks` as deprecated in favour of `output.codeSplitting`.
 const VENDOR_CHUNK_GROUPS = [
-  // KaTeX is dead weight: the Latex feature is off (`editor/create-editor.ts`),
-  // but `@milkdown/crepe`'s entry file imports `katex` statically. A
-  // separate chunk at least keeps it out of the app chunk.
+  // KaTeX draws the math of the Latex feature (`editor/create-editor.ts`,
+  // Unit 37C). `@milkdown/crepe`'s entry file imports `katex` statically, so
+  // the chunk loads at startup. A separate chunk keeps it out of the app
+  // chunk.
   { name: "vendor-katex", test: packages("katex"), priority: 80 },
   // Unit 28B: the editable Markdown source (`view-mode/source-view.ts`).
   // `@codemirror/lang-markdown` imports the HTML language at the top, and
