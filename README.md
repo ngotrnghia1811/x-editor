@@ -402,7 +402,9 @@ Editor, Source, or Side by side.
 - Pictures show with their width, their alignment, and their caption (the title of the picture). A picture inside a link stays a link. The pictures use the same paths as the editor, also for a post in a group that uses the `blog-figures/` folder at the top of the sync folder.
 - The page follows what you type. Type in Editor or Source, then switch to **Web**, and the text is there. An edit from another machine shows within a second while you look at the page.
 - Columns sit side by side with a thin line between them. Below 600 px of page width they stack.
-- A formula between `$` signs or in a `$$` block shows drawn, as in the editor. Money such as `costs $5 and $10` stays text. A formula that KaTeX cannot read shows the KaTeX error text in red, and the rest of the page stays right.
+- A formula between `$` signs or in a `$$` block shows drawn, as in the editor. Money such as `costs $5 and $10` stays text. A formula that KaTeX cannot read shows the KaTeX error text in red, and the rest of the page stays right. Each formula carries its LaTeX source as a text label for a screen reader (`role="math"` and `aria-label`).
+- A picture with an `https://` address shows in the editor, in the Web mode, and in the exported page. A picture with an `http://` address does not show in the desktop app, because the app blocks plain http. A browser or the iPad can change an `http://` address to `https://` before it loads, so the picture shows when the host answers over https.
+- Privacy: when you open a document, the app fetches its remote pictures. The host of a picture learns your IP address and that you opened the document. A script from a remote address never runs.
 - Links open in the browser. A link to another document shows as plain text.
 - The page is safe. A script tag, an `onclick` attribute, an iframe, and a `javascript:` link in your text show as plain text and never run.
 - The palette has **View: Web** and **Export HTML**. The page has an **Export HTML** button too.
@@ -942,10 +944,9 @@ heading, `- ` for a list, `> ` for a quote, or `**text**` for bold.
 
 ## Known limits
 
-- Web view: a remote picture (a web address) does not show in the Web mode of the app, because the app only loads its own pictures. The exported page shows it.
 - Web view: the page is a mode of its own. Web and Source do not show side by side.
 - Web view: the formatting buttons stay on in Web mode and act on the hidden editor. `Mod+F` opens the find panel of the hidden editor, and a click in the outline does not move the page.
-- Web view: a link to another document is plain text on the page. The exported page draws a formula with the KaTeX fonts but has no text version of it for a screen reader.
+- Web view: a link to another document is plain text on the page. The exported page draws a formula with the KaTeX fonts, and the LaTeX source is its only text version for a screen reader.
 - Web view: the desktop part of **Export HTML** (the Save dialog and the folder of pictures) has no File menu item. Use the palette or the button.
 - A browser tab and the iPad web app refuse a pasted image file, because it has no folder to go to. Drag the image file onto the Files table, and insert it from there. The desktop app copies a pasted or dropped image into the folder `images`.
 - An image of the folder `images` needs the hub for the iPad web app and for a second Mac. A Mac with no hub connection shows only the images that it has in its own `images` folder.

@@ -938,7 +938,10 @@ Use this for a blog post. For example, you have a post with pictures from `blog-
 - Money such as `costs $5 and $10` stays text.
 - The Markdown file does not change. You always edit the Markdown. The page is only a view of it.
 - A picture that x-editor cannot find keeps its path in the page. A notice names it.
-- A remote picture does not show in the Web mode of the app, but it shows in the exported page.
+- A formula carries its LaTeX source as a text label. A screen reader reads the label.
+- A picture with an `https://` address, for example `![logo](https://example.com/logo.png)`, shows in the editor, in the Web mode, and in the exported page.
+- Privacy: when you open the post, the app fetches its remote pictures. The host of a picture learns your IP address and that you opened the post.
+- A picture with an `http://` address does not show in the desktop app, because the app blocks plain http. A browser or the iPad can change the address to `https://` first.
 - A script, an `onclick` attribute, an iframe, and a `javascript:` link in your text show as plain text. They never run.
 - To send the post, move the `.html` file and its `<title> files` folder together.
 - `Mod+Shift+E` goes through Editor, Source, Side by side, and Web.
