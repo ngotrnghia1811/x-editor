@@ -14,7 +14,7 @@
 // (slash menu, a new toggle starts closed with the caret in its title, Enter,
 // Backspace, sync, export, import, the Source view, the migration of a fold
 // store from Unit 28C), the
-// indent guides and their options, the colours in all 14 themes, Page
+// indent guides and their options, the colours in all 15 themes, Page
 // setup (values, reload, Reset all, toolbar one row at 1200 px, no
 // sideways scroll), print, and no console error. Unit 30C: a Tab and a
 // Shift+Tab right after typing, with no pause, are undo steps of their own.
@@ -42,6 +42,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { chromium, devices, webkit } from "playwright"
 import { createTestTls } from "./lib/test-tls.mjs"
+import { listDocumentThemes, setDocumentTheme } from "./lib/toolbar-controls.mjs"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, "..")
@@ -1398,13 +1399,12 @@ async function main() {
       `on ${JSON.stringify(guidesOn)}, lists off ${JSON.stringify(listsOff.guides)} code ${listsOff.code}, all off ${JSON.stringify(allOff.guides)} code ${allOff.code}, stored ${storedGuides}, source guides at a step of 2 ${sourceGuides.source}`,
     )
 
-    // 11. The colours of the guides and of the fold arrows in all 14 themes.
+    // 11. The colours of the guides and of the fold arrows in all 15 themes.
     await importDocument(page, "Colours.md", "# Colour heading\n\ntext\n\n- one\n    - two\n")
-    const themeSelect = page.locator('.x-toolbar-select[aria-label="Document theme"]')
-    const themes = await themeSelect.evaluate((select) => [...select.options].map((option) => option.value))
+    const themes = await listDocumentThemes(page)
     const colourRows = []
     for (const theme of themes) {
-      await themeSelect.selectOption(theme)
+      await setDocumentTheme(page, theme)
       await sleep(250)
       const colours = await page.evaluate(() => {
         const list = document.querySelector("#editor-root .ProseMirror .content-dom > ul")
@@ -1417,13 +1417,13 @@ async function main() {
       })
       colourRows.push({ theme, guide: Number(contrast(colours.guide, colours.background).toFixed(2)), arrow: Number(contrast(colours.arrow, colours.background).toFixed(2)) })
     }
-    await themeSelect.selectOption("default")
+    await setDocumentTheme(page, "default")
     const guideValues = colourRows.map((row) => row.guide)
     const arrowValues = colourRows.map((row) => row.arrow)
     console.log(`MEASURE contrast of the guides ${Math.min(...guideValues)} to ${Math.max(...guideValues)}, of the fold arrows ${Math.min(...arrowValues)} to ${Math.max(...arrowValues)}`)
     add(
-      "In each of the 14 themes, the guides show at a soft contrast (1.2:1 to 2.5:1 on the page) and the fold arrows at least at 3:1, the WCAG rule for the parts of a control",
-      themes.length === 14 && colourRows.every((row) => row.guide >= 1.2 && row.guide <= 2.5 && row.arrow >= 3),
+      "In each of the 15 themes, the guides show at a soft contrast (1.2:1 to 2.5:1 on the page) and the fold arrows at least at 3:1, the WCAG rule for the parts of a control",
+      themes.length === 15 && colourRows.every((row) => row.guide >= 1.2 && row.guide <= 2.5 && row.arrow >= 3),
       JSON.stringify(colourRows),
     )
 
@@ -1447,7 +1447,7 @@ async function main() {
     const lookReloaded = await pageLook(page)
     await page.setViewportSize({ width: 1200, height: 900 })
     await sleep(300)
-    const toolbarTops = await page.evaluate(() => new Set([...document.querySelectorAll(".x-toolbar button, .x-toolbar select")].filter((control) => control.getBoundingClientRect().width > 0).map((control) => Math.round(control.getBoundingClientRect().top))).size)
+    const toolbarTops = await page.evaluate(() => new Set([...document.querySelectorAll(".x-toolbar button")].filter((control) => control.getBoundingClientRect().width > 0).map((control) => Math.round(control.getBoundingClientRect().top))).size)
     await page.setViewportSize({ width: 1280, height: 900 })
     await openPageSetup(page)
     await page.locator(".x-page-setup-reset-all").click()

@@ -89,8 +89,8 @@ const OPEN_TINT = 0.33
 const OPEN_MINIMUM = 4.49
 
 describe("the text of a tinted sidebar row (Unit 34B)", () => {
-  it("reads the chrome colors of all 14 themes", () => {
-    expect(chromes).toHaveLength(14)
+  it("reads the chrome colors of all 15 themes", () => {
+    expect(chromes).toHaveLength(15)
   })
 
   const rows: Array<{ theme: string; color: string; plain: number }> = []
@@ -120,7 +120,8 @@ describe("the text of a tinted sidebar row (Unit 34B)", () => {
     )
     const low = new Set(stacked.filter((row) => row.ratio < MINIMUM).map((row) => row.theme))
     // If this list turns empty, the accent tint can go over the tag tint again.
-    expect([...low].sort()).toEqual(["gruvbox-dark", "high-contrast-dark", "nord"])
+    // Unit 38A: Master has a bright mint accent, so it joins the list.
+    expect([...low].sort()).toEqual(["gruvbox-dark", "high-contrast-dark", "master", "nord"])
   })
 
   it("reports the lowest ratios", () => {

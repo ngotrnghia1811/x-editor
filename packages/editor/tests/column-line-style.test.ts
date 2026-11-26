@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest"
 import { THEME_NAMES } from "../src/themes"
 
 // Unit 37D (Q-A 26.4, "Make it darker"): the line between two columns uses
-// the muted text colour of the theme, so it shows in all 14 themes. These
+// the muted text colour of the theme, so it shows in all 15 themes. These
 // tests read the real CSS files. A jsdom run would not resolve the theme
 // variables, so the colour checks read the numbers of `style.css`.
 
@@ -95,7 +95,7 @@ function contrast(first: string, second: string): number {
   return ((high ?? 0) + 0.05) / ((low ?? 0) + 0.05)
 }
 
-describe("the muted text colour as a line colour in all 14 themes (style.css)", () => {
+describe("the muted text colour as a line colour in all 15 themes (style.css)", () => {
   const css = read("style.css")
 
   function colour(theme: string, property: string): string {

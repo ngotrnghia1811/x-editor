@@ -47,7 +47,7 @@ describe("the curated font lists", () => {
     expect(stacks.every((stack) => stack.length > 0)).toBe(true)
     for (const font of TEXT_FONTS) expect(stacks, `${font.label}`).toContain(font.stack)
     for (const stack of stacks) expect(TEXT_FONTS.map((font) => font.stack)).toContain(stack)
-    expect(TEXT_FONTS).toHaveLength(14)
+    expect(TEXT_FONTS).toHaveLength(15)
   })
 
   it("gives every code font the stack of a theme of style.css, and covers the first family of every code stack of the themes", () => {
@@ -64,7 +64,7 @@ describe("the curated font lists", () => {
     expect(new Set(CODE_FONTS.map((font) => font.id)).size).toBe(CODE_FONTS.length)
   })
 
-  it("starts each list of Settings with Document theme, then the 14 themes or the fonts", () => {
+  it("starts each list of Settings with Document theme, then the 15 themes or the fonts", () => {
     for (const options of [COLOR_OPTIONS, TEXT_FONT_OPTIONS, CODE_FONT_OPTIONS]) expect(options[0]).toEqual({ value: DOCUMENT_THEME_VALUE, label: DOCUMENT_THEME_LABEL })
     expect(COLOR_OPTIONS.slice(1).map((option) => option.value)).toEqual([...THEME_NAMES])
     expect(TEXT_FONT_OPTIONS.slice(1).map((option) => option.stack)).toEqual(TEXT_FONTS.map((font) => font.stack))

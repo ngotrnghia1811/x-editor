@@ -17,7 +17,7 @@
 // client, a reload, a paste, the print media, and the toolbar on one row.
 // Chromium rows for the math: block and inline math render with KaTeX, the
 // Markdown of Export and of the source, the slash item "Math", the dollar
-// text that stays text, no console error, and the math on the 14 themes.
+// text that stays text, no console error, and the math on the 15 themes.
 // WebKit rows, iPad Pro 11 profile over https with touch: a tap on the size
 // box and on an entry, and the math with KaTeX fonts that load again with
 // the hub off.
@@ -37,6 +37,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { chromium, devices, webkit } from "playwright"
 import { createTestTls } from "./lib/test-tls.mjs"
+import { setDocumentTheme } from "./lib/toolbar-controls.mjs"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, "..")
@@ -47,7 +48,7 @@ const REAL_PORTS = new Set([17017, 17018])
 const DEVICE = "iPad Pro 11"
 const MOD = process.platform === "darwin" ? "Meta" : "Control"
 const MOD_NAME = process.platform === "darwin" ? "Cmd" : "Ctrl"
-const THEMES = ["default", "serif-large", "mono-compact", "high-contrast-dark", "warm-reading", "technical-wide", "compact-dense", "generous-legible", "solarized-light", "solarized-dark", "nord", "gruvbox-dark", "high-contrast", "sepia-paper"]
+const THEMES = ["default", "serif-large", "mono-compact", "high-contrast-dark", "warm-reading", "technical-wide", "compact-dense", "generous-legible", "solarized-light", "solarized-dark", "nord", "gruvbox-dark", "high-contrast", "sepia-paper", "master"]
 const SIZE_LIST = [8, 9, 10, 11, 12, 14, 18, 24, 30, 36, 48, 60, 72]
 const POINT = 96 / 72
 
@@ -265,7 +266,7 @@ const boxValue = (page) => page.locator('.x-toolbar-button[data-toolbar-id="size
 
 async function exportMarkdown(page) {
   const download = page.waitForEvent("download", { timeout: TIMEOUT_MS })
-  await page.locator('.x-file-transfer-controls button[aria-label^="Export Markdown"]').click()
+  await page.locator('.x-toolbar button[aria-label^="Export Markdown"]').click()
   const file = await download
   const target = await file.path()
   return readFile(target, "utf-8")
@@ -843,14 +844,13 @@ async function main() {
     add("A second client of the math document sees the math in the line and both blocks, drawn with KaTeX", mathOtherSynced && otherMath !== null, `synced ${mathOtherSynced}, inline ${otherMath?.inline.length ?? 0}, blocks ${otherMath?.blocks.length ?? 0}`)
     await mathSecond.close()
 
-    // The 14 themes: the math takes the text colour of the theme, in the line and in the block.
+    // The 15 themes: the math takes the text colour of the theme, in the line and in the block.
     await page.goto(`${appOrigin}/?room=${mathRoom}`)
     await editor(page).waitFor({ timeout: TIMEOUT_MS })
     await waitUntil(async () => ((await mathState(page)).blocks.length === 2 ? true : null))
-    const themeSelect = page.locator('.x-toolbar-select[aria-label="Document theme"]')
     const themeResults = []
     for (const theme of THEMES) {
-      await themeSelect.selectOption(theme)
+      await setDocumentTheme(page, theme)
       await sleep(250)
       const state = await mathState(page)
       const reference = state.paragraphs.find((paragraph) => paragraph.text === "Price: costs $5 and $10 today.")?.color ?? null
@@ -858,10 +858,10 @@ async function main() {
       if (theme === "high-contrast-dark") await page.screenshot({ path: path.join(outDir, "math-dark.png") })
     }
     const badThemes = themeResults.filter((entry) => entry.reference === null || entry.inline !== entry.reference || entry.blocks.some((color) => color !== entry.reference))
-    add("In all 14 themes the math in the line and in the block has the text colour of the paragraph beside it", themeResults.length === 14 && badThemes.length === 0, badThemes.length === 0 ? `${themeResults.length} themes, for example ${JSON.stringify(themeResults[3])}` : JSON.stringify(badThemes))
+    add("In all 15 themes the math in the line and in the block has the text colour of the paragraph beside it", themeResults.length === 15 && badThemes.length === 0, badThemes.length === 0 ? `${themeResults.length} themes, for example ${JSON.stringify(themeResults[3])}` : JSON.stringify(badThemes))
 
     // Print and Export as PDF: the math shows, in dark text, also from a dark theme.
-    await themeSelect.selectOption("high-contrast-dark")
+    await setDocumentTheme(page, "high-contrast-dark")
     await sleep(250)
     await page.emulateMedia({ media: "print" })
     await sleep(300)
@@ -878,7 +878,7 @@ async function main() {
     })
     await page.screenshot({ path: path.join(outDir, "math-print.png") })
     await page.emulateMedia({ media: "screen" })
-    await themeSelect.selectOption("default")
+    await setDocumentTheme(page, "default")
     add(
       "The print media shows the math in the line and in both blocks (size above 0), in dark text (rgb 17, 17, 17) from the theme High contrast dark",
       printMath.inline.length === 1 && printMath.blocks.length === 2 && [...printMath.inline, ...printMath.blocks].every((entry) => entry.shown && entry.width > 0 && entry.height > 0 && entry.color === "rgb(17, 17, 17)"),

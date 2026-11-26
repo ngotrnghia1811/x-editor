@@ -42,6 +42,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { chromium, devices, webkit } from "playwright"
 import { createTestTls } from "./lib/test-tls.mjs"
+import { setDocumentTheme } from "./lib/toolbar-controls.mjs"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, "..")
@@ -912,7 +913,7 @@ async function main() {
     }
     const noShadow = (look) => look !== null && parseShadows(look.shadow).length === 0
     const setTheme = async (theme) => {
-      await page.locator('.x-toolbar-select[aria-label="Document theme"]').selectOption(theme)
+      await setDocumentTheme(page, theme)
       await page.waitForFunction((want) => document.documentElement.dataset.xTheme === want, theme, { timeout: 5000 })
     }
     const sidebarShot = (name) => page.locator(".x-sidebar").screenshot({ path: path.join(outDir, name) })

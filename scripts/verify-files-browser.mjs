@@ -28,6 +28,7 @@ import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { chromium } from "playwright"
+import { listDocumentThemes } from "./lib/toolbar-controls.mjs"
 import { addRemoteFileRows } from "./lib/remote-documents.mjs"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -374,10 +375,7 @@ async function main() {
 
     // Every theme: the table takes the chrome colours of the theme.
     if (await view.isHidden()) await filesRow.click()
-    const themes = await page.evaluate(() => {
-      const select = document.querySelector(".x-toolbar select[aria-label='Document theme']")
-      return select ? [...select.querySelectorAll("option")].map((option) => option.value) : []
-    })
+    const themes = await listDocumentThemes(page)
     const unreadable = []
     for (const theme of themes) {
       await page.evaluate((name) => document.documentElement.setAttribute("data-x-theme", name), theme)
@@ -390,7 +388,7 @@ async function main() {
       if (!colours.background || colours.background === "rgba(0, 0, 0, 0)" || colours.background === colours.color) unreadable.push({ theme, ...colours })
     }
     await page.evaluate(() => document.documentElement.setAttribute("data-x-theme", "default"))
-    record("The Files table has a solid background and a different text colour in every theme", themes.length === 14 && unreadable.length === 0, `themes=${themes.length}, unreadable=${JSON.stringify(unreadable)}`)
+    record("The Files table has a solid background and a different text colour in every theme", themes.length === 15 && unreadable.length === 0, `themes=${themes.length}, unreadable=${JSON.stringify(unreadable)}`)
 
     // A narrow window: the table scrolls inside its box, and the page does not.
     await page.setViewportSize({ width: 700, height: 760 })

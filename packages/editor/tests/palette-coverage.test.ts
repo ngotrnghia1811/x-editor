@@ -5,6 +5,7 @@ import { HUB_SECTION_ID } from "../src/settings/hub-section"
 import { THEME_SECTION_ID } from "../src/settings/theme-section"
 import { PAGE_SETUP_SECTION_ID } from "../src/settings/page-setup-section"
 import { SPELLING_SECTION_ID } from "../src/settings/spelling-section"
+import { TOOLBAR_SECTION_ID } from "../src/settings/toolbar-section"
 import { APP_COMMANDS, COMMAND_FAMILIES, PALETTE_OWN_SHORTCUT_NAMES, SESSION_COMMANDS, SETTINGS_COMMANDS } from "../src/palette/command-catalog"
 import { FEATURES } from "../src/palette/feature-registry"
 import { buildToolbarItems } from "../src/toolbar/toolbar-items"
@@ -51,7 +52,7 @@ describe("every feature has a palette command (unit 27A)", () => {
 
   it("opens each Settings section with its own command, with the ids of the section modules", () => {
     const sections = Object.values(SETTINGS_COMMANDS).flatMap((spec) => ("section" in spec ? [spec.section] : []))
-    expect(sections).toEqual([HUB_SECTION_ID, THEME_SECTION_ID, PAGE_SETUP_SECTION_ID, "offline", "file-storage", SPELLING_SECTION_ID, "visual-issues", "shortcuts", ABOUT_SECTION_ID])
+    expect(sections).toEqual([HUB_SECTION_ID, THEME_SECTION_ID, PAGE_SETUP_SECTION_ID, TOOLBAR_SECTION_ID, "offline", "file-storage", SPELLING_SECTION_ID, "visual-issues", "shortcuts", ABOUT_SECTION_ID])
   })
 })
 

@@ -14,7 +14,7 @@
 // typing, the undo of each side, the notice for dropped Markdown, the
 // toolbar in Source mode, the search and Go to heading, the line numbers,
 // the Copy button, the old pane gone, the narrow window, the colours of the
-// source in all 14 themes, the time of a parse and apply at 1,000 and
+// source in all 15 themes, the time of a parse and apply at 1,000 and
 // 10,000 lines, and no console error.
 // WebKit rows, iPad Pro 11 profile over https: the three modes with taps,
 // typing in the source, the layout in portrait, the mode after a reload,
@@ -35,6 +35,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { chromium, devices, webkit } from "playwright"
 import { createTestTls } from "./lib/test-tls.mjs"
+import { listDocumentThemes, paletteLabels, setDocumentTheme } from "./lib/toolbar-controls.mjs"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, "..")
@@ -684,8 +685,7 @@ async function main() {
         bold: button("Bold")?.disabled ?? null,
         undo: button("Undo")?.disabled ?? null,
         lineNumbers: button("Toggle line numbers")?.disabled ?? null,
-        style: document.querySelector('.x-toolbar-select[aria-label="Paragraph style"]')?.disabled ?? null,
-        theme: document.querySelector('.x-toolbar-select[aria-label="Document theme"]')?.disabled ?? null,
+        style: document.querySelector('.x-toolbar-button[data-toolbar-id="heading"]')?.disabled ?? null,
         history: (() => {
           const content = document.querySelector(".x-source .cm-content")
           const view = content?.cmTile?.root?.view
@@ -694,13 +694,16 @@ async function main() {
         })(),
       }
     })
+    // Unit 38A: the toolbar has no theme list. The palette keeps it, and it
+    // stays on in Source mode.
+    const themeRowsInSource = (await paletteLabels(page, "Document theme:")).length
     await page.getByRole("radio", { name: "Side by side" }).click()
     await waitForMode(page, "side")
     const boldInSide = await page.locator('.x-toolbar-button[aria-label^="Bold"]').isDisabled()
     add(
-      "Source mode disables the formatting buttons and the paragraph style, and keeps Undo, the theme, and the line numbers; Side by side keeps every button on",
-      toolbarInSource.bold === true && toolbarInSource.style === true && toolbarInSource.undo === false && toolbarInSource.lineNumbers === false && toolbarInSource.theme === false && boldInSide === false,
-      `source ${JSON.stringify(toolbarInSource)}, Bold disabled in Side by side ${boldInSide}`,
+      "Source mode disables the formatting buttons and the paragraph style, and keeps Undo, the theme list of the palette, and the line numbers; Side by side keeps every button on",
+      toolbarInSource.bold === true && toolbarInSource.style === true && toolbarInSource.undo === false && toolbarInSource.lineNumbers === false && themeRowsInSource === 15 && boldInSide === false,
+      `source ${JSON.stringify(toolbarInSource)}, theme rows in the palette ${themeRowsInSource}, Bold disabled in Side by side ${boldInSide}`,
     )
 
     // 14. The search and Go to heading in Source mode.
@@ -788,16 +791,15 @@ async function main() {
       `narrow ${JSON.stringify(narrow && { source: narrow.source, column: narrow.column })}, source follows ${narrowSource !== null}, wide ${wide !== null}`,
     )
 
-    // 18. The colours of the source in all 14 themes.
+    // 18. The colours of the source in all 15 themes.
     const themeRoom = await newDocument(page, "View Modes Colours")
     await page.locator(".x-source .cm-content").click()
     await page.keyboard.insertText("# Colour heading\n\nPlain colour text.\n")
     await waitUntil(async () => ((await page.locator("#editor-root .ProseMirror h1").count()) > 0 ? true : null), 8000)
-    const themeSelect = page.locator('.x-toolbar-select[aria-label="Document theme"]')
-    const themes = await themeSelect.evaluate((select) => [...select.options].map((option) => option.value))
+    const themes = await listDocumentThemes(page)
     const colourRows = []
     for (const theme of themes) {
-      await themeSelect.selectOption(theme)
+      await setDocumentTheme(page, theme)
       await sleep(250)
       const colors = await sourceColors(page)
       colourRows.push({
@@ -809,11 +811,11 @@ async function main() {
       })
       if (theme === "nord") await page.screenshot({ path: path.join(outDir, "view-modes-nord-chromium.png") })
     }
-    await themeSelect.selectOption("default")
+    await setDocumentTheme(page, "default")
     const backgrounds = new Set(colourRows.map((row) => row.background))
     add(
-      "The source takes the colours of each of the 14 themes, with readable contrast: text at least 4.5:1, the heading colour and the Markdown marks at least 3:1",
-      themes.length === 14 && colourRows.every((row) => row.text >= 4.5 && row.heading >= 3 && row.mark >= 3) && backgrounds.size >= 4,
+      "The source takes the colours of each of the 15 themes, with readable contrast: text at least 4.5:1, the heading colour and the Markdown marks at least 3:1",
+      themes.length === 15 && colourRows.every((row) => row.text >= 4.5 && row.heading >= 3 && row.mark >= 3) && backgrounds.size >= 4,
       `room ${themeRoom}, ${JSON.stringify(colourRows)}`,
     )
 

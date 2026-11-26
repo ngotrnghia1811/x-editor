@@ -341,8 +341,11 @@ async function main() {
     await page.keyboard.press("Escape")
     record("The gear opens the Settings dialog with its sections", settingsShown && sections.length >= 5, JSON.stringify(sections))
 
-    // 9. The theme picker, with a live preview of one card.
-    await page.getByRole("button", { name: "Choose theme", exact: true }).click()
+    // 9. The theme picker, with a live preview of one card. Unit 38A: the
+    // toolbar has no theme button, so the palette opens the picker.
+    await page.keyboard.press("ControlOrMeta+Shift+p")
+    await page.locator(".x-palette-input").fill(">Choose theme")
+    await page.locator(".x-palette-option", { hasText: "Choose theme" }).first().click()
     const card = page.locator(".x-theme-card", { hasText: "Sepia paper" }).first()
     const pickerShown = await waitTrue(card.waitFor({ timeout: TIMEOUT_MS }))
     if (pickerShown) {

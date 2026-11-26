@@ -9,7 +9,7 @@
 // - `vite preview` of the editor on a loopback origin for Chromium.
 // Chromium rows: a version appears after an edit, the History dialog lists
 // it from Cmd+P, the preview marks added text green and removed text red
-// with readable contrast in all 14 themes, Restore puts the old text back
+// with readable contrast in all 15 themes, Restore puts the old text back
 // for a second browser too, the version from before the restore undoes it,
 // Escape closes the dialog, and a page with no hub or an unreachable hub
 // shows a clear message. WebKit rows, iPad Pro 11 profile over https: the
@@ -346,7 +346,7 @@ async function main() {
     const lowest = Math.min(...measured.flatMap((entry) => [entry.added.contrast, entry.removed.contrast]))
     add(
       `Added text shows on a green tint with an underline and removed text on a red tint with a line through, with a contrast of at least ${MIN_CONTRAST} in all ${themes.length} themes`,
-      themes.length === 14 &&
+      themes.length === 15 &&
         measured.every((entry) => entry.added.green && entry.removed.red && entry.added.contrast >= MIN_CONTRAST && entry.removed.contrast >= MIN_CONTRAST) &&
         measured.every((entry) => entry.added.decoration.includes("underline") && entry.removed.decoration.includes("line-through")),
       `lowest contrast ${lowest}, ${measured.map((entry) => `${entry.theme}: added ${entry.added.contrast} ${JSON.stringify(entry.added.tint)}, removed ${entry.removed.contrast} ${JSON.stringify(entry.removed.tint)}`).join("; ")}`,

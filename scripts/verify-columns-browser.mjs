@@ -36,6 +36,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { chromium, devices, webkit } from "playwright"
 import { createTestTls } from "./lib/test-tls.mjs"
+import { setDocumentTheme } from "./lib/toolbar-controls.mjs"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, "..")
@@ -45,8 +46,8 @@ const TIMEOUT_MS = 20000
 const REAL_PORTS = new Set([17017, 17018])
 const DEVICE = "iPad Pro 11"
 const MOD = process.platform === "darwin" ? "Meta" : "Control"
-// Unit 37C: the 14 document themes, for the row of the separation line.
-const THEME_NAMES = ["default", "serif-large", "mono-compact", "high-contrast-dark", "warm-reading", "technical-wide", "compact-dense", "generous-legible", "solarized-light", "solarized-dark", "nord", "gruvbox-dark", "high-contrast", "sepia-paper"]
+// Unit 37C: the 15 document themes, for the row of the separation line.
+const THEME_NAMES = ["default", "serif-large", "mono-compact", "high-contrast-dark", "warm-reading", "technical-wide", "compact-dense", "generous-legible", "solarized-light", "solarized-dark", "nord", "gruvbox-dark", "high-contrast", "sepia-paper", "master"]
 // The key that moves the caret to the end of the document.
 const END_OF_DOC = process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End"
 
@@ -152,7 +153,7 @@ async function openRoom(page, room) {
 
 async function exportMarkdown(page) {
   const download = page.waitForEvent("download", { timeout: TIMEOUT_MS })
-  await page.locator('.x-file-transfer-controls button[aria-label^="Export Markdown"]').click()
+  await page.locator('.x-toolbar button[aria-label^="Export Markdown"]').click()
   const file = await download
   return readFile(await file.path(), "utf-8")
 }
@@ -431,17 +432,17 @@ async function main() {
     )
     const lineThemes = []
     for (const theme of THEME_NAMES) {
-      await page.locator('.x-toolbar-select[aria-label="Document theme"]').selectOption(theme)
+      await setDocumentTheme(page, theme)
       await sleep(150)
       const facts = await separatorLine(page)
       lineThemes.push({ theme, width: facts?.width, style: facts?.style, color: facts?.color, themeMuted: facts?.themeMuted })
       // Unit 37D: the screenshot of the line in a dark theme (the light one is `columns-line-light`).
       if (theme === "high-contrast-dark") await shot(page, "columns-line-dark")
     }
-    await page.locator('.x-toolbar-select[aria-label="Document theme"]').selectOption("default")
+    await setDocumentTheme(page, "default")
     add(
-      "In all 14 themes the line is 1 px, solid, in the muted text colour of the theme, and not transparent",
-      lineThemes.length === 14 && lineThemes.every((entry) => entry.width === "1px" && entry.style === "solid" && entry.color === entry.themeMuted && entry.color !== "rgba(0, 0, 0, 0)"),
+      "In all 15 themes the line is 1 px, solid, in the muted text colour of the theme, and not transparent",
+      lineThemes.length === 15 && lineThemes.every((entry) => entry.width === "1px" && entry.style === "solid" && entry.color === entry.themeMuted && entry.color !== "rgba(0, 0, 0, 0)"),
       JSON.stringify(lineThemes.map((entry) => `${entry.theme} ${entry.color}`)),
     )
 
@@ -743,15 +744,15 @@ async function main() {
 
     // K. A dark theme, and a layout with three columns for the screenshots.
     await openRoom(page, slashRoom)
-    await page.locator('.x-toolbar-select[aria-label="Document theme"]').selectOption("high-contrast-dark")
+    await setDocumentTheme(page, "high-contrast-dark")
     await sleep(400)
     await shot(page, "columns-dark-theme")
-    await page.locator('.x-toolbar-select[aria-label="Document theme"]').selectOption("default")
+    await setDocumentTheme(page, "default")
     await sleep(300)
     // WHY the same document for the theme and the shot: the document theme is a
     // setting of each document, so another document would show the default one.
     await openRoom(page, canonRoom)
-    await page.locator('.x-toolbar-select[aria-label="Document theme"]').selectOption("high-contrast-dark")
+    await setDocumentTheme(page, "high-contrast-dark")
     await sleep(400)
     await page.locator("#editor-root .x-columns").first().hover()
     await sleep(200)
@@ -762,7 +763,7 @@ async function main() {
       const rgb = (paragraph ? getComputedStyle(paragraph).color : "").match(/\d+/g) ?? []
       return { color: rgb.slice(0, 3).join(","), light: rgb.length >= 3 && Number(rgb[0]) + Number(rgb[1]) + Number(rgb[2]) > 450 }
     })
-    await page.locator('.x-toolbar-select[aria-label="Document theme"]').selectOption("default")
+    await setDocumentTheme(page, "default")
     await sleep(300)
     add(
       "The layout shows in the dark theme High contrast dark with the columns side by side and light text",

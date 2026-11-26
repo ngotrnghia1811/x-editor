@@ -31,6 +31,7 @@ import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { chromium, devices, webkit } from "playwright"
+import { listDocumentThemes, setDocumentTheme } from "./lib/toolbar-controls.mjs"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, "..")
@@ -551,10 +552,10 @@ async function main() {
       `status row=${JSON.stringify(placed.statusRow)}, connection=${JSON.stringify(placed.connection)}, button=${JSON.stringify(placed.button)}`,
     )
     await page.screenshot({ path: path.join(outDir, "button-light-theme.png") })
-    const themeValues = await page.locator(".x-toolbar select[aria-label='Document theme'] option").evaluateAll((options) => options.map((option) => option.value))
+    const themeValues = await listDocumentThemes(page)
     const darkTheme = themeValues.includes("high-contrast-dark") ? "high-contrast-dark" : (themeValues.find((value) => /dark/.test(value)) ?? null)
     if (darkTheme) {
-      await page.locator(".x-toolbar select[aria-label='Document theme']").selectOption(darkTheme)
+      await setDocumentTheme(page, darkTheme)
       await sleep(400)
       await page.screenshot({ path: path.join(outDir, "button-dark-theme.png") })
       const darkBox = await boxes(page)
@@ -563,7 +564,7 @@ async function main() {
         darkBox.count === 1 && !overlaps(darkBox.button, darkBox.statusRow) && !overlaps(darkBox.button, darkBox.connection) && Math.round(darkBox.button?.width ?? 0) === 40,
         `theme=${darkTheme}, button=${JSON.stringify(darkBox.button)}`,
       )
-      await page.locator(".x-toolbar select[aria-label='Document theme']").selectOption("default")
+      await setDocumentTheme(page, "default")
       await sleep(300)
     }
 

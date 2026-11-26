@@ -36,6 +36,7 @@ import { fileURLToPath } from "node:url"
 import { crc32, deflateSync } from "node:zlib"
 import { chromium, devices, webkit } from "playwright"
 import { createTestTls } from "./lib/test-tls.mjs"
+import { setDocumentTheme } from "./lib/toolbar-controls.mjs"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, "..")
@@ -759,13 +760,13 @@ async function main() {
       JSON.stringify({ viaPalette, afterCycle, afterCycleTwo, exportRows: exportCommand.rows }),
     )
     await setMode(page, "web")
-    await page.locator('.x-toolbar-select[aria-label="Document theme"]').selectOption("high-contrast-dark")
+    await setDocumentTheme(page, "high-contrast-dark")
     await sleep(500)
     const dark = await webFacts(page)
     await shot(page, "web-view-dark")
     const lightness = (css) => (css.match(/\d+/g) ?? []).slice(0, 3).reduce((sum, part) => sum + Number(part), 0)
     add("The Web mode follows the document theme: High contrast dark gives a dark page with light text", dark !== null && lightness(dark.background) < 200 && lightness(dark.color) > 450, JSON.stringify({ background: dark?.background, color: dark?.color }))
-    await page.locator('.x-toolbar-select[aria-label="Document theme"]').selectOption("default")
+    await setDocumentTheme(page, "default")
     await sleep(400)
 
     // F. Export HTML in the browser: one page with the pictures inside.

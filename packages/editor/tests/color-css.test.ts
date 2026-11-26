@@ -5,7 +5,7 @@ import { COLOR_NAMES } from "../src/markdown/color-logic"
 import { THEME_NAMES } from "../src/themes"
 
 // Unit 30D: the 9 colours of colored text and colored background must read
-// on all 14 themes and on paper. This reads the real `markdown/colors.css`,
+// on all 15 themes and on paper. This reads the real `markdown/colors.css`,
 // the colour rule of each theme in `style.css`, and `print/print.css`, and
 // measures the WCAG 2.2 contrast ratio of:
 // - each text shade on the page background of each theme,
@@ -94,8 +94,9 @@ pages.push({ name: "print", scheme: "light", text: hex(value(printRule, "--x-tex
 const MINIMUM = 4.5
 
 describe("the contrast of the colored text and the colored backgrounds (unit 30D)", () => {
-  it("reads every page: 14 themes and the paper, each with a tint between 0 and 1", () => {
-    expect(pages).toHaveLength(15)
+  it("reads every page: 15 themes and the paper, each with a tint between 0 and 1", () => {
+    expect(pages).toHaveLength(THEME_NAMES.length + 1)
+    expect(THEME_NAMES).toHaveLength(15)
     for (const page of pages) expect(page.tint, page.name).toBeGreaterThan(0)
     for (const page of pages) expect(page.tint, page.name).toBeLessThan(1)
     expect(value(printRule, "color-scheme")).toBe("light")

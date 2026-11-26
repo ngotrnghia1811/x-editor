@@ -71,6 +71,7 @@ describe("theme round trip through Markdown", () => {
       "gruvbox-dark",
       "high-contrast",
       "sepia-paper",
+      "master",
     ]
     const doc = new Y.Doc()
     const meta = getMetaMap(doc)

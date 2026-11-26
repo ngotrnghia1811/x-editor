@@ -7,7 +7,7 @@
 // Chromium rows: the place of each marker (the dot, the number, the
 // checkbox, the toggle arrow, and the fold arrows) on its first line and
 // its gap to the text, at font sizes 12 to 24 px and line spacings 1.00 to
-// 2.40, in all 14 themes; the guides below the parent markers; the "-" and
+// 2.40, in all 15 themes; the guides below the parent markers; the "-" and
 // "+" buttons of each slider (one step, off at the ends, the keyboard);
 // each guide mode; each guide option in the editor, the code block, and
 // the Markdown source; Reset all; a stored text of Unit 28C; and no
@@ -23,7 +23,7 @@
 // markers, the guides of the three modes, the fold arrows, and the print
 // at 0.20em and 1.00em, a reload, and Reset all), and the code font of the
 // theme in the code blocks (the lines, the line numbers, the indent marks,
-// and the rulers in all 14 themes, and a picked Code font that wins).
+// and the rulers in all 15 themes, and a picked Code font that wins).
 // WebKit rows, iPad Pro 11 profile: the markers at the default and at the
 // largest setup, the grid mode, the three lists of Unit 30C, the Marker gap
 // and the code font of Unit 31A, and no console error.
@@ -45,6 +45,7 @@ import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { chromium, devices, webkit } from "playwright"
+import { listDocumentThemes, runPaletteCommand, setDocumentTheme } from "./lib/toolbar-controls.mjs"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, "..")
@@ -703,8 +704,11 @@ function themeChoiceFacts() {
     return { font: style.fontFamily, color: style.color, background: style.backgroundColor }
   }
   const root = document.documentElement
-  const select = document.querySelector(".x-toolbar-select[aria-label='Document theme']")
-  const note = document.querySelector(".x-toolbar-note")
+  // Unit 38A: the toolbar has no theme list, no theme button, and no Page
+  // setup note. This counts the controls that would be left over.
+  const themeControls = document.querySelectorAll(
+    ".x-toolbar-select, .x-toolbar-note, .x-toolbar [data-toolbar-id='theme'], .x-toolbar [data-toolbar-id='theme-picker']",
+  ).length
   return {
     theme: root.dataset.xTheme ?? null,
     colors: root.dataset.xColors ?? null,
@@ -721,8 +725,7 @@ function themeChoiceFacts() {
     gutter: facts(".x-block-gutter"),
     source: facts(".x-source .cm-content"),
     toolbar: facts(".x-toolbar"),
-    select: select ? { disabled: select.disabled, hidden: select.hidden, title: select.title, value: select.value } : null,
-    note: note ? { hidden: note.hidden, text: note.textContent, title: note.title } : null,
+    themeControls,
   }
 }
 
@@ -816,8 +819,8 @@ async function main() {
       `markers ${sweep.length}, largest centre offset ${maxOf(sweep, "dy")} px, off ${JSON.stringify(sweepBad.slice(0, 6))}`,
     )
 
-    // 3. The 14 themes, at their own size and at 24 px with 2.40.
-    const themes = await page.locator(".x-toolbar select[aria-label='Document theme'] option").evaluateAll((options) => options.map((option) => option.value))
+    // 3. The 15 themes, at their own size and at 24 px with 2.40.
+    const themes = await listDocumentThemes(page)
     const themeRows = []
     for (const theme of themes) {
       await page.evaluate((name) => document.documentElement.setAttribute("data-x-theme", name), theme)
@@ -834,10 +837,10 @@ async function main() {
     await page.evaluate(() => document.documentElement.setAttribute("data-x-theme", "default"))
     const themeBad = badRows(themeRows)
     const spaceRatios = themeRows.filter((row) => row.gap !== null && row.size === "theme").map((row) => row.gap / row.space)
-    console.log(`MEASURE 14 themes | ${themeRows.length} markers | largest centre offset ${maxOf(themeRows, "dy")} px | gap to one space ${Math.min(...spaceRatios).toFixed(2)} to ${Math.max(...spaceRatios).toFixed(2)}`)
+    console.log(`MEASURE 15 themes | ${themeRows.length} markers | largest centre offset ${maxOf(themeRows, "dy")} px | gap to one space ${Math.min(...spaceRatios).toFixed(2)} to ${Math.max(...spaceRatios).toFixed(2)}`)
     add(
-      "In each of the 14 themes, at the size of the theme, at 24 px with 2.40, and at 12 px with 1.00, every marker stays within 1 px of its line and keeps a gap of 0.3em",
-      themes.length === 14 && themeBad.length === 0,
+      "In each of the 15 themes, at the size of the theme, at 24 px with 2.40, and at 12 px with 1.00, every marker stays within 1 px of its line and keeps a gap of 0.3em",
+      themes.length === 15 && themeBad.length === 0,
       `themes ${themes.length}, markers ${themeRows.length}, largest centre offset ${maxOf(themeRows, "dy")} px, off ${JSON.stringify(themeBad.slice(0, 6))}`,
     )
 
@@ -1358,7 +1361,7 @@ async function main() {
     }
 
     // 25. Unit 31A: the code blocks use the code font of the theme, in all
-    // 14 themes, with every list of Page setup at Document theme. The line
+    // 15 themes, with every list of Page setup at Document theme. The line
     // numbers stay on their lines, the indent marks on their columns, and
     // the rulers of the code on steps of 4 characters.
     // The numbers of a code block show with the line numbers of the page
@@ -1369,11 +1372,11 @@ async function main() {
     await editor(page).waitFor({ timeout: TIMEOUT_MS })
     await page.locator("#editor-root .milkdown-code-block .cm-line").first().waitFor({ timeout: TIMEOUT_MS })
     await sleep(500)
-    // WHY the theme list of the toolbar: CodeMirror measures its line
+    // WHY the same command as the palette runs: CodeMirror measures its line
     // heights again on a theme change of the app, and not on a bare change
     // of the attribute, which left the numbers 3 px apart per line in the
     // old build as well.
-    const themeList = page.locator(".x-toolbar-select[aria-label='Document theme']")
+    const themeList = { selectOption: (name) => setDocumentTheme(page, name) }
     const codeThemes = []
     for (const theme of themes) {
       await themeList.selectOption(theme)
@@ -1413,13 +1416,13 @@ async function main() {
       row.marks.length === 4 &&
       row.marks.every((mark) => Math.abs(mark.off) <= 0.5)
     add(
-      "Unit 31A: in each of the 14 themes under Document theme, the lines and the line numbers of a code block use the code font of the theme, the same as inline code, each line number sits on its line (top and height within 0.5 px, baseline within 1 px), and each indent mark sits on its column within 0.5 px",
-      codeThemes.length === 14 && codeThemes.every(codeOk) && new Set(codeThemes.map((row) => row.lineFont)).size >= 8,
+      "Unit 31A: in each of the 15 themes under Document theme, the lines and the line numbers of a code block use the code font of the theme, the same as inline code, each line number sits on its line (top and height within 0.5 px, baseline within 1 px), and each indent mark sits on its column within 0.5 px",
+      codeThemes.length === 15 && codeThemes.every(codeOk) && new Set(codeThemes.map((row) => row.lineFont)).size >= 8,
       `fonts ${new Set(codeThemes.map((row) => row.lineFont)).size}, off ${JSON.stringify(codeThemes.filter((row) => !codeOk(row)).map((row) => ({ theme: row.theme, line: row.lineFont, theme_code: row.themeCode, numbers: row.numberFont, inline: row.inlineFont, pairs: row.pairs, marks: row.marks })).slice(0, 3))}`,
     )
     add(
-      "Unit 31A: with Page rulers, the rulers of a code block stand every 4 characters of the code font of the theme, and no ruler touches the first letter of a code line, in each of the 14 themes",
-      codeRulers.length === 14 && codeRulers.every((row) => row.step !== null && near(row.step, 4 * row.advance, 0.1) && row.lines >= 4 && row.least >= 1),
+      "Unit 31A: with Page rulers, the rulers of a code block stand every 4 characters of the code font of the theme, and no ruler touches the first letter of a code line, in each of the 15 themes",
+      codeRulers.length === 15 && codeRulers.every((row) => row.step !== null && near(row.step, 4 * row.advance, 0.1) && row.lines >= 4 && row.least >= 1),
       JSON.stringify(codeRulers.filter((row) => !(row.step !== null && near(row.step, 4 * row.advance, 0.1) && row.lines >= 4 && row.least >= 1))),
     )
     // A picked Code font still wins over the font of the theme.
@@ -1492,9 +1495,9 @@ async function main() {
     // Not focused, through the controls of the app: the theme list of the
     // toolbar and the Code font list of Page setup.
     await runNumbers("code", false, [
-      ["theme compact-dense (toolbar list)", () => themeList.selectOption("compact-dense")],
-      ["theme generous-legible (toolbar list)", () => themeList.selectOption("generous-legible")],
-      ["theme default (toolbar list)", () => themeList.selectOption("default")],
+      ["theme compact-dense (palette)", () => themeList.selectOption("compact-dense")],
+      ["theme generous-legible (palette)", () => themeList.selectOption("generous-legible")],
+      ["theme default (palette)", () => themeList.selectOption("default")],
       [
         "Code font Liberation Mono (Page setup)",
         async () => {
@@ -1588,10 +1591,10 @@ async function main() {
     await setAttrTheme("default")
     await setSize(page, null, null)
     const dividerThemeBad = dividerThemes.filter((row) => !dividerOk(row.facts))
-    for (const row of dividerThemes.filter((entry) => entry.size === "theme").slice(0, 14)) console.log(`MEASURE divider ${row.theme} | above ${row.facts[0]?.above} px, below ${row.facts[0]?.below} px | gap to the block above ${row.facts[0]?.gapAbove} px, below ${row.facts[0]?.gapBelow} px`)
+    for (const row of dividerThemes.filter((entry) => entry.size === "theme").slice(0, 15)) console.log(`MEASURE divider ${row.theme} | above ${row.facts[0]?.above} px, below ${row.facts[0]?.below} px | gap to the block above ${row.facts[0]?.gapAbove} px, below ${row.facts[0]?.gapBelow} px`)
     add(
-      "Unit 32C: in each of the 14 themes, at its own size, at 12 px with spacing 1.00, and at 24 px with spacing 2.40 (the ends of the Page setup sliders), each divider keeps the doubled space and the same 1 px line",
-      themes.length === 14 && dividerThemes.length === 42 && dividerThemeBad.length === 0,
+      "Unit 32C: in each of the 15 themes, at its own size, at 12 px with spacing 1.00, and at 24 px with spacing 2.40 (the ends of the Page setup sliders), each divider keeps the doubled space and the same 1 px line",
+      themes.length === 15 && dividerThemes.length === 45 && dividerThemeBad.length === 0,
       `themes ${themes.length}, cases ${dividerThemes.length}, off ${JSON.stringify(dividerThemeBad.slice(0, 3))}`,
     )
     await page.emulateMedia({ media: "print" })
@@ -1638,27 +1641,26 @@ async function main() {
     await page.locator(".x-theme-choice-rows").scrollIntoViewIfNeeded()
     await settingsPanel.screenshot({ path: path.join(outDir, "theme-choice-settings-default.png") })
     add(
-      "Page setup has a Color theme list (Document theme and the 14 themes), a Text font list (Document theme and 14 fonts), and a Code font list (Document theme and 6 fonts), each at Document theme, each font option in its own font, and at Document theme the page has no data-x-colors and no font property",
+      "Page setup has a Color theme list (Document theme and the 15 themes), a Text font list (Document theme and 15 fonts), and a Code font list (Document theme and 6 fonts), each at Document theme, each font option in its own font, and at Document theme the page has no data-x-colors and no font property",
       JSON.stringify(choiceLists.map((list) => [list.field, list.value, list.first, list.count])) ===
         JSON.stringify([
-          ["colors", "document", "Document theme", 15],
-          ["textFont", "document", "Document theme", 15],
+          ["colors", "document", "Document theme", 16],
+          ["textFont", "document", "Document theme", 16],
           ["codeFont", "document", "Document theme", 7],
         ]) &&
-        choiceLists[1].fonts === 14 &&
+        choiceLists[1].fonts === 15 &&
         choiceLists[2].fonts === 6 &&
         choiceStart.colors === null &&
         choiceStart.htmlFont === "" &&
         choiceStart.htmlCode === "" &&
-        choiceStart.select?.disabled === false &&
-        choiceStart.note?.hidden === true,
-      `lists ${JSON.stringify(choiceLists)}, start ${JSON.stringify({ colors: choiceStart.colors, htmlFont: choiceStart.htmlFont, htmlCode: choiceStart.htmlCode, select: choiceStart.select, note: choiceStart.note })}`,
+        choiceStart.themeControls === 0,
+      `lists ${JSON.stringify(choiceLists)}, start ${JSON.stringify({ colors: choiceStart.colors, htmlFont: choiceStart.htmlFont, htmlCode: choiceStart.htmlCode, themeControls: choiceStart.themeControls })}`,
     )
 
     // 14. A picked Color theme sets the colours only, live, on the text,
-    // the title, the code block, the source, and the chrome. The theme list
-    // of the toolbar turns off and its note says that Page setup sets the
-    // colours.
+    // the title, the code block, the source, and the chrome. Unit 38A: the
+    // toolbar has no theme list and no note. The theme picker, opened from
+    // the palette, says that Page setup sets the colours.
     await page.locator("#x-theme-choice-colors").selectOption("nord")
     await sleep(200)
     const colorSample = await page.evaluate(() => {
@@ -1686,7 +1688,7 @@ async function main() {
       `facts ${JSON.stringify({ text: nordColors.text, heading: nordColors.heading, title: nordColors.title, body: nordColors.body, source: nordColors.source, toolbar: nordColors.toolbar, scheme: nordColors.scheme })}, sample ${JSON.stringify(colorSample)}`,
     )
     const pickerNote = await (async () => {
-      await page.locator(".x-toolbar-button[aria-label='Choose theme']").click()
+      await runPaletteCommand(page, "Choose theme")
       await page.locator(".x-theme-picker-backdrop:not([hidden])").waitFor({ timeout: 5000 })
       const facts = await page.evaluate(() => {
         const note = document.querySelector(".x-theme-picker-machine")
@@ -1702,25 +1704,19 @@ async function main() {
     // The toolbar keeps one row when the tops of all its controls are
     // within 16 px of each other.
     const toolbarRows = await page.evaluate(() => {
-      const tops = [...document.querySelectorAll(".x-toolbar > button, .x-toolbar > select, .x-toolbar > .x-toolbar-note, .x-toolbar > :last-child")]
+      const tops = [...document.querySelectorAll(".x-toolbar > button, .x-toolbar > :last-child")]
         .filter((element) => element.getBoundingClientRect().height > 0)
         .map((element) => element.getBoundingClientRect().top)
       return Math.max(...tops) - Math.min(...tops) < 16 ? 1 : 2
     })
     add(
-      "While Page setup sets the colours, the theme list of the toolbar is off, and the note \"Page setup: Nord\" with a tooltip takes its place, so the toolbar keeps one row. The theme picker shows the same hint, and its cards keep the colours of each theme",
-      nordColors.select?.disabled === true &&
-        nordColors.select.hidden === true &&
-        nordColors.select.value === "default" &&
-        nordColors.select.title.includes("Nord") &&
-        nordColors.note?.hidden === false &&
-        nordColors.note.text === "Page setup: Nord" &&
+      "While Page setup sets the colours, the toolbar has no theme list, no theme button, and no Page setup note, and it keeps one row. The theme picker from the palette shows the hint, and its cards keep the colours of each theme",
+      nordColors.themeControls === 0 &&
         toolbarRows === 1 &&
-        nordColors.note.title.includes("Nord") &&
         pickerNote.hidden === false &&
         (pickerNote.text ?? "").includes("Nord") &&
         pickerNote.card === "rgb(248, 241, 227)",
-      `select ${JSON.stringify(nordColors.select)}, note ${JSON.stringify(nordColors.note)}, toolbar rows ${toolbarRows}, picker ${JSON.stringify(pickerNote)}`,
+      `theme controls ${nordColors.themeControls}, toolbar rows ${toolbarRows}, picker ${JSON.stringify(pickerNote)}`,
     )
 
     // 15. A picked Text font and Code font set the fonts only, live.
@@ -1784,7 +1780,7 @@ async function main() {
     await closeSettings(page)
     await sleep(300)
     const documentNord = await page.evaluate(themeChoiceFacts)
-    await page.locator(".x-toolbar-select[aria-label='Document theme']").selectOption("gruvbox-dark")
+    await setDocumentTheme(page, "gruvbox-dark")
     await sleep(300)
     const documentGruvbox = await page.evaluate(themeChoiceFacts)
     await page.screenshot({ path: path.join(outDir, "theme-choice-document-fallback.png") })
@@ -1797,13 +1793,12 @@ async function main() {
         sourceLine.includes("theme: nord") &&
         documentNord.colors === null &&
         documentNord.text?.color === nordText &&
-        documentNord.select?.disabled === false &&
-        documentNord.note?.hidden === true &&
+        documentNord.themeControls === 0 &&
         documentGruvbox.theme === "gruvbox-dark" &&
         documentGruvbox.text?.color === "rgb(235, 219, 178)" &&
         leadFamily(documentGruvbox.text?.font) === "Optima" &&
         leadFamily(documentGruvbox.code?.font) === "Ubuntu Mono",
-      `machine colours ${JSON.stringify({ theme: machineColorsDocNord.theme, color: machineColorsDocNord.text?.color, font: leadFamily(machineColorsDocNord.text?.font) })}, note "${themeNote}", source has theme: nord ${sourceLine.includes("theme: nord")}, document nord ${JSON.stringify({ color: documentNord.text?.color, select: documentNord.select })}, document gruvbox ${JSON.stringify({ color: documentGruvbox.text?.color, font: leadFamily(documentGruvbox.text?.font), code: leadFamily(documentGruvbox.code?.font) })}`,
+      `machine colours ${JSON.stringify({ theme: machineColorsDocNord.theme, color: machineColorsDocNord.text?.color, font: leadFamily(machineColorsDocNord.text?.font) })}, note "${themeNote}", source has theme: nord ${sourceLine.includes("theme: nord")}, document nord ${JSON.stringify({ color: documentNord.text?.color, themeControls: documentNord.themeControls })}, document gruvbox ${JSON.stringify({ color: documentGruvbox.text?.color, font: leadFamily(documentGruvbox.text?.font), code: leadFamily(documentGruvbox.code?.font) })}`,
     )
 
     // 18. Print and PDF export: the fonts of the machine print, and the
@@ -1918,19 +1913,17 @@ async function main() {
     const tabletReset = await tablet.evaluate(themeChoiceFacts)
     const sepiaText = "rgb(62, 47, 28)"
     add(
-      "WebKit (iPad Pro 11): Color theme Sepia paper, Text font Georgia, and Code font Menlo apply live to the text, the title, the code block, and the Markdown source, the toolbar theme list turns off with its note, the choice stays after a reload, Reset all gives the document theme back, and the page has no console error",
+      "WebKit (iPad Pro 11): Color theme Sepia paper, Text font Georgia, and Code font Menlo apply live to the text, the title, the code block, and the Markdown source, the toolbar has no theme list and no note, the choice stays after a reload, Reset all gives the document theme back, and the page has no console error",
       tabletStart.colors === null &&
         tabletPicked.colors === "sepia-paper" &&
         [tabletPicked.text, tabletPicked.title].every((part) => part?.color === sepiaText && leadFamily(part.font) === "Georgia") &&
         tabletPicked.body?.background === "rgb(248, 241, 227)" &&
         ["code", "source"].every((part) => leadFamily(tabletPicked[part]?.font) === "Menlo") &&
-        tabletPicked.select?.disabled === true &&
-        tabletPicked.select.hidden === true &&
-        tabletPicked.note?.hidden === false &&
+        tabletPicked.themeControls === 0 &&
         ["text", "title", "code", "source", "body"].every((part) => JSON.stringify(tabletReloaded[part]) === JSON.stringify(tabletPicked[part])) &&
         ["text", "title", "code", "source", "body"].every((part) => JSON.stringify(tabletReset[part]) === JSON.stringify(tabletStart[part])) &&
         tabletErrors.length === 0,
-      `picked ${JSON.stringify({ text: tabletPicked.text, title: tabletPicked.title, code: tabletPicked.code?.font, source: tabletPicked.source?.font, body: tabletPicked.body?.background, select: tabletPicked.select?.disabled })}, reload same ${["text", "title", "code", "source", "body"].every((part) => JSON.stringify(tabletReloaded[part]) === JSON.stringify(tabletPicked[part]))}, reset same as start ${["text", "title", "code", "source", "body"].every((part) => JSON.stringify(tabletReset[part]) === JSON.stringify(tabletStart[part]))}, console errors ${JSON.stringify(tabletErrors.slice(0, 5))}`,
+      `picked ${JSON.stringify({ text: tabletPicked.text, title: tabletPicked.title, code: tabletPicked.code?.font, source: tabletPicked.source?.font, body: tabletPicked.body?.background, themeControls: tabletPicked.themeControls })}, reload same ${["text", "title", "code", "source", "body"].every((part) => JSON.stringify(tabletReloaded[part]) === JSON.stringify(tabletPicked[part]))}, reset same as start ${["text", "title", "code", "source", "body"].every((part) => JSON.stringify(tabletReset[part]) === JSON.stringify(tabletStart[part]))}, console errors ${JSON.stringify(tabletErrors.slice(0, 5))}`,
     )
 
     // 26. Unit 31A in WebKit (iPad Pro 11): the Marker gap at the max, a
@@ -1962,13 +1955,13 @@ async function main() {
     await sleep(500)
     const tabletCode = []
     for (const theme of ["default", "nord", "sepia-paper", "compact-dense"]) {
-      await tablet.locator(".x-toolbar-select[aria-label='Document theme']").selectOption(theme)
+      await setDocumentTheme(tablet, theme)
       await sleep(200)
       await settleCodeNumbers(tablet)
       const facts = await tablet.evaluate(codeBlockFacts)
       tabletCode.push({ theme, line: facts?.lineFont, same: sameStack(facts?.lineFont, facts?.themeCode) && sameStack(facts?.numberFont, facts?.themeCode), pairs: facts?.pairs.every((pair) => pair.number !== null && Math.abs(pair.top) <= 0.5 && Math.abs(pair.height) <= 0.5), marks: facts?.marks.length === 4 && facts.marks.every((mark) => Math.abs(mark.off) <= 0.5) })
     }
-    await tablet.locator(".x-toolbar-select[aria-label='Document theme']").selectOption("default")
+    await setDocumentTheme(tablet, "default")
     await tablet.evaluate(() => localStorage.removeItem("x-editor.line-numbers"))
     add(
       "WebKit (iPad Pro 11), Unit 31A: at Marker gap 1.00 em every marker ends the gap left of its text and stays on its line, also after a reload, the fold arrows keep 2 px from the guides, and the lines and numbers of a code block use the code font of the theme, on their lines and columns, in 4 themes, with no console error",

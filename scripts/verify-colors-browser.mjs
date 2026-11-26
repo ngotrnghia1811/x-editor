@@ -14,7 +14,7 @@
 // last colour, the palette rows, a second client, the Markdown source and
 // Side by side, the round trip of a file with spans, a copy and a paste
 // inside x-editor, a paste of HTML from another app, the print media and a
-// PDF, the contrast on all 14 themes, and the toolbar on one row.
+// PDF, the contrast on all 15 themes, and the toolbar on one row.
 // Unit 31A rows in Chromium: bold and a colour on the same word, typed in a
 // real editor, stay in one piece in the Markdown of Export and of the
 // source, after a reload too, and the last colour of Mod+Shift+H is a value
@@ -25,7 +25,7 @@
 // selection still colours only its text, a text colour keeps its rule, the
 // hint of the menu, the Markdown of Export and of the source, a reload, a
 // second client, replace and remove, Mod+Shift+H, print, and the contrast of
-// the boxes in all 14 themes.
+// the boxes in all 15 themes.
 // WebKit rows, iPad Pro 11 profile over https with touch: the colours of
 // the first client, a tap on the toolbar button and on an entry, a tap
 // outside, the stored last colour after a reload, a tap with no selection
@@ -46,6 +46,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { chromium, devices, webkit } from "playwright"
 import { createTestTls } from "./lib/test-tls.mjs"
+import { setDocumentTheme } from "./lib/toolbar-controls.mjs"
 import { compactText, extractPdfText } from "./lib/pdf-text.mjs"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -57,7 +58,7 @@ const REAL_PORTS = new Set([17017, 17018])
 const DEVICE = "iPad Pro 11"
 const MOD = process.platform === "darwin" ? "Meta" : "Control"
 const NAMES = ["gray", "brown", "orange", "yellow", "green", "blue", "purple", "pink", "red"]
-const THEMES = ["default", "serif-large", "mono-compact", "high-contrast-dark", "warm-reading", "technical-wide", "compact-dense", "generous-legible", "solarized-light", "solarized-dark", "nord", "gruvbox-dark", "high-contrast", "sepia-paper"]
+const THEMES = ["default", "serif-large", "mono-compact", "high-contrast-dark", "warm-reading", "technical-wide", "compact-dense", "generous-legible", "solarized-light", "solarized-dark", "nord", "gruvbox-dark", "high-contrast", "sepia-paper", "master"]
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const hubRequire = createRequire(path.join(HUB_DIR, "package.json"))
@@ -214,7 +215,7 @@ async function pickFromMenu(page, kind, name, { tap = false } = {}) {
 
 async function exportMarkdown(page) {
   const download = page.waitForEvent("download", { timeout: TIMEOUT_MS })
-  await page.locator('.x-file-transfer-controls button[aria-label^="Export Markdown"]').click()
+  await page.locator('.x-toolbar button[aria-label^="Export Markdown"]').click()
   const file = await download
   const target = await file.path()
   return readFile(target, "utf-8")
@@ -589,15 +590,14 @@ async function main() {
     add("After a reload, the 18 spans and their computed colours are the same", reloaded !== null && JSON.stringify(reloaded) === JSON.stringify(applied), `spans after ${reloaded?.length ?? 0}`)
 
     // A dark document theme, then a Color theme of Page setup.
-    const themeSelect = page.locator('.x-toolbar-select[aria-label="Document theme"]')
-    await themeSelect.selectOption("nord")
+    await setDocumentTheme(page, "nord")
     await sleep(300)
     const nordSpans = await colorSpans(page)
     await page.screenshot({ path: path.join(outDir, "colors-nord.png") })
     const nordText = NAMES.every((name) => nordSpans.some((span) => span.kind === "text" && span.name === name && span.color === shades[name].dark))
     const nordAlpha = nordSpans.filter((span) => span.kind === "background").every((span) => Math.abs((parseRgb(span.background)?.a ?? 0) - 0.3) < 0.01)
     add("The dark document theme Nord gives the dark shade of each text colour, and tints with alpha 0.3", nordText && nordAlpha, JSON.stringify(nordSpans.slice(0, 4).map((span) => `${span.name} ${span.color} ${span.background}`)))
-    await themeSelect.selectOption("default")
+    await setDocumentTheme(page, "default")
     await sleep(200)
     await runPalette(page, "Open page setup")
     await page.locator(".x-settings-panel[data-section='page-setup']").waitFor({ state: "visible", timeout: 5000 })
@@ -807,7 +807,7 @@ async function main() {
     await page.goto(`${appOrigin}/?room=${room}`)
     await editor(page).waitFor({ timeout: TIMEOUT_MS })
     await waitUntil(async () => ((await colorSpans(page)).length >= 21 ? true : null))
-    await page.locator('.x-toolbar-select[aria-label="Document theme"]').selectOption("high-contrast-dark")
+    await setDocumentTheme(page, "high-contrast-dark")
     await sleep(300)
     await page.emulateMedia({ media: "print" })
     await sleep(300)
@@ -830,11 +830,11 @@ async function main() {
       `print adjust ${printAdjust}, text ${JSON.stringify(printSpans.filter((span) => span.kind === "text").slice(0, 3).map((span) => span.color))}, pdf ${pdfText.includes("tblue")}`,
     )
 
-    // The contrast on the 14 themes, measured in the page.
+    // The contrast on the 15 themes, measured in the page.
     let lowestText = { ratio: Infinity }
     let lowestTint = { ratio: Infinity }
     for (const theme of THEMES) {
-      await page.locator('.x-toolbar-select[aria-label="Document theme"]').selectOption(theme)
+      await setDocumentTheme(page, theme)
       await sleep(120)
       const facts = await page.evaluate(() => {
         const root = getComputedStyle(document.documentElement)
@@ -858,9 +858,9 @@ async function main() {
         }
       }
     }
-    await page.locator('.x-toolbar-select[aria-label="Document theme"]').selectOption("default")
+    await setDocumentTheme(page, "default")
     add(
-      "On each of the 14 themes, each text colour keeps 4.5:1 or better on the page, and the default text keeps 4.5:1 or better on each background tint (computed in the page)",
+      "On each of the 15 themes, each text colour keeps 4.5:1 or better on the page, and the default text keeps 4.5:1 or better on each background tint (computed in the page)",
       lowestText.ratio >= 4.5 && lowestTint.ratio >= 4.5,
       `lowest text ${lowestText.ratio.toFixed(2)}:1 (${lowestText.name} on ${lowestText.theme}), lowest tint ${lowestTint.ratio.toFixed(2)}:1 (${lowestTint.name} on ${lowestTint.theme})`,
     )
@@ -1295,7 +1295,7 @@ async function main() {
     )
 
     // Print, with a dark theme on the screen.
-    await page.locator('.x-toolbar-select[aria-label="Document theme"]').selectOption("high-contrast-dark")
+    await setDocumentTheme(page, "high-contrast-dark")
     await sleep(300)
     await page.emulateMedia({ media: "print" })
     await page.setViewportSize({ width: 794, height: 1123 })
@@ -1332,10 +1332,10 @@ async function main() {
         blockPdf.includes("Blockheading"),
       JSON.stringify({ printFacts, pdfHas: [blockPdf.includes("Closedbox"), blockPdf.includes("Blockheading")] }),
     )
-    await page.locator('.x-toolbar-select[aria-label="Document theme"]').selectOption("default")
+    await setDocumentTheme(page, "default")
     await sleep(200)
 
-    // The contrast of the boxes on the 14 themes, measured in the page.
+    // The contrast of the boxes on the 15 themes, measured in the page.
     await importDocument(page, "Toggle Colors.md", TOGGLE_COLORS_MD)
     await runPalette(page, "Unfold all")
     await sleep(300)
@@ -1346,7 +1346,7 @@ async function main() {
     let solidMismatch = 0
     let nordBoxAlpha = null
     for (const theme of THEMES) {
-      await page.locator('.x-toolbar-select[aria-label="Document theme"]').selectOption(theme)
+      await setDocumentTheme(page, theme)
       await sleep(120)
       const facts = await page.evaluate(() => ({
         page: getComputedStyle(document.body).backgroundColor,
@@ -1372,17 +1372,17 @@ async function main() {
         }
       }
     }
-    await page.locator('.x-toolbar-select[aria-label="Document theme"]').selectOption("default")
+    await setDocumentTheme(page, "default")
     await sleep(200)
     add(
-      "Unit 32A: the 19 coloured toggles of a file (9 names, 9 nested in a gray one, and a <details> with extra attributes that loads with no colour) show their colours. On each of the 14 themes, the default text keeps 4.5:1 or better on each box, a nested box is the tint over the page (0 differences), and Nord uses the tint 0.3",
+      "Unit 32A: the 19 coloured toggles of a file (9 names, 9 nested in a gray one, and a <details> with extra attributes that loads with no colour) show their colours. On each of the 15 themes, the default text keeps 4.5:1 or better on each box, a nested box is the tint over the page (0 differences), and Nord uses the tint 0.3",
       JSON.stringify(importedBoxes) === JSON.stringify(wantImported) && lowestBox.ratio >= 4.5 && solidMismatch === 0 && Math.abs((nordBoxAlpha ?? 0) - 0.3) < 0.01,
       `boxes ${importedBoxes.length}, lowest ${lowestBox.ratio.toFixed(2)}:1 (${lowestBox.name}${lowestBox.nested ? " nested" : ""} on ${lowestBox.theme}), lowest nested ${lowestSolid.ratio.toFixed(2)}:1 (${lowestSolid.name} on ${lowestSolid.theme}), nested differences ${solidMismatch}, Nord alpha ${nordBoxAlpha}${JSON.stringify(importedBoxes) === JSON.stringify(wantImported) ? "" : `, boxes ${JSON.stringify(importedBoxes)}`}`,
     )
-    await page.locator('.x-toolbar-select[aria-label="Document theme"]').selectOption("nord")
+    await setDocumentTheme(page, "nord")
     await sleep(300)
     await page.screenshot({ path: path.join(outDir, "colors-block-nord.png") })
-    await page.locator('.x-toolbar-select[aria-label="Document theme"]').selectOption("default")
+    await setDocumentTheme(page, "default")
     await sleep(200)
     await page.screenshot({ path: path.join(outDir, "colors-block-toggle-colors.png") })
 

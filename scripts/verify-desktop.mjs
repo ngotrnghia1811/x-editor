@@ -24,6 +24,7 @@ import { backgroundEnv } from "./lib/desktop-launch.mjs"
 import { startFakeDriveServer } from "./lib/fake-drive-server.mjs"
 import { createRemoteDocuments, deleteRemoteDocument, editRoom, readRemoteFileRows } from "./lib/remote-documents.mjs"
 import { createTestTls } from "./lib/test-tls.mjs"
+import { listDocumentThemes, setDocumentTheme, setHeading } from "./lib/toolbar-controls.mjs"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, "..")
@@ -322,7 +323,7 @@ async function runToolbarOneRowCheck(rows, page, electronApp) {
     page.evaluate(() => {
       const tops = new Set()
       let right = 0
-      for (const control of document.querySelectorAll(".x-toolbar button, .x-toolbar select")) {
+      for (const control of document.querySelectorAll(".x-toolbar button")) {
         const box = control.getBoundingClientRect()
         if (box.width > 0) {
           tops.add(Math.round(box.top))
@@ -500,21 +501,20 @@ async function runWordCountCheck(rows, page) {
 
 // Part 4, check 14 of the brief (round 17): "Outline. Insert two
 // headings and assert both appear in the outline panel." Sets each
-// block's type through the SAME toolbar dropdown a real user clicks
-// (`.x-toolbar-select[aria-label="Paragraph style"]`), not a keyboard
+// block's type through the SAME toolbar menu a real user clicks (Unit 38A:
+// the square "Text style" button and its menu), not a keyboard
 // shortcut, because heading level has none of its own beyond `Mod-Alt-{1-6}`
-// on the already-selected block, and going through the dropdown once
+// on the already-selected block, and going through the menu once
 // here also exercises that control end to end.
 async function runOutlineCheck(rows, page) {
   // Anchored after the sentence `runWordCountCheck` just typed.
   await openFreshParagraphAfter(page, "The quick brown fox jumps over the lazy dog")
 
-  const headingSelect = page.locator('.x-toolbar-select[aria-label="Paragraph style"]')
-  await headingSelect.selectOption("1")
+  await setHeading(page, "1")
   await page.keyboard.type("Outline Check Heading One")
   await page.keyboard.press("End")
   await page.keyboard.press("Enter")
-  await headingSelect.selectOption("2")
+  await setHeading(page, "2")
   await page.keyboard.type("Outline Check Heading Two")
 
   // The outline panel repaints synchronously on every `updated()` call
@@ -551,11 +551,6 @@ async function runOutlineCheck(rows, page) {
 // (19px text), through the real theme dropdown.
 async function runHeadingStyleCheck(rows, page) {
   const check = "Headings are bold at 2em and 1.5em of the theme size, with the 88px handle gutter"
-  const select = page.locator('.x-toolbar-select[aria-label="Document theme"]')
-  if ((await select.count()) === 0) {
-    addResult(rows, check, false, "no theme <select> found")
-    return
-  }
   const read = () =>
     page.evaluate(() => {
       const milkdown = document.querySelector("#editor-root .milkdown")
@@ -576,10 +571,10 @@ async function runHeadingStyleCheck(rows, page) {
     })
   const measured = {}
   for (const theme of ["default", "serif-large"]) {
-    await select.selectOption(theme)
+    await setDocumentTheme(page, theme)
     measured[theme] = await read()
   }
-  await select.selectOption("default")
+  await setDocumentTheme(page, "default")
 
   const near = (actual, expected) => Math.abs(actual - expected) < 0.01
   const matches = (m) =>
@@ -600,11 +595,6 @@ async function runHeadingStyleCheck(rows, page) {
 // Round 22: the headings also have padding 0, not the Crepe `2px 0`.
 async function runHeadingSpacingCheck(rows, page) {
   const check = "Headings use the theme line height, the fa382e8 margins (default h1 21.44px), and padding 0, gutter 88px"
-  const select = page.locator('.x-toolbar-select[aria-label="Document theme"]')
-  if ((await select.count()) === 0) {
-    addResult(rows, check, false, "no theme <select> found")
-    return
-  }
   const read = () =>
     page.evaluate(() => {
       const milkdown = document.querySelector("#editor-root .milkdown")
@@ -632,10 +622,10 @@ async function runHeadingSpacingCheck(rows, page) {
     })
   const measured = {}
   for (const theme of ["default", "serif-large"]) {
-    await select.selectOption(theme)
+    await setDocumentTheme(page, theme)
     measured[theme] = await read()
   }
-  await select.selectOption("default")
+  await setDocumentTheme(page, "default")
 
   const near = (actual, expected) => Math.abs(actual - expected) < 0.01
   // `normal` stays the keyword. A number is a factor of the heading size.
@@ -1097,23 +1087,18 @@ async function runIpadWebAppChecks(rows, page, { webAppPort, webAppTlsDir, hubPo
 // Part 4, check 10 of the brief (round 16): "Theme switching. Switch to
 // each of the 8 themes and assert the computed font-family changes."
 // Reads the option list from the real toolbar `<select>` instead of
-// hard-coding a count, so this check fails loudly if the dropdown and
+// hard-coding a count, so this check fails loudly if the palette list and
 // `THEME_NAMES` (`packages/editor/src/themes.ts`) ever drift apart. Round
-// 22 (Unit 22C) grows the list from 8 to 14.
-const THEME_COUNT = 14
+// 22 (Unit 22C) grows the list from 8 to 14. Unit 38A adds Master (15) and
+// moves the list from the toolbar to the palette.
+const THEME_COUNT = 15
 
 async function runThemeSwitchCheck(rows, page) {
   const label = `Theme switching changes the computed font-family across all ${THEME_COUNT} themes`
-  const select = page.locator('.x-toolbar-select[aria-label="Document theme"]')
-  if ((await select.count()) === 0) {
-    addResult(rows, label, false, "no theme <select> found")
-    return
-  }
-
-  const optionValues = await select.locator("option").evaluateAll((options) => options.map((option) => option.value))
+  const optionValues = await listDocumentThemes(page)
   const seenFontFamilies = []
   for (const value of optionValues) {
-    await select.selectOption(value)
+    await setDocumentTheme(page, value)
     const fontFamily = await page
       .locator("#editor-root .milkdown")
       .first()
@@ -1155,13 +1140,12 @@ const THEME_VARIABLES = [
 
 async function runEveryThemeAppliesCheck(rows, page, consoleErrors) {
   const label = `Every one of the ${THEME_COUNT} themes applies, sets all ${THEME_VARIABLES.length} theme variables, and logs no console error`
-  const select = page.locator('.x-toolbar-select[aria-label="Document theme"]')
   const errorsBefore = consoleErrors.length
-  const optionValues = await select.locator("option").evaluateAll((options) => options.map((option) => option.value))
+  const optionValues = await listDocumentThemes(page)
   const problems = []
   const backgrounds = new Set()
   for (const value of optionValues) {
-    await select.selectOption(value)
+    await setDocumentTheme(page, value)
     const state = await page.evaluate((names) => {
       const style = getComputedStyle(document.documentElement)
       return {
@@ -1174,7 +1158,7 @@ async function runEveryThemeAppliesCheck(rows, page, consoleErrors) {
     backgrounds.add(`${state.background} ${state.colorScheme}`)
     if (state.theme !== value || state.missing.length > 0) problems.push({ value, ...state })
   }
-  await select.selectOption("default")
+  await setDocumentTheme(page, "default")
   const newErrors = consoleErrors.slice(errorsBefore)
   addResult(
     rows,
@@ -1185,19 +1169,18 @@ async function runEveryThemeAppliesCheck(rows, page, consoleErrors) {
 }
 
 // Round 22 (Unit 22C): the theme picker previews with no write. ArrowRight
-// moves to the next card and the page shows that theme, while the
-// dropdown (the stored theme) keeps its value. Escape shows the stored
-// theme again and puts the focus back on the "Choose theme" button.
+// moves to the next card and the page shows that theme with no write.
+// Escape shows the stored theme again and the focus leaves the cards.
+// Unit 38A: the palette opens the picker, because the toolbar has no
+// "Choose theme" button.
 async function runThemePickerCheck(rows, page) {
   const label = "Theme picker: ArrowRight previews the next theme with no write, Escape reverts and returns the focus"
-  const select = page.locator('.x-toolbar-select[aria-label="Document theme"]')
-  await select.selectOption("default")
-  const button = page.getByRole("button", { name: "Choose theme" })
-  await button.click()
+  await setDocumentTheme(page, "default")
+  await runPaletteCommand(page, ">Choose theme")
   const readState = () =>
     page.evaluate(() => ({
       pageTheme: document.documentElement.dataset.xTheme,
-      stored: document.querySelector('.x-toolbar-select[aria-label="Document theme"]')?.value,
+      focusInPicker: document.querySelector(".x-theme-picker-backdrop")?.contains(document.activeElement) ?? false,
       open: !(document.querySelector(".x-theme-picker-backdrop")?.hidden ?? true),
       focus: document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName,
       selected: document.querySelector('.x-theme-card[aria-selected="true"]')?.getAttribute("aria-label"),
@@ -1214,11 +1197,9 @@ async function runThemePickerCheck(rows, page) {
       opened.focus === "Default" &&
       opened.selected === "Default" &&
       previewing.pageTheme === "serif-large" &&
-      previewing.stored === "default" &&
       !reverted.open &&
       reverted.pageTheme === "default" &&
-      reverted.stored === "default" &&
-      reverted.focus === "Choose theme",
+      !reverted.focusInPicker,
     `opened=${JSON.stringify(opened)}, after ArrowRight=${JSON.stringify(previewing)}, after Escape=${JSON.stringify(reverted)}`,
   )
 }
@@ -3418,21 +3399,22 @@ async function runBlocksChecks(rows, page, hub) {
 
   // 7. Unit 30C: the Color theme, the Text font, and the Code font of Page
   // setup, in the desktop app. A pick wins over the theme of the document,
-  // the toolbar shows a note in the place of its theme list, and Reset all
+  // the toolbar keeps no theme list and no note (Unit 38A), and Reset all
   // gives the look of the start back.
   const choiceLook = () =>
     page.evaluate(() => {
       const paragraph = document.querySelector("#editor-root .ProseMirror > p")
       const style = paragraph ? getComputedStyle(paragraph) : null
-      const note = document.querySelector(".x-toolbar-note")
+      const themeControls = document.querySelectorAll(
+        ".x-toolbar-select, .x-toolbar-note, .x-toolbar [data-toolbar-id='theme'], .x-toolbar [data-toolbar-id='theme-picker']",
+      ).length
       return {
         color: style?.color ?? null,
         font: (style?.fontFamily ?? "").split(",")[0].trim().replace(/"/g, ""),
         background: getComputedStyle(document.body).backgroundColor,
         code: getComputedStyle(document.documentElement).getPropertyValue("--x-font-family-code").split(",")[0].trim().replace(/"/g, ""),
         colors: document.documentElement.dataset.xColors ?? null,
-        note: note && !note.hidden ? note.textContent : null,
-        listHidden: document.querySelector('.x-toolbar-select[aria-label="Document theme"]')?.hidden ?? null,
+        themeControls,
       }
     })
   const choiceStart = await choiceLook()
@@ -3452,7 +3434,7 @@ async function runBlocksChecks(rows, page, hub) {
   const choiceReset = await choiceLook()
   addResult(
     rows,
-    "Page setup: Color theme Nord, Text font Palatino, and Code font Menlo apply to the text of the desktop app over the theme of the document, the toolbar shows \"Page setup: Nord\" in the place of its theme list, and Reset all gives the look of the start back (Unit 30C)",
+    "Page setup: Color theme Nord, Text font Palatino, and Code font Menlo apply to the text of the desktop app over the theme of the document, the toolbar has no theme list and no note, and Reset all gives the look of the start back (Unit 30C)",
     JSON.stringify(firstOptions) === JSON.stringify(["Document theme", "Document theme", "Document theme"]) &&
       choiceStart.colors === null &&
       choicePicked.colors === "nord" &&
@@ -3460,8 +3442,7 @@ async function runBlocksChecks(rows, page, hub) {
       choicePicked.background === "rgb(46, 52, 64)" &&
       choicePicked.font === "Palatino" &&
       choicePicked.code === "Menlo" &&
-      choicePicked.note === "Page setup: Nord" &&
-      choicePicked.listHidden === true &&
+      choicePicked.themeControls === 0 &&
       choiceStored === '{"colors":"nord","textFont":"palatino","codeFont":"menlo"}' &&
       JSON.stringify(choiceReset) === JSON.stringify(choiceStart),
     `first options=${JSON.stringify(firstOptions)}, start=${JSON.stringify(choiceStart)}, picked=${JSON.stringify(choicePicked)}, stored=${choiceStored}, after Reset all=${JSON.stringify(choiceReset)}`,
@@ -4675,7 +4656,7 @@ async function runQuickOpenCheck(rows, page) {
   await waitForRoomChange(page, startRoom)
   const targetRoom = await currentRoom(page)
   await page.locator("#editor-root .milkdown [contenteditable='true']").first().click()
-  await page.locator('.x-toolbar-select[aria-label="Paragraph style"]').selectOption("1")
+  await setHeading(page, "1")
   await page.keyboard.type(targetTitle)
   const titled = await page
     .waitForFunction((title) => Array.from(document.querySelectorAll(".x-sidebar-item-title")).some((el) => el.textContent === title), targetTitle, {
@@ -5006,7 +4987,6 @@ async function runRetryNowCheck(rows, page, hub) {
 // `--x-surface-color`. A probe element with that background gives the
 // computed colour to compare against.
 async function runChromeThemeCheck(rows, page) {
-  const select = page.locator('.x-toolbar-select[aria-label="Document theme"]')
   const readChrome = () =>
     page.evaluate(() => {
       const probe = document.createElement("div")
@@ -5022,11 +5002,11 @@ async function runChromeThemeCheck(rows, page) {
         sidebar: sidebar ? getComputedStyle(sidebar).backgroundColor : "(no sidebar)",
       }
     })
-  await select.selectOption("default")
+  await setDocumentTheme(page, "default")
   const light = await readChrome()
-  await select.selectOption("high-contrast-dark")
+  await setDocumentTheme(page, "high-contrast-dark")
   const dark = await readChrome()
-  await select.selectOption("default")
+  await setDocumentTheme(page, "default")
 
   const matches = (chrome) => chrome.toolbar === chrome.surface && chrome.sidebar === chrome.surface
   addResult(

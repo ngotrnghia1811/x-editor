@@ -123,8 +123,19 @@ describe("every theme sets every required CSS custom property", () => {
   }
 
   // Round 22 (Unit 22C) adds six themes to the 8 of round 16.
-  it("names 14 themes, matching the brief's grown list", () => {
-    expect(THEME_NAMES).toHaveLength(14)
+  it("names 15 themes, the 14 of round 22 and Master of unit 38A", () => {
+    expect(THEME_NAMES).toHaveLength(15)
+    expect(THEME_NAMES[THEME_NAMES.length - 1]).toBe("master")
+  })
+
+  // Unit 38A: Master is a dark theme with the colors of the oc2 theme
+  // "master (custom)". The values below are the ones that the file gives.
+  it('keeps the colors of the oc2 theme "master (custom)" in the Master theme', () => {
+    const block = readThemeBlock("master")
+    expect(readValue(block, "--x-bg-color")).toBe("#272626")
+    expect(readValue(block, "--x-text-color")).toBe("#ffffff")
+    expect(readValue(block, "--x-accent-color")).toBe("#8ef0c3")
+    expect(readValue(block, "color-scheme")).toBe("dark")
   })
 
   it("gives every theme's body font stack a distinct primary font, so switching themes changes the computed style", () => {

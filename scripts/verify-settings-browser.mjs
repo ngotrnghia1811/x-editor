@@ -32,6 +32,7 @@ import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { chromium, devices, webkit } from "playwright"
+import { listDocumentThemes } from "./lib/toolbar-controls.mjs"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, "..")
@@ -425,12 +426,13 @@ async function searchChecks(page, env) {
     `elements=${before.length}, "spacing" fields=${JSON.stringify(spacing.fields)}, "marker gap" fields=${JSON.stringify(markerOnly.fields)}, same after clear=${JSON.stringify(beforeHidden) === JSON.stringify(afterHidden)}, same after the restore=${JSON.stringify(before) === JSON.stringify(restored)}${JSON.stringify(before) === JSON.stringify(restored) ? "" : ` differing lines=${JSON.stringify(before.flatMap((line, index) => (line === restored[index] ? [] : [[line, restored[index]]])).slice(0, 4))}`}, clash=${JSON.stringify(clash)}`,
   )
 
-  // 10. The Color theme of this machine hides the toolbar theme list. The search never touches it.
+  // 10. Unit 38A: the toolbar has no theme list and no Page setup note, with a
+  // machine Color theme or without. The search never touches the toolbar.
   const toolbarState = () =>
     page.evaluate(() => {
-      const select = document.querySelector(".x-toolbar-select[aria-label='Document theme']")
-      const note = document.querySelector(".x-toolbar-note")
-      return JSON.stringify({ hidden: select?.hidden, disabled: select?.disabled, noteHidden: note?.hidden, display: select ? getComputedStyle(select).display : null })
+      const bar = document.querySelector(".x-toolbar")
+      const leftOver = document.querySelectorAll(".x-toolbar-select, .x-toolbar-note, .x-toolbar [data-toolbar-id='theme'], .x-toolbar [data-toolbar-id='theme-picker']").length
+      return JSON.stringify({ leftOver, buttons: bar ? bar.querySelectorAll("button").length : null })
     })
   await page.locator("#x-theme-choice-colors").selectOption("sepia-paper")
   await sleep(200)
@@ -445,8 +447,8 @@ async function searchChecks(page, env) {
   await sleep(200)
   const toolbarBack = await toolbarState()
   record(
-    `${label}Search: with a machine Color theme, the toolbar theme list stays hidden with its note while a query is active, with no result, and after the clear, and it comes back with Document theme`,
-    JSON.parse(toolbarBefore).hidden === true && toolbarBefore === toolbarDuring && toolbarBefore === toolbarNone && toolbarBefore === toolbarAfter && JSON.parse(toolbarBack).hidden === false,
+    `${label}Search: with a machine Color theme, the toolbar has no theme list and no note, and its buttons stay the same while a query is active, with no result, and after the clear`,
+    JSON.parse(toolbarBefore).leftOver === 0 && toolbarBefore === toolbarDuring && toolbarBefore === toolbarNone && toolbarBefore === toolbarAfter && toolbarBefore === toolbarBack,
     `before=${toolbarBefore}, during=${toolbarDuring}, no result=${toolbarNone}, after=${toolbarAfter}, back=${toolbarBack}`,
   )
 
@@ -691,7 +693,7 @@ async function main() {
     await page.locator(".x-settings-nav-item", { hasText: "Theme" }).click()
     await page.getByRole("combobox", { name: "Theme of this document" }).selectOption("nord")
     const pageTheme = await page.evaluate(() => document.documentElement.getAttribute("data-x-theme"))
-    const toolbarTheme = await page.locator(".x-toolbar select[aria-label='Document theme']").inputValue()
+    const toolbarThemeControls = await page.locator(".x-toolbar-select, .x-toolbar [data-toolbar-id='theme'], .x-toolbar [data-toolbar-id='theme-picker']").count()
     await page.getByRole("button", { name: "Choose theme\u2026", exact: true }).click()
     const pickerShown = await settled(page.getByRole("dialog", { name: "Choose theme" }).waitFor({ state: "visible", timeout: 5000 }))
     const pickerOnTop = await page.evaluate(() => {
@@ -707,8 +709,8 @@ async function main() {
     await page.getByRole("combobox", { name: "Theme of this document" }).selectOption("default")
     record(
       "The Theme section sets the synced theme of the open document, and opens the theme picker above Settings",
-      pageTheme === "nord" && toolbarTheme === "nord" && pickerShown && pickerOnTop && settingsStillOpen && focusAfterPicker.includes("x-settings-theme-picker"),
-      `page theme="${pageTheme}", toolbar theme="${toolbarTheme}", picker shown=${pickerShown}, picker on top=${pickerOnTop}, Settings open after the picker closed=${settingsStillOpen}, focus after="${focusAfterPicker}"`,
+      pageTheme === "nord" && toolbarThemeControls === 0 && pickerShown && pickerOnTop && settingsStillOpen && focusAfterPicker.includes("x-settings-theme-picker"),
+      `page theme="${pageTheme}", toolbar theme controls=${toolbarThemeControls}, picker shown=${pickerShown}, picker on top=${pickerOnTop}, Settings open after the picker closed=${settingsStillOpen}, focus after="${focusAfterPicker}"`,
     )
 
     // 5. Offline copy and Keyboard shortcuts.
@@ -766,7 +768,7 @@ async function main() {
     await page.keyboard.press("Escape")
 
     // 7. Every theme: the dialog takes the chrome colours of the theme.
-    const themes = await page.locator(".x-toolbar select[aria-label='Document theme'] option").evaluateAll((options) => options.map((option) => option.value))
+    const themes = await listDocumentThemes(page)
     const unreadable = []
     for (const theme of themes) {
       await page.evaluate((name) => document.documentElement.setAttribute("data-x-theme", name), theme)

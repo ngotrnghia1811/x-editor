@@ -60,6 +60,7 @@ import { fileURLToPath } from "node:url"
 import { deflateSync, crc32 } from "node:zlib"
 import { _electron } from "playwright"
 import { backgroundEnv } from "./lib/desktop-launch.mjs"
+import { setDocumentTheme } from "./lib/toolbar-controls.mjs"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, "..")
@@ -1479,13 +1480,12 @@ async function main() {
 
     // ---- Screenshots in two themes ------------------------------------
     if (OUT_DIR) {
-      const themeSelect = pageA.locator('.x-toolbar-select[aria-label="Document theme"]')
       for (const [theme, name] of [["default", "08-light.png"], ["solarized-dark", "09-dark.png"]]) {
-        await themeSelect.selectOption(theme)
+        await setDocumentTheme(pageA, theme)
         await sleep(500)
         await pageA.screenshot({ path: path.join(shotDir, name) })
       }
-      await themeSelect.selectOption("default")
+      await setDocumentTheme(pageA, "default")
     }
 
     add("No page errors: the console of both apps shows no error", consoleErrors.length === 0, `errors ${JSON.stringify(consoleErrors.slice(0, 5))}`)

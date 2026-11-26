@@ -376,7 +376,7 @@ async function main() {
     await page.reload()
     await editor(page).waitFor({ state: "attached", timeout: TIMEOUT_MS })
     await sleep(800)
-    await page.locator(".x-toolbar select").first().waitFor({ state: "attached", timeout: TIMEOUT_MS }).catch(() => {})
+    await page.locator(".x-toolbar button").first().waitFor({ state: "attached", timeout: TIMEOUT_MS }).catch(() => {})
     await page.evaluate(() => {
       document.documentElement.dataset.xTheme = "dracula"
     })
