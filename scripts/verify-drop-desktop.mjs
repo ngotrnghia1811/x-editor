@@ -19,6 +19,12 @@
 //   of the top-level blog-figures/ when no file sits next to the document.
 //   The second Mac writes the hub copy at the top path and makes no folder
 //   for the group path.
+// - Unit 36B (Q-A 24.6): the image menu of the desktop app. Copy image puts a
+//   PNG on the system clipboard. Show in Finder reveals the real file (the
+//   test run records the path and opens nothing). Replace takes a file from
+//   `__xEditorImageNextPick` (the test hook of the Replace dialog) and places
+//   it like a drop. Crop writes `<name> (crop).png` next to the source, never
+//   overwrites, keeps the original, and refuses SVG and GIF.
 //
 // Safety rules of this script:
 // - Each app gets a fresh temporary `--user-data-dir` and a temporary folder
@@ -1036,6 +1042,260 @@ async function main() {
       `pictures on B ${JSON.stringify(factsBlogB)}, g.png on B equal=${blogOnB !== null}, folder blog-figures on B ${JSON.stringify(await listNames(figDirB))}, folder BLOGPOST on B ${JSON.stringify(await listNames(groupDirB))}`,
     )
     if (OUT_DIR) await pageB.screenshot({ path: path.join(shotDir, "35d-02-second-app-group-document-top-picture.png") })
+
+    // ---- Unit 36B: the image menu of the desktop app (Q-A 24.6) --------
+    // Copy image, Show in Finder, Replace and Crop need the desktop app. The
+    // test hooks of the main process (`X_EDITOR_TEST_FOLDER_DIR` is set): the
+    // reveal is recorded and opens nothing, the Replace dialog takes its file
+    // from `__xEditorImageNextPick`.
+    const menuDir = path.join(rootA, "menu-figures")
+    const pngMenuFig = makePng(300, 200, [30, 120, 200])
+    const svgShape = '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60"><rect width="80" height="60" fill="green"/></svg>'
+    const gifDot = Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64")
+    await mkdir(menuDir, { recursive: true })
+    await writeFile(path.join(menuDir, "fig.png"), pngMenuFig)
+    await writeFile(path.join(menuDir, "shape.svg"), svgShape)
+    await writeFile(path.join(menuDir, "anim.gif"), gifDot)
+    await newTitledDocument(pageA, "Menu", "")
+    const menuText = [
+      '![fig](menu-figures/fig.png "Cap one")',
+      "",
+      '[<img src="menu-figures/fig.png" alt="wide" width="150" title="Wide cap" align="center">](https://example.com/page)',
+      "",
+      "![shape](menu-figures/shape.svg)",
+      "",
+      "![anim](menu-figures/anim.gif)",
+      "",
+    ].join("\n")
+    await setSourceText(pageA, menuText)
+    let factsMenu = []
+    await waitUntil(async () => {
+      factsMenu = await pictureFacts(pageA)
+      return factsMenu.length === 4 && factsMenu[0].naturalWidth === 300 && factsMenu[1].naturalWidth === 300 ? true : null
+    }, 25000)
+
+    const imageAt = (index) => pageA.locator("#editor-root .x-image").nth(index)
+    const openImageMenu = async (index) => {
+      const image = imageAt(index)
+      await image.scrollIntoViewIfNeeded()
+      await image.hover()
+      await image.locator(".x-image-more").click()
+      await image.locator(".x-image-menu-item").first().waitFor({ state: "visible", timeout: 5000 })
+      return image
+    }
+    const menuItemsOf = (index) =>
+      imageAt(index)
+        .locator(".x-image-menu-item")
+        .evaluateAll((nodes) => nodes.filter((node) => node.getClientRects().length > 0).map((node) => ({ action: node.getAttribute("data-action"), label: (node.textContent ?? "").trim() })))
+    const pngSize = (bytes) => (bytes && bytes.length > 24 ? { w: bytes.readUInt32BE(16), h: bytes.readUInt32BE(20) } : { w: 0, h: 0 })
+    const revealsOf = () => appA.evaluate(() => (globalThis.__xEditorFolderReveals ?? []).filter((entry) => entry.kind === "picture"))
+    const showLabel = process.platform === "darwin" ? "Show in Finder" : "Show in folder"
+
+    await openImageMenu(0)
+    const menuItems = await menuItemsOf(0)
+    if (OUT_DIR) await pageA.screenshot({ path: path.join(shotDir, "36b-01-desktop-image-menu.png") })
+    add(
+      "Image menu (unit 36B): a local picture lists Copy image, the Show row, Replace image and Crop image, and the Show row reads Show in Finder on a Mac",
+      factsMenu.length === 4 &&
+        menuItems.map((item) => item.action).join(",") === "copy,show,replace,crop" &&
+        menuItems[0].label === "Copy image" &&
+        menuItems[1].label === showLabel &&
+        menuItems[2].label === "Replace image…" &&
+        menuItems[3].label === "Crop image…",
+      `pictures ${JSON.stringify(factsMenu.map((entry) => entry.naturalWidth))}, items ${JSON.stringify(menuItems)}`,
+    )
+
+    // Copy image: the clipboard of the main process holds the PNG.
+    await appA.evaluate(({ clipboard }) => clipboard.clear())
+    await dismissAlert(pageA)
+    await imageAt(0).locator('.x-image-menu-item[data-action="copy"]').click()
+    const copiedNotice = await waitUntil(() => alertText(pageA), 8000)
+    const clipboardPng = await waitUntil(
+      async () =>
+        (await appA.evaluate(async ({ clipboard }) => {
+          for (const item of await clipboard.read()) {
+            if (item.types.includes("image/png")) return Buffer.from(await (await item.getType("image/png")).arrayBuffer()).toString("base64")
+          }
+          return ""
+        })) || null,
+      8000,
+    )
+    const clipboardSize = pngSize(clipboardPng === null ? null : Buffer.from(clipboardPng, "base64"))
+    add(
+      "Copy image (unit 36B): the item puts a PNG of the same size on the system clipboard and shows one notice",
+      copiedNotice === "Copied the image." && clipboardSize.w === 300 && clipboardSize.h === 200,
+      `notice ${JSON.stringify(copiedNotice)}, clipboard PNG ${JSON.stringify(clipboardSize)}`,
+    )
+    await dismissAlert(pageA)
+
+    // Show in Finder: the real path of the file inside the sync folder.
+    const revealsBefore = (await revealsOf()).length
+    await openImageMenu(0)
+    await imageAt(0).locator('.x-image-menu-item[data-action="show"]').click()
+    const revealed = await waitUntil(async () => ((await revealsOf()).length > revealsBefore ? (await revealsOf()).at(-1) : null), 8000)
+    const wantReveal = await realpath(path.join(menuDir, "fig.png"))
+    add(
+      "Show in Finder (unit 36B): the item reveals the real path of the picture file inside the sync folder, and the test run opens no Finder window",
+      revealed !== null && revealed.path === wantReveal,
+      `revealed ${JSON.stringify(revealed)}, want ${wantReveal}`,
+    )
+
+    // Crop: drag two handles, apply, and the new file sits next to the source.
+    const cropPicture = async (index, drags, shot) => {
+      await openImageMenu(index)
+      await imageAt(index).locator('.x-image-menu-item[data-action="crop"]').click()
+      const overlay = pageA.locator(".x-image-crop")
+      await overlay.waitFor({ state: "visible", timeout: 8000 }).catch(async () => {
+        throw new Error(`the crop box did not open, alert ${JSON.stringify(await alertText(pageA))}, console ${JSON.stringify(consoleErrors.slice(-3))}`)
+      })
+      const picture = overlay.locator(".x-image-crop-picture")
+      await waitUntil(async () => ((await picture.evaluate((img) => img.complete && img.naturalWidth > 0)) ? true : null), 8000)
+      await sleep(300)
+      for (const [handle, dx, dy] of drags) {
+        const grip = await overlay.locator(`.x-image-crop-handle[data-handle="${handle}"]`).boundingBox()
+        if (grip === null) throw new Error(`no crop handle ${handle}`)
+        const x = grip.x + grip.width / 2
+        const y = grip.y + grip.height / 2
+        await pageA.mouse.move(x, y)
+        await pageA.mouse.down()
+        await pageA.mouse.move(x + dx, y + dy, { steps: 6 })
+        await pageA.mouse.up()
+      }
+      const geometry = await overlay.evaluate((node) => {
+        const box = node.querySelector(".x-image-crop-box").getBoundingClientRect()
+        const picture = node.querySelector(".x-image-crop-picture").getBoundingClientRect()
+        return { boxW: box.width, boxH: box.height, pictureW: picture.width, pictureH: picture.height }
+      })
+      const want = { w: Math.round((geometry.boxW / geometry.pictureW) * 300), h: Math.round((geometry.boxH / geometry.pictureH) * 200) }
+      if (OUT_DIR && shot) await pageA.screenshot({ path: path.join(shotDir, shot) })
+      return { overlay, want }
+    }
+    const applyCrop = async (overlay) => {
+      await overlay.locator(".x-image-crop-apply").click()
+      await overlay.waitFor({ state: "detached", timeout: 10000 }).catch(() => {})
+      await sleep(600)
+    }
+
+    const cropOne = path.join(menuDir, "fig (crop).png")
+    const first = await cropPicture(0, [["se", -60, -30], ["nw", 20, 10]], "36b-02-crop-box.png")
+    await applyCrop(first.overlay)
+    const croppedBytes = await waitUntil(async () => (await readBytes(cropOne)) ?? null, 8000)
+    const croppedSize = pngSize(croppedBytes)
+    const originalAfter = await readBytes(path.join(menuDir, "fig.png"))
+    const textAfterCrop = await sourceText(pageA)
+    await pageA.locator("#editor-root .x-image").first().scrollIntoViewIfNeeded()
+    await waitUntil(async () => ((await pictureFacts(pageA))[0]?.naturalWidth === croppedSize.w ? true : null), 8000)
+    const factsAfterCrop = await pictureFacts(pageA)
+    if (OUT_DIR) await pageA.screenshot({ path: path.join(shotDir, "36b-03-crop-result.png") })
+    add(
+      "Crop (unit 36B): Apply writes fig (crop).png next to the source with the size of the crop box, the original file stays byte for byte, and the text points at the new file with the caption kept",
+      croppedBytes !== null &&
+        croppedSize.w > 0 &&
+        croppedSize.w < 300 &&
+        croppedSize.h < 200 &&
+        Math.abs(croppedSize.w - first.want.w) <= 2 &&
+        Math.abs(croppedSize.h - first.want.h) <= 2 &&
+        sameBytes(originalAfter, pngMenuFig) &&
+        textAfterCrop.includes('![fig](menu-figures/fig%20%28crop%29.png "Cap one")') &&
+        factsAfterCrop[0]?.naturalWidth === croppedSize.w,
+      `crop file ${JSON.stringify(croppedSize)}, want ${JSON.stringify(first.want)}, original equal=${sameBytes(originalAfter, pngMenuFig)}, first line ${JSON.stringify(textAfterCrop.split("\n")[0])}, picture ${factsAfterCrop[0]?.naturalWidth}, folder ${JSON.stringify(await listNames(menuDir))}`,
+    )
+
+    // A second crop of the same source never overwrites: it writes (crop 2).
+    // The linked, aligned picture keeps width, caption, alignment and link.
+    const cropOneHash = sha256(croppedBytes ?? Buffer.alloc(0))
+    const cropTwo = path.join(menuDir, "fig (crop 2).png")
+    const second = await cropPicture(1, [["e", -90, 0]], null)
+    await applyCrop(second.overlay)
+    const croppedTwoBytes = await waitUntil(async () => (await readBytes(cropTwo)) ?? null, 8000)
+    const croppedTwoSize = pngSize(croppedTwoBytes)
+    const textAfterSecond = await sourceText(pageA)
+    add(
+      "Crop (unit 36B): a second crop of the same source writes fig (crop 2).png, the first crop file stays, and the linked picture keeps width, caption, alignment and link",
+      croppedTwoBytes !== null &&
+        croppedTwoSize.w < 300 &&
+        Math.abs(croppedTwoSize.w - second.want.w) <= 2 &&
+        sha256((await readBytes(cropOne)) ?? Buffer.alloc(0)) === cropOneHash &&
+        sameBytes(await readBytes(path.join(menuDir, "fig.png")), pngMenuFig) &&
+        textAfterSecond.includes(
+          '[<img src="menu-figures/fig%20%28crop%202%29.png" alt="wide" width="150" title="Wide cap" align="center">](https://example.com/page)',
+        ),
+      `crop 2 file ${JSON.stringify(croppedTwoSize)}, want ${JSON.stringify(second.want)}, second block ${JSON.stringify(textAfterSecond.split("\n")[2])}, folder ${JSON.stringify(await listNames(menuDir))}`,
+    )
+
+    // Cancel and Esc write nothing.
+    const folderBeforeCancel = await listNames(menuDir)
+    const cancelled = await cropPicture(0, [["se", -40, -20]], null)
+    await cancelled.overlay.locator(".x-image-crop-cancel").click()
+    await sleep(500)
+    const overlayAfterCancel = await pageA.locator(".x-image-crop").count()
+    const escaped = await cropPicture(0, [], null)
+    await pageA.keyboard.press("Escape")
+    await sleep(500)
+    const overlayAfterEscape = await pageA.locator(".x-image-crop").count()
+    const folderAfterCancel = await listNames(menuDir)
+    add(
+      "Crop (unit 36B): Cancel and Esc close the crop box and write no file",
+      overlayAfterCancel === 0 && overlayAfterEscape === 0 && JSON.stringify(folderBeforeCancel) === JSON.stringify(folderAfterCancel) && escaped.want.w > 0,
+      `overlays ${overlayAfterCancel}, ${overlayAfterEscape}, folder before ${JSON.stringify(folderBeforeCancel)}, after ${JSON.stringify(folderAfterCancel)}`,
+    )
+
+    // SVG and GIF pictures refuse a crop with one message and no new file.
+    const folderBeforeRefusal = await listNames(menuDir)
+    const refusals = []
+    for (const index of [2, 3]) {
+      await dismissAlert(pageA)
+      await openImageMenu(index)
+      await imageAt(index).locator('.x-image-menu-item[data-action="crop"]').click()
+      refusals.push({ alert: await waitUntil(() => alertText(pageA), 6000), overlays: await pageA.locator(".x-image-crop").count() })
+    }
+    await dismissAlert(pageA)
+    add(
+      "Crop (unit 36B): a crop of an SVG or a GIF picture shows one message, opens no crop box, and writes no file",
+      refusals.every((entry) => entry.alert === "x-editor cannot crop an SVG or a GIF picture." && entry.overlays === 0) &&
+        JSON.stringify(folderBeforeRefusal) === JSON.stringify(await listNames(menuDir)),
+      `refusals ${JSON.stringify(refusals)}, folder ${JSON.stringify(await listNames(menuDir))}`,
+    )
+
+    // Replace: the picked file is placed like a drop, and only the src changes.
+    const pngReplace = makePng(120, 80, [200, 160, 20])
+    const replaceFile = path.join(filesDir, "replacement.png")
+    await writeFile(replaceFile, pngReplace)
+    const textBeforeCancelReplace = await sourceText(pageA)
+    await appA.evaluate((_electron, pick) => {
+      globalThis.__xEditorImageNextPick = pick
+    }, null)
+    await openImageMenu(1)
+    await imageAt(1).locator('.x-image-menu-item[data-action="replace"]').click()
+    await sleep(800)
+    const textAfterCancelReplace = await sourceText(pageA)
+    await appA.evaluate((_electron, pick) => {
+      globalThis.__xEditorImageNextPick = pick
+    }, replaceFile)
+    await openImageMenu(1)
+    await imageAt(1).locator('.x-image-menu-item[data-action="replace"]').click()
+    const replacedBytes = await waitUntil(async () => (sameBytes(await readBytes(path.join(rootA, "images", "replacement.png")), pngReplace) ? true : null), 10000)
+    const textAfterReplace = await waitUntil(async () => {
+      const text = await sourceText(pageA)
+      return text.includes("images/replacement.png") ? text : null
+    }, 10000)
+    const hubReplace = await waitUntil(async () => {
+      const response = await fetch(`${hubHttp}/images/replacement.png`).catch(() => null)
+      return response && response.status === 200 ? Buffer.from(await response.arrayBuffer()) : null
+    }, 10000)
+    await waitUntil(async () => ((await pictureFacts(pageA))[1]?.naturalWidth === 120 ? true : null), 8000)
+    const factsAfterReplace = await pictureFacts(pageA)
+    if (OUT_DIR) await pageA.screenshot({ path: path.join(shotDir, "36b-04-replace-result.png") })
+    add(
+      "Replace (unit 36B): a cancelled dialog changes nothing, a picked file becomes images/replacement.png with a hub copy, and the picture keeps width, caption, alignment and link",
+      textBeforeCancelReplace === textAfterCancelReplace &&
+        replacedBytes !== null &&
+        sameBytes(hubReplace, pngReplace) &&
+        textAfterReplace !== null &&
+        textAfterReplace.includes('[<img src="images/replacement.png" alt="wide" width="150" title="Wide cap" align="center">](https://example.com/page)') &&
+        factsAfterReplace[1]?.naturalWidth === 120,
+      `cancel kept text=${textBeforeCancelReplace === textAfterCancelReplace}, file equal=${replacedBytes !== null}, hub equal=${sameBytes(hubReplace, pngReplace)}, second block ${JSON.stringify((textAfterReplace ?? "").split("\n")[2])}, picture ${factsAfterReplace[1]?.naturalWidth}`,
+    )
 
     // ---- No folder linked (app C) -------------------------------------
     // A drop or a paste of an image that cannot be added must show one

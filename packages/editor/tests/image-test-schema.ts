@@ -131,7 +131,7 @@ export const imageSchema = new Schema({
       inline: true,
       group: "inline",
       atom: true,
-      attrs: { src: { default: "" }, alt: { default: "" }, title: { default: "" }, width: { default: null } },
+      attrs: { src: { default: "" }, alt: { default: "" }, title: { default: "" }, width: { default: null }, align: { default: null } },
       parseMarkdown: { match: md("image"), runner: (state: P, node: MdRaw, type: never) => parseImageNode(state, node as unknown as MdNode, type) },
       toMarkdown: { match: pm("image"), runner: (state: S, node: PMNode) => writeImageNode(state, node) },
     },

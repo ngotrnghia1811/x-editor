@@ -246,6 +246,36 @@ describe("PictureContext on the desktop app", () => {
       expect(context.display(TOP, "doc-work")).toBe(NEAR_URL)
     })
 
+    // Unit 36B (Q-A 24.6): the key of the file that the image menu acts on.
+    it("gives the key of the file that shows, for the image menu", async () => {
+      bridge.present = new Set([TOP])
+      context.track("doc-work", TOP)
+      await settle()
+      expect(context.keyFor(TOP, "doc-work")).toBe(TOP)
+    })
+
+    it("gives the key next to the document when both files exist, and when none exists", async () => {
+      bridge.present = new Set([TOP, NEAR])
+      context.track("doc-work", TOP)
+      await settle()
+      expect(context.keyFor(TOP, "doc-work")).toBe(NEAR)
+      bridge.present = new Set()
+      context.track("doc-work", "blog-figures/h.png")
+      await settle()
+      expect(context.keyFor("blog-figures/h.png", "doc-work")).toBe("Work/blog-figures/h.png")
+    })
+
+    it("gives null for a web address, a refused path, and a path with no key", () => {
+      expect(context.keyFor("https://example.com/a.png", "doc-top")).toBeNull()
+      expect(context.keyFor("../../a.png", "doc-top")).toBeNull()
+      expect(context.keyFor("notes.pdf", "doc-top")).toBeNull()
+    })
+
+    it("gives the images key for a dropped image", () => {
+      expect(context.keyFor("images/photo.png", "doc-top")).toBe("images/photo.png")
+      expect(context.keyFor("images/photo%20one%20%28crop%29.png", "doc-top")).toBe("images/photo one (crop).png")
+    })
+
     it("gives the file next to the document the win when it appears later", async () => {
       bridge.present = new Set([TOP])
       context.track("doc-work", TOP)

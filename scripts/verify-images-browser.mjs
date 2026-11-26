@@ -626,6 +626,293 @@ async function main() {
         !brokenAfterMove[2].broken,
       `PUT ${putLaterGroup.status}, shown after ${laterTook} ms ${JSON.stringify(laterWins?.map((entry) => [entry.naturalWidth, entry.srcAttr]))}, boxes ${JSON.stringify(brokenAfterMove)}`,
     )
+    // Unit 36B: caption, alt text, full screen, alignment, link and the image menu.
+    await newDocument(page, "Image menu")
+    const menuLines = [
+      "Intro line",
+      '![photo](images/photo.png "My caption")',
+      '<img src="images/photo-two.png" alt="photo two" width="150" title="Two caption">',
+      "![plain](images/photo.png)",
+      "![third](images/photo.png)",
+      "![fourth](images/photo-two.png)",
+    ]
+    await setSourceText(page, `${menuLines.join("\n\n")}\n`)
+    const boxOf = (index) => page.locator("#editor-root .x-image").nth(index)
+    const pictureOf = (index) => boxOf(index).locator(".x-image-picture")
+    const hoverImage = (index) => pictureOf(index).hover()
+    const menuShown = await waitUntil(async () => {
+      const found = await imageFacts(page)
+      return found.length === 5 && found.every((entry) => entry.pictureShown && entry.naturalWidth > 0) ? found : null
+    }, 12000)
+    const captionFacts = () =>
+      page.evaluate(() =>
+        Array.from(document.querySelectorAll("#editor-root .x-image")).map((box) => {
+          const picture = box.querySelector(".x-image-picture").getBoundingClientRect()
+          const caption = box.querySelector(".x-image-caption")
+          const field = caption.getBoundingClientRect()
+          return {
+            value: caption.value,
+            emptyClass: caption.classList.contains("x-image-caption-empty"),
+            below: field.top >= picture.bottom - 1 && field.width > 0,
+            pictureWidth: Math.round(picture.width),
+          }
+        }),
+      )
+    const firstCaptions = await captionFacts()
+    await page.screenshot({ path: path.join(outDir, "browser-caption.png") })
+    add(
+      "Chromium: a title in the Markdown shows as a caption under the picture, in the plain form and in the <img width> form, and a picture with no title has an empty caption",
+      menuShown !== null &&
+        firstCaptions.length === 5 &&
+        firstCaptions[0].value === "My caption" &&
+        firstCaptions[0].below &&
+        firstCaptions[1].value === "Two caption" &&
+        firstCaptions[1].below &&
+        firstCaptions[1].pictureWidth === 150 &&
+        firstCaptions.slice(2).every((entry) => entry.value === "" && entry.emptyClass),
+      `captions ${JSON.stringify(firstCaptions)}`,
+    )
+
+    // Edit the captions: click under a picture, type, Enter.
+    await hoverImage(2)
+    const plainBox = await pictureOf(2).boundingBox()
+    await page.mouse.click(plainBox.x + plainBox.width / 2, plainBox.y + plainBox.height + 8)
+    const captionFocused = await page.evaluate(() => document.activeElement?.classList.contains("x-image-caption") ?? false)
+    await page.keyboard.type("New cap")
+    await page.keyboard.press("Enter")
+    await sleep(300)
+    // WHY the move: the bar of the hovered picture sits above it and covers the
+    // caption of the picture before it, so the mouse leaves the hovered picture first.
+    await page.mouse.move(2, 2)
+    await boxOf(1).locator(".x-image-caption").click()
+    await page.keyboard.press(`${MOD}+a`)
+    await page.keyboard.type("Edited")
+    await page.keyboard.press("Enter")
+    await sleep(300)
+    await page.mouse.move(2, 2)
+    await boxOf(0).locator(".x-image-caption").click()
+    await page.keyboard.press(`${MOD}+a`)
+    await page.keyboard.press("Backspace")
+    await page.keyboard.press("Enter")
+    await sleep(300)
+    const captionSource = await readSourceText(page)
+    const expectedCaptionLines = [...menuLines]
+    expectedCaptionLines[1] = "![photo](images/photo.png)"
+    expectedCaptionLines[2] = '<img src="images/photo-two.png" alt="photo two" width="150" title="Edited">'
+    expectedCaptionLines[3] = '![plain](images/photo.png "New cap")'
+    add(
+      "Chromium: a click under a picture edits the caption (Enter saves) and writes it as the title in both forms, an empty caption removes the title, and no other line changes",
+      captionFocused && captionSource.trim() === expectedCaptionLines.join("\n\n"),
+      `focused ${captionFocused}, source ${JSON.stringify(captionSource)}`,
+    )
+
+    // Alt text from the image bar.
+    await hoverImage(3)
+    await boxOf(3).locator(".x-image-alt").click()
+    const altBefore = await boxOf(3).locator(".x-image-panel-input").inputValue()
+    await boxOf(3).locator(".x-image-panel-input").fill("Third picture")
+    await page.screenshot({ path: path.join(outDir, "browser-alt-panel.png") })
+    await boxOf(3).locator(".x-image-panel-save").click()
+    await sleep(300)
+    await hoverImage(3)
+    await boxOf(3).locator(".x-image-alt").click()
+    await boxOf(3).locator(".x-image-panel-input").fill("zzz")
+    await boxOf(3).locator(".x-image-panel-input").press("Escape")
+    await sleep(200)
+    const panelOpenAfterEscape = await boxOf(3).locator(".x-image-panel").isVisible()
+    const altSource = await readSourceText(page)
+    add(
+      "Chromium: the Alt button opens a field with the current alt text, Save writes the new alt text, and Esc closes the field with no change",
+      altBefore === "third" && !panelOpenAfterEscape && altSource.includes("![Third picture](images/photo.png)") && !altSource.includes("zzz"),
+      `alt before ${JSON.stringify(altBefore)}, panel open after Esc ${panelOpenAfterEscape}, source ${JSON.stringify(altSource)}`,
+    )
+
+    // Full screen: a double click opens it, Esc and a click close it.
+    const viewerFacts = () =>
+      page.evaluate(() => {
+        const viewer = document.querySelector(".x-image-viewer")
+        if (!viewer) return null
+        const picture = viewer.querySelector(".x-image-viewer-picture")
+        const rect = picture.getBoundingClientRect()
+        return {
+          role: viewer.getAttribute("role"),
+          modal: viewer.getAttribute("aria-modal"),
+          src: picture.getAttribute("src"),
+          caption: viewer.querySelector(".x-image-viewer-caption")?.textContent ?? "",
+          width: Math.round(rect.width),
+        }
+      })
+    const pictureSrc = (index) => pictureOf(index).getAttribute("src")
+    await pictureOf(1).dblclick()
+    await page.locator(".x-image-viewer").waitFor({ timeout: 3000 })
+    const viewerDouble = await viewerFacts()
+    await page.screenshot({ path: path.join(outDir, "browser-full-screen.png") })
+    await page.keyboard.press("Escape")
+    await sleep(200)
+    const closedByEscape = (await page.locator(".x-image-viewer").count()) === 0
+    await hoverImage(4)
+    await boxOf(4).locator(".x-image-full").click()
+    await page.locator(".x-image-viewer").waitFor({ timeout: 3000 })
+    const viewerButton = await viewerFacts()
+    await page.mouse.click(8, 8)
+    await sleep(200)
+    const closedByClick = (await page.locator(".x-image-viewer").count()) === 0
+    add(
+      "Chromium: a double click on a picture and the Full screen button open the picture large with its caption, Esc and a click close it, and the Markdown does not change",
+      viewerDouble !== null &&
+        viewerDouble.role === "dialog" &&
+        viewerDouble.modal === "true" &&
+        viewerDouble.src === (await pictureSrc(1)) &&
+        viewerDouble.caption === "Edited" &&
+        viewerDouble.width > 150 &&
+        closedByEscape &&
+        viewerButton !== null &&
+        viewerButton.src === (await pictureSrc(4)) &&
+        closedByClick &&
+        (await readSourceText(page)) === altSource,
+      `double click ${JSON.stringify(viewerDouble)}, closed by Esc ${closedByEscape}, button ${JSON.stringify(viewerButton)}, closed by click ${closedByClick}`,
+    )
+
+    // Alignment: left, center, right, and a second press clears it.
+    const alignFacts = (index) =>
+      page.evaluate((at) => {
+        const box = document.querySelectorAll("#editor-root .x-image")[at]
+        const holder = box.parentElement.getBoundingClientRect()
+        const picture = box.querySelector(".x-image-picture").getBoundingClientRect()
+        return {
+          attr: box.getAttribute("data-align") ?? "",
+          leftGap: Math.round(picture.left - holder.left),
+          rightGap: Math.round(holder.right - picture.right),
+          pressed: Array.from(box.querySelectorAll(".x-image-align")).filter((button) => button.getAttribute("aria-pressed") === "true").map((button) => button.getAttribute("aria-label")),
+        }
+      }, index)
+    const pressAlign = async (index, side) => {
+      await hoverImage(index)
+      await boxOf(index).locator(`.x-image-align-${side}`).click()
+      await sleep(300)
+    }
+    await pressAlign(4, "center")
+    const centered = await alignFacts(4)
+    const centerSource = await readSourceText(page)
+    await page.screenshot({ path: path.join(outDir, "browser-align-center.png") })
+    await pressAlign(4, "right")
+    const rightAligned = await alignFacts(4)
+    await pressAlign(4, "left")
+    const leftAligned = await alignFacts(4)
+    await pressAlign(4, "left")
+    const cleared = await alignFacts(4)
+    await pressAlign(1, "center")
+    const alignedCaption = await alignFacts(1)
+    const alignedSource = await readSourceText(page)
+    add(
+      "Chromium: alignment buttons write <img src alt width title align=\"left|center|right\"> in this order, place the picture, and a second press on the same button goes back to the plain form",
+      centered.attr === "center" &&
+        Math.abs(centered.leftGap - centered.rightGap) <= 2 &&
+        centered.pressed.length === 1 &&
+        centerSource.includes('<img src="images/photo-two.png" alt="fourth" align="center">') &&
+        rightAligned.attr === "right" &&
+        rightAligned.rightGap <= 1 &&
+        leftAligned.attr === "left" &&
+        leftAligned.leftGap <= 1 &&
+        cleared.attr === "" &&
+        cleared.pressed.length === 0 &&
+        alignedCaption.attr === "center" &&
+        alignedSource.includes('<img src="images/photo-two.png" alt="photo two" width="150" title="Edited" align="center">') &&
+        alignedSource.includes("![fourth](images/photo-two.png)"),
+      `center ${JSON.stringify(centered)}, right ${JSON.stringify(rightAligned)}, left ${JSON.stringify(leftAligned)}, cleared ${JSON.stringify(cleared)}, caption image ${JSON.stringify(alignedCaption)}, source ${JSON.stringify(alignedSource)}`,
+    )
+
+    // Link on a picture: add, plain click selects, Cmd+click opens, remove.
+    await page.evaluate(() => {
+      window.__opened = []
+      window.open = (...args) => {
+        window.__opened.push(String(args[0]))
+        return null
+      }
+    })
+    await hoverImage(4)
+    await boxOf(4).locator(".x-image-link").click()
+    await boxOf(4).locator(".x-image-panel-input").fill("example.com/page")
+    await boxOf(4).locator(".x-image-panel-input").press("Enter")
+    await sleep(500)
+    const linkSource = await readSourceText(page)
+    await pictureOf(4).click()
+    await sleep(200)
+    const plainOpened = await page.evaluate(() => window.__opened.length)
+    const selectedByClick = await page.evaluate(() => document.querySelectorAll("#editor-root .x-image.ProseMirror-selectednode").length)
+    await pictureOf(4).click({ modifiers: [MOD] })
+    await sleep(300)
+    const commandOpened = await page.evaluate(() => window.__opened.slice())
+    await page.screenshot({ path: path.join(outDir, "browser-link.png") })
+    await hoverImage(4)
+    await boxOf(4).locator(".x-image-link").click()
+    const linkValue = await boxOf(4).locator(".x-image-panel-input").inputValue()
+    await boxOf(4).locator(".x-image-panel-remove").click()
+    await sleep(500)
+    const urlAfterBar = page.url()
+    const unlinkedSource = await readSourceText(page)
+    add(
+      "Chromium: Link on a picture writes [![alt](src)](url), a plain click only selects, Cmd/Ctrl+click opens the address, Edit shows it, and Remove link restores the plain image",
+      linkSource.includes("[![fourth](images/photo-two.png)](https://example.com/page)") &&
+        plainOpened === 0 &&
+        selectedByClick === 1 &&
+        JSON.stringify(commandOpened) === JSON.stringify(["https://example.com/page"]) &&
+        linkValue === "https://example.com/page" &&
+        urlAfterBar.startsWith(appOrigin) &&
+        unlinkedSource.includes("![fourth](images/photo-two.png)") &&
+        !unlinkedSource.includes("example.com"),
+      `page url ${urlAfterBar}, link source ${JSON.stringify(linkSource)}, plain click opened ${plainOpened}, selected ${selectedByClick}, Cmd click opened ${JSON.stringify(commandOpened)}, field ${JSON.stringify(linkValue)}, after remove ${JSON.stringify(unlinkedSource)}`,
+    )
+
+    // The More menu in a browser has no row that needs the desktop app.
+    await hoverImage(3)
+    await boxOf(3).locator(".x-image-more").click()
+    const menuActions = await boxOf(3).locator(".x-image-menu-item").evaluateAll((items) => items.map((item) => item.getAttribute("data-action")))
+    await page.screenshot({ path: path.join(outDir, "browser-image-menu.png") })
+    await page.keyboard.press("Escape")
+    add(
+      "Chromium: the More menu of a browser lists no Show in Finder, Replace or Crop row (they need the desktop app)",
+      !menuActions.includes("show") && !menuActions.includes("replace") && !menuActions.includes("crop"),
+      `menu rows ${JSON.stringify(menuActions)}`,
+    )
+
+    // Print: the bar and the full screen layer never print, the caption and the alignment do.
+    await pictureOf(1).dblclick()
+    await page.locator(".x-image-viewer").waitFor({ timeout: 3000 })
+    await page.emulateMedia({ media: "print" })
+    const printFacts = await page.evaluate(() => {
+      const display = (selector) => {
+        const element = document.querySelector(selector)
+        return element ? getComputedStyle(element).display : "missing"
+      }
+      const box = document.querySelectorAll("#editor-root .x-image")[1]
+      const caption = box.querySelector(".x-image-caption")
+      return {
+        bar: display("#editor-root .x-image-bar"),
+        handle: display("#editor-root .x-image-resize"),
+        viewer: display(".x-image-viewer"),
+        caption: getComputedStyle(caption).display,
+        captionValue: caption.value,
+        captionOpacity: getComputedStyle(caption).opacity,
+        align: box.getAttribute("data-align"),
+        margin: getComputedStyle(box).marginLeft,
+      }
+    })
+    await page.emulateMedia({ media: "screen" })
+    await page.keyboard.press("Escape")
+    add(
+      "Chromium print media: the image bar, the resize handle and the full screen layer are hidden, the caption stays visible, and the alignment holds",
+      printFacts.bar === "none" &&
+        printFacts.handle === "none" &&
+        printFacts.viewer === "none" &&
+        printFacts.caption !== "none" &&
+        printFacts.captionValue === "Edited" &&
+        printFacts.captionOpacity === "1" &&
+        printFacts.align === "center" &&
+        printFacts.margin !== "0px",
+      `print ${JSON.stringify(printFacts)}`,
+    )
+
     // WHY the split: the refused path asks the hub for /pictures/refused, and
     // the 404 of that image is the one console error that this unit expects.
     const knownPictureErrors = consoleErrors.slice(errorsBeforePictures).filter((text) => text.includes("404"))
@@ -733,6 +1020,92 @@ async function main() {
       !ipadSections.some((name) => name.toLowerCase().includes("opened")) && ipadBridge === "undefined" && ipadPage.url() === ipadUrlBefore && ipadPopups.length === 0,
       `sections ${JSON.stringify(ipadSections)}, bridge ${ipadBridge}, url same=${ipadPage.url() === ipadUrlBefore}, popups ${JSON.stringify(ipadPopups)}`,
     )
+    // Unit 36B on the iPad: tap the picture, then use the bar with taps only.
+    const ipadBox = ipadPage.locator("#editor-root .x-image").first()
+    await ipadBox.locator(".x-image-picture").tap()
+    await sleep(400)
+    const ipadBar = await ipadPage.evaluate(() => {
+      const bar = document.querySelector("#editor-root .x-image .x-image-bar")
+      const full = bar?.querySelector(".x-image-full")
+      const rect = full?.getBoundingClientRect()
+      return bar && rect ? { opacity: getComputedStyle(bar).opacity, pointer: getComputedStyle(bar).pointerEvents, fullHeight: Math.round(rect.height), fullWidth: Math.round(rect.width) } : null
+    })
+    await ipadBox.locator(".x-image-full").tap()
+    await ipadPage.locator(".x-image-viewer").waitFor({ timeout: 3000 })
+    const ipadViewer = await ipadPage.evaluate(() => {
+      const picture = document.querySelector(".x-image-viewer-picture")
+      return picture ? { src: picture.getAttribute("src"), width: Math.round(picture.getBoundingClientRect().width) } : null
+    })
+    await ipadPage.screenshot({ path: path.join(outDir, "ipad-webkit-full-screen.png") })
+    await ipadPage.locator(".x-image-viewer").tap({ position: { x: 6, y: 6 } })
+    await sleep(300)
+    const ipadViewerClosed = (await ipadPage.locator(".x-image-viewer").count()) === 0
+    add(
+      "WebKit: a tap on a picture shows the image bar (buttons at least 24 px high), the Full screen button opens the picture large, and a tap closes it",
+      ipadBar !== null &&
+        ipadBar.opacity === "1" &&
+        ipadBar.pointer === "auto" &&
+        ipadBar.fullHeight >= 24 &&
+        ipadViewer !== null &&
+        ipadViewer.src === `${webOrigin}/images/photo.png` &&
+        ipadViewerClosed,
+      `bar ${JSON.stringify(ipadBar)}, viewer ${JSON.stringify(ipadViewer)}, closed ${ipadViewerClosed}`,
+    )
+
+    // Copy image: the page writes one image/png item to the clipboard of the browser.
+    await ipadPage.evaluate(() => {
+      window.__clipboardWrites = []
+      const record = async (items) => {
+        const item = items[0]
+        const blob = await item.getType("image/png")
+        window.__clipboardWrites.push({ types: Array.from(item.types), size: blob.size, type: blob.type })
+      }
+      Object.defineProperty(navigator.clipboard, "write", { configurable: true, value: record })
+    })
+    await ipadBox.locator(".x-image-picture").tap()
+    await ipadBox.locator(".x-image-more").tap()
+    const ipadMenuActions = await ipadBox.locator(".x-image-menu-item").evaluateAll((items) => items.map((item) => item.getAttribute("data-action")))
+    await ipadPage.screenshot({ path: path.join(outDir, "ipad-webkit-image-menu.png") })
+    await ipadBox.locator('.x-image-menu-item[data-action="copy"]').tap()
+    const copied = await waitUntil(() => ipadPage.evaluate(() => (window.__clipboardWrites.length > 0 ? window.__clipboardWrites : null)), 6000)
+    const copyNotice = await waitUntil(() => alertText(ipadPage).then((text) => (text && text.includes("Copied the image") ? text : null)), 4000)
+    add(
+      "WebKit: the More menu has only Copy image (no Show in Finder, Replace or Crop), and Copy image writes one image/png item with bytes and says Copied the image",
+      JSON.stringify(ipadMenuActions) === JSON.stringify(["copy"]) &&
+        copied !== null &&
+        copied.length === 1 &&
+        copied[0].types.length === 1 &&
+        copied[0].types[0] === "image/png" &&
+        copied[0].size > 0 &&
+        copyNotice !== null,
+      `menu rows ${JSON.stringify(ipadMenuActions)}, clipboard ${JSON.stringify(copied)}, notice ${JSON.stringify(copyNotice)}`,
+    )
+
+    // Alignment and caption with taps, then the Markdown.
+    await ipadBox.locator(".x-image-picture").tap()
+    await ipadBox.locator(".x-image-align-center").tap()
+    await sleep(400)
+    const ipadAligned = await readSourceText(ipadPage)
+    await ipadBox.locator(".x-image-picture").tap()
+    await ipadBox.locator(".x-image-align-center").tap()
+    await sleep(400)
+    const ipadCleared = await readSourceText(ipadPage)
+    // WHY the first tap: an empty caption takes taps only while its picture is selected.
+    await ipadBox.locator(".x-image-picture").tap()
+    await ipadBox.locator(".x-image-caption").tap()
+    await ipadPage.keyboard.type("iPad caption")
+    await ipadPage.keyboard.press("Enter")
+    await sleep(400)
+    const ipadCaptioned = await readSourceText(ipadPage)
+    await ipadPage.screenshot({ path: path.join(outDir, "ipad-webkit-caption.png") })
+    add(
+      "WebKit: a tap on Align center writes align=\"center\" in the <img> tag, a second tap clears it, and a caption typed under the picture is written as title=\"iPad caption\"",
+      ipadAligned.includes('<img src="images/photo.png" alt="photo" width="180" align="center">') &&
+        ipadCleared.includes('<img src="images/photo.png" alt="photo" width="180">') &&
+        ipadCaptioned.includes('<img src="images/photo.png" alt="photo" width="180" title="iPad caption">'),
+      `aligned ${JSON.stringify(ipadAligned)}, cleared ${JSON.stringify(ipadCleared)}, captioned ${JSON.stringify(ipadCaptioned)}`,
+    )
+
     // WHY the filter: a hub listener that has no Files routes answers 404 to
     // `/files/status`, as in `verify-links-browser.mjs`. Nothing else may fail.
     // Unit 35C: the page starts on the newest document, "Figures". Its refused

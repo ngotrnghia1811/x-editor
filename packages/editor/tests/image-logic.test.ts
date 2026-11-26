@@ -8,7 +8,9 @@ import {
   isImageFile,
   isImageFileName,
   MIN_IMAGE_WIDTH,
+  normalizeImageText,
   parseImgTag,
+  readImageAlign,
 } from "../src/images/image-logic"
 import { DESKTOP_IMAGE_SCHEME_BASE } from "../src/images/image-logic"
 
@@ -88,9 +90,43 @@ describe("the img tag", () => {
   })
 
   it("reads the strict form and gives the same facts back", () => {
-    const tag = { src: "images/photo.png", alt: "photo", width: 300 }
+    const tag = { src: "images/photo.png", alt: "photo", width: 300, title: "", align: null }
     expect(parseImgTag(buildImgTag(tag))).toEqual(tag)
-    expect(parseImgTag('  <img   width="9"  src="a.png"  />  ')).toEqual({ src: "a.png", alt: "", width: 9 })
+    expect(parseImgTag('  <img   width="9"  src="a.png"  />  ')).toEqual({ src: "a.png", alt: "", width: 9, title: "", align: null })
+  })
+
+  // Unit 36B (Q-A 24.6): the caption and the alignment.
+  it("writes the order src, alt, width, title, align and skips what is not set", () => {
+    expect(buildImgTag({ src: "a.png", alt: "a", width: 80, title: "Cap", align: "center" })).toBe('<img src="a.png" alt="a" width="80" title="Cap" align="center">')
+    expect(buildImgTag({ src: "a.png", alt: "a", align: "left" })).toBe('<img src="a.png" alt="a" align="left">')
+    expect(buildImgTag({ src: "a.png", alt: "a", width: 80, title: "", align: null })).toBe('<img src="a.png" alt="a" width="80">')
+    expect(buildImgTag({ src: "a.png", alt: "a", width: 80, title: 'say "x" & <y>' })).toBe('<img src="a.png" alt="a" width="80" title="say &quot;x&quot; &amp; &lt;y&gt;">')
+  })
+
+  it("reads a title and an align, with a width or without one", () => {
+    expect(parseImgTag('<img src="a.png" alt="a" width="80" title="Cap" align="right">')).toEqual({ src: "a.png", alt: "a", width: 80, title: "Cap", align: "right" })
+    expect(parseImgTag('<img src="a.png" align="center">')).toEqual({ src: "a.png", alt: "", width: null, title: "", align: "center" })
+    expect(parseImgTag('<img src="a.png" width="80" title="say &quot;x&quot;">')?.title).toBe('say "x"')
+  })
+
+  it("needs a width or an align, so a title alone stays HTML", () => {
+    expect(parseImgTag('<img src="a.png" alt="a" title="Cap">')).toBeNull()
+    expect(parseImgTag('<img src="a.png" alt="a">')).toBeNull()
+  })
+
+  it("refuses an empty title, a title with a line break, and a bad align", () => {
+    for (const html of [
+      '<img src="a.png" width="80" title="">',
+      '<img src="a.png" width="80" title="a\nb">',
+      '<img src="a.png" width="80" title="a&copy;b">',
+      '<img src="a.png" width="80" align="justify">',
+      '<img src="a.png" width="80" align="Center">',
+      '<img src="a.png" width="80" align="">',
+      '<img src="a.png" width="80" align="left" align="right">',
+      '<img src="a.png" width="80" title="a" title="b">',
+    ]) {
+      expect(parseImgTag(html), html).toBeNull()
+    }
   })
 
   it("gives null for each form that is not strict", () => {
@@ -114,5 +150,24 @@ describe("the img tag", () => {
     ]) {
       expect(parseImgTag(html), html).toBeNull()
     }
+  })
+})
+
+describe("the align value", () => {
+  it("reads left, center, and right and nothing else", () => {
+    for (const value of ["left", "center", "right"]) expect(readImageAlign(value)).toBe(value)
+    for (const value of ["", "Left", "justify", null, undefined, 3]) expect(readImageAlign(value), String(value)).toBeNull()
+  })
+})
+
+describe("the text of a caption and of an alt text", () => {
+  it("is one line with single spaces and no edge space", () => {
+    expect(normalizeImageText("  A  cat\nsleeps\t\there  ")).toBe("A cat sleeps here")
+    expect(normalizeImageText("\n\n")).toBe("")
+  })
+
+  it("keeps at most 500 characters and counts a character that has two code units as one", () => {
+    expect(Array.from(normalizeImageText("a".repeat(900))).length).toBe(500)
+    expect(Array.from(normalizeImageText("\u{1F600}".repeat(600))).length).toBe(500)
   })
 })
