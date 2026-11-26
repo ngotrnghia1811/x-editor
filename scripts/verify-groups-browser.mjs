@@ -716,19 +716,22 @@ async function main() {
       const from = await sectionLocator(page, fromName).locator(".x-sidebar-section-name").boundingBox()
       const to = await sectionLocator(page, toName).boundingBox()
       // The drop lines that show during the drag, with the shadow that
-      // draws each one. WHY an observer: Playwright sends the drag events
-      // of Chromium together with the moves of the mouse.
+      // draws each one. WHY the last line and the most lines at once: since
+      // Unit 38B the pointer drag shows the line live, so the line passes
+      // over the headers on the way. Only one line shows at a time, and the
+      // last one is the place of the drop.
       await page.evaluate(() => {
-        window.__groupDropLines = []
+        window.__groupDropLines = { last: null, most: 0 }
         const list = document.querySelector(".x-sidebar")
         const observer = new MutationObserver(() => {
-          for (const element of document.querySelectorAll(".x-sidebar-section.is-group-drop-before, .x-sidebar-section.is-group-drop-after")) {
-            const fact = {
+          const shown = [...document.querySelectorAll(".x-sidebar-section.is-group-drop-before, .x-sidebar-section.is-group-drop-after")]
+          window.__groupDropLines.most = Math.max(window.__groupDropLines.most, shown.length)
+          for (const element of shown) {
+            window.__groupDropLines.last = {
               name: element.querySelector(".x-sidebar-section-name")?.textContent ?? "",
               before: element.classList.contains("is-group-drop-before"),
               shadow: getComputedStyle(element).boxShadow,
             }
-            if (!window.__groupDropLines.some((seen) => seen.name === fact.name && seen.before === fact.before)) window.__groupDropLines.push(fact)
           }
         })
         observer.observe(list, { subtree: true, attributes: true, attributeFilter: ["class"] })
@@ -743,7 +746,7 @@ async function main() {
       await sleep(150)
       return page.evaluate(() => {
         window.__groupDropObserver?.disconnect()
-        return window.__groupDropLines ?? []
+        return window.__groupDropLines ?? { last: null, most: 0 }
       })
     }
     const orderBeforeDrag = groupNames(await sidebarFacts(page))
@@ -766,12 +769,12 @@ async function main() {
     add(
       "Unit 28A: a drag of a group header above another group header shows a drop line in the accent colour there, moves the group, and the order shows on the second page and survives a reload; a drag below the last group moves it to the end, and Pinned, Templates, and Ungrouped keep their places",
       JSON.stringify(orderBeforeDrag) === JSON.stringify(["Personal", "Work", "Later"]) &&
-        dropLine.length === 1 &&
-        dropLine[0].name === "Personal" &&
-        dropLine[0].before &&
-        dropLine[0].shadow !== "none" &&
+        dropLine.most === 1 &&
+        dropLine.last?.name === "Personal" &&
+        dropLine.last.before &&
+        dropLine.last.shadow !== "none" &&
         // Unit 34B: the line is 8 px thick (5 px in Unit 34A).
-        parseShadows(dropLine[0].shadow)[0]?.y === 8 &&
+        parseShadows(dropLine.last.shadow)[0]?.y === 8 &&
         JSON.stringify(afterDrag) === JSON.stringify(["Later", "Personal", "Work"]) &&
         linesAfterDrop === 0 &&
         dragOnB !== null &&
@@ -1259,8 +1262,11 @@ async function main() {
     // 17. Unit 34B: the group menu. A right click on the header of a custom
     // group, and its "..." button, open it. The four icons stay. Move up is
     // off on the first group, and Move down on the last. Move up and Move
-    // down from the menu reorder the groups. Pinned, Templates, and Ungrouped
-    // have no menu.
+    // down from the menu reorder the groups. Since Unit 38B, Pinned and
+    // Ungrouped are virtual sections with their own section menu (Move up,
+    // Move down, Color tag), and Templates has no menu. Move up and Move down
+    // count the places among the sections that move, so the last group has
+    // Move down on when Ungrouped is below it.
     const headerOf = (name) => sectionLocator(page, name).locator(".x-sidebar-section-header")
     await headerOf("Work").click({ button: "right" })
     await page.locator(MENU).waitFor({ timeout: 5000 })
@@ -1276,7 +1282,18 @@ async function main() {
     const lastMenu = await menuFacts(page)
     await page.keyboard.press("Escape")
     await page.locator(".x-sidebar-section.is-ungrouped > .x-sidebar-section-header").click({ button: "right" })
-    const ungroupedMenus = await menuCount(page)
+    await page.locator(MENU).waitFor({ timeout: 5000 })
+    const ungroupedMenu = await menuFacts(page)
+    await page.keyboard.press("Escape")
+    const templatesHeader = page.locator(".x-sidebar-section.is-templates > .x-sidebar-section-header")
+    let templatesMenus = 0
+    if ((await templatesHeader.count()) > 0) {
+      await templatesHeader.first().click({ button: "right" })
+      await sleep(150)
+      templatesMenus = await menuCount(page)
+      await page.keyboard.press("Escape")
+    }
+    const movableNames = (await sidebarFacts(page)).sections.map((section) => section.name).filter((name) => name !== "Templates")
     const plainGroupButtons = await page.locator(".x-sidebar-section.is-ungrouped .x-sidebar-group-menu, .x-sidebar-section.is-pinned .x-sidebar-group-menu, .x-sidebar-section.is-templates .x-sidebar-group-menu").count()
     const workIcons = await sectionLocator(page, "Work").locator(".x-sidebar-group-rename, .x-sidebar-group-up, .x-sidebar-group-down, .x-sidebar-group-delete").count()
     await sectionLocator(page, "Work").locator(".x-sidebar-group-menu").click()
@@ -1298,16 +1315,20 @@ async function main() {
     }, 5000)
     const disabledOf = (facts, key) => facts?.items.find((item) => item.key === key)?.disabled
     add(
-      'Unit 34B: a right click on the header of a custom group opens the group menu with Rename, Move up, Move down, Color tag, Delete in this order; Move up is off on the first group and Move down on the last; the "..." button opens the same menu; the four header icons stay; Pinned, Templates, and Ungrouped have no menu; Move up and Move down from the menu reorder the groups and keep the focus on the "..." button',
+      'Unit 34B and Unit 38B: a right click on the header of a custom group opens the group menu with Rename, Move up, Move down, Color tag, Delete in this order; Move up is off on the first section that moves and Move down on the last; Ungrouped opens its section menu with Move up, Move down, Color tag; Templates has no menu; the "..." button opens the same menu; the four header icons stay; Move up and Move down from the menu reorder the groups and keep the focus on the "..." button',
       JSON.stringify((workMenu?.items ?? []).map((item) => item.key)) === JSON.stringify(["rename", "up", "down", "color", "delete"]) &&
         workMenu?.label === "Actions for the group Work" &&
         disabledOf(workMenu, "up") === false &&
         disabledOf(workMenu, "down") === false &&
-        disabledOf(firstMenu, "up") === true &&
+        disabledOf(firstMenu, "up") === (movableNames[0] === "Personal") &&
         disabledOf(firstMenu, "down") === false &&
         disabledOf(lastMenu, "up") === false &&
-        disabledOf(lastMenu, "down") === true &&
-        ungroupedMenus === 0 &&
+        disabledOf(lastMenu, "down") === (movableNames.at(-1) === "Later") &&
+        movableNames.at(-1) === "Ungrouped" &&
+        ungroupedMenu?.label === "Actions for the section Ungrouped" &&
+        JSON.stringify((ungroupedMenu?.items ?? []).map((item) => item.key)) === JSON.stringify(["up", "down", "color"]) &&
+        disabledOf(ungroupedMenu, "down") === true &&
+        templatesMenus === 0 &&
         plainGroupButtons === 0 &&
         workIcons === 4 &&
         JSON.stringify((buttonMenu?.items ?? []).map((item) => item.key)) === JSON.stringify(["rename", "up", "down", "color", "delete"]) &&
@@ -1315,7 +1336,7 @@ async function main() {
         focusAfterUpMenu.includes("x-sidebar-group-menu") &&
         disabledOf(nowFirst, "up") === true &&
         afterDown !== null,
-      `Work ${JSON.stringify(workMenu)}, first ${JSON.stringify(firstMenu?.items.map((item) => [item.key, item.disabled]))}, last ${JSON.stringify(lastMenu?.items.map((item) => [item.key, item.disabled]))}, menus on Ungrouped ${ungroupedMenus}, menu buttons on plain sections ${plainGroupButtons}, icons ${workIcons}, after Up ${JSON.stringify(afterUp)} with focus "${focusAfterUpMenu}", Work first ${JSON.stringify(nowFirst?.items.map((item) => [item.key, item.disabled]))}, after Down ${JSON.stringify(afterDown)}`,
+      `Work ${JSON.stringify(workMenu)}, first ${JSON.stringify(firstMenu?.items.map((item) => [item.key, item.disabled]))}, last ${JSON.stringify(lastMenu?.items.map((item) => [item.key, item.disabled]))}, sections ${JSON.stringify(movableNames)}, Ungrouped menu ${JSON.stringify(ungroupedMenu)}, menus on Templates ${templatesMenus}, menu buttons on plain sections ${plainGroupButtons}, icons ${workIcons}, after Up ${JSON.stringify(afterUp)} with focus "${focusAfterUpMenu}", Work first ${JSON.stringify(nowFirst?.items.map((item) => [item.key, item.disabled]))}, after Down ${JSON.stringify(afterDown)}`,
     )
 
     // 17b. Unit 34C-1: the folder link lives in the desktop app only. The
@@ -1437,6 +1458,278 @@ async function main() {
       `list ${JSON.stringify(colorKeys)}, now ${JSON.stringify(tagsNow)}, expected blue ${blueBg} and red ${redBg}, page B ${JSON.stringify(tagsOnB)}, open tinted row ${JSON.stringify(openTinted)}, bars in themes ${JSON.stringify(tagShadows)}, after a reload ${JSON.stringify(afterTagReload)}, blue checked ${checkedBlue}, cleared ${JSON.stringify(cleared)}`,
     )
 
+    // 19. Unit 38B (Q-A 31.5): each group header has a folder icon in the
+    // colour of its tag, Pinned a pin, Ungrouped a tray, and Templates none.
+    // The rows of a section sit 2.75rem in, with a thin guide line, after
+    // the 8 px bar of the open row.
+    const sortTitles = ["Sort A", "Sort B", "Sort C"]
+    const sortC = await newDocument(page, "Sort C", "C body.")
+    const sortA = await newDocument(page, "Sort A", "A body.")
+    const sortB = await newDocument(page, "Sort B", "B body.")
+    const sortOrder = (facts, name) => (sectionByName(facts, name)?.titles ?? []).filter((title) => sortTitles.includes(title))
+    await headerOf("Later").click({ button: "right" })
+    await page.locator(MENU).waitFor({ timeout: 5000 })
+    await page.locator(`${MENU} .x-row-menu-item[data-action="color"]`).click()
+    await page.locator(`${MENU} .x-row-menu-item[data-color="purple"]`).click()
+    await page.mouse.move(900, 600)
+    const purpleText = await variableColor(page, "--x-color-text-purple")
+    const lookFacts = await waitUntil(
+      () =>
+        page.evaluate(() => {
+          const sections = [...document.querySelectorAll(".x-sidebar-section")].map((section) => {
+            const icon = section.querySelector(".x-sidebar-section-header .x-sidebar-section-icon")
+            const indents = [...section.querySelectorAll(".x-sidebar-item .x-sidebar-item-indent")]
+            return {
+              key: section.getAttribute("data-section-key"),
+              icon: icon?.getAttribute("data-icon") ?? null,
+              svg: icon?.querySelector("svg") !== null && icon?.querySelector("svg") !== undefined,
+              color: icon ? getComputedStyle(icon).color : null,
+              rows: section.querySelectorAll(".x-sidebar-item").length,
+              indents: indents.map((indent) => indent.getBoundingClientRect().width),
+              guide: indents[0] ? getComputedStyle(indents[0]).backgroundImage : null,
+            }
+          })
+          const current = document.querySelector(".x-sidebar-item.is-current")
+          const indent = current?.querySelector(".x-sidebar-item-indent")
+          const rootSize = Number.parseFloat(getComputedStyle(document.documentElement).fontSize)
+          const facts = {
+            sections,
+            rootSize,
+            barOffset: current && indent ? Math.round(indent.getBoundingClientRect().left - current.getBoundingClientRect().left) : null,
+            shadow: current ? getComputedStyle(current).boxShadow : "",
+          }
+          return sections.find((section) => section.key?.startsWith("group:") && section.color !== null) ? facts : null
+        }),
+      5000,
+    )
+    const laterKey = (await sidebarFacts(page)).sections.find((section) => section.name === "Later")?.key
+    const sectionLook = (key) => lookFacts?.sections.find((section) => section.key === key) ?? null
+    const groupLooks = (lookFacts?.sections ?? []).filter((section) => section.key?.startsWith("group:"))
+    const indentWidth = (lookFacts?.rootSize ?? 16) * 2.75
+    await sidebarShot("sidebar-38b-light.png")
+    await setTheme("solarized-dark")
+    await sidebarShot("sidebar-38b-dark.png")
+    await setTheme("default")
+    add(
+      "Unit 38B: each group header shows a folder icon in the colour of its first tag, Pinned a pin, Ungrouped a tray, Templates no icon; the rows of each section sit 2.75rem in with a thin guide line, and the open row keeps its 8 px bar before the indent",
+      lookFacts !== null &&
+        groupLooks.length >= 3 &&
+        groupLooks.every((section) => section.icon === "folder" && section.svg) &&
+        sectionLook(laterKey)?.color === purpleText &&
+        sectionLook("ungrouped")?.icon === "tray" &&
+        (sectionLook("templates") === null || sectionLook("templates").icon === "none") &&
+        lookFacts.sections.every((section) => section.indents.length === section.rows && section.indents.every((width) => Math.abs(width - indentWidth) < 0.6)) &&
+        (sectionLook("ungrouped")?.guide ?? "").includes("gradient") &&
+        lookFacts.barOffset === 8 &&
+        parseShadows(lookFacts.shadow).some((shadow) => shadow.inset && shadow.x === 8 && shadow.y === 0),
+      `looks ${JSON.stringify(lookFacts)}, purple ${purpleText}, indent ${indentWidth}`,
+    )
+
+    // 20. Unit 38B (Q-A 31.6): Pinned and Ungrouped are virtual sections.
+    // Each folds (saved on this machine), takes a colour tag, opens a menu
+    // with Move up, Move down, Color tag, and moves among the groups by its
+    // arrows and by a drag of its header. The tag and the place reach the
+    // second page. No rename and no delete.
+    await rowMenuAction(page, sortA, "pin")
+    await waitUntil(async () => (sectionByName(await sidebarFacts(page), "Pinned")?.rows.includes(sortA) ? true : null), 5000)
+    const pinnedIcon = await page.locator(".x-sidebar-section.is-pinned .x-sidebar-section-icon").getAttribute("data-icon")
+    await headerOf("Pinned").click({ button: "right" })
+    await page.locator(MENU).waitFor({ timeout: 5000 })
+    const pinnedMenu = await menuFacts(page)
+    await page.keyboard.press("Escape")
+    const virtualButtons = await page.locator(".x-sidebar-section.is-pinned .x-sidebar-group-rename, .x-sidebar-section.is-pinned .x-sidebar-group-delete, .x-sidebar-section.is-ungrouped .x-sidebar-group-rename, .x-sidebar-section.is-ungrouped .x-sidebar-group-delete").count()
+    await headerOf("Pinned").locator(".x-sidebar-section-toggle").click()
+    const pinnedFolded = await waitUntil(async () => (sectionByName(await sidebarFacts(page), "Pinned")?.listHidden === true ? true : null), 5000)
+    await page.reload()
+    await page.locator("#editor-root .milkdown").first().waitFor({ timeout: TIMEOUT_MS })
+    const pinnedFoldedAfterReload = await waitUntil(async () => {
+      const pinned = sectionByName(await sidebarFacts(page), "Pinned")
+      return pinned?.listHidden === true && pinned.expanded === "false" ? true : null
+    }, 8000)
+    await sidebarShot("virtual-folded.png")
+    await headerOf("Pinned").locator(".x-sidebar-section-toggle").click()
+    await rowMenuAction(page, sortA, "pin")
+    await waitUntil(async () => (sectionByName(await sidebarFacts(page), "Ungrouped")?.rows.includes(sortA) ? true : null), 5000)
+    await headerOf("Ungrouped").click({ button: "right" })
+    await page.locator(MENU).waitFor({ timeout: 5000 })
+    await page.locator(`${MENU} .x-row-menu-item[data-action="color"]`).click()
+    await page.locator(`${MENU} .x-row-menu-item[data-color="green"]`).click()
+    await page.mouse.move(900, 600)
+    const greenBg = await variableColor(page, "--x-color-bg-green")
+    const ungroupedTint = await waitUntil(async () => {
+      const head = await tintOf(page, ".x-sidebar-section.is-ungrouped > .x-sidebar-section-header")
+      const row = await tintOf(page, `.x-sidebar-item[data-document-id="${sortC}"]`)
+      return head?.tint === "green" && row?.tint === "green" ? { head, row } : null
+    }, 5000)
+    const ungroupedTintOnB = await waitUntil(async () => ((await tintOf(pageB, ".x-sidebar-section.is-ungrouped > .x-sidebar-section-header"))?.tint === "green" ? true : null))
+    const movableNow = async (target) => (await sidebarFacts(target)).sections.map((section) => section.name).filter((name) => name !== "Templates")
+    const beforeUp = await movableNow(page)
+    await page.locator(".x-sidebar-section.is-ungrouped .x-sidebar-section-up").click()
+    const expectedUp = [...beforeUp.slice(0, -2), "Ungrouped", beforeUp.at(-2)]
+    const afterVirtualUp = await waitUntil(async () => {
+      const names = await movableNow(page)
+      return JSON.stringify(names) === JSON.stringify(expectedUp) ? names : null
+    }, 5000)
+    const virtualUpOnB = await waitUntil(async () => {
+      const names = await movableNow(pageB)
+      return JSON.stringify(names) === JSON.stringify(expectedUp) ? names : null
+    })
+    const lastGroup = expectedUp.at(-1)
+    await dragHeader("Ungrouped", lastGroup, "after")
+    const afterVirtualDrag = await waitUntil(async () => {
+      const names = (await sidebarFacts(page)).sections.map((section) => section.name)
+      return names.at(-1) === "Ungrouped" && JSON.stringify(names.filter((name) => name !== "Templates")) === JSON.stringify(beforeUp) ? names : null
+    }, 5000)
+    await headerOf("Ungrouped").locator(".x-sidebar-section-toggle").click()
+    const ungroupedFolded = await waitUntil(async () => (sectionByName(await sidebarFacts(page), "Ungrouped")?.listHidden === true ? true : null), 5000)
+    const ungroupedOpenOnB = sectionByName(await sidebarFacts(pageB), "Ungrouped")?.listHidden === false
+    await headerOf("Ungrouped").locator(".x-sidebar-section-toggle").click()
+    add(
+      "Unit 38B: Pinned shows a pin and Ungrouped a tray; each opens a menu with Move up, Move down, Color tag and has no rename or delete; Pinned folds and stays folded after a reload; Ungrouped takes a tag that tints its header and rows on both pages, moves up by its arrow and back down by a drag of its header on both pages, and folds on this page only",
+      pinnedIcon === "pin" &&
+        pinnedMenu?.label === "Actions for the section Pinned" &&
+        JSON.stringify((pinnedMenu?.items ?? []).map((item) => item.key)) === JSON.stringify(["up", "down", "color"]) &&
+        virtualButtons === 0 &&
+        pinnedFolded === true &&
+        pinnedFoldedAfterReload === true &&
+        ungroupedTint !== null &&
+        ungroupedTint.head.background === greenBg &&
+        ungroupedTint.row.source === "group" &&
+        ungroupedTintOnB === true &&
+        beforeUp.at(-1) === "Ungrouped" &&
+        afterVirtualUp !== null &&
+        virtualUpOnB !== null &&
+        afterVirtualDrag !== null &&
+        ungroupedFolded === true &&
+        ungroupedOpenOnB,
+      `pin icon ${pinnedIcon}, Pinned menu ${JSON.stringify(pinnedMenu)}, rename or delete ${virtualButtons}, folded ${pinnedFolded} after a reload ${pinnedFoldedAfterReload}, tint ${JSON.stringify(ungroupedTint)} (green ${greenBg}) page B ${ungroupedTintOnB}, before ${JSON.stringify(beforeUp)}, after the arrow ${JSON.stringify(afterVirtualUp)} page B ${JSON.stringify(virtualUpOnB)}, after the drag ${JSON.stringify(afterVirtualDrag)}, Ungrouped folded ${ungroupedFolded} open on B ${ungroupedOpenOnB}`,
+    )
+
+    // 21. Unit 38B (Q-A 31.7): the sort button above the list. Its menu has
+    // Name, Date changed, Date created, Custom, and Reverse order. The kind
+    // is saved on this machine only. Reverse order is off in Custom.
+    const sortLabel = (target) => target.locator(".x-sidebar-sort-label").textContent()
+    const pickSort = async (target, action) => {
+      await target.locator(".x-sidebar-sort-button").click()
+      await target.locator(MENU).waitFor({ timeout: 5000 })
+      const facts = await menuFacts(target)
+      await target.locator(`${MENU} .x-row-menu-item[data-action="${action}"]`).click()
+      return facts
+    }
+    const ungroupedOrder = async (target, want) =>
+      waitUntil(async () => {
+        const order = sortOrder(await sidebarFacts(target), "Ungrouped")
+        return JSON.stringify(order) === JSON.stringify(want) ? order : null
+      }, 5000)
+    const defaultLabel = await sortLabel(page)
+    await page.locator(".x-sidebar-sort-button").click()
+    await page.locator(MENU).waitFor({ timeout: 5000 })
+    const sortMenu = await menuFacts(page)
+    await page.screenshot({ path: path.join(outDir, "sort-menu.png"), clip: { x: 0, y: 0, width: 760, height: 900 } })
+    await page.keyboard.press("Escape")
+    const changedOrder = await ungroupedOrder(page, ["Sort B", "Sort A", "Sort C"])
+    await pickSort(page, "kind:name")
+    const nameOrder = await ungroupedOrder(page, ["Sort A", "Sort B", "Sort C"])
+    const nameLabel = await sortLabel(page)
+    await pickSort(page, "reverse")
+    const reversedOrder = await ungroupedOrder(page, ["Sort C", "Sort B", "Sort A"])
+    const reversedLabel = await sortLabel(page)
+    await pickSort(page, "reverse")
+    await pickSort(page, "kind:created")
+    const createdOrder = await ungroupedOrder(page, ["Sort B", "Sort A", "Sort C"])
+    const customMenuFacts = await pickSort(page, "kind:custom").then(() => pickSort(page, "kind:name"))
+    await page.reload()
+    await page.locator("#editor-root .milkdown").first().waitFor({ timeout: TIMEOUT_MS })
+    const labelAfterReload = await sortLabel(page)
+    const labelOnB = await sortLabel(pageB)
+    const keysOf = (facts) => (facts?.items ?? []).map((item) => item.key)
+    add(
+      'Unit 38B: the sort button shows "Sort: Date changed" first; its menu lists Name, Date changed, Date created, Custom, Reverse order with a check on the kind; Name sorts A to Z, Reverse order flips it, Date created puts the newest first, Reverse order is off in Custom, and the kind survives a reload on this page only',
+      defaultLabel === "Sort: Date changed" &&
+        JSON.stringify(keysOf(sortMenu)) === JSON.stringify(["kind:name", "kind:changed", "kind:created", "kind:custom", "reverse"]) &&
+        sortMenu?.items.find((item) => item.key === "kind:changed")?.checked === "true" &&
+        changedOrder !== null &&
+        nameOrder !== null &&
+        nameLabel === "Sort: Name" &&
+        reversedOrder !== null &&
+        reversedLabel === "Sort: Name, reversed" &&
+        createdOrder !== null &&
+        customMenuFacts?.items.find((item) => item.key === "reverse")?.disabled === true &&
+        labelAfterReload === "Sort: Name" &&
+        labelOnB === "Sort: Date changed",
+      `default "${defaultLabel}", menu ${JSON.stringify(sortMenu?.items.map((item) => [item.key, item.checked, item.disabled]))}, changed ${JSON.stringify(changedOrder)}, name ${JSON.stringify(nameOrder)} "${nameLabel}", reversed ${JSON.stringify(reversedOrder)} "${reversedLabel}", created ${JSON.stringify(createdOrder)}, menu in Custom ${JSON.stringify(customMenuFacts?.items.map((item) => [item.key, item.checked, item.disabled]))}, after a reload "${labelAfterReload}", page B "${labelOnB}"`,
+    )
+
+    // 22. Unit 38B (Q-A 31.7): a drag of a row between two rows shows a drop
+    // line, places the row there, and switches the sort to Custom with the
+    // message "Sort: Custom". The order reaches the second page in Custom. A
+    // drop on a line in another section moves the document there too.
+    const rowLine = () =>
+      page.evaluate(() => {
+        const lines = [...document.querySelectorAll(".x-sidebar-item.is-row-drop-before, .x-sidebar-item.is-row-drop-after")]
+        const line = lines[0]
+        if (!line) return { count: 0 }
+        const before = line.classList.contains("is-row-drop-before")
+        return { count: lines.length, id: line.getAttribute("data-document-id"), before, height: getComputedStyle(line, before ? "::before" : "::after").height }
+      })
+    const dragRow = async (fromRoom, toRoom, place, shot) => {
+      const from = await rowLocator(page, fromRoom).locator(".x-sidebar-item-title").boundingBox()
+      const to = await rowLocator(page, toRoom).boundingBox()
+      await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
+      await page.mouse.down()
+      await page.mouse.move(to.x + to.width / 2, place === "before" ? to.y + 3 : to.y + to.height - 3, { steps: 8 })
+      await sleep(120)
+      const line = await rowLine()
+      if (shot) await page.screenshot({ path: path.join(outDir, shot), clip: { x: 0, y: 0, width: 760, height: 900 } })
+      await page.mouse.up()
+      await sleep(150)
+      return line
+    }
+    const nameBeforeDrag = await ungroupedOrder(page, ["Sort A", "Sort B", "Sort C"])
+    const lineBetween = await dragRow(sortC, sortA, "before", "drop-line-rows.png")
+    const customOrder = await ungroupedOrder(page, ["Sort C", "Sort A", "Sort B"])
+    const labelAfterDrop = await sortLabel(page)
+    const statusAfterDrop = await page.locator(".x-sidebar-sort-status").textContent()
+    const linesLeft = await page.locator(".is-row-drop-before, .is-row-drop-after").count()
+    const openedByDrop = await roomOf(page)
+    await pickSort(pageB, "kind:custom")
+    const customOnB = await ungroupedOrder(pageB, ["Sort C", "Sort A", "Sort B"])
+    const workFacts = sectionByName(await sidebarFacts(page), "Work")
+    if (workFacts?.expanded === "false") await headerOf("Work").locator(".x-sidebar-section-toggle").click()
+    const lineInWork = await dragRow(sortB, beta, "after", null)
+    const movedByLine = await waitUntil(async () => {
+      const facts = await sidebarFacts(page)
+      const work = sectionByName(facts, "Work")?.rows ?? []
+      return work.indexOf(sortB) === work.indexOf(beta) + 1 && !sectionByName(facts, "Ungrouped")?.rows.includes(sortB) ? work : null
+    }, 5000)
+    const workOnB = await waitUntil(async () => {
+      const work = sectionByName(await sidebarFacts(pageB), "Work")?.rows ?? []
+      return work.indexOf(sortB) === work.indexOf(beta) + 1 ? work : null
+    })
+    add(
+      'Unit 38B: a mouse drag of a row onto the top half of another row shows one 4 px drop line there, places the row before it, switches the sort to "Sort: Custom" with the message "Sort: Custom", opens nothing, and the second page in Custom shows the same order; a drop on the line after a row of the group Work moves the document into Work at that place on both pages',
+      nameBeforeDrag !== null &&
+        lineBetween.count === 1 &&
+        lineBetween.id === sortA &&
+        lineBetween.before === true &&
+        lineBetween.height === "4px" &&
+        customOrder !== null &&
+        labelAfterDrop === "Sort: Custom" &&
+        statusAfterDrop === "Sort: Custom" &&
+        linesLeft === 0 &&
+        openedByDrop === sortB &&
+        customOnB !== null &&
+        lineInWork.count === 1 &&
+        lineInWork.height === "4px" &&
+        movedByLine !== null &&
+        workOnB !== null,
+      `name ${JSON.stringify(nameBeforeDrag)}, line ${JSON.stringify(lineBetween)}, custom ${JSON.stringify(customOrder)}, label "${labelAfterDrop}", status "${statusAfterDrop}", lines left ${linesLeft}, open room ${openedByDrop} (want ${sortB}), page B ${JSON.stringify(customOnB)}, line in Work ${JSON.stringify(lineInWork)}, Work ${JSON.stringify(movedByLine)}, Work on B ${JSON.stringify(workOnB)}`,
+    )
+    await headerOf("Ungrouped").click({ button: "right" })
+    await page.locator(MENU).waitFor({ timeout: 5000 })
+    await page.locator(`${MENU} .x-row-menu-item[data-action="color"]`).click()
+    await page.locator(`${MENU} .x-row-menu-item[data-color="none"]`).click()
+
     add("No console error in the two Chromium pages", consoleErrors.length === 0, consoleErrors.length === 0 ? "none" : JSON.stringify(consoleErrors))
     await contextA.close()
     await contextB.close()
@@ -1487,6 +1780,84 @@ async function main() {
       'WebKit iPad: "Open today\'s note" from the palette row opens the same daily note as Chromium, and "New from template: Meeting" fills the placeholders and keeps the formats',
       ipadDaily === dailyRoom && ipadCopy !== null && ipadCopy.docLinks.length === 1,
       `daily ${ipadDaily} (Chromium ${dailyRoom}), copy ${JSON.stringify(ipadCopy ?? lastIpadFacts)}, room ${await roomOf(ipadPage)}, title "${await ipadPage.locator(".x-title-input").inputValue()}"`,
+    )
+    // Unit 38B (Q-A 31.7): a drag by finger. A short touch that moves at
+    // once scrolls and drags nothing. A hold of 500 ms arms the drag, a
+    // move shows the drop line, and the lift places the row and switches
+    // the sort to Custom. WHY synthetic pointer events: Playwright has no
+    // touch move in WebKit, the same way as the long-press row of
+    // `verify-ipad-browser.mjs`.
+    const touchDrag = (target, fromRoom, toRoom, { holdMs, earlyMovePx = 0 }) =>
+      target.evaluate(
+        async ({ fromRoom, toRoom, holdMs, earlyMovePx }) => {
+          const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+          const title = document.querySelector(`.x-sidebar-item[data-document-id="${fromRoom}"] .x-sidebar-item-title`)
+          const to = document.querySelector(`.x-sidebar-item[data-document-id="${toRoom}"]`)
+          if (!title || !to) return { error: "no row" }
+          const start = title.getBoundingClientRect()
+          const box = to.getBoundingClientRect()
+          const x = start.left + start.width / 2
+          const y = start.top + start.height / 2
+          const fire = (type, px, py) => {
+            const element = type === "pointerdown" ? title : (document.elementFromPoint(px, py) ?? document.body)
+            element.dispatchEvent(new PointerEvent(type, { pointerType: "touch", pointerId: 42, isPrimary: true, bubbles: true, cancelable: true, composed: true, clientX: px, clientY: py, button: 0, buttons: type === "pointerup" ? 0 : 1 }))
+          }
+          const facts = { armed: false, dragging: false, line: null, menuAfter: 0 }
+          fire("pointerdown", x, y)
+          if (earlyMovePx > 0) {
+            await wait(100)
+            fire("pointermove", x, y + earlyMovePx)
+          }
+          await wait(holdMs)
+          facts.armed = document.querySelector(".x-sidebar-item.is-drag-armed") !== null
+          const endY = box.bottom - 3
+          for (let step = 1; step <= 6; step += 1) {
+            fire("pointermove", x, y + ((endY - y) * step) / 6)
+            await wait(30)
+          }
+          facts.dragging = document.querySelector(".x-sidebar-list.is-pointer-dragging") !== null
+          const line = document.querySelector(".x-sidebar-item.is-row-drop-before, .x-sidebar-item.is-row-drop-after")
+          facts.line = line ? { id: line.getAttribute("data-document-id"), after: line.classList.contains("is-row-drop-after") } : null
+          fire("pointerup", x, endY)
+          await wait(200)
+          facts.menuAfter = document.querySelectorAll(".x-row-menu").length
+          return facts
+        },
+        { fromRoom, toRoom, holdMs, earlyMovePx },
+      )
+    const ipadOrder = async () => (sectionByName(await sidebarFacts(ipadPage), "Ungrouped")?.titles ?? []).filter((title) => title === "Sort A" || title === "Sort C")
+    const ipadBefore = await waitUntil(async () => {
+      const order = await ipadOrder()
+      return order.length === 2 ? order : null
+    }, 5000)
+    const ipadLabelBefore = await ipadPage.locator(".x-sidebar-sort-label").textContent()
+    const scrollTouch = await touchDrag(ipadPage, sortA, sortC, { holdMs: 600, earlyMovePx: 20 })
+    const afterScrollTouch = await ipadOrder()
+    const holdTouch = await touchDrag(ipadPage, sortA, sortC, { holdMs: 600 })
+    const ipadAfter = await waitUntil(async () => {
+      const order = await ipadOrder()
+      return JSON.stringify(order) === JSON.stringify(["Sort C", "Sort A"]) ? order : null
+    }, 5000)
+    const ipadLabelAfter = await ipadPage.locator(".x-sidebar-sort-label").textContent()
+    const ipadStatus = await ipadPage.locator(".x-sidebar-sort-status").textContent()
+    await ipadPage.screenshot({ path: path.join(outDir, "sidebar-ipad-38b.png") })
+    add(
+      `Unit 38B, WebKit "${DEVICE}": a touch that moves 20 px before the hold drags nothing; a 500 ms hold arms the drag of a row, a move shows the drop line, the lift places the row there, closes the long-press menu, and switches the sort to "Sort: Custom"`,
+      ipadBefore !== null &&
+        ipadLabelBefore === "Sort: Date changed" &&
+        !("error" in scrollTouch) &&
+        scrollTouch.armed === false &&
+        scrollTouch.dragging === false &&
+        JSON.stringify(afterScrollTouch) === JSON.stringify(ipadBefore) &&
+        !("error" in holdTouch) &&
+        holdTouch.armed === true &&
+        holdTouch.dragging === true &&
+        holdTouch.line !== null &&
+        holdTouch.menuAfter === 0 &&
+        ipadAfter !== null &&
+        ipadLabelAfter === "Sort: Custom" &&
+        ipadStatus === "Sort: Custom",
+      `before ${JSON.stringify(ipadBefore)} "${ipadLabelBefore}", early move ${JSON.stringify(scrollTouch)} order ${JSON.stringify(afterScrollTouch)}, hold ${JSON.stringify(holdTouch)}, after ${JSON.stringify(ipadAfter)}, label "${ipadLabelAfter}", status "${ipadStatus}"`,
     )
     // The same rule as `verify-links-browser.mjs`: this listener has no
     // Files routes, so /files/status answers 404, and WebKit logs one

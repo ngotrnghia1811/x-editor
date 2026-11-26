@@ -11,6 +11,7 @@ import {
   moveEffects,
   parseCollapsedSections,
   sameTarget,
+  sectionIcon,
   serializeCollapsedSections,
   sidebarLayout,
 } from "../src/sidebar/sidebar-sections"
@@ -166,5 +167,68 @@ describe("the color tag of a group in the layout (Unit 34B)", () => {
       ["Templates", undefined],
       ["Ungrouped", undefined],
     ])
+  })
+})
+
+// Unit 38B: Pinned and Ungrouped as virtual sections, the section icons, and
+// the sort inside each section (Q-A 31.5 to 31.7).
+describe("sidebarLayout with virtual sections (Unit 38B)", () => {
+  const list = [doc("p", { pinned: true, groupId: "g1" }), doc("w", { groupId: "g1" }), doc("h", { groupId: "g2" }), doc("u")]
+
+  it("keeps the order of before Unit 38B when nobody moved a section", () => {
+    const layout = sidebarLayout(list, groups)
+    expect(layout.sections.map((section) => section.key)).toEqual(["pinned", "group:g1", "group:g2", "ungrouped"])
+    expect(layout.movableKeys).toEqual(["pinned", "group:g1", "group:g2", "ungrouped"])
+    expect(layout.sections.map((section) => section.place)).toEqual([0, 1, 2, 3])
+  })
+
+  it("shows Ungrouped and Pinned at their stored places with their color tags", () => {
+    const virtual = { pinned: { order: 0.5, colorTag: "red" as const }, ungrouped: { order: -5, colorTag: "blue" as const } }
+    const layout = sidebarLayout(list, groups, { virtual })
+    expect(layout.sections.map((section) => section.key)).toEqual(["ungrouped", "group:g1", "pinned", "group:g2"])
+    expect(layout.sections.find((section) => section.key === "pinned")?.colorTag).toBe("red")
+    expect(layout.sections.find((section) => section.key === "ungrouped")?.colorTag).toBe("blue")
+    // The place among the groups stays the index for a group delete.
+    expect(layout.sections.find((section) => section.key === "group:g2")?.groupIndex).toBe(1)
+  })
+
+  it("leaves an empty Pinned out of the movable keys", () => {
+    const layout = sidebarLayout([doc("u")], groups)
+    expect(layout.movableKeys).toEqual(["group:g1", "group:g2", "ungrouped"])
+  })
+
+  it("keeps Templates fixed above a last Ungrouped, and last after a moved Ungrouped", () => {
+    const withTemplate = [...list, doc("t", { template: true })]
+    expect(sidebarLayout(withTemplate, groups).sections.map((section) => section.key)).toEqual(["pinned", "group:g1", "group:g2", "templates", "ungrouped"])
+    const moved = sidebarLayout(withTemplate, groups, { virtual: { pinned: {}, ungrouped: { order: 0.5 } } })
+    expect(moved.sections.map((section) => section.key)).toEqual(["pinned", "group:g1", "ungrouped", "group:g2", "templates"])
+    expect(moved.sections.find((section) => section.key === "templates")?.place).toBeUndefined()
+  })
+
+  it("shows no header, no move, and no tag in a list with no group and no template", () => {
+    const layout = sidebarLayout([doc("p", { pinned: true }), doc("u")], [], { virtual: { pinned: { colorTag: "red" }, ungrouped: { order: -3 } } })
+    expect(layout.showHeaders).toBe(false)
+    expect(layout.movableKeys).toEqual([])
+    expect(layout.sections.map((section) => [section.key, section.colorTag])).toEqual([
+      ["pinned", undefined],
+      ["ungrouped", undefined],
+    ])
+  })
+
+  it("sorts the rows inside each section, and not the sections", () => {
+    const rows = [doc("b", { title: "Beta", groupId: "g1" }), doc("a", { title: "Alpha", groupId: "g1" }), doc("z", { title: "Zed" }), doc("y", { title: "Yak" })]
+    const layout = sidebarLayout(rows, groups, { sort: { kind: "name", reverse: false } })
+    expect(layout.sections.map((section) => [section.key, section.rows.map((row) => row.id)])).toEqual([
+      ["group:g1", ["a", "b"]],
+      ["group:g2", []],
+      ["ungrouped", ["y", "z"]],
+    ])
+  })
+
+  it("gives a folder icon to a group, a pin to Pinned, a tray to Ungrouped, and none to Templates", () => {
+    expect(sectionIcon("group")).toBe("folder")
+    expect(sectionIcon("pinned")).toBe("pin")
+    expect(sectionIcon("ungrouped")).toBe("tray")
+    expect(sectionIcon("templates")).toBeNull()
   })
 })
