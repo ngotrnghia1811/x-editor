@@ -123,6 +123,9 @@ export interface FolderLink {
   // same list of Settings, Folder. `refreshStatus` sends the list again.
   setExtraSkipped(provider: () => SkippedFile[]): void
   refreshStatus(): void
+  // Unit 35E: the listener gets the picture keys of every .md file of the
+  // linked folder, open or closed, each time the list changes.
+  setPictureKeysListener(listener: (keys: readonly string[]) => void): void
 }
 
 const REFUSED = "The linked folder answers the x-editor page only."
@@ -219,6 +222,7 @@ export function startFolderLink(getWindow: () => BrowserWindow | null): FolderLi
       extraSkipped = provider
     },
     refreshStatus: () => service.refreshStatus(),
+    setPictureKeysListener: (listener) => service.setPictureKeysListener(listener),
     async flushForQuit(): Promise<void> {
       const deadline = Date.now() + QUIT_FLUSH_LIMIT_MS
       const window = getWindow()

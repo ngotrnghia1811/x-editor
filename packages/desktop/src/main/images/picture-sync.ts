@@ -6,8 +6,16 @@ import type { PictureRecords } from "./picture-store"
 // Unit 35C (Q-A 19.5, 19.6): the one place that moves picture bytes between
 // the sync folder of this Mac and the hub.
 //
-// Only the pictures that an open document shows are watched (the page sends
-// their paths with `setReferences`). For each one, a pass does this:
+// Two sources name the pictures that this class watches:
+// - The page names the pictures that an open document shows (`setReferences`).
+// - Unit 35E (Q-A 28.4, 29.2): the scan of the sync folder names the pictures
+//   of every .md file, open or closed (`setFolderReferences`). WHY: a post that
+//   Finder, x-pdf or the iPad edits is never open on this Mac, so the page
+//   never names its pictures.
+// The watched set is the union of the two. A picture leaves the watched set
+// only when it leaves both sources. Only the page hears about a new version
+// (`onVersion`), because only the page shows pictures. For each picture, a pass
+// does this:
 // - It reads the size and the time of the file. A change gives a new version
 //   to the page, so the page shows the new bytes (Q-A 19.5, "the picture
 //   updates").
@@ -48,7 +56,10 @@ export const PRESENT_WAIT_MS = 2_000
 const PATH_LEAVES_FOLDER_REASON = "The path leaves the sync folder. x-editor wrote nothing."
 
 export class PictureSync {
-  private references = new Set<string>()
+  // The keys of the page (open documents) and the keys of the folder scan
+  // (every .md file). See the header.
+  private pageKeys = new Set<string>()
+  private folderKeys = new Set<string>()
   private origin: string | null = null
   // The last list of the hub, or null when it is not known.
   private hub: Map<string, HubPicture> | null = null
@@ -91,14 +102,10 @@ export class PictureSync {
     const done = this.run(async () => {
       const next = new Set(keys)
       let skipsChanged = false
-      for (const key of this.references) {
-        if (next.has(key)) continue
-        this.versions.delete(key)
-        this.since.delete(key)
-        this.hashes.delete(key)
-        if (this.kept.delete(key)) skipsChanged = true
+      for (const key of this.pageKeys) {
+        if (!next.has(key) && !this.folderKeys.has(key) && this.forget(key)) skipsChanged = true
       }
-      this.references = next
+      this.pageKeys = next
       if (skipsChanged) this.options.onSkipsChanged()
       await this.pass(false)
       await this.pass(true)
@@ -114,6 +121,25 @@ export class PictureSync {
       clearTimeout(timer)
     }
     return [...new Set(keys)].filter((key) => (this.versions.get(key) ?? "") !== "")
+  }
+
+  // Unit 35E: the pictures of every .md file of the sync folder, from the scan
+  // of the folder. It replaces the whole set of folder keys, like
+  // `setReferences` does for the page keys. The call ends after one pass over
+  // the keys, so a closed post sends its pictures within seconds. No answer
+  // for the page: only the pictures of open documents show in a window.
+  setFolderReferences(keys: readonly string[]): Promise<void> {
+    return this.run(async () => {
+      const next = new Set(keys)
+      let skipsChanged = false
+      for (const key of this.folderKeys) {
+        if (!next.has(key) && !this.pageKeys.has(key) && this.forget(key)) skipsChanged = true
+      }
+      this.folderKeys = next
+      if (skipsChanged) this.options.onSkipsChanged()
+      await this.pass(false)
+      await this.pass(true)
+    })
   }
 
   // The pass of the local files, for the timer of one second.
@@ -161,11 +187,12 @@ export class PictureSync {
 
   private async pass(withHub: boolean): Promise<void> {
     const root = this.options.rootOf()
-    if (root === null || this.references.size === 0) return
+    const watched = this.watched()
+    if (root === null || watched.length === 0) return
     this.options.records.useRoot(root)
     const origin = this.origin
     if (withHub && origin !== null) this.hub = await listHubPictures(origin)
-    for (const key of [...this.references]) {
+    for (const key of watched) {
       try {
         await this.checkOne(root, key)
       } catch (error) {
@@ -182,8 +209,9 @@ export class PictureSync {
     const stable = isStable(seen?.version, version) && now - (seen?.at ?? now) >= STABLE_MS
     const known = this.versions.get(key)
     this.versions.set(key, version)
-    // The first sight is the base. Only a later change tells the page.
-    if (known !== undefined && known !== version) this.options.onVersion(key, version)
+    // The first sight is the base. Only a later change tells the page, and
+    // only for a picture that an open document shows (unit 35E).
+    if (known !== undefined && known !== version && this.pageKeys.has(key)) this.options.onVersion(key, version)
 
     const origin = this.origin
     if (origin === null || this.hub === null) return
@@ -269,8 +297,22 @@ export class PictureSync {
     const version = pictureVersion(await statPicture(root, key))
     if (this.versions.get(key) !== version) {
       this.versions.set(key, version)
-      this.options.onVersion(key, version)
+      if (this.pageKeys.has(key)) this.options.onVersion(key, version)
     }
+  }
+
+  // The page keys first, then the folder keys that the page does not name.
+  private watched(): string[] {
+    return [...new Set([...this.pageKeys, ...this.folderKeys])]
+  }
+
+  // Drops the state of a picture that no source names any more. It returns
+  // true when the picture was in the list of kept files.
+  private forget(key: string): boolean {
+    this.versions.delete(key)
+    this.since.delete(key)
+    this.hashes.delete(key)
+    return this.kept.delete(key)
   }
 
   private keep(key: string, reason: string | null): void {

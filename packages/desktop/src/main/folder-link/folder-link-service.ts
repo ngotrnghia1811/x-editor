@@ -12,6 +12,7 @@ import {
 } from "./folder-link-store"
 import { adoptGroupFolders, groupFolderName, isSafeRelativePath, joinRelative, parentOf, pathKey, planFolder, type FolderLayout, type FolderPlan, type PathHolder } from "./folder-plan"
 import { FolderLinkBaseStore, folderLinkBaseDir } from "./folder-link-base"
+import { FolderPictureIndex } from "./folder-pictures"
 import { checkFileAt, errorCode, hashText, replaceFileAtomic, TEMP_PREFIX, writeTempFile, type FileCheck } from "./file-guard"
 import {
   deleteConfirmed,
@@ -175,6 +176,10 @@ export class FolderLinkService {
   private readonly missingSince = new Map<string, number>()
   // New or changed files that the app does not take, by path key.
   private readonly leftAlone = new Map<string, LeftAloneFile>()
+  // Unit 35E: the picture keys of every .md file of the folder. The scan feeds
+  // it, so a closed document sends its pictures too.
+  private readonly pictureIndex = new FolderPictureIndex()
+  private pictureListener: ((keys: readonly string[]) => void) | null = null
 
   constructor(private readonly options: FolderLinkServiceOptions) {
     this.bases = new FolderLinkBaseStore(folderLinkBaseDir(options.storePath))
@@ -247,6 +252,9 @@ export class FolderLinkService {
       this.jobs.clear()
       this.missingSince.clear()
       this.leftAlone.clear()
+      // Unit 35E WHY: the picture keys of the old folder must not fetch
+      // pictures into the new folder.
+      this.announcePictureKeys(this.pictureIndex.reset())
       this.plan = null
       this.data = { ...EMPTY_FOLDER_LINK_DATA, documents: [], groups: [], root: path.resolve(root), linked: true }
       if (this.layout) await this.applyLayout()
@@ -304,6 +312,25 @@ export class FolderLinkService {
   // when its list of kept files changes.
   refreshStatus(): void {
     this.emitStatus()
+  }
+
+  // Unit 35E (Q-A 28.4, 29.2): the listener gets the picture keys of every .md
+  // file of the folder, open or closed, each time the list changes. A new
+  // listener gets the last list at once, so the order of the start does not
+  // matter.
+  setPictureKeysListener(listener: ((keys: readonly string[]) => void) | null): void {
+    this.pictureListener = listener
+    const keys = this.pictureIndex.announced()
+    if (listener !== null && keys !== null && keys.length > 0) listener(keys)
+  }
+
+  private announcePictureKeys(keys: string[] | null): void {
+    if (keys === null || this.pictureListener === null) return
+    try {
+      this.pictureListener(keys)
+    } catch (error) {
+      this.options.log?.(`The picture listener failed: ${describe(error)}`)
+    }
   }
 
   // Unit 34C-2: a scan for the watch. It tells whether the page has work.
@@ -541,6 +568,24 @@ export class FolderLinkService {
     return { ok: true, text: check.text, hash: createHash("sha256").update(bytes).digest("hex") }
   }
 
+  // Unit 35E: reads the .md files that changed since the last scan and tells
+  // the listener when the keys changed. A failure here must never stop the
+  // scan of the documents, so it only goes to the log.
+  private async refreshPictureKeys(files: readonly DiskFile[]): Promise<void> {
+    try {
+      const keys = await this.pictureIndex.refresh(files, async (relative) => {
+        try {
+          return await readFile(this.absolute(relative))
+        } catch {
+          return null
+        }
+      })
+      this.announcePictureKeys(keys)
+    } catch (error) {
+      this.options.log?.(`The picture keys of the folder were not read: ${describe(error)}`)
+    }
+  }
+
   private leftAloneNow(file: DiskFile): boolean {
     const entry = this.leftAlone.get(pathKey(file.path))
     return entry !== undefined && entry.size === file.size && entry.mtimeMs === file.mtimeMs
@@ -558,9 +603,15 @@ export class FolderLinkService {
   // page. Groups come alone, before any file change, so a file change can
   // name the group of its folder.
   private async collectChanges(): Promise<{ changes: PlannedChange[]; waitingDeletes: boolean }> {
-    if ((await this.rootState()) !== "linked") return { changes: [], waitingDeletes: false }
+    if ((await this.rootState()) !== "linked") {
+      // Unit 35E WHY: a folder that is gone or not linked has no pictures to
+      // keep. The picture sync then stops its work for them.
+      this.announcePictureKeys(this.pictureIndex.reset())
+      return { changes: [], waitingDeletes: false }
+    }
     this.expireJobs()
     const listing = await this.listDisk()
+    await this.refreshPictureKeys(listing.files)
     // Unit 34G: a new folder with the name of a group joins that group here,
     // so the scan gives no `group-new` for it.
     this.adoptFolders(listing.folders)

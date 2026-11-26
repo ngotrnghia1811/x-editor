@@ -114,7 +114,7 @@ export interface ImagesHandle {
   syncNow(): Promise<unknown>
 }
 
-export type PictureFolderHost = Pick<FolderLink, "documentFolder" | "setExtraSkipped" | "refreshStatus">
+export type PictureFolderHost = Pick<FolderLink, "documentFolder" | "setExtraSkipped" | "refreshStatus" | "setPictureKeysListener">
 
 export function startImages(getWindow: () => BrowserWindow | null, rootOf: () => string | null, folder: PictureFolderHost): ImagesHandle {
   const local = new LocalImages(rootOf)
@@ -125,7 +125,8 @@ export function startImages(getWindow: () => BrowserWindow | null, rootOf: () =>
     imageWritten: () => void sync.reconcile().catch(logPassFailure),
   })
   // Unit 35C: the pictures of the open documents, from any folder of the
-  // sync folder. See `./picture-sync.ts`.
+  // sync folder. Unit 35E: and the pictures of every other .md file of the
+  // folder. See `./picture-sync.ts`.
   const pictures = new PictureSync({
     rootOf,
     records: new PictureRecords(pictureRecordsPath(app.getPath("userData"))),
@@ -137,6 +138,10 @@ export function startImages(getWindow: () => BrowserWindow | null, rootOf: () =>
     log: (message) => console.warn(`[desktop] ${message}`),
   })
   folder.setExtraSkipped(() => pictures.skips())
+  // Unit 35E (Q-A 28.4, 29.2): the scan of the folder names the pictures of
+  // every .md file, so a post that is closed, or that another app edits, still
+  // sends its pictures to the hub and gets the pictures of the other Macs.
+  folder.setPictureKeysListener((keys) => void pictures.setFolderReferences(keys).catch(logPassFailure))
 
   async function pictureAnswer(key: string): Promise<Response> {
     const root = rootOf()
