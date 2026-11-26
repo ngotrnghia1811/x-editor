@@ -1,5 +1,5 @@
 import type { Ctx } from "@milkdown/kit/ctx"
-import { editorViewCtx } from "@milkdown/kit/core"
+import { commandsCtx, editorViewCtx, type CmdKey } from "@milkdown/kit/core"
 import type { MarkType, NodeType } from "@milkdown/kit/prose/model"
 import {
   blockquoteSchema,
@@ -41,6 +41,13 @@ import {
   TOGGLE_LINK_SHORTCUT,
   TOGGLE_TASK_LIST_SHORTCUT,
 } from "../editor/shortcuts"
+
+// Unit 38C. WHY a call through the context: `command.run()` calls the editor
+// that Milkdown created last, and a split view holds up to four editors.
+// Each toolbar action calls the command in the context of its own editor.
+function callIn<Payload>(ctx: Ctx, command: { key: CmdKey<Payload> }, payload?: Payload): boolean {
+  return ctx.get(commandsCtx).call(command.key, payload)
+}
 
 // Unit 28B: the part of the editable Markdown source
 // (`view-mode/source-view.ts`) that the toolbar needs. While `active()` is
@@ -197,7 +204,7 @@ function markButton(options: {
   label: string
   glyph: string
   shortcut: string
-  toggle: () => boolean
+  toggle: (ctx: Ctx) => boolean
   markType: (ctx: Ctx) => MarkType
 }): ToolbarButtonItem {
   return {
@@ -206,10 +213,10 @@ function markButton(options: {
     label: options.label,
     glyph: options.glyph,
     shortcut: options.shortcut,
-    run: () => {
-      options.toggle()
+    run: (context) => {
+      options.toggle(context.ctx)
     },
-    isActive: (context) => isMarkSelectedCommand.run(options.markType(context.ctx)),
+    isActive: (context) => callIn(context.ctx, isMarkSelectedCommand, options.markType(context.ctx)),
   }
 }
 
@@ -218,7 +225,7 @@ function nodeButton(options: {
   label: string
   glyph: string
   shortcut?: string
-  run: () => void
+  run: (ctx: Ctx) => void
   nodeType: (ctx: Ctx) => NodeType
 }): ToolbarButtonItem {
   return {
@@ -227,10 +234,10 @@ function nodeButton(options: {
     label: options.label,
     glyph: options.glyph,
     shortcut: options.shortcut,
-    run: () => {
-      options.run()
+    run: (context) => {
+      options.run(context.ctx)
     },
-    isActive: (context) => isNodeSelectedCommand.run(options.nodeType(context.ctx)),
+    isActive: (context) => callIn(context.ctx, isNodeSelectedCommand, options.nodeType(context.ctx)),
   }
 }
 
@@ -323,8 +330,8 @@ function allToolbarItems(): ToolbarItem[] {
       label: "Paragraph style",
       options: HEADING_OPTIONS,
       getValue: getHeadingValue,
-      setValue: (_context, value) => {
-        wrapInHeadingCommand.run(Number(value))
+      setValue: (context, value) => {
+        callIn(context.ctx, wrapInHeadingCommand, Number(value))
       },
       // Unit 38A (Q-A 31.3): one square button that shows the level.
       menuButton: { label: "Text style", text: headingButtonText },
@@ -334,7 +341,7 @@ function allToolbarItems(): ToolbarItem[] {
       label: "Bold",
       glyph: "B",
       shortcut: "Mod-b",
-      toggle: () => toggleStrongCommand.run(),
+      toggle: (ctx) => callIn(ctx, toggleStrongCommand),
       markType: (ctx) => strongSchema.type(ctx),
     }),
     markButton({
@@ -342,7 +349,7 @@ function allToolbarItems(): ToolbarItem[] {
       label: "Italic",
       glyph: "I",
       shortcut: "Mod-i",
-      toggle: () => toggleEmphasisCommand.run(),
+      toggle: (ctx) => callIn(ctx, toggleEmphasisCommand),
       markType: (ctx) => emphasisSchema.type(ctx),
     }),
     markButton({
@@ -350,7 +357,7 @@ function allToolbarItems(): ToolbarItem[] {
       label: "Strikethrough",
       glyph: "S",
       shortcut: "Mod-Alt-x",
-      toggle: () => toggleStrikethroughCommand.run(),
+      toggle: (ctx) => callIn(ctx, toggleStrikethroughCommand),
       markType: (ctx) => strikethroughSchema.type(ctx),
     }),
     markButton({
@@ -358,7 +365,7 @@ function allToolbarItems(): ToolbarItem[] {
       label: "Inline code",
       glyph: "<>",
       shortcut: "Mod-e",
-      toggle: () => toggleInlineCodeCommand.run(),
+      toggle: (ctx) => callIn(ctx, toggleInlineCodeCommand),
       markType: (ctx) => inlineCodeSchema.type(ctx),
     }),
     markButton({
@@ -366,7 +373,7 @@ function allToolbarItems(): ToolbarItem[] {
       label: "Highlight",
       glyph: "\u2591",
       shortcut: TOGGLE_HIGHLIGHT_SHORTCUT,
-      toggle: () => toggleHighlightCommand.run(),
+      toggle: (ctx) => callIn(ctx, toggleHighlightCommand),
       markType: (ctx) => highlightSchema.type(ctx),
     }),
     // Unit 37B: the size box. It shows the size of the selection, or the
@@ -408,14 +415,14 @@ function allToolbarItems(): ToolbarItem[] {
       glyph: "\u{1F517}",
       shortcut: TOGGLE_LINK_SHORTCUT,
       run: (context) => toggleOrInsertLink(context.ctx),
-      isActive: (context) => isMarkSelectedCommand.run(linkSchema.type(context.ctx)),
+      isActive: (context) => callIn(context.ctx, isMarkSelectedCommand, linkSchema.type(context.ctx)),
     },
     nodeButton({
       id: "bullet-list",
       label: "Bullet list",
       glyph: "\u2022",
       shortcut: "Mod-Alt-8",
-      run: () => wrapInBulletListCommand.run(),
+      run: (ctx) => callIn(ctx, wrapInBulletListCommand),
       nodeType: (ctx) => bulletListSchema.type(ctx),
     }),
     nodeButton({
@@ -423,7 +430,7 @@ function allToolbarItems(): ToolbarItem[] {
       label: "Ordered list",
       glyph: "1.",
       shortcut: "Mod-Alt-7",
-      run: () => wrapInOrderedListCommand.run(),
+      run: (ctx) => callIn(ctx, wrapInOrderedListCommand),
       nodeType: (ctx) => orderedListSchema.type(ctx),
     }),
     {
@@ -432,8 +439,8 @@ function allToolbarItems(): ToolbarItem[] {
       label: "Task list",
       glyph: "\u2611",
       shortcut: TOGGLE_TASK_LIST_SHORTCUT,
-      run: () => {
-        toggleTaskListCommand.run()
+      run: (context) => {
+        callIn(context.ctx, toggleTaskListCommand)
       },
     },
     nodeButton({
@@ -441,7 +448,7 @@ function allToolbarItems(): ToolbarItem[] {
       label: "Blockquote",
       glyph: "\u275D",
       shortcut: "Mod-Shift-b",
-      run: () => wrapInBlockquoteCommand.run(),
+      run: (ctx) => callIn(ctx, wrapInBlockquoteCommand),
       nodeType: (ctx) => blockquoteSchema.type(ctx),
     }),
     nodeButton({
@@ -449,7 +456,7 @@ function allToolbarItems(): ToolbarItem[] {
       label: "Fenced code block",
       glyph: "{ }",
       shortcut: "Mod-Alt-c",
-      run: () => createCodeBlockCommand.run(""),
+      run: (ctx) => callIn(ctx, createCodeBlockCommand, ""),
       nodeType: (ctx) => codeBlockSchema.type(ctx),
     }),
     nodeButton({
@@ -457,7 +464,7 @@ function allToolbarItems(): ToolbarItem[] {
       label: "Table",
       glyph: "\u2637",
       shortcut: INSERT_TABLE_SHORTCUT,
-      run: () => insertTableCommand.run({}),
+      run: (ctx) => callIn(ctx, insertTableCommand, {}),
       nodeType: (ctx) => tableSchema.type(ctx),
     }),
     {
@@ -466,8 +473,8 @@ function allToolbarItems(): ToolbarItem[] {
       label: "Horizontal rule",
       glyph: "\u2015",
       shortcut: INSERT_HR_SHORTCUT,
-      run: () => {
-        insertHrCommand.run()
+      run: (context) => {
+        callIn(context.ctx, insertHrCommand)
       },
     },
     {

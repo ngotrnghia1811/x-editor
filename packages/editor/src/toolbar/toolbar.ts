@@ -2,7 +2,14 @@ import { editorViewCtx } from "@milkdown/kit/core"
 import { handleRovingKeydown } from "./roving-keys"
 import type { ToolbarButtonItem, ToolbarContext, ToolbarDropdownItem } from "./toolbar-items"
 import { buildToolbarItems } from "./toolbar-items"
-import { EXPORT_ENTRY_ID, IMPORT_ENTRY_ID, VIEW_SWITCH_ENTRY_ID, barSlots } from "./toolbar-layout"
+import {
+  EXPORT_ENTRY_ID,
+  IMPORT_ENTRY_ID,
+  SPLIT_LAYOUT_ENTRY_ID,
+  VIEW_SWITCH_ENTRY_ID,
+  barSlots,
+  trailingSwitchStart,
+} from "./toolbar-layout"
 import type { ToolbarPrefs } from "./toolbar-prefs"
 
 // A native `<button>` keeps DOM focus after it fires its event. Without this,
@@ -22,7 +29,8 @@ export interface Toolbar {
   // controls hold the Export and Import buttons (`data-toolbar-id`), and the
   // view switch is the radio group of `view-mode/view-mode.ts`. The bar
   // places them by the saved order like every other button.
-  adopt: (parts: { fileControls: HTMLElement; viewSwitch: HTMLElement }) => void
+  // Unit 38C: the split layout button is a third adopted control.
+  adopt: (parts: { fileControls: HTMLElement; viewSwitch: HTMLElement; splitLayout?: HTMLElement }) => void
   destroy: () => void
 }
 
@@ -225,9 +233,14 @@ export function createToolbar(context: ToolbarContext, options: ToolbarOptions):
     }
     if (fileControls && !nodes.includes(fileControls)) nodes.push(fileControls)
     root.replaceChildren(...nodes, ...rest)
-    // The view switch sits at the right edge only while it is the last button.
-    const viewSwitch = elements.get(VIEW_SWITCH_ENTRY_ID)
-    if (viewSwitch) viewSwitch.dataset.barEnd = String(last === VIEW_SWITCH_ENTRY_ID)
+    // The run of switch buttons (the split layout button and the view
+    // switch) sits at the right edge only while it ends the row. Its first
+    // button takes the auto margin.
+    const runStart = last === null ? null : trailingSwitchStart(order, hidden)
+    for (const id of [SPLIT_LAYOUT_ENTRY_ID, VIEW_SWITCH_ENTRY_ID]) {
+      const element = elements.get(id)
+      if (element) element.dataset.barEnd = String(id === runStart)
+    }
     roving.resync()
   }
 
@@ -252,6 +265,7 @@ export function createToolbar(context: ToolbarContext, options: ToolbarOptions):
         if (element) elements.set(id, element)
       }
       elements.set(VIEW_SWITCH_ENTRY_ID, parts.viewSwitch)
+      if (parts.splitLayout) elements.set(SPLIT_LAYOUT_ENTRY_ID, parts.splitLayout)
       applyLayout()
     },
     destroy() {

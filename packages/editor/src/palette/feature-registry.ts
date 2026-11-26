@@ -144,6 +144,13 @@ export const FEATURES: readonly FeatureEntry[] = [
   { feature: "Toolbar: the view switch, Side by side", reach: { command: "app:view-side-by-side" } },
   { feature: "Toolbar: the view switch, Web (the document as a web page)", reach: { command: "app:view-web" } },
   { feature: "The key for the next view mode", reach: { command: "app:view-next" } },
+  // Split view (Unit 38C).
+  { feature: "Toolbar: the split view button, Single pane", reach: { command: "app:split-single" } },
+  { feature: "Toolbar: the split view button, two panes side by side (1x2)", reach: { command: "app:split-1x2" } },
+  { feature: "Toolbar: the split view button, two panes top and bottom (2x1)", reach: { command: "app:split-2x1" } },
+  { feature: "Toolbar: the split view button, four panes (2x2)", reach: { command: "app:split-2x2" } },
+  { feature: "The key for the next split layout", reach: { command: "app:split-next" } },
+  { feature: "Split view: move the focus to the next pane", reach: { command: "app:pane-next" } },
   { feature: "Markdown source: the Copy button", reach: { command: "source:copy" } },
   // Folds and the toggle block (Unit 28C).
   { feature: "Editor: the fold arrow of a heading or of a list item with sub-items, and its key", reach: { command: "fold:toggle-at-cursor" } },

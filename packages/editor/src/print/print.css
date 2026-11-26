@@ -18,7 +18,9 @@
      the colored backgrounds print with the shades of a light theme
      (`markdown/colors.css`), which read on white.
    - In Source mode and in Side by side, the rich document prints, not the
-     Markdown source. */
+     Markdown source.
+   - Unit 38C: a split view prints the active pane only (`split/split.css`
+     hides the other panes and the lines between them in print). */
 
 .x-print-title {
   display: none;
@@ -47,6 +49,8 @@
   body,
   #app-root,
   #main-root,
+  #split-root,
+  .x-pane,
   #document-row,
   #editor-column {
     display: block !important;
@@ -67,7 +71,7 @@
   body > :not(#app-root),
   #sidebar-root,
   .x-sidebar-resizer,
-  #main-root > :not(#document-row),
+  #main-root > :not(#split-root),
   #source-root,
   #title-root,
   .x-backlinks,

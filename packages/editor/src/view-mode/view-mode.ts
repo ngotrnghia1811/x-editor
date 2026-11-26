@@ -41,6 +41,17 @@ function readStored(): ViewMode {
   }
 }
 
+// The key of the machine. Pane 0 of the split view keeps it current, so the
+// Single layout shows the mode of pane 0 as before.
+export function writeStoredViewMode(mode: ViewMode): void {
+  writeStored(mode)
+}
+
+// The mode that the machine keeps for the Single layout.
+export function readStoredViewMode(): ViewMode {
+  return readStored()
+}
+
 function writeStored(mode: ViewMode): void {
   try {
     window.localStorage.setItem(VIEW_MODE_STORAGE_KEY, mode)
@@ -51,11 +62,20 @@ function writeStored(mode: ViewMode): void {
   }
 }
 
+// Unit 38C: each pane of the split view has its own controller. Pane 0 and
+// the Single layout use the stored mode of the machine, as before. A pane
+// that starts with an `initial` mode reports each change to `persist`, and
+// does not write the key of the machine (`persist` decides).
+export interface ViewModeOptions {
+  initial?: ViewMode
+  persist?: (mode: ViewMode) => void
+}
+
 // `root` gets `data-view-mode`, which `view-mode.css` reads.
-export function createViewMode(root: HTMLElement): ViewModeController {
+export function createViewMode(root: HTMLElement, options: ViewModeOptions = {}): ViewModeController {
   const listeners = new Set<(mode: ViewMode, how: { focus: boolean }) => void>()
   const beforeListeners = new Set<(from: ViewMode, to: ViewMode) => void>()
-  let mode = readStored()
+  let mode = options.initial ?? readStored()
 
   // A radio group: one Tab stop, the arrow keys move and choose, the same
   // keys as the toolbar (`toolbar/roving-keys.ts`). WHY radios and not
@@ -109,7 +129,8 @@ export function createViewMode(root: HTMLElement): ViewModeController {
     }
     for (const listener of beforeListeners) listener(mode, next)
     mode = next
-    writeStored(mode)
+    if (options.persist) options.persist(mode)
+    else writeStored(mode)
     paint()
     for (const listener of listeners) listener(mode, { focus })
   }

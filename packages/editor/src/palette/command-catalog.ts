@@ -1,5 +1,6 @@
 import {
   APPLY_LAST_COLOR_SHORTCUT,
+  CYCLE_SPLIT_LAYOUT_SHORTCUT,
   CYCLE_VIEW_MODE_SHORTCUT,
   EXPORT_MARKDOWN_SHORTCUT,
   FOLD_TOGGLE_SHORTCUT,
@@ -79,6 +80,15 @@ export const APP_COMMANDS = {
   // Unit 37A: the fourth mode shows the post as a web page (read only).
   "app:view-web": { label: "View: Web" },
   "app:view-next": { label: "View: Next mode", shortcut: CYCLE_VIEW_MODE_SHORTCUT },
+  // Unit 38C: the split view. Each pane holds its own document and its own
+  // view mode. The command of the layout that shows now stays out of the
+  // list. "Next pane" moves the focus in a split layout only.
+  "app:split-single": { label: "View: Single pane" },
+  "app:split-1x2": { label: "View: Two panes side by side (1x2)" },
+  "app:split-2x1": { label: "View: Two panes top and bottom (2x1)" },
+  "app:split-2x2": { label: "View: Four panes (2x2)" },
+  "app:split-next": { label: "View: Next split layout", shortcut: CYCLE_SPLIT_LAYOUT_SHORTCUT },
+  "app:pane-next": { label: "View: Go to the next pane" },
   // Unit 28C: the Page setup of this machine (and its indent guides) back to
   // the defaults, the same as "Reset all" in Settings.
   "app:reset-page-setup": { label: "Reset page setup" },

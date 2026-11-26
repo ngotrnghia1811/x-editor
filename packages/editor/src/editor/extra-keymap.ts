@@ -40,7 +40,8 @@ export const extraShortcutsKeymap = $useKeymap("xEditorExtraKeymap", {
   },
   InsertTable: {
     shortcuts: INSERT_TABLE_SHORTCUT,
-    command: () => () => insertTableCommand.run({}),
+    // Unit 38C: `run` would reach the editor that Milkdown created last.
+    command: (ctx) => () => ctx.get(commandsCtx).call(insertTableCommand.key, {}),
   },
   // Unit 28A: Backspace at the start of a quote line lifts the line out of
   // the quote (`./quote-backspace.ts`). WHY priority 60: the Backspace of

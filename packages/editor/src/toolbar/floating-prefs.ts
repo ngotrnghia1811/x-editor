@@ -1,12 +1,14 @@
 // Unit 38A: the saved state of the floating toolbar, and the maths of its
 // place. The code has no DOM, so `tests/floating-prefs.test.ts` runs it under
 // plain Node. The model is the floating toolbar of x-pdf.
-import { DEFAULT_ORDER, VIEW_SWITCH_ENTRY_ID, isBarId } from "./toolbar-layout"
+import { DEFAULT_ORDER, SPLIT_LAYOUT_ENTRY_ID, VIEW_SWITCH_ENTRY_ID, isBarId } from "./toolbar-layout"
 
-// The floating toolbar holds each button of the bar except the view switch.
-// WHY: the switch is one element for the whole page, so it cannot stand in two
-// places.
-export const FLOATING_IDS: readonly string[] = DEFAULT_ORDER.filter((id) => id !== VIEW_SWITCH_ENTRY_ID)
+// The floating toolbar holds each button of the bar except the view switch
+// and the split layout button. WHY: both are page controls that sit at the
+// right end of the bar (unit 38C: the view switch of a pane, and the layout of
+// all panes), so they do not stand in the bubble of a selection.
+const NOT_FLOATING: readonly string[] = [VIEW_SWITCH_ENTRY_ID, SPLIT_LAYOUT_ENTRY_ID]
+export const FLOATING_IDS: readonly string[] = DEFAULT_ORDER.filter((id) => !NOT_FLOATING.includes(id))
 
 // The buttons that show on the floating toolbar when the user turns it on.
 export const DEFAULT_FLOATING_BUTTONS: readonly string[] = ["bold", "italic", "highlight", "color", "size", "link", "heading"]
@@ -44,7 +46,7 @@ export function defaultFloatingPrefs(): FloatingPrefs {
 }
 
 function isFloatingId(value: unknown): value is string {
-  return isBarId(value) && value !== VIEW_SWITCH_ENTRY_ID
+  return isBarId(value) && !NOT_FLOATING.includes(value)
 }
 
 function ids(raw: unknown): string[] {

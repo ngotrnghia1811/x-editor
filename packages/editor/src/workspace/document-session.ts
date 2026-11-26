@@ -12,7 +12,6 @@ import { isForeignDocChange } from "../collab/foreign-change"
 import { writeFrontmatterExtrasToMeta } from "../collab/frontmatter-sync"
 import { bindThemeMeta, getMetaMap, readThemeFromMeta } from "../collab/theme-sync"
 import { disconnectCollab, setupCollab } from "../collab/setup-collab"
-import { setYjsUndoRedoBridge } from "../collab/yjs-undo-bridge"
 import { deriveTitleFromDoc, UNTITLED } from "../documents/derive-title"
 import type { FileInsertion } from "../files/drive-links"
 import type { DocumentIndexClient } from "../documents/document-index"
@@ -132,6 +131,22 @@ export interface DocumentSessionOptions {
   onContentChange?: () => void
   // Unit 28A, O3: the tag index of the page (`tags/tag-plugin.ts`).
   tags?: TagHost
+  // Unit 38C: the small button that picks the split layout. `main.ts` makes
+  // one for each pane. The toolbar of the session shows it before the view
+  // switch. A page with no split view leaves it out.
+  splitLayout?: HTMLElement
+  // Unit 38C: a lease on the sync client of this room. Two panes can open
+  // the same document. The room pool (`workspace/room-pool.ts`) gives both
+  // the same client, so the document has one Y.Doc, one WebSocket, and one
+  // IndexedDB copy. The session does not destroy a leased client. It gives
+  // the lease back, and the pool destroys the client after the last lease.
+  // No lease: the session makes and destroys its own client, as before.
+  acquireClient?: (room: string) => Promise<{ client: SyncClient; release(): Promise<void> }>
+  // Unit 38C: the session stops its pending title and `updatedAt` stamp in
+  // `destroy()`. When another pane still edits the same room, the stamp
+  // must stay. The session calls this when it cancelled a pending stamp.
+  // `main.ts` asks the other pane of the room to schedule it again.
+  handOffBodyChange?: () => void
 }
 
 export interface DocumentSession {
@@ -207,6 +222,10 @@ export interface DocumentSession {
   // document text, the same command as the palette. In a code block or in
   // the Markdown source, the clipboard text goes in at the caret.
   pastePlainTextAtFocus(): void
+  // Unit 38C: schedules the title and `updatedAt` stamp of this room again.
+  // `main.ts` calls it on the pane that stays when another pane of the same
+  // room closed with a stamp still pending.
+  noteBodyChanged(): void
   destroy(): Promise<void>
 }
 
@@ -258,16 +277,19 @@ export async function openDocumentSession(options: DocumentSessionOptions): Prom
   // Unit 24B: the unload journal keeps typed text that is less than one
   // IndexedDB commit old when the page reloads or closes
   // (`@x-editor/sync`, `unload-journal.ts`).
-  const syncClient = createSyncClient({ room: options.room, unloadJournal: true })
+  // Unit 38C: with a lease, the room pool owns the client and the session
+  // only gives the lease back.
+  const lease = options.acquireClient ? await options.acquireClient(options.room) : null
+  const syncClient = lease ? lease.client : createSyncClient({ room: options.room, unloadJournal: true })
   try {
-    return await buildSession(options, syncClient)
+    return await buildSession(options, syncClient, lease)
   } catch (error) {
     // Round 18 (audit Major 4): a session that fails half-way must not
     // leave its sync client behind. A live client keeps its WebSocket and
     // its awareness state, so every other machine keeps showing this user
     // as a peer in a document that never opened. `main.ts` shows the
     // original error to the user, so this only logs a second failure.
-    await syncClient.destroy().catch((destroyError: unknown) => {
+    await (lease ? lease.release() : syncClient.destroy()).catch((destroyError: unknown) => {
       console.error(
         `[x-editor] failed to release the sync client of a session that did not open: ${describeError(destroyError)}`
       )
@@ -276,7 +298,11 @@ export async function openDocumentSession(options: DocumentSessionOptions): Prom
   }
 }
 
-async function buildSession(options: DocumentSessionOptions, syncClient: SyncClient): Promise<DocumentSession> {
+async function buildSession(
+  options: DocumentSessionOptions,
+  syncClient: SyncClient,
+  lease: { release(): Promise<void> } | null
+): Promise<DocumentSession> {
   const { room, toolbarRoot, editorRoot, documentIndex } = options
 
   // Offline-first is a hard requirement: wait for the local IndexedDB copy
@@ -339,7 +365,9 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
       blockHandleOffset({ numbersOn: options.lineNumbers.isOn(), margin: options.leftMargin.get(), labelWidth: gutterForHandle?.labelWidth() ?? 0 }),
   })
   await crepe.create()
-  await setupCollab(crepe, syncClient)
+  // Unit 38C: the disposer takes this view out of the undo list. Two panes
+  // can run at once, so a keydown asks the list for the view that has focus.
+  const disposeCollab = await setupCollab(crepe, syncClient)
   // Unit 30B: the editor shows the stored document now (IndexedDB synced
   // above, and the binding renders it at once), so a fold store from Unit
   // 28C moves to the new format with this document (`FOLD_LOADED_META`).
@@ -427,7 +455,11 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
   // Unit 28B: the switch of the view modes. It is one element for the page,
   // so each session moves it into its own toolbar. Unit 38A: the bar places
   // the Export and Import buttons and the switch by the saved order.
-  toolbar.adopt({ fileControls: fileTransferControls.element, viewSwitch: options.viewMode.switchElement })
+  toolbar.adopt({
+    fileControls: fileTransferControls.element,
+    viewSwitch: options.viewMode.switchElement,
+    ...(options.splitLayout ? { splitLayout: options.splitLayout } : {}),
+  })
 
   // `toolbar.refresh()` otherwise only runs from `crepe.on("updated" |
   // "selectionUpdated")` below, both of which fire for a ProseMirror
@@ -935,6 +967,10 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
       return [...commandsFromToolbarItems(buildToolbarItems(), toolbarContext, () => toolbar.refresh()), ...sessionCommands, ...colorRows, ...sizeRows, ...headings]
     },
 
+    noteBodyChanged(): void {
+      onBodyChanged()
+    },
+
     async destroy(): Promise<void> {
       if (destroyed) return
       destroyed = true
@@ -950,7 +986,10 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
       unsubscribeViewMode()
       unsubscribeViewModeBefore()
       switchPosition.destroy()
-      documentIndex.cancelBodyChange(room)
+      // Unit 38C: the pending stamp can belong to another pane of this room.
+      // Give the stamp to that pane, or the last edit never reaches
+      // `updatedAt`.
+      if (documentIndex.cancelBodyChange(room)) options.handOffBodyChange?.()
       window.removeEventListener("keydown", onPastePlainKeydown)
       disconnectCopyButtonWatcher()
       fileTransferControls.destroy()
@@ -976,12 +1015,11 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
       toolbar.destroy()
       toolbar.element.remove()
 
-      // Re-point the undo bridge before the Milkdown editor's own destroy
-      // runs, so a keydown already in flight can never call `yUndo`/`yRedo`
-      // against a view mid-teardown. `setup-collab.ts` points it at the
-      // next session's view the moment that session's own `setupCollab`
-      // call runs.
-      setYjsUndoRedoBridge(null)
+      // Take this view out of the undo list before the Milkdown editor's own
+      // destroy runs, so a keydown already in flight can never call
+      // `yUndo`/`yRedo` against a view mid-teardown. The other panes keep
+      // their entries (Unit 38C).
+      disposeCollab()
 
       // Disconnect `CollabService` before `crepe.destroy()` below, not
       // after. `crepe.destroy()` is `async`, the `WebsocketProvider` is
@@ -1004,7 +1042,9 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
       // this sequence. Its WHY comment explains what matters there: the
       // provider must be destroyed, or every remote peer keeps a ghost
       // cursor. The order of steps 2 to 5 does not change that result.
-      await syncClient.destroy()
+      // Unit 38C: a leased client goes back to the room pool. The pool
+      // destroys it after the last pane of the room let go.
+      await (lease ? lease.release() : syncClient.destroy())
     },
   }
 }

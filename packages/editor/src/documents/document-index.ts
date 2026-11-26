@@ -430,7 +430,10 @@ export interface BodyChangeScheduler {
   // on every keystroke, because reading `view.state.doc` is cheap but
   // still real work the caller should not repeat on every character typed.
   schedule(id: string, deriveTitle: () => string): void
-  cancel(id: string): void
+  // Unit 38C: true when a timer was pending. A pane that closes while
+  // another pane edits the same room hands the stamp over (see
+  // `DocumentSessionOptions.handOffBodyChange`).
+  cancel(id: string): boolean
 }
 
 export function createBodyChangeScheduler(documents: DocumentsMap): BodyChangeScheduler {
@@ -447,11 +450,12 @@ export function createBodyChangeScheduler(documents: DocumentsMap): BodyChangeSc
       }, BODY_CHANGE_DEBOUNCE_MS)
       timers.set(id, timer)
     },
-    cancel(id): void {
+    cancel(id): boolean {
       const existing = timers.get(id)
-      if (!existing) return
+      if (!existing) return false
       clearTimeout(existing)
       timers.delete(id)
+      return true
     },
   }
 }
@@ -512,7 +516,7 @@ export interface DocumentIndexClient {
   resolveDocumentId(id: string): string | null
   documentAliases(id: string): string[]
   scheduleBodyChange(id: string, deriveTitle: () => string): void
-  cancelBodyChange(id: string): void
+  cancelBodyChange(id: string): boolean
   destroy(): Promise<void>
 }
 
@@ -731,8 +735,8 @@ export function createDocumentIndexClient(): DocumentIndexClient {
       scheduler.schedule(id, deriveTitle)
     },
 
-    cancelBodyChange(id): void {
-      scheduler.cancel(id)
+    cancelBodyChange(id): boolean {
+      return scheduler.cancel(id)
     },
 
     // Section 2.4: "Keep the index connection ALIVE across a switch. Do

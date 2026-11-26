@@ -34,6 +34,7 @@ import "./title/title-field.css"
 import "./view-mode/view-mode.css"
 import "./web-view/web-page.css"
 import "./web-view/web-view.css"
+import "./split/split.css"
 import "./theme-picker/theme-picker.css"
 import "./line-numbers/line-numbers.css"
 import "./trash/trash.css"
@@ -70,6 +71,7 @@ import {
   QUICK_OPEN_SHORTCUT,
   TOGGLE_FOCUS_MODE_SHORTCUT,
   CYCLE_VIEW_MODE_SHORTCUT,
+  CYCLE_SPLIT_LAYOUT_SHORTCUT,
 } from "./editor/shortcuts"
 import type { ImportedDocumentSeed } from "./file-transfer/file-transfer-controls"
 import { getHostOpenFileBridge, readHostOpenFileMessage, type HostOpenFileMessage } from "./file-transfer/host-open-file-bridge"
@@ -82,8 +84,8 @@ import { createOpenedState, openedIdOfRoom, openedRoomName } from "./opened/open
 import { createOpenedWriter } from "./opened/opened-writer"
 import { watchCodeMirrorMeasure } from "./code-block/code-mirror-remeasure"
 import { getHostPrintBridge } from "./print/host-print-bridge"
-import { createPrintDocument } from "./print/print-document"
-import { createWebView } from "./web-view/web-view"
+import { createPrintDocument, type PrintDocument } from "./print/print-document"
+import { createWebView, type WebView } from "./web-view/web-view"
 import { getHostSpellingBridge, readContextMenuCommand } from "./spelling/host-spelling-bridge"
 import { createSpellingSection, createSpellingSetting, type SpellingSetting } from "./settings/spelling-section"
 import { createFilesIndexClient } from "./files/files-index"
@@ -94,7 +96,7 @@ import { createHistoryPanel } from "./history/history-panel"
 import { createLeftMarginSetting } from "./line-numbers/left-margin"
 import { createLineNumbersToggle } from "./line-numbers/line-numbers"
 import { createBacklinkIndex, documentBacklinksOf, linkedFromRows } from "./links/backlink-index"
-import { createBacklinksPanel } from "./links/backlinks-panel"
+import { createBacklinksPanel, type BacklinksPanel } from "./links/backlinks-panel"
 import { createTagIndex, documentTagsOf, matchingTags, taggedDocumentRows } from "./tags/tag-index"
 import { MISSING_DOCUMENT_MESSAGE } from "./links/document-link"
 import type { DocumentLinkHost } from "./links/document-links-plugin"
@@ -149,13 +151,13 @@ import { createToolbarPrefs } from "./toolbar/toolbar-prefs"
 import { createSidebar } from "./sidebar/sidebar"
 import { currentTarget, groupDeletedNotice, groupDeleteMessage, groupDeleteTitle, sameTarget, TEMPLATES_SECTION_NAME, UNGROUPED_SECTION_NAME, type MoveTarget } from "./sidebar/sidebar-sections"
 import { createSidebarResizer } from "./sidebar/sidebar-resizer"
-import { createViewMode } from "./view-mode/view-mode"
-import { sideBySideLayout, VIEW_MODE_LABELS } from "./view-mode/view-mode-logic"
+import { createViewMode, readStoredViewMode, writeStoredViewMode, type ViewModeController } from "./view-mode/view-mode"
+import { sideBySideLayout, VIEW_MODE_LABELS, type ViewMode } from "./view-mode/view-mode-logic"
 import { createThemePicker } from "./theme-picker/theme-picker"
 import { createThemeDisplay } from "./theme-picker/theme-picker-logic"
 import { applyThemeToDocument, type ThemeName } from "./themes"
 import { buildToolbarItems } from "./toolbar/toolbar-items"
-import { createTitleField } from "./title/title-field"
+import { createTitleField, type TitleField } from "./title/title-field"
 import { createTrashPanel } from "./trash/trash-panel"
 import { windowTitleFor } from "./title/title-field-logic"
 import { createUndoToast } from "./undo-toast/undo-toast"
@@ -174,8 +176,57 @@ import { captureRoomState, SEED_HUB_WAIT_MS, seedRoomState, sendRoomState } from
 import { createUnsentRoomList, nudgeUpdatedAt, UNSENT_ROOM_RETRY_MS } from "./workspace/unsent-rooms"
 import { openDocumentSession, type DocumentSession } from "./workspace/document-session"
 import { createSwitchQueue } from "./workspace/switch-queue"
+import { createOpenRooms } from "./workspace/open-rooms"
+import { createRoomPool } from "./workspace/room-pool"
+import { createChoiceMenu } from "./toolbar/choice-menu"
+import { createGatedOutline, createGatedThemeDisplay, type GatedOutline, type GatedThemeDisplay } from "./split/pane-gates"
+import { createSplitLayoutButton, type SplitLayoutButton } from "./split/split-layout-button"
+import {
+  dropMissingRooms,
+  displayLayout,
+  emptyPane,
+  isNarrow,
+  nextActivePane,
+  nextLayout,
+  paneCount,
+  panesOfRoom,
+  resizePanes,
+  SPLIT_LAYOUT_LABELS,
+  visiblePanes,
+  type SplitLayout,
+  type SplitState,
+} from "./split/split-logic"
+import { readSplitState, writeSplitState } from "./split/split-prefs"
+import { createSplitView, type PaneView, type SplitView } from "./split/split-view"
 
 type InitialContent = { markdown: string; theme: ThemeName; frontmatterExtras?: FrontmatterExtras }
+
+// Unit 38C: one pane of the split view. A pane holds its own document session,
+// its own view mode, title field, Web view, "Linked from" panel, and print
+// heading. Only the page-wide parts (the sidebar, the outline, the theme of
+// the page, the one toolbar row) are shared, through the two gates.
+interface Pane {
+  // A stable number for the room claims of this pane. It never changes.
+  readonly id: number
+  readonly view: PaneView
+  readonly viewMode: ViewModeController
+  readonly webView: WebView
+  readonly titleField: TitleField
+  readonly backlinksPanel: BacklinksPanel
+  readonly print: PrintDocument
+  readonly layoutButton: SplitLayoutButton
+  readonly themeGate: GatedThemeDisplay
+  readonly outlineGate: GatedOutline
+  // The room that the pane shows, or null for an empty pane.
+  room: string | null
+  session: DocumentSession | null
+  // The timer of the delayed file write of a pane that is not active.
+  backgroundWrite: ReturnType<typeof setTimeout> | null
+}
+
+// How long a pane that is not active waits before its text goes to the file
+// (the same wait as the active pane, `folder-writer.ts`).
+const BACKGROUND_WRITE_MS = 2000
 
 // Unit 28A, O3: the sign that lists the tags in the palette.
 const TAG_PREFIX = "#"
@@ -205,13 +256,11 @@ async function main(): Promise<void> {
   const sidebarRoot = requireElement("sidebar-root")
   const mainRoot = requireElement("main-root")
   const toolbarRoot = requireElement("toolbar-root")
-  const titleRoot = requireElement("title-root")
-  const editorRoot = requireElement("editor-root")
-  const documentRow = requireElement("document-row")
-  const sourceRoot = requireElement("source-root")
+  // Unit 38C: the panes of the split view sit in `#split-root`. A pane holds
+  // the document row, the title field, and the editor of one document.
+  const splitRoot = requireElement("split-root")
   const diagnosticsRoot = requireElement("diagnostics-root")
   const filesRoot = requireElement("files-root")
-  const editorColumn = requireElement("editor-column")
 
   // Audit Major 4 (round 18): the one visible place for a failed open,
   // switch, or delete. It sits before `#toolbar-root`, outside every
@@ -229,11 +278,55 @@ async function main(): Promise<void> {
   const filesIndex = createFilesIndexClient()
   await Promise.all([documentIndex.whenReady(), filesIndex.whenReady()])
 
+  // Unit 38C: `currentSession` is the session of the ACTIVE pane. WHY a
+  // variable and not a call: about 60 places below mean "the open
+  // document" (the palette, Export, Find, the status line, the history).
+  // With a split view they all act on the active pane, and
+  // `syncCurrentSession()` keeps this variable equal to it.
   let currentSession: DocumentSession | null = null
   // Unit 24C, S1: the rooms that a session owns now: the open one, one
   // that opens, and one that closes. The replication queue never starts a
   // job for them, so no second connection opens for the open room.
-  const sessionRooms = new Set<string>()
+  // Unit 38C: each pane claims its own rooms, so two panes of one room keep
+  // the room open until both leave it (`workspace/open-rooms.ts`).
+  const openRooms = createOpenRooms()
+  // Unit 38C: one sync client for each room that a pane shows, shared by the
+  // panes of that room (`workspace/room-pool.ts`). WHY: two clients on one
+  // room would hold two copies of the text that the hub then merges, and a
+  // second IndexedDB connection for the same room. One client means one
+  // `Y.Doc`, so both panes edit the same text.
+  const roomPool = createRoomPool(
+    (room) => createSyncClient({ room, unloadJournal: true }),
+    (error) => console.error(`[x-editor] a room client did not close: ${describeError(error)}`),
+  )
+  // Unit 38C: the panes in slot order, the active one, and the layout of this
+  // device (`split/split-logic.ts`). One pane is the Single layout of before.
+  const panes: Pane[] = []
+  let activeIndex = 0
+  let splitLayout: SplitLayout = "single"
+  let splitSizes = { col: 0.5, row: 0.5 }
+  function activePane(): Pane | null {
+    return panes[activeIndex] ?? null
+  }
+  function isActivePane(pane: Pane): boolean {
+    return panes[activeIndex] === pane
+  }
+  // WHY a function: a session starts, ends, or moves to another pane at many
+  // places. Each of them calls this, so `currentSession` never lags.
+  function syncCurrentSession(): void {
+    currentSession = activePane()?.session ?? null
+  }
+  // The live session of a room in any pane. The active pane comes first.
+  function sessionOfRoom(room: string): DocumentSession | null {
+    const active = activePane()
+    if (active?.session?.room === room) return active.session
+    return panes.find((pane) => pane.session?.room === room)?.session ?? null
+  }
+  // A live session for a job that needs any editor (the conversion of a
+  // closed document to Markdown).
+  function anySession(): DocumentSession | null {
+    return currentSession ?? panes.find((pane) => pane.session !== null)?.session ?? null
+  }
 
   // Unit 24C, O1: the plain text of each closed document, for the full-text
   // search of quick open. The replication queue fills it, one document at a
@@ -322,7 +415,7 @@ async function main(): Promise<void> {
     // Unit 35B: a document that keeps a link to a file on this Mac needs its
     // text too, for the file.
     if (!folderWriter && openedState?.isLinked(id) !== true) return undefined
-    const session = currentSession
+    const session = anySession()
     if (!session) {
       folderUnconverted.add(id)
       return undefined
@@ -339,7 +432,7 @@ async function main(): Promise<void> {
   const replication = createReplicationQueue({
     listDocuments: () => documentIndex.list(),
     hasDocument: (id) => documentIndex.documents.has(id),
-    isOpen: (id) => sessionRooms.has(id),
+    isOpen: (id) => openRooms.has(id),
     replicate: async (id, signal) => {
       const hubUrl = indexConnection.getState() === "synced" ? documentIndex.syncClient.getHubUrl() : null
       // Unit 27C: one read of the `Y.Doc` gives the text and its links.
@@ -365,7 +458,7 @@ async function main(): Promise<void> {
       backlinks.setSource(id, documentBacklinksOf(content))
       tagIndex.setSource(id, documentTagsOf(content))
       // Unit 34C-1: the open document writes its own file, from the editor.
-      if (result.markdown !== undefined && !sessionRooms.has(id)) {
+      if (result.markdown !== undefined && !openRooms.has(id)) {
         folderWriter?.writeText(id, result.markdown)
         // Unit 35B: the file of a linked document follows the offline copy,
         // so an edit from another machine reaches it. The main process
@@ -435,7 +528,7 @@ async function main(): Promise<void> {
     // WHY in the switch queue: no document opens or closes during the merge.
     await switchQueue.run(async () => {
       await replication.yieldRoom(change.id)
-      const open = sessionRooms.has(change.id)
+      const open = openRooms.has(change.id)
       const client = createSyncClient({ room: change.id })
       try {
         await client.whenIndexedDbSynced
@@ -454,7 +547,7 @@ async function main(): Promise<void> {
       }
     })
     // The search text and the offline copy follow the merged text.
-    if (result.outcome.outcome === "done" && !sessionRooms.has(change.id)) replication.enqueue(change.id)
+    if (result.outcome.outcome === "done" && !openRooms.has(change.id)) replication.enqueue(change.id)
     return result.outcome
   }
   // Unit 35B: merges an outside edit of a listed file into its document
@@ -472,12 +565,12 @@ async function main(): Promise<void> {
     const result: { outcome: OpenedOutcome } = { outcome: { outcome: "later" } }
     await switchQueue.run(async () => {
       await replication.yieldRoom(room)
-      const live = currentSession?.room === room ? currentSession : null
+      const live = sessionOfRoom(room)
       if (live && local) {
         result.outcome = mergeFileIntoRoom(change, live.doc, converter)
         return
       }
-      const open = sessionRooms.has(room)
+      const open = openRooms.has(room)
       const client = createSyncClient({ room })
       try {
         await client.whenIndexedDbSynced
@@ -494,7 +587,7 @@ async function main(): Promise<void> {
         })
       }
     })
-    if (result.outcome.outcome === "done" && !local && !sessionRooms.has(room)) replication.enqueue(room)
+    if (result.outcome.outcome === "done" && !local && !openRooms.has(room)) replication.enqueue(room)
     return result.outcome
   }
   // The hub is back: every document gets a new pull.
@@ -503,37 +596,20 @@ async function main(): Promise<void> {
     else refreshOfflineStatus()
   })
 
-  // Round 22, title above the editor. Created once, like the sidebar, and
-  // bound to the open document after each switch. It sits in
-  // `#title-root`, outside `#editor-root`, so a failed mount that empties
-  // `#editor-root` never removes it.
-  const titleField = createTitleField({
-    documentIndex,
-    deriveTitle: () => currentSession?.deriveTitle() ?? UNTITLED,
-    enterBody: () => currentSession?.focusEditorAtStart(),
-  })
-  titleRoot.appendChild(titleField.element)
+  // Round 22, title above the editor. Unit 38C: each pane has its own title
+  // field, print heading, and Web view (`buildPane`). The title field sits in
+  // `#title-root` of its pane, outside `#editor-root`, so a failed mount that
+  // empties `#editor-root` never removes it.
 
-  // The window title follows the title of the open document. Electron
-  // shows `document.title` as the title of its window.
+  // The window title follows the title of the document of the active pane.
+  // Electron shows `document.title` as the title of its window.
   function refreshWindowTitle(): void {
     const room = currentSession?.room
     const title = room ? titleOfRoom(room) : null
     document.title = windowTitleFor(title)
-    printDocument.setTitle(title ?? UNTITLED)
+    // Unit 28D, D4: each pane prints its own title on paper.
+    for (const pane of panes) pane.print.setTitle((pane.room ? titleOfRoom(pane.room) : null) ?? UNTITLED)
   }
-
-  // Unit 28D, D4: "Export as PDF". The desktop app saves a PDF file, and a
-  // browser and the iPad web app open the print sheet (`print/print-document.ts`).
-  const printDocument = createPrintDocument({
-    column: editorColumn,
-    beforePrint: () => currentSession?.flushSource(),
-    title: () => {
-      const room = currentSession?.room
-      return (room ? titleOfRoom(room) : null) ?? UNTITLED
-    },
-    onNotice: (message) => appAlert.show(message),
-  })
   documentIndex.subscribe(refreshWindowTitle)
 
   // Unit 27C, W3: what the editor of each session needs from the page for
@@ -568,14 +644,19 @@ async function main(): Promise<void> {
   function readOpenDocumentLinks(): void {
     if (openLinksTimer !== null) clearTimeout(openLinksTimer)
     openLinksTimer = null
-    const session = currentSession
-    // Unit 35B: a row of the Opened section is in no list of links or tags.
-    if (!session || isLocalOnlyRoom(session.room)) return
-    // Unit 28A, O3: one read of the open document gives its links and its
-    // tags.
-    const content = session.linkContent()
-    backlinks.setSource(session.room, documentBacklinksOf(content))
-    tagIndex.setSource(session.room, documentTagsOf(content))
+    // Unit 38C: every pane gives its links. WHY not the active pane only: the
+    // replication queue skips an open room, so nothing else would read the
+    // document of a pane that is not active.
+    for (const pane of panes) {
+      const session = pane.session
+      // Unit 35B: a row of the Opened section is in no list of links or tags.
+      if (!session || isLocalOnlyRoom(session.room)) continue
+      // Unit 28A, O3: one read of the open document gives its links and its
+      // tags.
+      const content = session.linkContent()
+      backlinks.setSource(session.room, documentBacklinksOf(content))
+      tagIndex.setSource(session.room, documentTagsOf(content))
+    }
   }
   function scheduleOpenDocumentLinks(): void {
     if (openLinksTimer !== null) clearTimeout(openLinksTimer)
@@ -583,29 +664,25 @@ async function main(): Promise<void> {
   }
 
   // Unit 27C: the "Linked from" panel, below the document text, inside the
-  // document column. Created once for the whole page, like the outline.
-  const backlinksPanel = createBacklinksPanel({
-    onOpen: (id) => {
-      const openRoom = currentSession?.room
-      void openAndRevealLink(id, openRoom ? documentIndex.documentAliases(openRoom) : [])
-    },
-  })
-  editorRoot.after(backlinksPanel.element)
+  // document column. Unit 38C: one for each pane (`buildPane`).
   let backlinksPanelTimer: ReturnType<typeof setTimeout> | null = null
-  function refreshBacklinksPanel(): void {
-    backlinksPanelTimer = null
-    const openRoom = currentSession?.room ?? null
+  function refreshPaneBacklinks(pane: Pane): void {
+    const openRoom = pane.session?.room ?? null
     if (openRoom === null) {
-      backlinksPanel.update([])
+      pane.backlinksPanel.update([])
       return
     }
-    backlinksPanel.update(
+    pane.backlinksPanel.update(
       linkedFromRows({
         openId: openRoom,
         sources: backlinks.sourcesLinkingTo(documentIndex.documentAliases(openRoom)),
         documents: documentIndex.list(),
       }),
     )
+  }
+  function refreshBacklinksPanel(): void {
+    backlinksPanelTimer = null
+    for (const pane of panes) refreshPaneBacklinks(pane)
   }
   // One repaint for a burst of changes, for example a replication pass.
   function scheduleBacklinksPanel(): void {
@@ -625,43 +702,125 @@ async function main(): Promise<void> {
   // itself never finishes.
   const switchQueue = createSwitchQueue()
 
-  // Mounts one document. Only a queued task calls this.
-  async function mountDocument(id: string, pushHistory: boolean, initialContent?: InitialContent): Promise<void> {
-    const previous = currentSession
-    sessionRooms.add(id)
-    // An open theme picker belongs to the document that is closing. Closing
-    // it shows that document's committed theme until the next one paints.
-    themePicker.close()
-    // Unit 26A: the hub controls and the theme in Settings belong to the
-    // document that is closing.
-    hubSection.attach(null)
-    themeSection.bind(null)
+  // Unit 38C: the text of a session goes to its files (the sync folder, and
+  // the file of a linked or opened document) through `writeText`. The active
+  // pane writes through `openDocumentChanged`, as before. A pane that is not
+  // active has no such slot in the two writers, so it uses this.
+  function writeSessionFiles(session: DocumentSession): void {
+    const text = session.exportMarkdown()
+    if (text === null) return
+    if (!isLocalOnlyRoom(session.room)) folderWriter?.writeText(session.room, text)
+    const link = openedState?.linkOfRoom(session.room) ?? null
+    if (link !== null) openedWriter?.writeText(link, text)
+  }
+  function cancelBackgroundWrite(pane: Pane): boolean {
+    if (pane.backgroundWrite === null) return false
+    clearTimeout(pane.backgroundWrite)
+    pane.backgroundWrite = null
+    return true
+  }
+  // An edit in a pane. The active pane marks its document dirty, and the
+  // writer reads it after 2 s. Another pane waits the same time, then writes
+  // its own room. WHY nothing when the active pane shows the same room: both
+  // panes edit one Y.Doc, so the active pane already sees the change.
+  function noteContentChange(pane: Pane, room: string): void {
+    if (isActivePane(pane)) {
+      markFilesDirty(room)
+      return
+    }
+    if (activePane()?.session?.room === room) return
+    if (!folderWriter && !openedWriter) return
+    cancelBackgroundWrite(pane)
+    pane.backgroundWrite = setTimeout(() => {
+      pane.backgroundWrite = null
+      if (pane.session) writeSessionFiles(pane.session)
+    }, BACKGROUND_WRITE_MS)
+  }
+  function markFilesDirty(room: string): void {
+    if (!isLocalOnlyRoom(room)) folderWriter?.openDocumentChanged()
+    // Unit 35B: only a room with a file on this Mac writes to it.
+    if (openedState !== null && openedState.linkOfRoom(room) !== null) openedWriter?.openDocumentChanged()
+  }
+  // The last typing of a session reaches its file before the editor goes
+  // (Unit 34C-1 and 35B). The active pane flushes through the writers. A
+  // pane that is not active writes at once when a write waited.
+  async function flushSessionFiles(pane: Pane, session: DocumentSession): Promise<void> {
+    const waited = cancelBackgroundWrite(pane)
+    if (!isActivePane(pane)) {
+      if (waited) writeSessionFiles(session)
+      return
+    }
+    await folderWriter?.flushOpenDocument(false, () => (isLocalOnlyRoom(session.room) ? null : { id: session.room, text: session.exportMarkdown() }))
+    await openedWriter?.flushOpenDocument(() => {
+      const link = openedState?.linkOfRoom(session.room) ?? null
+      return link === null ? null : { id: link, text: session.exportMarkdown() }
+    })
+  }
+  // A pane gives a room back. The room goes to the replication queue only when
+  // no other pane shows it.
+  function releasePaneRoom(pane: Pane, room: string): void {
+    openRooms.release(pane.id, room)
+    if (openRooms.has(room)) return
+    // Unit 24C: the closed document goes back to the queue, so its
+    // search text and its offline copy follow the last edits.
+    if (!isLocalOnlyRoom(room)) replication.enqueue(room)
+    // Unit 34H: an edit made while the hub was away is in the local
+    // copy only. Before, it reached the hub only at the next open.
+    if (indexConnection.getState() !== "synced") unsentRooms.mark(room)
+  }
+  // The sidebar marks the row of the active pane.
+  function syncSidebarSelection(pane: Pane): void {
+    const openedRowId = pane.room === null ? null : openedIdOfRoom(pane.room)
+    sidebar.setCurrentOpened(openedRowId)
+    sidebar.setCurrent(openedRowId === null ? pane.room : null)
+  }
+  // Unit 38C: the page keeps these for one device: the layout, the sizes, and
+  // the document and the view mode of each pane.
+  function saveSplitState(): void {
+    const state: SplitState = {
+      layout: splitLayout,
+      col: splitSizes.col,
+      row: splitSizes.row,
+      panes: panes.map((pane) => ({ room: pane.room, mode: pane.viewMode.get() })),
+      active: activeIndex,
+    }
+    writeSplitState(state)
+  }
+  // Another pane that shows the same room, for the hand-off of the pending
+  // `updatedAt` stamp when a pane closes.
+  function otherPaneOfRoom(pane: Pane, room: string): Pane | null {
+    return panes.find((other) => other !== pane && other.session?.room === room) ?? null
+  }
+
+  // Mounts one document into one pane. Only a queued task calls this.
+  async function mountDocument(pane: Pane, id: string, pushHistory: boolean, initialContent?: InitialContent): Promise<void> {
+    // A pane that left the layout while this task waited gets no document.
+    if (!panes.includes(pane)) return
+    const previous = pane.session
+    openRooms.claim(pane.id, id)
+    pane.room = id
+    pane.view.setEmpty(false)
+    if (isActivePane(pane)) {
+      // An open theme picker belongs to the document that is closing. Closing
+      // it shows that document's committed theme until the next one paints.
+      themePicker.close()
+      // Unit 26A: the hub controls and the theme in Settings belong to the
+      // document that is closing.
+      hubSection.attach(null)
+      themeSection.bind(null)
+    }
     // Saves a title that is not saved yet to the old document, while its
     // session can still derive a title. Then the field keeps the old text
     // and takes no edit until the next document is bound, so an edit
     // during the switch cannot reach the wrong document.
-    titleField.beginSwitch()
-    currentSession = null
+    pane.titleField.beginSwitch()
+    pane.session = null
+    syncCurrentSession()
     try {
       if (previous) {
-        // Unit 34C-1: the last typing of the closing document reaches its
-        // file before its editor goes.
-        await folderWriter?.flushOpenDocument(false, () => (isLocalOnlyRoom(previous.room) ? null : { id: previous.room, text: previous.exportMarkdown() }))
-        // Unit 35B: the same for the file of an Opened row or a linked document.
-        await openedWriter?.flushOpenDocument(() => {
-          const link = openedState?.linkOfRoom(previous.room) ?? null
-          return link === null ? null : { id: link, text: previous.exportMarkdown() }
-        })
+        await flushSessionFiles(pane, previous)
         await previous.destroy()
-        // Unit 24C: the closed document goes back to the queue, so its
-        // search text and its offline copy follow the last edits.
-        if (previous.room !== id) {
-          sessionRooms.delete(previous.room)
-          if (!isLocalOnlyRoom(previous.room)) replication.enqueue(previous.room)
-          // Unit 34H: an edit made while the hub was away is in the local
-          // copy only. Before, it reached the hub only at the next open.
-          if (indexConnection.getState() !== "synced") unsentRooms.mark(previous.room)
-        }
+        if (previous.room !== id) releasePaneRoom(pane, previous.room)
       }
       // Unit 24C, S1: a replication job for this room ends before the
       // session opens its own provider.
@@ -683,13 +842,13 @@ async function main(): Promise<void> {
           : undefined
       const session = await openDocumentSession({
         room: id,
-        toolbarRoot,
-        editorRoot,
+        toolbarRoot: pane.view.toolbarRoot,
+        editorRoot: pane.view.editorRoot,
         documentIndex,
-        outlinePanel,
-        viewMode,
-        sourceRoot,
-        themeDisplay,
+        outlinePanel: pane.outlineGate,
+        viewMode: pane.viewMode,
+        sourceRoot: pane.view.sourceRoot,
+        themeDisplay: pane.themeGate,
         themePicker,
         toolbarPrefs,
         themeChoice,
@@ -702,18 +861,24 @@ async function main(): Promise<void> {
         openConnectionSettings: () => settingsDialog.open(HUB_SECTION_ID),
         mirroredClients: [filesIndex.syncClient],
         documentLinks: documentLinkHost,
+        splitLayout: pane.layoutButton.element,
+        // WHY a pool: two panes of one room share one client and one `Y.Doc`,
+        // so their edits are the same text, not two texts to merge.
+        acquireClient: (room) => roomPool.acquire(room),
+        // The pending `updatedAt` stamp of a closing pane goes to a pane that
+        // still shows the room, so the stamp is never lost.
+        handOffBodyChange: () => otherPaneOfRoom(pane, id)?.session?.noteBodyChanged(),
         onContentChange: () => {
           // Unit 37A: the Web view shows the new text after 300 ms.
-          webView.notifyChange()
+          pane.webView.notifyChange()
           scheduleOpenDocumentLinks()
-          if (!isLocalOnlyRoom(id)) folderWriter?.openDocumentChanged()
-          // Unit 35B: only a room with a file on this Mac writes to it.
-          if (openedState !== null && openedState.linkOfRoom(id) !== null) openedWriter?.openDocumentChanged()
+          noteContentChange(pane, id)
         },
         tags: tagHost,
       })
-      currentSession = session
-      webView.refresh()
+      pane.session = session
+      syncCurrentSession()
+      pane.webView.refresh()
       // Unit 35B: the text that the file gave is the text that the file holds
       // now (after the conversion to the document and back). Telling the main
       // process makes sure that an unedited row never rewrites the file.
@@ -723,55 +888,95 @@ async function main(): Promise<void> {
       }
       // Unit 34C-1: the file of the new open document, and the documents
       // that waited for an editor to convert them.
-      void folderWriter?.flushOpenDocument(true)
+      if (isActivePane(pane)) void folderWriter?.flushOpenDocument(true)
+      else writeSessionFiles(session)
       for (const waiting of folderUnconverted) replication.enqueue(waiting)
       folderUnconverted.clear()
-      hubSection.attach(session.connectionSettings)
-      themeSection.bind(session.themeState)
-      settingsDialog.keepFocusInside()
+      if (isActivePane(pane)) {
+        hubSection.attach(session.connectionSettings)
+        themeSection.bind(session.themeState)
+        settingsDialog.keepFocusInside()
+      }
     } catch (error) {
       // WHY: a teardown or a mount that failed half-way can leave an
-      // editor or a toolbar behind. Both roots hold only session-owned
+      // editor or a toolbar behind. These roots hold only session-owned
       // elements, so emptying them keeps the rule "one session in
       // `#editor-root` at a time" true for the next switch.
-      editorRoot.replaceChildren()
-      toolbarRoot.replaceChildren()
-      sourceRoot.replaceChildren()
-      // No document is open, so the field shows no title.
-      titleField.setDocument(null)
-      sessionRooms.clear()
+      showEmptyPane(pane)
       throw error
     }
     appAlert.clear()
     // Unit 35B: a row of the Opened section is the current row of its own
     // section, and its title is the file name, read only.
     const openedRowId = openedIdOfRoom(id)
-    sidebar.setCurrentOpened(openedRowId)
-    if (openedRowId === null) {
-      sidebar.setCurrent(id)
-      titleField.setDocument(id)
-    } else {
-      sidebar.setCurrent(null)
-      titleField.setFixedTitle(openedState?.entry(openedRowId)?.name ?? "")
-    }
+    if (openedRowId === null) pane.titleField.setDocument(id)
+    else pane.titleField.setFixedTitle(openedState?.entry(openedRowId)?.name ?? "")
+    if (isActivePane(pane)) syncSidebarSelection(pane)
     refreshWindowTitle()
     // Unit 27C: the links of the open document, and the panel of the
     // documents that link to it.
     readOpenDocumentLinks()
     scheduleBacklinksPanel()
-    if (pushHistory) history.pushState(null, "", urlWithRoom(id))
+    saveSplitState()
+    if (pushHistory && isActivePane(pane)) history.pushState(null, "", urlWithRoom(id))
+  }
+
+  // The pane shows the hint "Pick a document" and holds no editor. Both
+  // roots hold only session-owned elements, except the bar of the empty pane.
+  function showEmptyPane(pane: Pane): void {
+    pane.view.editorRoot.replaceChildren()
+    pane.view.sourceRoot.replaceChildren()
+    pane.view.toolbarRoot.replaceChildren(pane.view.emptyBar)
+    pane.view.emptyBar.replaceChildren(pane.layoutButton.element)
+    openRooms.releaseAll(pane.id)
+    pane.room = null
+    pane.session = null
+    pane.view.setEmpty(true)
+    pane.titleField.setDocument(null)
+    syncCurrentSession()
+    pane.backlinksPanel.update([])
+    pane.webView.refresh()
+  }
+
+  // Closes the document of a pane and keeps the pane. Only a queued task calls
+  // this. The pane keeps its view mode.
+  async function emptyPaneDocument(pane: Pane): Promise<void> {
+    const previous = pane.session
+    const room = pane.room
+    pane.titleField.beginSwitch()
+    pane.session = null
+    syncCurrentSession()
+    if (previous) {
+      await flushSessionFiles(pane, previous)
+      await previous.destroy()
+    }
+    showEmptyPane(pane)
+    for (const held of new Set([previous?.room, room])) if (held) releasePaneRoom(pane, held)
+    if (isActivePane(pane)) {
+      themePicker.close()
+      hubSection.attach(null)
+      themeSection.bind(null)
+      syncSidebarSelection(pane)
+    }
+    refreshWindowTitle()
+    scheduleBacklinksPanel()
+    saveSplitState()
   }
 
   // The one entry point for a document switch from outside the queue.
   // It never rejects: a failure shows in the alert instead. WHY never
   // reject: every caller (a sidebar click, the Back button, an import, the
   // first page load) has no better place to show a failure than the alert.
-  async function openDocument(id: string, pushHistory: boolean, initialContent?: InitialContent): Promise<void> {
+  // Unit 38C: the document opens in `target`, the active pane by default.
+  async function openDocument(id: string, pushHistory: boolean, initialContent?: InitialContent, target: Pane | null = activePane()): Promise<void> {
     try {
+      if (!target) throw new Error("No pane is ready.")
+      const pane = target
       // WHY an import switch is not skippable: the imported text exists
       // only in `initialContent`. A skipped import switch loses that text
-      // for good, while a skipped plain switch loses nothing.
-      await switchQueue.runSwitch(() => mountDocument(id, pushHistory, initialContent), initialContent === undefined)
+      // for good, while a skipped plain switch loses nothing. WHY the lane:
+      // a switch only skips for a newer switch of the same pane.
+      await switchQueue.runSwitch(() => mountDocument(pane, id, pushHistory, initialContent), initialContent === undefined, String(pane.id))
     } catch (error) {
       appAlert.show(`The document did not open. ${describeError(error)}`)
       console.error(`[x-editor] failed to open document "${id}": ${describeError(error)}`)
@@ -841,9 +1046,11 @@ async function main(): Promise<void> {
     const name = openedState.entry(entryId)?.name ?? "the file"
     try {
       let keepRoom = false
-      if (currentSession?.room === room) {
-        currentSession.flushSource()
-        const text = currentSession.exportMarkdown()
+      // Unit 38C: the row can show in any pane.
+      const live = sessionOfRoom(room)
+      if (live) {
+        live.flushSource()
+        const text = live.exportMarkdown()
         if (text !== null) {
           const answer = readWriteResult(await openedBridge.write(entryId, text))
           if (answer === "skipped" || answer === "waiting") {
@@ -859,9 +1066,7 @@ async function main(): Promise<void> {
         return
       }
       await openedState.refresh()
-      await switchQueue.run(async () => {
-        if (currentSession?.room === room) await mountNextDocumentAfter(room)
-      })
+      await switchQueue.run(() => leaveRoomInPanes(room))
       if (!keepRoom) await clearLocalRoomData(room)
     } catch (error) {
       appAlert.show(`x-editor did not close "${name}". ${describeError(error)}`)
@@ -886,7 +1091,7 @@ async function main(): Promise<void> {
   // so its text comes from the file, as the first open does.
   async function readOpenedRoom(entryId: string, converter: FolderConverter): Promise<RoomCopy | null> {
     const room = openedRoomName(entryId)
-    const live = currentSession?.room === room ? currentSession : null
+    const live = sessionOfRoom(room)
     if (live) {
       const text = live.exportMarkdown()
       return text === null ? null : { state: live.encodeState(), text }
@@ -929,9 +1134,16 @@ async function main(): Promise<void> {
         hasGroup: (groupId) => documentIndex.listGroups().some((group) => group.id === groupId),
         newId: () => crypto.randomUUID(),
         flushOpen: async (id) => {
-          if (currentSession?.room !== openedRoomName(id)) return
-          currentSession.flushSource()
-          await writer.flushOpenDocument()
+          const live = sessionOfRoom(openedRoomName(id))
+          if (!live) return
+          live.flushSource()
+          if (live === currentSession) {
+            await writer.flushOpenDocument()
+            return
+          }
+          // Unit 38C: a pane that is not active has no slot in the writer.
+          const text = live.exportMarkdown()
+          if (text !== null) writer.writeText(id, text)
         },
         readRoom: (id) => readOpenedRoom(id, converter),
         seedRoom: (documentId, bytes) => seedRoomWithResend(documentId, bytes),
@@ -950,6 +1162,8 @@ async function main(): Promise<void> {
         },
         clearOldRoom: async (id) => {
           try {
+            // Unit 38C: a pane that still shows the old room lets it go first.
+            await switchQueue.run(() => leaveRoomInPanes(openedRoomName(id)))
             await clearLocalRoomData(openedRoomName(id))
           } catch (error) {
             console.error(`[x-editor] opened files: failed to clear the local copy of "${id}": ${describeError(error)}`)
@@ -973,8 +1187,22 @@ async function main(): Promise<void> {
   // Unit 27D: the entry of the removed document, while the index still has
   // it, gives its group to the rule.
   async function mountNextDocumentAfter(removedId: string): Promise<void> {
+    // Unit 38C: the active pane gets the next document.
+    const pane = activePane()
+    if (!pane) return
     const nextId = nextDocumentIdAfter(removedId, documentIndex.list(), documentIndex.snapshotDocument(removedId)) ?? documentIndex.createDocument()
-    await mountDocument(nextId, true)
+    await mountDocument(pane, nextId, true)
+  }
+
+  // Unit 38C: a document that leaves must leave every pane. The active pane
+  // takes the next document. Another pane shows the hint "Pick a document".
+  // Only a queued task calls this.
+  async function leaveRoomInPanes(room: string): Promise<void> {
+    for (const pane of [...panes]) {
+      if (pane.room !== room) continue
+      if (isActivePane(pane)) await mountNextDocumentAfter(room)
+      else await emptyPaneDocument(pane)
+    }
   }
 
   // Unit 25A: the hub deletes of this machine, kept in `localStorage` until
@@ -1017,7 +1245,9 @@ async function main(): Promise<void> {
     snapshot: (id) => documentIndex.snapshotDocument(id),
     openRoom: () => currentSession?.room ?? null,
     encodeOpenState: () => currentSession?.encodeState() ?? new Uint8Array(),
-    captureState: (id) => captureRoomState(id),
+    // Unit 38C: a document that shows in a pane that is not active gives its
+    // live state, so no second client opens on its room.
+    captureState: async (id) => sessionOfRoom(id)?.encodeState() ?? captureRoomState(id),
     switchAway: (id) => mountNextDocumentAfter(id),
     removeEntry: (id) => documentIndex.deleteDocument(id),
     // Unit 25A: the hub delete goes through the persisted queue, so an
@@ -1096,9 +1326,7 @@ async function main(): Promise<void> {
       // A remote delete of the open document: switch away first, the same
       // way a local delete does. The teardown closes this room's IndexedDB
       // connection, which an IndexedDB delete must wait for.
-      await switchQueue.run(async () => {
-        if (currentSession?.room === id) await mountNextDocumentAfter(id)
-      })
+      await switchQueue.run(() => leaveRoomInPanes(id))
     } catch (error) {
       appAlert.show(`A document was deleted, and the next document did not open. ${describeError(error)}`)
       console.error(`[x-editor] failed to switch away from deleted document "${id}": ${describeError(error)}`)
@@ -1365,31 +1593,6 @@ async function main(): Promise<void> {
   const palette = createCommandPalette({ isMac, onClose: focusAfterDialog })
   document.body.appendChild(palette.element)
 
-  // Unit 28B: the view mode of the page (Editor, Source, Side by side),
-  // created once, like the outline panel. Each session creates the
-  // Markdown source of its document in `#source-root`, and shows its source
-  // and its editor by the mode. The mode stays in `localStorage`
-  // (`x-editor.view-mode`), Editor by default.
-  const viewMode = createViewMode(documentRow)
-
-  // Unit 37A (Q-A 25.3): the Web view mode and Export HTML. The page holds
-  // one view. It shows the open document as a web page from the same
-  // Markdown that Export Markdown writes.
-  const webView = createWebView({
-    documentRow,
-    viewMode,
-    documentId: () => currentSession?.room ?? null,
-    markdown: () => {
-      currentSession?.flushSource()
-      return currentSession?.exportMarkdown() ?? null
-    },
-    title: () => {
-      const room = currentSession?.room
-      return (room ? titleOfRoom(room) : null) ?? UNTITLED
-    },
-    onNotice: (message) => appAlert.show(message),
-  })
-
   // Round 22 (Unit 22C): the theme on the page, and the theme picker with
   // its live preview. Both are created once for the whole page, like the
   // palette. Each session gives its committed theme to the display.
@@ -1406,6 +1609,250 @@ async function main(): Promise<void> {
   const themeChoice = createThemeChoiceSetting()
   const themePicker = createThemePicker(themeDisplay, { machineColorsHint: () => machineColorsHint(themeChoice.get()) })
   document.body.appendChild(themePicker.element)
+
+  // ---- Unit 38C: the split view -------------------------------------------
+  // One pane holds one document, its own view mode, its own title field, Web
+  // view, "Linked from" panel, and print heading. The layout (Single, 1x2,
+  // 2x1, 2x2), the sizes, and the document and mode of each pane stay in
+  // `localStorage` (`x-editor.split-layout`, `split/split-prefs.ts`).
+  // WHY `currentSession` stays: it is the session of the ACTIVE pane, so the
+  // toolbar, the palette, Export, Find, the status line, and the title act on
+  // the pane that the user works in.
+  const layoutMenu = createChoiceMenu({ onChange: () => refreshLayoutButtons() })
+  let paneCounter = 0
+
+  function paneOfView(view: PaneView): Pane | null {
+    return panes.find((pane) => pane.view === view) ?? null
+  }
+
+  function refreshLayoutButtons(): void {
+    for (const pane of panes) pane.layoutButton.refresh()
+  }
+
+  // Single layout: the one pane is as wide as `#main-root`, and its `.x-pane`
+  // has no box (`display: contents`), so its own observer reports nothing.
+  function applyStackedFromMain(): void {
+    const stacked = sideBySideLayout(mainRoot.clientWidth) === "stacked"
+    for (const pane of panes) pane.view.documentRow.classList.toggle("is-stacked", stacked)
+  }
+
+  const splitView: SplitView = createSplitView({
+    mainRoot,
+    host: splitRoot,
+    toolbarHost: toolbarRoot,
+    emptyHint: "Pick a document",
+    onActivate: (view) => {
+      const pane = paneOfView(view)
+      if (pane) activatePane(pane)
+    },
+    onPick: (view) => {
+      const pane = paneOfView(view)
+      if (!pane) return
+      activatePane(pane)
+      // The palette opens the picked document in the active pane.
+      openPalette(false)
+    },
+    onSizes: (sizes) => {
+      splitSizes = sizes
+      saveSplitState()
+    },
+    onPaneSize: (view, width) => {
+      const pane = paneOfView(view)
+      if (pane && displayLayout(splitLayout, window.innerWidth) !== "single") {
+        pane.view.documentRow.classList.toggle("is-stacked", sideBySideLayout(width) === "stacked")
+      }
+    },
+  })
+
+  // Builds the parts of one pane. Only the arrays below own a pane.
+  function buildPane(mode: ViewMode): Pane {
+    const view = splitView.createPane()
+    const id = paneCounter
+    paneCounter += 1
+    // Unit 28B: the view mode of the pane. The first pane keeps the old key
+    // `x-editor.view-mode`, so Single behaves as before.
+    const viewMode = createViewMode(view.documentRow, {
+      initial: mode,
+      persist: (value) => {
+        if (panes[0] === pane) writeStoredViewMode(value)
+        saveSplitState()
+      },
+    })
+    const pane: Pane = {
+      id,
+      view,
+      viewMode,
+      // Unit 37A (Q-A 25.3): the Web view mode and Export HTML. The pane shows
+      // its document as a web page from the same Markdown that Export
+      // Markdown writes.
+      webView: createWebView({
+        documentRow: view.documentRow,
+        viewMode,
+        documentId: () => pane.session?.room ?? null,
+        markdown: () => {
+          pane.session?.flushSource()
+          return pane.session?.exportMarkdown() ?? null
+        },
+        title: () => (pane.room ? titleOfRoom(pane.room) : null) ?? UNTITLED,
+        onNotice: (message) => appAlert.show(message),
+      }),
+      // Round 22, title above the editor. It sits in `#title-root` of the
+      // pane, outside `#editor-root`, so a failed mount that empties
+      // `#editor-root` never removes it.
+      titleField: createTitleField({
+        documentIndex,
+        deriveTitle: () => pane.session?.deriveTitle() ?? UNTITLED,
+        enterBody: () => pane.session?.focusEditorAtStart(),
+      }),
+      // Unit 27C: the "Linked from" panel, below the document text.
+      backlinksPanel: createBacklinksPanel({
+        onOpen: (target) => {
+          const openRoom = pane.session?.room
+          void openAndRevealLink(target, openRoom ? documentIndex.documentAliases(openRoom) : [])
+        },
+      }),
+      // Unit 28D, D4: "Export as PDF" of this pane.
+      print: createPrintDocument({
+        column: view.editorColumn,
+        beforePrint: () => pane.session?.flushSource(),
+        title: () => (pane.room ? titleOfRoom(pane.room) : null) ?? UNTITLED,
+        onNotice: (message) => appAlert.show(message),
+      }),
+      layoutButton: createSplitLayoutButton({
+        menu: layoutMenu,
+        layout: () => splitLayout,
+        setLayout: (next) => void setLayout(next),
+      }),
+      // WHY gates: the outline and the theme of the page follow one pane.
+      themeGate: createGatedThemeDisplay(themeDisplay, () => isActivePane(pane)),
+      outlineGate: createGatedOutline(outlinePanel, () => isActivePane(pane)),
+      room: null,
+      session: null,
+      backgroundWrite: null,
+    }
+    view.titleRoot.appendChild(pane.titleField.element)
+    view.editorRoot.after(pane.backlinksPanel.element)
+    // A fresh pane holds no document. Its bar holds the layout button, so
+    // the user can change the layout of an empty pane.
+    view.emptyBar.replaceChildren(pane.layoutButton.element)
+    view.setEmpty(true)
+    return pane
+  }
+
+  // The part of a pane that must go when the pane leaves the layout. The
+  // session is gone already (`emptyPaneDocument`).
+  function disposePane(pane: Pane): void {
+    cancelBackgroundWrite(pane)
+    openRooms.releaseAll(pane.id)
+    pane.webView.destroy()
+    pane.titleField.destroy()
+    pane.backlinksPanel.element.remove()
+    pane.view.destroy()
+  }
+
+  // Puts the panes in the grid. The layout that shows can differ from the
+  // saved one: a window under 900 px folds 1x2 and 2x2 to two stacked panes.
+  function arrangePanes(): void {
+    const shown = displayLayout(splitLayout, window.innerWidth)
+    const visible = visiblePanes(splitLayout, shown, activeIndex)
+    splitView.arrange({
+      shown,
+      panes: panes.map((pane) => pane.view),
+      visible,
+      active: activeIndex,
+      col: splitSizes.col,
+      row: splitSizes.row,
+      folded: shown !== splitLayout,
+    })
+    refreshLayoutButtons()
+    if (shown === "single") applyStackedFromMain()
+  }
+
+  // The user clicks or focuses a pane, or a command moves to it.
+  function activatePane(pane: Pane): void {
+    const index = panes.indexOf(pane)
+    if (index < 0 || index === activeIndex) return
+    const leaving = activePane()
+    // WHY first: the writers read the active pane. The last typing of the pane
+    // that leaves reaches its files before the active pane changes.
+    if (leaving?.session) void flushSessionFiles(leaving, leaving.session)
+    leaving?.outlineGate.deactivate()
+    themePicker.close()
+    activeIndex = index
+    syncCurrentSession()
+    arrangePanes()
+    pane.themeGate.activate()
+    pane.outlineGate.activate()
+    hubSection.attach(pane.session?.connectionSettings ?? null)
+    themeSection.bind(pane.session?.themeState ?? null)
+    syncSidebarSelection(pane)
+    refreshWindowTitle()
+    // A text that waited in this pane now goes through the writers of the
+    // active pane.
+    if (cancelBackgroundWrite(pane) && pane.room !== null) markFilesDirty(pane.room)
+    // The address names the document of the active pane (the same address a
+    // reload opens). A row of the Opened section has no address.
+    if (pane.room !== null && !isLocalOnlyRoom(pane.room)) history.replaceState(null, "", urlWithRoom(pane.room))
+    saveSplitState()
+  }
+
+  // The layout changes. A pane that leaves closes its document, destroys its
+  // editor, and gives its room client back. A new pane starts empty. The
+  // active pane stays, with its editor, so the user keeps the text and the
+  // caret.
+  async function setLayout(next: SplitLayout): Promise<void> {
+    if (next === splitLayout) return
+    try {
+      await switchQueue.run(async () => {
+        const old = [...panes]
+        const mode = activePane()?.viewMode.get() ?? "editor"
+        const result = resizePanes(
+          old.map((pane) => ({ room: pane.room, mode: pane.viewMode.get() })),
+          activeIndex,
+          paneCount(next),
+          mode,
+        )
+        for (const index of result.dropped) {
+          const dropped = old[index]
+          if (dropped) await emptyPaneDocument(dropped)
+        }
+        const kept = result.kept.flatMap((index) => (old[index] ? [old[index]] : []))
+        const fresh = result.panes.slice(kept.length).map((saved) => buildPane(saved.mode))
+        panes.splice(0, panes.length, ...kept, ...fresh)
+        splitLayout = next
+        activeIndex = result.active
+        for (const index of result.dropped) {
+          const dropped = old[index]
+          if (dropped) disposePane(dropped)
+        }
+        syncCurrentSession()
+        arrangePanes()
+        saveSplitState()
+      })
+    } catch (error) {
+      appAlert.show(`The layout did not change. ${describeError(error)}`)
+      console.error(`[x-editor] failed to change the layout: ${describeError(error)}`)
+    }
+  }
+
+  // Moves the focus to the next or the previous pane that shows.
+  function focusNextPane(step: -1 | 1): void {
+    const shown = displayLayout(splitLayout, window.innerWidth)
+    const next = nextActivePane(visiblePanes(splitLayout, shown, activeIndex), activeIndex, step)
+    const pane = panes[next]
+    if (!pane) return
+    activatePane(pane)
+    pane.session?.focusEditor()
+  }
+
+  // The last typing of every pane reaches its source and its file (the quit
+  // of the app, the Folder request).
+  function flushPaneSources(): void {
+    for (const pane of panes) {
+      pane.session?.flushSource()
+      if (!isActivePane(pane) && cancelBackgroundWrite(pane) && pane.session) writeSessionFiles(pane.session)
+    }
+  }
 
   // Unit 26A: the Settings dialog, created once for the whole page, like
   // the palette. Each section is one module, and the list shows them in
@@ -1461,7 +1908,7 @@ async function main(): Promise<void> {
     )
     // The quit of the app waits for the last texts (`folder-link-electron.ts`).
     folderBridge.onFlushRequest(() => {
-      currentSession?.flushSource()
+      flushPaneSources()
       void (folderWriter?.flushAll() ?? Promise.resolve()).finally(() => void folderBridge.flushDone())
     })
     // Unit 34C-2: the changes of the folder flow back into x-editor. A scan
@@ -1500,7 +1947,7 @@ async function main(): Promise<void> {
     const writer = openedWriter
     const bridge = openedBridge
     bridge.onFlushRequest(() => {
-      currentSession?.flushSource()
+      flushPaneSources()
       void writer.flushAll().finally(() => void bridge.flushDone())
     })
     const openedChanges = createOpenedChangeRunner({
@@ -1549,7 +1996,7 @@ async function main(): Promise<void> {
         files: filesWorkspace.isOpen(),
       }),
       document: currentSession ? (documentIndex.snapshotDocument(currentSession.room)?.title ?? UNTITLED) : null,
-      viewMode: currentSession ? VIEW_MODE_LABELS[viewMode.get()] : null,
+      viewMode: currentSession ? VIEW_MODE_LABELS[activePane()?.viewMode.get() ?? "editor"] : null,
     }),
   })
   // Unit 26A: the desktop app menu item "Settings…".
@@ -1577,7 +2024,7 @@ async function main(): Promise<void> {
   })
   // Unit 28D: the File menu item "Export as PDF…", and the items of the
   // right-click menu that the page runs.
-  getHostPrintBridge()?.onMenuExportPdf(() => void printDocument.run())
+  getHostPrintBridge()?.onMenuExportPdf(() => void activePane()?.print.run())
   getHostMenuBridge()?.onContextCommand?.((value) => {
     const command = readContextMenuCommand(value)
     if (command?.kind === "paste-plain-text") currentSession?.pastePlainTextAtFocus()
@@ -1596,7 +2043,13 @@ async function main(): Promise<void> {
   // Side by side puts the source above the editor (`view-mode-logic.ts`).
   const layoutObserver = new ResizeObserver(() => {
     mainRoot.style.setProperty("--x-toolbar-height", `${toolbarRoot.offsetHeight}px`)
-    documentRow.classList.toggle("is-stacked", sideBySideLayout(mainRoot.clientWidth) === "stacked")
+    // Unit 38C: the bar of an empty pane keeps the height of a full toolbar.
+    // WHY: a click on "Pick a document" activates the pane on pointer down.
+    // A shorter bar would move the button before the pointer goes up, and
+    // the browser would lose the click.
+    if (activePane()?.session) mainRoot.style.setProperty("--x-pane-bar-min", `${toolbarRoot.offsetHeight}px`)
+    // Unit 38C: a split layout sets this for each pane from the width of the pane.
+    if (displayLayout(splitLayout, window.innerWidth) === "single") applyStackedFromMain()
   })
   layoutObserver.observe(toolbarRoot)
   layoutObserver.observe(mainRoot)
@@ -1635,6 +2088,7 @@ async function main(): Promise<void> {
     const hasGroups = groups.length > 0
     const templates = listTemplates(documentIndex.list())
     const hasTemplates = templates.length > 0
+    const paneMode = activePane()?.viewMode ?? null
     const appCommands = buildCommands(APP_COMMANDS, {
       "app:new-document": () => void openAndFocus(documentIndex.createDocument()),
       // Unit 26B: the Files table, the same as the "Files" row of the sidebar.
@@ -1656,10 +2110,10 @@ async function main(): Promise<void> {
               run: () => documentIndex.setDocumentPinned(openRoom, !openSummary.pinned),
             }
           : null,
-      "app:rename-document": openRoom ? () => titleField.focusForRename() : null,
+      "app:rename-document": openRoom ? () => activePane()?.titleField.focusForRename() : null,
       "app:delete-document": openRoom ? () => void deleteDocument(openRoom, true) : null,
       // Unit 27C: only while the panel shows a row.
-      "app:show-linked": backlinksPanel.isShown() ? () => backlinksPanel.focusFirst() : null,
+      "app:show-linked": activePane()?.backlinksPanel.isShown() ? () => activePane()?.backlinksPanel.focusFirst() : null,
       // Unit 27D, W2: the daily note, the templates, and the groups.
       "app:open-today": () => void openTodayNote(),
       "app:new-from-template": () => openTemplatePicker(),
@@ -1686,11 +2140,19 @@ async function main(): Promise<void> {
         else openPalette(false, TAG_PREFIX)
       },
       // Unit 28B: the command of the mode that shows now stays out.
-      "app:view-editor": viewMode.get() === "editor" ? null : () => viewMode.set("editor"),
-      "app:view-source": viewMode.get() === "source" ? null : () => viewMode.set("source"),
-      "app:view-side-by-side": viewMode.get() === "side" ? null : () => viewMode.set("side"),
-      "app:view-web": viewMode.get() === "web" ? null : () => viewMode.set("web"),
-      "app:view-next": () => viewMode.cycle(),
+      // Unit 38C: they act on the active pane.
+      "app:view-editor": paneMode === null || paneMode.get() === "editor" ? null : () => paneMode.set("editor"),
+      "app:view-source": paneMode === null || paneMode.get() === "source" ? null : () => paneMode.set("source"),
+      "app:view-side-by-side": paneMode === null || paneMode.get() === "side" ? null : () => paneMode.set("side"),
+      "app:view-web": paneMode === null || paneMode.get() === "web" ? null : () => paneMode.set("web"),
+      "app:view-next": () => activePane()?.viewMode.cycle(),
+      // Unit 38C: the split view.
+      "app:split-single": splitLayout === "single" ? null : () => void setLayout("single"),
+      "app:split-1x2": splitLayout === "1x2" ? null : () => void setLayout("1x2"),
+      "app:split-2x1": splitLayout === "2x1" ? null : () => void setLayout("2x1"),
+      "app:split-2x2": splitLayout === "2x2" ? null : () => void setLayout("2x2"),
+      "app:split-next": () => void setLayout(nextLayout(splitLayout)),
+      "app:pane-next": splitLayout === "single" ? null : () => focusNextPane(1),
       // Unit 28C: only while a field differs from its default.
       "app:reset-page-setup":
         isDefaultPageSetup(pageSetup.get()) && indentGuides.isDefault() && themeChoice.isDefault()
@@ -1705,9 +2167,9 @@ async function main(): Promise<void> {
         run: () => indentGuides.set({ ...indentGuides.get(), on: !indentGuides.get().on }),
       },
       // Unit 28D, D4 and D2.
-      "app:export-pdf": () => void printDocument.run(),
+      "app:export-pdf": () => void activePane()?.print.run(),
       // Unit 37A (Q-A 25.3): the web page of the document as a .html file.
-      "app:export-html": () => void webView.exportHtml(),
+      "app:export-html": () => void activePane()?.webView.exportHtml(),
       // Unit 35A (Q-A 16.4): "Show images" for the whole page.
       "app:toggle-images": {
         label: getImageVisibility().showAll() ? "Show images: On" : "Show images: Off",
@@ -1810,9 +2272,15 @@ async function main(): Promise<void> {
     const commands = commandPaletteItems()
     const summaries = documentIndex.list()
     const openId = currentSession?.room ?? null
-    const openText = currentSession ? toSearchText(currentSession.searchText()) : undefined
-    const textOf = (id: string): SearchText | undefined => (id === openId ? openText : searchTexts.get(id))
-    const waiting = summaries.filter((summary) => summary.id !== openId && !searchTexts.has(summary.id)).length
+    // Unit 38C: the replication queue skips a room that a pane shows, so the
+    // text of each pane comes from its editor.
+    const openTexts = new Map<string, SearchText>()
+    for (const pane of panes) {
+      const session = pane.session
+      if (session && !openTexts.has(session.room)) openTexts.set(session.room, toSearchText(session.searchText()))
+    }
+    const textOf = (id: string): SearchText | undefined => openTexts.get(id) ?? searchTexts.get(id)
+    const waiting = summaries.filter((summary) => !openTexts.has(summary.id) && !searchTexts.has(summary.id)).length
     const documents = (text: string): DocumentRows<PaletteItem> => {
       const rows: DocumentRows<PaletteItem> = { titleMatches: [], textMatches: [] }
       for (const { summary, snippet } of searchDocuments(summaries, text, textOf)) {
@@ -1845,7 +2313,8 @@ async function main(): Promise<void> {
   // Unit 27D, W2: the whole Yjs state of one document: from the open
   // session, or from the local copy and the hub (`captureRoomState`).
   async function readDocumentState(id: string): Promise<Uint8Array> {
-    if (currentSession?.room === id) return currentSession.encodeState()
+    const live = sessionOfRoom(id)
+    if (live) return live.encodeState()
     return captureRoomState(id)
   }
 
@@ -1998,7 +2467,11 @@ async function main(): Promise<void> {
     } else if (matchesShortcut(event, CYCLE_VIEW_MODE_SHORTCUT, isMac)) {
       // Unit 28B.
       event.preventDefault()
-      viewMode.cycle()
+      activePane()?.viewMode.cycle()
+    } else if (matchesShortcut(event, CYCLE_SPLIT_LAYOUT_SHORTCUT, isMac)) {
+      // Unit 38C: Single, 1x2, 2x1, 2x2, and back to Single.
+      event.preventDefault()
+      void setLayout(nextLayout(splitLayout))
     } else if (matchesShortcut(event, QUICK_OPEN_SHORTCUT, isMac)) {
       // WHY: in a plain browser, `Mod-p` opens the print dialog.
       event.preventDefault()
@@ -2045,8 +2518,37 @@ async function main(): Promise<void> {
     })
   }
 
+  // Unit 38C: the saved layout of this device. A saved room that is not in the
+  // list any more gives an empty pane with the hint "Pick a document". The
+  // active pane opens the room that the start rule picks (the address of the
+  // page), as before. Single layout reads the old key `x-editor.view-mode`.
   const initialRoom = await resolveInitialRoom()
+  // The list of the Opened section loads first, so a pane with a file of that
+  // section can open again.
+  await openedState?.refresh()
+  const roomExists = (room: string): boolean => {
+    const openedId = openedIdOfRoom(room)
+    return openedId === null ? documentIndex.documents.has(room) : openedState?.entry(openedId) !== undefined
+  }
+  const savedSplit = dropMissingRooms(readSplitState(readStoredViewMode()), roomExists)
+  splitLayout = savedSplit.layout
+  splitSizes = { col: savedSplit.col, row: savedSplit.row }
+  activeIndex = savedSplit.active
+  for (const saved of savedSplit.panes) {
+    panes.push(buildPane(splitLayout === "single" ? readStoredViewMode() : saved.mode))
+  }
+  syncCurrentSession()
+  arrangePanes()
+  // WHY the resize listener: the narrow rule (under 900 px) folds the grid and
+  // brings it back with the window, and the iPad turns the same way.
+  window.addEventListener("resize", () => arrangePanes())
   await openDocument(initialRoom, false)
+  for (const [index, saved] of savedSplit.panes.entries()) {
+    const pane = panes[index]
+    if (!pane || index === activeIndex || saved.room === null) continue
+    await openDocument(saved.room, false, undefined, pane)
+  }
+  saveSplitState()
   // Unit 24C, S1: the first pass starts after the first document opened,
   // so it never delays the first render.
   replication.start()
@@ -2070,7 +2572,7 @@ async function main(): Promise<void> {
   // recording a new Back-button entry here would let Back do nothing on
   // its first press. This only keeps a reload or a copied link pointed at
   // the same document `resolveInitialRoom` just picked.
-  history.replaceState(null, "", urlWithRoom(initialRoom))
+  history.replaceState(null, "", urlWithRoom(activePane()?.room ?? initialRoom))
 
   if (isDiagnosticsRequested()) {
     // Round 18, part 2.7: a dynamic `import()`, because only a diagnostics

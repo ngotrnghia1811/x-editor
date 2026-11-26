@@ -15,12 +15,16 @@ export interface SwitchQueue {
   // `skippable` is true and a newer switch arrived before this one
   // started, this switch does not run, because the user already asked for
   // a different document. The result tells the caller which case applied.
-  runSwitch(task: () => Promise<void>, skippable: boolean): Promise<SwitchOutcome>
+  // Unit 38C: a switch only skips for a newer switch of the same `lane`. WHY:
+  // each pane of the split view is a lane, and a click into pane A must not
+  // skip a queued switch of pane B. The default lane is the old behavior.
+  runSwitch(task: () => Promise<void>, skippable: boolean, lane?: string): Promise<SwitchOutcome>
 }
 
 export function createSwitchQueue(): SwitchQueue {
   let tail: Promise<unknown> = Promise.resolve()
-  let latestSwitch = 0
+  const latestSwitch = new Map<string, number>()
+  let counter = 0
 
   function enqueue<T>(task: () => Promise<T>): Promise<T> {
     const result = tail.then(task)
@@ -39,10 +43,11 @@ export function createSwitchQueue(): SwitchQueue {
       return enqueue(task)
     },
 
-    runSwitch(task, skippable) {
-      const token = ++latestSwitch
+    runSwitch(task, skippable, lane = "") {
+      const token = ++counter
+      latestSwitch.set(lane, token)
       return enqueue(async (): Promise<SwitchOutcome> => {
-        if (skippable && token !== latestSwitch) return "skipped"
+        if (skippable && token !== latestSwitch.get(lane)) return "skipped"
         await task()
         return "ran"
       })

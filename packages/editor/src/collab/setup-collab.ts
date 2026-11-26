@@ -5,7 +5,7 @@ import { collabServiceCtx } from "@milkdown/plugin-collab"
 import { redo as yRedo, undo as yUndo } from "y-prosemirror"
 import type { SyncClient } from "@x-editor/sync"
 import { removeOrphanBlockHandles } from "../editor/orphan-block-handle"
-import { setYjsUndoRedoBridge } from "./yjs-undo-bridge"
+import { registerYjsUndoRedo } from "./yjs-undo-bridge"
 
 // WHY: this function closes the undo hazard section 2.4 of the brief
 // requires this round to fix. It removes only the `prosemirror-history`
@@ -56,9 +56,12 @@ import { setYjsUndoRedoBridge } from "./yjs-undo-bridge"
 // CodeMirror instance inside a fenced code block is a separate editor with
 // its own keymap and needs its own fix: see
 // `../code-block/code-mirror-config.ts`.
-export async function setupCollab(crepe: Crepe, client: SyncClient): Promise<void> {
+// Returns the function that removes the undo and redo entry of this editor
+// (unit 38C: the page can hold four editors, `./yjs-undo-bridge.ts`).
+export async function setupCollab(crepe: Crepe, client: SyncClient): Promise<() => void> {
   await crepe.editor.remove([historyProviderConfig, historyProviderPlugin])
 
+  let unregisterUndo: () => void = () => {}
   crepe.editor.action((ctx) => {
     const collabService = ctx.get(collabServiceCtx)
     collabService.bindDoc(client.doc).setAwareness(client.awareness).connect()
@@ -73,11 +76,13 @@ export async function setupCollab(crepe: Crepe, client: SyncClient): Promise<voi
     // take only `state`: they call `undoManager.undo()` directly, and the
     // bound view repaints through `ySyncPlugin`'s own Yjs observer, not
     // through a returned transaction, so there is no `dispatch` to pass.
-    setYjsUndoRedoBridge({
+    unregisterUndo = registerYjsUndoRedo({
       undo: () => yUndo(view.state),
       redo: () => yRedo(view.state),
+      contains: (node) => node !== null && view.dom.contains(node),
     })
   })
+  return unregisterUndo
 }
 
 // WHY this function exists: switching documents (section 2.4 of the

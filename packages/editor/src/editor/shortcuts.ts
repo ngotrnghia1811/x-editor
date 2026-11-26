@@ -180,3 +180,14 @@ export const UNNEST_BLOCK_SHORTCUT = "Shift-Tab"
 // File) use no Shift+Cmd+D or Ctrl+Shift+D. Chrome uses the key to bookmark
 // all tabs, which does not apply in the desktop app or the iPad web app.
 export const OPEN_TODAY_NOTE_SHORTCUT = "Mod-Shift-d"
+
+// Unit 38C, the split view (`split/`, a window listener in `main.ts`): the key
+// goes to the next layout, Single, 1x2, 2x1, 2x2, then Single again. WHY
+// `Mod-Shift-s`: the letter names the split. A grep of `packages/editor/src`
+// and of the installed Milkdown, ProseMirror, CodeMirror, and y-prosemirror
+// packages found no binding for it in any spelling ("Mod-Shift-s",
+// "Shift-Mod-s", "Ctrl-Shift-s", and the rest). The menu roles of Electron 44
+// and the app menu (`packages/desktop/src/main/app-menu.ts`, which sets only
+// the Settings accelerator) use no Shift+Cmd+S or Ctrl+Shift+S. The exact match
+// of `matchesShortcut` keeps `Mod-s` (Export) apart.
+export const CYCLE_SPLIT_LAYOUT_SHORTCUT = "Mod-Shift-s"

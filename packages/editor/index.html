@@ -10,13 +10,9 @@
       <div id="sidebar-root"></div>
       <div id="main-root">
         <div id="toolbar-root"></div>
-        <div id="document-row" data-view-mode="editor">
-          <div id="source-root"></div>
-          <div id="editor-column">
-            <div id="title-root"></div>
-            <div id="editor-root"></div>
-          </div>
-        </div>
+        <!-- Unit 38C: `main.ts` builds each pane here (the document row, the source,
+             the title and the editor), 1 to 4 panes. -->
+        <div id="split-root"></div>
         <div id="files-root" hidden></div>
         <div id="diagnostics-root"></div>
       </div>

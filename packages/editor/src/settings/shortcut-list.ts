@@ -1,5 +1,6 @@
 import {
   APPLY_LAST_COLOR_SHORTCUT,
+  CYCLE_SPLIT_LAYOUT_SHORTCUT,
   CYCLE_VIEW_MODE_SHORTCUT,
   EXPORT_MARKDOWN_SHORTCUT,
   FOLD_TOGGLE_SHORTCUT,
@@ -54,6 +55,7 @@ export const WINDOW_SHORTCUT_ROWS: readonly ShortcutRow[] = [
   { label: "Paste as plain text", shortcut: PASTE_PLAIN_TEXT_SHORTCUT },
   { label: "Enter or leave focus mode", shortcut: TOGGLE_FOCUS_MODE_SHORTCUT },
   { label: "Next view mode (Editor, Source, Side by side)", shortcut: CYCLE_VIEW_MODE_SHORTCUT },
+  { label: "Next split layout (Single, 1x2, 2x1, 2x2)", shortcut: CYCLE_SPLIT_LAYOUT_SHORTCUT },
   // Unit 28C: a key of a ProseMirror keymap, not of a window listener. It
   // has no toolbar button, so its row lives here.
   { label: "Fold or unfold the block at the cursor", shortcut: FOLD_TOGGLE_SHORTCUT },

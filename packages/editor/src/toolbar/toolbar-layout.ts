@@ -23,6 +23,8 @@ export interface BarEntry {
 export const EXPORT_ENTRY_ID = "export"
 export const IMPORT_ENTRY_ID = "import"
 export const VIEW_SWITCH_ENTRY_ID = "view-switch"
+// Unit 38C: the layout button of the split view (`split/split-layout-button.ts`).
+export const SPLIT_LAYOUT_ENTRY_ID = "split-layout"
 
 // The default order of the bar. `tests/toolbar-layout.test.ts` makes sure
 // that each button of `buildToolbarItems()` that shows on the bar has one
@@ -50,6 +52,7 @@ export const BAR_ENTRIES: readonly BarEntry[] = [
   { id: "line-numbers", group: "view" },
   { id: EXPORT_ENTRY_ID, group: "file" },
   { id: IMPORT_ENTRY_ID, group: "file" },
+  { id: SPLIT_LAYOUT_ENTRY_ID, group: "switch" },
   { id: VIEW_SWITCH_ENTRY_ID, group: "switch" },
 ]
 
@@ -147,6 +150,21 @@ export function barSlots(order: readonly string[], hidden: readonly string[]): B
     previous = id
   }
   return slots
+}
+
+// Unit 38C: the first button of the run of 'switch' buttons that ends the
+// row, or null when the row does not end with one. It gets the auto margin
+// that pushes the run to the right edge (`toolbar.ts` sets
+// `data-bar-end="true"` on it). The other switch buttons follow it.
+export function trailingSwitchStart(order: readonly string[], hidden: readonly string[]): string | null {
+  const ids = visibleIds(order, hidden)
+  let start: string | null = null
+  for (let at = ids.length - 1; at >= 0; at -= 1) {
+    const id = ids[at] as string
+    if (groupOf(id) !== "switch") break
+    start = id
+  }
+  return start
 }
 
 // The ids of the buttons that show, in order.

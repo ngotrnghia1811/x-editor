@@ -1,0 +1,230 @@
+/* Unit 38C: the split view (`split-view.ts`). `#split-root` holds 1 to 4
+   panes. Each pane has its own document row (the same ids as before, on
+   purpose, see `split-view.ts`).
+
+   - Single layout: `#split-root` and each `.x-pane` use `display: contents`,
+     so the page flows exactly as it did before this unit. `#main-root` scrolls
+     and `#toolbar-root` sticks to its top.
+   - A split layout (`#main-root.is-split`): `#main-root` does not scroll. The
+     toolbar sits at the top, and the grid fills the rest. Each pane scrolls
+     alone. The Markdown source of a pane sticks to the top of its own pane,
+     with the height that `split-view.ts` measures (`--x-pane-height`). */
+
+#split-root,
+.x-pane {
+  display: contents;
+}
+
+/* The part of the toolbar of each pane. Only the active pane shows it. */
+.x-pane-toolbar {
+  display: none;
+}
+
+.x-pane-toolbar.is-active-pane {
+  display: block;
+}
+
+.x-gutter {
+  display: none;
+}
+
+.x-pane-empty {
+  display: none;
+}
+
+.x-pane.is-empty #document-row {
+  display: none;
+}
+
+.x-pane.is-empty .x-pane-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  min-height: 12rem;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 2rem 1rem;
+  color: var(--x-chrome-muted-color, #5a5a5a);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+}
+
+.x-pane-pick {
+  padding: 0.45rem 1.1rem;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 6px;
+  background: var(--x-surface-color, #ffffff);
+  color: var(--x-chrome-text-color, #1a1a1a);
+  font: inherit;
+  font-size: 0.95rem;
+  cursor: pointer;
+}
+
+.x-pane-pick:hover {
+  background: var(--x-chrome-hover-color, rgba(0, 0, 0, 0.06));
+}
+
+.x-pane-pick:focus-visible {
+  outline: 2px solid var(--x-accent-color, #1e6fd9);
+  outline-offset: 2px;
+}
+
+.x-pane-hint {
+  margin: 0;
+  font-size: 0.8rem;
+  text-align: center;
+}
+
+/* The bar of an empty pane has the look of the toolbar row. */
+.x-pane-empty-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-height: var(--x-pane-bar-min, 2.5rem);
+  padding: 0.25rem 0.5rem;
+  box-sizing: border-box;
+  background: var(--x-surface-color, #ffffff);
+  border-bottom: 1px solid var(--x-border-color, #d0d0d0);
+}
+
+.x-pane-empty-bar[hidden] {
+  display: none;
+}
+
+/* A pane that a narrow window folds away stays in the page, with its editor,
+   so its text and its sync stay as they were. */
+.x-pane.is-away {
+  display: none !important;
+}
+
+/* The split layouts. */
+#main-root.is-split {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+#main-root.is-split > #toolbar-root {
+  flex: none;
+}
+
+#main-root.is-split > #split-root {
+  flex: 1 1 0;
+  min-height: 0;
+  display: grid;
+  position: relative;
+}
+
+#main-root.is-split .x-pane {
+  display: block;
+  position: relative;
+  isolation: isolate;
+  overflow: auto;
+  min-width: 0;
+  min-height: 0;
+  background: var(--x-bg-color, #ffffff);
+  /* The toolbar is above the grid, so the source of a pane sticks to the
+     top of the pane. */
+  --x-toolbar-height: 0px;
+}
+
+#main-root.is-split .x-pane #source-root {
+  height: var(--x-pane-height, 100%);
+}
+
+#main-root.is-split .x-pane #document-row[data-view-mode="side"].is-stacked #source-root {
+  height: calc(var(--x-pane-height, 100%) * 0.4);
+}
+
+/* The active pane has a thin line in the accent colour. */
+#main-root.is-split .x-pane.is-active-pane {
+  outline: 2px solid var(--x-accent-color, #1e6fd9);
+  outline-offset: -2px;
+}
+
+#main-root.is-split .x-gutter {
+  display: block;
+  position: relative;
+  z-index: 20;
+  background: var(--x-border-color, #d0d0d0);
+  touch-action: none;
+  outline: none;
+}
+
+#main-root.is-split .x-gutter[hidden] {
+  display: none;
+}
+
+#main-root.is-split .x-gutter-col {
+  cursor: col-resize;
+}
+
+#main-root.is-split .x-gutter-row {
+  cursor: row-resize;
+}
+
+/* A wide hit area, so a finger can grab the line. */
+#main-root.is-split .x-gutter::after {
+  content: "";
+  position: absolute;
+}
+
+#main-root.is-split .x-gutter-col::after {
+  top: 0;
+  bottom: 0;
+  left: -8px;
+  right: -8px;
+}
+
+#main-root.is-split .x-gutter-row::after {
+  left: 0;
+  right: 0;
+  top: -8px;
+  bottom: -8px;
+}
+
+#main-root.is-split .x-gutter:hover,
+#main-root.is-split .x-gutter:focus-visible,
+#main-root.is-split .x-gutter.is-dragging {
+  background: var(--x-accent-color, #1e6fd9);
+}
+
+/* The Files table replaces the whole split view. */
+#main-root.is-files-view > #split-root {
+  display: none;
+}
+
+#main-root.is-files-view.is-split {
+  display: block;
+  overflow-y: auto;
+}
+
+/* Print: the active pane only (`print/print.css`). */
+@media print {
+  #main-root.is-split {
+    display: block !important;
+    overflow: visible !important;
+  }
+
+  #split-root,
+  #main-root.is-split > #split-root {
+    display: block !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  #main-root.is-split .x-pane {
+    display: block !important;
+    overflow: visible !important;
+    outline: none !important;
+    height: auto !important;
+    background: #ffffff !important;
+  }
+
+  #main-root .x-pane:not(.is-active-pane),
+  .x-gutter,
+  .x-pane-empty {
+    display: none !important;
+  }
+}

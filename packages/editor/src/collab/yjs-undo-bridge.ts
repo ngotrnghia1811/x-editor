@@ -1,24 +1,45 @@
-// A single Crepe editor exists per page, so one module-level slot is
-// enough to carry the current Yjs undo/redo commands from
-// `setup-collab.ts` (where the outer ProseMirror view is available) to
-// `../code-block/code-mirror-config.ts` (a static config object built
-// before that view exists). See the WHY comment in `code-mirror-config.ts`
-// for the full undo-hazard story.
+// Unit 38C: the split view can hold up to four Crepe editors on one page, so
+// the one module-level slot of earlier units is now a list. Each editor
+// registers an entry. A nested CodeMirror instance of a code block runs
+// `runYjsUndo` and `runYjsRedo` with no argument (see the WHY comment in
+// `../code-block/code-mirror-config.ts` for the undo hazard). The list picks
+// the editor that holds the focus.
 export interface YjsUndoRedoBridge {
   undo(): boolean
   redo(): boolean
+  // True when `node` is inside the editor of this entry. WHY: the nested
+  // CodeMirror view sits inside its pane, so the focused node tells the pane.
+  contains(node: Node | null): boolean
 }
 
-let bridge: YjsUndoRedoBridge | null = null
+const bridges: YjsUndoRedoBridge[] = []
 
-export function setYjsUndoRedoBridge(next: YjsUndoRedoBridge | null): void {
-  bridge = next
+// Registers an entry. Returns the function that removes it, which the
+// session calls when it destroys its editor.
+export function registerYjsUndoRedo(entry: YjsUndoRedoBridge): () => void {
+  bridges.push(entry)
+  return () => {
+    const at = bridges.indexOf(entry)
+    if (at >= 0) bridges.splice(at, 1)
+  }
 }
 
-export function runYjsUndo(): boolean {
-  return bridge?.undo() ?? false
+// The entry for the focused node. With no focused entry, the last entry that
+// registered: in a page with one editor it is the only one, as before the
+// split view.
+function entryFor(node: Node | null): YjsUndoRedoBridge | null {
+  const focused = bridges.find((entry) => entry.contains(node))
+  return focused ?? bridges[bridges.length - 1] ?? null
 }
 
-export function runYjsRedo(): boolean {
-  return bridge?.redo() ?? false
+function focusedNode(): Node | null {
+  return typeof document === "undefined" ? null : document.activeElement
+}
+
+export function runYjsUndo(node: Node | null = focusedNode()): boolean {
+  return entryFor(node)?.undo() ?? false
+}
+
+export function runYjsRedo(node: Node | null = focusedNode()): boolean {
+  return entryFor(node)?.redo() ?? false
 }

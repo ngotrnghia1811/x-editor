@@ -1,7 +1,8 @@
 import { FILE_ACTION_BUTTONS } from "../file-transfer/file-transfer-controls"
 import { PARAGRAPH_MARK } from "./heading-label"
 import { barItems } from "./toolbar"
-import { DEFAULT_ORDER, EXPORT_ENTRY_ID, IMPORT_ENTRY_ID, VIEW_SWITCH_ENTRY_ID } from "./toolbar-layout"
+import { SPLIT_LAYOUT_GLYPHS } from "../split/split-logic"
+import { DEFAULT_ORDER, EXPORT_ENTRY_ID, IMPORT_ENTRY_ID, SPLIT_LAYOUT_ENTRY_ID, VIEW_SWITCH_ENTRY_ID } from "./toolbar-layout"
 
 // Unit 38A: the name and the icon of each button of the bar, for the list in
 // Settings, Toolbar. The registry of ids is `toolbar-layout.ts`. The names
@@ -15,6 +16,7 @@ export interface ToolbarEntryInfo {
 
 export const VIEW_SWITCH_NAME = "View mode"
 const VIEW_SWITCH_ICON = "\u25EB"
+export const SPLIT_LAYOUT_NAME = "Split view"
 
 export function toolbarEntryInfos(): Map<string, ToolbarEntryInfo> {
   const infos = new Map<string, ToolbarEntryInfo>()
@@ -24,6 +26,7 @@ export function toolbarEntryInfos(): Map<string, ToolbarEntryInfo> {
   }
   infos.set(EXPORT_ENTRY_ID, { id: EXPORT_ENTRY_ID, name: FILE_ACTION_BUTTONS.export.label, icon: FILE_ACTION_BUTTONS.export.glyph })
   infos.set(IMPORT_ENTRY_ID, { id: IMPORT_ENTRY_ID, name: FILE_ACTION_BUTTONS.import.label, icon: FILE_ACTION_BUTTONS.import.glyph })
+  infos.set(SPLIT_LAYOUT_ENTRY_ID, { id: SPLIT_LAYOUT_ENTRY_ID, name: SPLIT_LAYOUT_NAME, icon: SPLIT_LAYOUT_GLYPHS["2x2"] })
   infos.set(VIEW_SWITCH_ENTRY_ID, { id: VIEW_SWITCH_ENTRY_ID, name: VIEW_SWITCH_NAME, icon: VIEW_SWITCH_ICON })
   return infos
 }

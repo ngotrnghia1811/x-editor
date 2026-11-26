@@ -12,10 +12,12 @@ import { openInlineForm } from "./inline-form"
 // WHY `ctx.get(commandsCtx).call` and not `toggleLinkCommand.run`: `run`
 // calls the editor that Milkdown created last. The form stays open while
 // the user types, and the command must reach the editor that opened it.
+// Unit 38C: a split view holds up to four editors, so the checks above use
+// the same call.
 export function toggleOrInsertLink(ctx: Ctx): void {
-  const active = isMarkSelectedCommand.run(linkSchema.type(ctx))
+  const active = ctx.get(commandsCtx).call(isMarkSelectedCommand.key, linkSchema.type(ctx))
   if (active) {
-    toggleLinkCommand.run()
+    ctx.get(commandsCtx).call(toggleLinkCommand.key)
     return
   }
   openInlineForm({
