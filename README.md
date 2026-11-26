@@ -15,9 +15,10 @@ Version 1.2.2. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
 
 - Editor
   - Markdown editor (Milkdown Crepe) with a toolbar and Markdown shortcuts.
+  - A toolbar that you arrange: move the buttons, hide the ones that you do not use, and turn on a floating toolbar. One small square button sets the text style. See "Toolbar" below.
   - Headings, lists, task lists, quotes, code blocks, tables, links, and web images.
   - A divider (`---`, `Mod+Alt+R`) with room above and below it.
-  - 14 themes for each document, with a picker that shows a live preview.
+  - 15 themes for each document, with a picker that shows a live preview. **Master** is a dark theme with a green accent.
   - Find and replace, a word count, a document outline, and line numbers next to the text, with a Normal or a Minimal left margin.
   - Four view modes: Editor, Source (an editable Markdown source), Side by side, and Web. Type Markdown in the source, and the editor follows after a short pause.
   - Web view: the document as a clean web page, for a blog post. **Export HTML** saves it as a page file with its pictures. The Markdown file stays the source.
@@ -373,7 +374,7 @@ same form as in Obsidian. The Markdown keeps the tag as plain text.
 
 ## View modes
 
-The switch at the right end of the toolbar has four parts: ¶ Editor, M↓
+The switch at the right end of the toolbar (you can move it) has four parts: ¶ Editor, M↓
 Source, ◫ Side by side, and ‹› Web. The mode is a setting of each machine and each
 iPad, for all documents, and it stays after a restart.
 
@@ -481,7 +482,7 @@ holds any blocks: text, a list, a toggle, a table, an image, or code.
 - A column with no block goes away. Backspace on the only empty line of a column also takes the column away. A layout with one column left turns back into normal blocks.
 - A layout inside a column is not possible. A layout inside a toggle block is possible, and a toggle block inside a column is possible.
 - On a narrow screen, the columns stack top to bottom with the left column first. The editor must be at least 600 px wide to show columns. An iPad window of 834 px or more keeps the columns down to an editor width of 500 px.
-- A thin vertical line in the gap between two columns shows where one column ends. It uses the muted text color of the theme, so it stays clear in each of the 14 themes. The line gets stronger when you point at the gap, and the drag handle stays on top of it. A stacked layout on a narrow screen has no line.
+- A thin vertical line in the gap between two columns shows where one column ends. It uses the muted text color of the theme, so it stays clear in each of the 15 themes. The line gets stronger when you point at the gap, and the drag handle stays on top of it. A stacked layout on a narrow screen has no line.
 - Print and **Export as PDF** keep the columns side by side, with a light gray line in the gap. The line is a screen and print style only. It adds nothing to the Markdown file.
 - Source mode shows the markers as text and you can edit them. A change in the source shows in the editor after a short pause.
 - The columns and the widths sync to every machine and the iPad. One `Mod+Z` takes back one move.
@@ -509,7 +510,7 @@ holds any blocks: text, a list, a toggle, a table, an image, or code.
 
 ## Settings
 
-Settings holds the hub connection, the theme, Page setup, the offline copy, File
+Settings holds the hub connection, the theme, Page setup, the toolbar, the offline copy, File
 storage, Spelling and Folder (in the desktop app), Visual issues, the keyboard shortcuts, and About. Open
 it with the gear (⚙) at the top of the document list, with `Mod+,`, or with the
 palette command **Open settings**.
@@ -528,6 +529,37 @@ The **search box** at the top filters the rows of every section while you type.
 - `Mod+F` puts the caret in the box while Settings is open. The find of the editor and the find of the browser stay closed.
 - A row that the app hides on purpose stays hidden, for example **Language** in Spelling on macOS. The search does not find it.
 - On the iPad, the box has a text size of 16 px, so the page does not zoom when you tap it.
+
+## Toolbar
+
+The toolbar sits above the document. Each button shows its name and its shortcut in a tooltip.
+
+- The **Text style** button is one small square, like the other buttons. It shows ¶ in a paragraph and H1 to H6 in a heading.
+  - A click opens a menu: **Paragraph** and **Heading 1** to **Heading 6**. A check mark shows the current style.
+  - Enter or Space on the button opens the menu. The arrow keys move, Enter picks, and Escape closes the menu.
+- The toolbar has no theme list, no theme button, and no **Page setup:** note. To change the theme, open **Settings**, then **Theme**. The palette has **Choose theme** and one **Document theme** row for each theme.
+
+### Arrange the toolbar
+
+**Settings**, then **Toolbar**, lists every button, also **Export Markdown**, **Import Markdown**, the line numbers button, and the view switch. The palette command **Settings: Toolbar** opens it.
+
+- Drag the grip (⠿) of a row to move the button. A blue line shows where it lands.
+  - On an iPad, hold the grip for half a second, then drag.
+  - With a keyboard, press Alt and the Up or Down arrow on the grip.
+- The switch of a row shows or hides the button. A shortcut still works when its button is hidden. For example, `Mod+B` bolds with **Bold** hidden.
+- **Reset** gives back the default order, shows every button, and turns the floating toolbar off.
+- The order and the hidden buttons belong to each device. They do not sync. A saved order that lacks a new button puts the button at its default place.
+- The bar puts a thin separator between two groups of visible buttons, so a group that you empty leaves no extra line.
+
+### Floating toolbar
+
+The floating toolbar is off by default. Turn on **Show the floating toolbar** in **Settings**, then **Toolbar**.
+
+- It has its own list of buttons and its own order. The default buttons are **Bold**, **Italic**, **Highlight**, **Text and background color**, **Text size**, **Link**, and **Text style**. The view switch stays on the main toolbar.
+- Drag its grip (⠿) to move it. A finger works too. The arrow keys move the focused grip. The place stays after a restart.
+- **Rotate the floating toolbar** makes it vertical. **Fold the floating toolbar** makes it a round dot. Tap the dot to open it again.
+- The bar stays inside the window when you resize the window.
+- A button of the floating bar works on the selected text. Typing in the editor works while the bar shows.
 
 ## Report a visual issue
 
@@ -570,11 +602,11 @@ document. `Mod+P`, then **Open page setup**, opens it.
 - The list markers follow the font size and the line spacing. The dot, the number, the checkbox, and the toggle arrow sit on the first line of their text, one marker gap before it.
 - Each slider has a **−** and a **+** button beside it. One press moves the slider one step. A button is off at the end of the range.
 - Each field shows its value and has **Reset**. **Reset all**, or the palette command **Reset page setup**, gives back the defaults. The defaults give the look of the theme of the document.
-- **Fonts and colors**: **Color theme** (the colors of one of the 14 themes), **Text font** (14 fonts, one from each theme), and **Code font** (SF Mono, Menlo, Consolas, Ubuntu Mono, DejaVu Sans Mono, and Liberation Mono). Each list starts with **Document theme**. With **Document theme**, the `theme:` line of the document decides, as before. A pick applies to every document on this machine and wins over the theme of the document. The other machines keep their own choice, and the file does not change.
+- **Fonts and colors**: **Color theme** (the colors of one of the 15 themes), **Text font** (15 fonts, one from each theme), and **Code font** (SF Mono, Menlo, Consolas, Ubuntu Mono, DejaVu Sans Mono, and Liberation Mono). Each list starts with **Document theme**. With **Document theme**, the `theme:` line of the document decides, as before. A pick applies to every document on this machine and wins over the theme of the document. The other machines keep their own choice, and the file does not change.
   - Each font keeps the fallback fonts of its theme, so macOS, Ubuntu, and the iPad show a close match. A sample line under each list shows the pick in its font or in its colors.
   - The Text font reaches the text, the headings, the title, and the line numbers. The Code font reaches the code blocks, the Markdown source, and the version history.
   - With **Document theme**, the code blocks use the code font of the theme, the same font as inline code. Before 1.2.1, the code blocks used the plain monospace font of the browser.
-  - While **Color theme** is not **Document theme**, the toolbar shows **Page setup:** and the name of the colors in the place of its theme list. **Settings**, then **Theme**, still changes the theme of the document, for the fonts on this machine and for the other machines.
+  - The toolbar has no theme list and no theme button. **Settings**, then **Theme**, changes the theme of the document, for the fonts on this machine and for the other machines. While **Color theme** is not **Document theme**, the colors of this machine win over that theme.
 
   ![The Fonts and colors block of Page setup](docs/images/page-setup-fonts.png)
 
@@ -706,7 +738,7 @@ x-editor draws LaTeX formulas with KaTeX, in the editor, in a print, and in a PD
 - Type `$x^2$` in a line. The formula appears when you type the closing `$`. Click the formula to edit it in a small box.
 - Make a block. Type `/` and pick **Math**, or type `$$` and a space at the start of an empty line. The block shows the LaTeX text, and the formula below it. Edit the LaTeX text in the block.
 - `Mod+P` has **Insert inline math** and **Insert a math block**. **Insert inline math** turns the selected text into a formula, or inserts `x` at the cursor and opens the box.
-- The formula takes the text color of the theme, in all 14 themes. A print and a PDF show it in dark text on white.
+- The formula takes the text color of the theme, in all 15 themes. A print and a PDF show it in dark text on white.
 - The Source mode shows `$x^2$` and the `$$` lines as text. The KaTeX fonts load with the app, and the iPad keeps them in its offline copy.
 
 The Markdown file keeps the common forms:

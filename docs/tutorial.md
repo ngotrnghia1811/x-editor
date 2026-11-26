@@ -52,7 +52,8 @@ You can also type Markdown. The editor turns it into the format as you type:
 
 ![A document with a heading, a list, a quote, and inline code](images/first-document.png)
 
-The **Paragraph** list in the toolbar also changes the block to a heading.
+The **Text style** button in the toolbar also changes the block to a heading.
+It shows ¶ in a paragraph and H1 to H6 in a heading. A click opens a menu.
 Press `Mod+Z` to undo and `Mod+Y` to redo.
 
 ### Color text
@@ -207,7 +208,7 @@ the state of the hub.
 
 ## 9. Open Settings
 
-Settings holds the hub connection, the theme, the offline copy, File
+Settings holds the hub connection, the theme, the toolbar, the offline copy, File
 storage, the keyboard shortcuts, and About.
 
 1. Click the gear (⚙) at the top of the document list, or press `Mod+,`, or run **Open settings** from the palette.
@@ -220,7 +221,8 @@ In the desktop app, the app menu also has **Settings…** (`Cmd+,` on macOS,
 ![Settings with the keyboard shortcuts](images/settings.png)
 
 - **Hub connection** holds the hub address, **Connect**, **Disconnect**, and **Act as hub** in the desktop app.
-- **Theme** sets the theme of the open document, the same as the toolbar list. It also holds **Left margin** of this machine (see "Left margin" in the reference).
+- **Theme** sets the theme of the open document. It also holds **Left margin** of this machine (see "Left margin" in the reference).
+- **Toolbar** sets the order of the buttons, hides buttons, and turns on the floating toolbar (step 36).
 - **Offline copy** shows the same count as the line under the document list.
 - **File storage** holds the Google login of the Files table (step 17).
 - **Visual issues** lists the reports of the round button, with **Mark resolved** (step 31).
@@ -232,7 +234,7 @@ In the desktop app, the app menu also has **Settings…** (`Cmd+,` on macOS,
 
 Each document has its own theme, and the theme syncs with the document.
 
-1. Click the **◐** button in the toolbar, or run **Choose theme** from the palette.
+1. Run **Choose theme** from the palette, or click **Choose theme…** in **Settings**, then **Theme**. The palette also has a **Document theme** row for each theme.
 2. Point at a card, or move with the arrow keys. The window shows that theme as a preview.
 3. Press Enter or click the card to choose it. Press Escape to keep the current theme.
 
@@ -948,6 +950,22 @@ Use this for a blog post. For example, you have a post with pictures from `blog-
 - To send the post, move the `.html` file and its `<title> files` folder together.
 - `Mod+Shift+E` goes through Editor, Source, Side by side, and Web.
 
+## 36. Arrange the toolbar and use the floating toolbar
+
+Use this to keep the buttons that you need, in the order that you like.
+
+1. Press `Mod+,`, then click **Toolbar** in the list of sections. The list shows every button, with a grip (⠿) and a switch.
+2. Drag the grip of **Bold** up, above **Undo**. A blue line shows where the button lands. The toolbar changes at once. On an iPad, hold the grip for half a second first.
+3. Turn off the switch of **Strikethrough**. The button leaves the toolbar. Its shortcut still works.
+4. Turn on **Show the floating toolbar**. A small bar floats above the page, with **Bold**, **Italic**, **Highlight**, **Text and background color**, **Text size**, **Link**, and **Text style**.
+5. Drag the grip of the floating bar to a place that suits you. The place stays after a restart.
+6. Click **Fold the floating toolbar**. The bar becomes a round dot. Click the dot to open the bar again.
+7. Click **Reset** in **Settings**, **Toolbar**. The toolbar has the default order and every button again, and the floating bar goes away.
+
+- The floating bar has its own list of buttons. Turn a switch in the list under **Floating toolbar** to add or remove a button.
+- Click **Rotate the floating toolbar** to make the bar vertical.
+- The order and the hidden buttons belong to this device. Another machine keeps its own toolbar.
+
 ## Reference
 
 ### Title field
@@ -992,13 +1010,14 @@ Use this for a blog post. For example, you have a post with pictures from `blog-
 
 ### Themes
 
-The app has 14 themes:
+The app has 15 themes:
 
 - Default, Serif large, Mono compact, High contrast dark, and Warm reading.
 - Technical wide, Compact dense, Generous legible, and High contrast.
 - Solarized light, Solarized dark, Nord, Gruvbox dark, and Sepia paper.
+- Master, a dark theme with a green accent.
 
-The **Document theme** list in the toolbar also sets the theme.
+The palette rows **Document theme: <name>** also set the theme. The toolbar has no theme list.
 A theme that another machine chooses while the picker is open moves the
 "(current)" mark. Your preview stays until you close the picker.
 
