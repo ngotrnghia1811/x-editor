@@ -45,6 +45,8 @@ const TIMEOUT_MS = 20000
 const REAL_PORTS = new Set([17017, 17018])
 const DEVICE = "iPad Pro 11"
 const MOD = process.platform === "darwin" ? "Meta" : "Control"
+// Unit 37C: the 14 document themes, for the row of the separation line.
+const THEME_NAMES = ["default", "serif-large", "mono-compact", "high-contrast-dark", "warm-reading", "technical-wide", "compact-dense", "generous-legible", "solarized-light", "solarized-dark", "nord", "gruvbox-dark", "high-contrast", "sepia-paper"]
 // The key that moves the caret to the end of the document.
 const END_OF_DOC = process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End"
 
@@ -249,6 +251,38 @@ function structureOf(page) {
   })
 }
 
+// Unit 37C: the facts of the separation line of the first gap. The line is
+// the ::before of the gap. `themeBorder` is the colour of --x-border-color
+// as the page resolves it now.
+function separatorLine(page) {
+  return page.evaluate(() => {
+    const gap = document.querySelector("#editor-root .ProseMirror .x-column-gap")
+    if (!gap) return null
+    const line = getComputedStyle(gap, "::before")
+    const grip = gap.querySelector(".x-column-gap-grip")
+    const box = gap.getBoundingClientRect()
+    const reference = document.createElement("div")
+    reference.style.cssText = "border-left: 1px solid var(--x-border-color); position: absolute; visibility: hidden"
+    document.querySelector("#editor-root").append(reference)
+    const themeBorder = getComputedStyle(reference).borderLeftColor
+    reference.remove()
+    return {
+      gapDisplay: getComputedStyle(gap).display,
+      content: line.content,
+      width: line.borderLeftWidth,
+      style: line.borderLeftStyle,
+      color: line.borderLeftColor,
+      themeBorder,
+      gapWidth: Math.round(box.width),
+      gapHeight: Math.round(box.height),
+      lineHeight: Math.round(Number.parseFloat(line.height) || 0),
+      pointerEvents: line.pointerEvents,
+      cursor: getComputedStyle(gap).cursor,
+      grip: grip ? { position: getComputedStyle(grip).position, width: Math.round(grip.getBoundingClientRect().width) } : null,
+    }
+  })
+}
+
 // The facts of the vertical drop line: shown or not, and its box.
 function dropLine(page) {
   return page.evaluate(() => {
@@ -367,6 +401,39 @@ async function main() {
     )
     const canonExport = await exportMarkdown(page)
     add("Export writes the canonical form again, byte for byte, with the marker lines and a blank line around each", canonExport.includes(CANONICAL), JSON.stringify(canonExport))
+
+    // A2. Unit 37C (Q-A 25.2 note): a thin line between the columns.
+    const lineRest = await separatorLine(page)
+    await shot(page, "columns-line-light")
+    add(
+      "A thin line shows in the middle of the gap between two columns: 1 px, solid, in the border colour of the theme, over the whole height of the row, with no pointer event, and the gap handle (the grip and the resize cursor) stays",
+      lineRest !== null && lineRest.content !== "none" && lineRest.width === "1px" && lineRest.style === "solid" && lineRest.color === lineRest.themeBorder && lineRest.color !== "rgba(0, 0, 0, 0)" && lineRest.gapWidth === 16 && lineRest.gapHeight > 20 && lineRest.pointerEvents === "none" && lineRest.cursor === "col-resize" && lineRest.grip !== null && lineRest.grip.position === "absolute" && lineRest.grip.width === 2,
+      JSON.stringify(lineRest),
+    )
+    const lineGapBox = await page.locator(".x-columns .x-column-gap").first().boundingBox()
+    await page.mouse.move(lineGapBox.x + lineGapBox.width / 2, lineGapBox.y + 20)
+    await sleep(350)
+    const lineHover = await separatorLine(page)
+    await page.mouse.move(5, 5)
+    await sleep(350)
+    add(
+      "The line gets stronger when the pointer is on the gap (its colour moves toward the text colour), and goes back to the border colour when the pointer leaves",
+      lineHover !== null && lineHover.color !== lineRest?.color && lineHover.themeBorder === lineRest?.themeBorder && (await separatorLine(page))?.color === lineRest?.color,
+      JSON.stringify({ rest: lineRest?.color, hover: lineHover?.color }),
+    )
+    const lineThemes = []
+    for (const theme of THEME_NAMES) {
+      await page.locator('.x-toolbar-select[aria-label="Document theme"]').selectOption(theme)
+      await sleep(150)
+      const facts = await separatorLine(page)
+      lineThemes.push({ theme, width: facts?.width, style: facts?.style, color: facts?.color, themeBorder: facts?.themeBorder })
+    }
+    await page.locator('.x-toolbar-select[aria-label="Document theme"]').selectOption("default")
+    add(
+      "In all 14 themes the line is 1 px, solid, in the border colour of the theme, and not transparent",
+      lineThemes.length === 14 && lineThemes.every((entry) => entry.width === "1px" && entry.style === "solid" && entry.color === entry.themeBorder && entry.color !== "rgba(0, 0, 0, 0)"),
+      JSON.stringify(lineThemes.map((entry) => `${entry.theme} ${entry.color}`)),
+    )
 
     // B. A second client opens the same room.
     const second = await chromiumBrowser.newContext({ viewport: { width: 1280, height: 900 } })
@@ -597,10 +664,22 @@ async function main() {
       narrow.narrow && narrow.editorWidth < 600 && narrowRow.columns[1].top >= narrowRow.columns[0].bottom - 1 && Math.abs(narrowRow.columns[0].left - narrowRow.columns[1].left) < 2,
       JSON.stringify(narrow),
     )
+    const lineNarrow = await separatorLine(page)
+    add(
+      "When the columns stack in a narrow window there is no line: the gap, with its line, is not drawn (display none)",
+      lineNarrow !== null && lineNarrow.gapDisplay === "none" && lineNarrow.gapHeight === 0 && lineNarrow.gapWidth === 0,
+      JSON.stringify(lineNarrow),
+    )
     await page.emulateMedia({ media: "print" })
     await sleep(300)
     const printNarrow = await layoutsOf(page)
+    const linePrint = await separatorLine(page)
     await page.emulateMedia({ media: "screen" })
+    add(
+      "The print media shows a light line (1 px, solid, rgb 204, 204, 204) between the columns, also when the screen is narrow, and no grip",
+      linePrint !== null && linePrint.gapDisplay === "block" && linePrint.width === "1px" && linePrint.style === "solid" && linePrint.color === "rgb(204, 204, 204)" && linePrint.gapHeight > 20 && linePrint.grip?.width === 0,
+      JSON.stringify(linePrint),
+    )
     add(
       "The print media keeps the columns side by side, also when the screen is narrow",
       printNarrow.layouts[0].display === "grid" && printNarrow.layouts[0].columns[0].top === printNarrow.layouts[0].columns[1].top && printNarrow.layouts[0].columns[1].left > printNarrow.layouts[0].columns[0].left,
