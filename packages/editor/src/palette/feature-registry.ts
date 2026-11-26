@@ -55,6 +55,15 @@ export const FEATURES: readonly FeatureEntry[] = [
   { feature: "Colour menu: a text colour, or Default", reach: { command: "color:text" } },
   { feature: "Colour menu: a background colour, or Default", reach: { command: "color:background" } },
   { feature: "Editor: Cmd+Shift+H (Ctrl+Shift+H) applies the last colour again", reach: { command: "color:apply-last" } },
+  // Unit 37B: point text sizes.
+  { feature: "Toolbar: Text size (the size box)", reach: { command: "toolbar:size" } },
+  { feature: "Size box: a size from 8 to 72 pt, or Default", reach: { command: "size:set" } },
+  { feature: "Editor: Cmd+Shift+. (Ctrl+Shift+.) makes the text one size larger", reach: { command: "size:larger" } },
+  { feature: "Editor: Cmd+Shift+, (Ctrl+Shift+,) makes the text one size smaller", reach: { command: "size:smaller" } },
+  // Unit 37C: math. The slash item "Math" and the typed forms $x$ and $$ are
+  // Crepe's own. The palette reaches the same two results.
+  { feature: "Math in a line: type $x^2$, or Insert inline math in the palette", reach: { command: "math:inline" } },
+  { feature: "Math block: the slash item Math, or Insert a math block in the palette", reach: { command: "math:block" } },
   { feature: "Toolbar: Image", reach: { command: "toolbar:image" } },
   { feature: "Toolbar: Table", reach: { command: "toolbar:table" } },
   { feature: "Toolbar: the theme list", reach: { command: "toolbar:theme:nord" } },

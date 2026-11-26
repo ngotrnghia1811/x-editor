@@ -6,6 +6,7 @@ import { codeMirrorFeatureConfig } from "../code-block/code-mirror-config"
 import { findReplacePlugin } from "../find-replace/find-replace-plugin"
 import { highlightMarkPlugins } from "../markdown/highlight-mark"
 import { addColorStringifyHandlers, colorMarkPlugins } from "../markdown/color-marks"
+import { addMathStringifyHandlers, mathMarkdownPlugins } from "../markdown/math-markdown"
 import { plainEmptyLineParagraphSchema } from "../markdown/plain-empty-lines"
 import { normalizeTrailingBreakPlugins } from "../markdown/normalize-trailing-break-plugin"
 import { taskListPlugins } from "../markdown/task-list"
@@ -21,7 +22,8 @@ import { documentLinkSchema } from "../links/link-schema"
 import { linkOpenPlugin } from "../links/link-open-plugin"
 import { keepTagStarts, type TextHandler } from "../tags/tag-markdown"
 import { tagAtCursor, tagPlugins, tagSuggestKey, type TagHost } from "../tags/tag-plugin"
-import { commandsCtx } from "@milkdown/kit/core"
+import { commandsCtx, editorViewCtx } from "@milkdown/kit/core"
+import { insertMathBlockCommand, MATH_MENU_ICON } from "../markdown/math-commands"
 import type { EditorView } from "@milkdown/kit/prose/view"
 import { clearTextInCurrentBlockCommand, inlineCodeAttr } from "@milkdown/kit/preset/commonmark"
 import { foldPlugins, type FoldHost } from "../folding/fold-plugin"
@@ -73,9 +75,15 @@ export interface CreateEditorImages extends Partial<ImageHost> {
 // Section 3.3 forbids any inline mark the fidelity contract does not name.
 // Crepe's selection bubble Toolbar and its disabled-by-default TopBar both
 // carry a math (Latex) icon and, on TopBar, an AI icon, neither of which
-// section 3 allows, so both features stay off along with Latex and AI
-// themselves. `packages/editor/src/toolbar` builds the one persistent
-// toolbar section 5.1 requires, calling these same Milkdown commands.
+// section 3 allows, so both features stay off along with AI itself.
+// `packages/editor/src/toolbar` builds the one persistent toolbar section
+// 5.1 requires, calling these same Milkdown commands.
+//
+// Unit 37C (Q-A 25.5): the Latex feature is on. It reads `$x^2$` as an
+// inline math and `$$ ... $$` as a block (ADR 0001, Decision 5, amended
+// 2026-11-25). The Toolbar and TopBar of Crepe stay off, so their math icon
+// does not show. `../markdown/math-markdown.ts` keeps a dollar amount as
+// plain text.
 export function createEditor(options: CreateEditorOptions): Crepe {
   const crepe = new Crepe({
     root: options.root,
@@ -83,7 +91,6 @@ export function createEditor(options: CreateEditorOptions): Crepe {
     features: {
       [Crepe.Feature.Toolbar]: false,
       [Crepe.Feature.TopBar]: false,
-      [Crepe.Feature.Latex]: false,
       [Crepe.Feature.AI]: false,
       // Unit 35A: x-editor draws its own image (`../images/image-view.ts`).
       // The Crepe block keeps the alt text out of the file (it stores a
@@ -98,7 +105,20 @@ export function createEditor(options: CreateEditorOptions): Crepe {
       // too, gets "Toggle" in its Advanced group.
       [Crepe.Feature.BlockEdit]: {
         ...(options.blockHandleOffset ? { blockHandle: { getOffset: options.blockHandleOffset } } : {}),
+        // Unit 37C: the "Math" item of Crepe adds the block after the line, and
+        // the caret then sits in the next paragraph. The item below turns the
+        // empty line into the block, as the "Code" item does, so typing goes in.
+        advancedGroup: { math: null },
         buildMenu: (builder) => {
+          builder.getGroup("advanced").addItem("math", {
+            label: "Math",
+            icon: MATH_MENU_ICON,
+            onRun: (ctx) => {
+              ctx.get(commandsCtx).call(clearTextInCurrentBlockCommand.key)
+              const view = ctx.get(editorViewCtx)
+              insertMathBlockCommand(view.state, view.dispatch)
+            },
+          })
           // Unit 35A: the "Image" item of Crepe went with its image block.
           // This item asks for an address, as the toolbar button does.
           builder.getGroup("advanced").addItem("image", {
@@ -159,6 +179,10 @@ export function createEditor(options: CreateEditorOptions): Crepe {
   // Unit 28C: the toggle block writes `<details><summary>` in the Markdown.
   crepe.editor.config(addToggleStringifyHandler)
 
+  // Unit 37C: a `$` of a plain text keeps no backslash, and a math writes
+  // `$x$` (`../markdown/math-markdown.ts`).
+  crepe.editor.config(addMathStringifyHandlers)
+
   // Unit 36A: the column layout writes the markers `<!-- columns -->`,
   // `<!-- column NN% -->`, and `<!-- /columns -->` in the Markdown.
   crepe.editor.config(addColumnsStringifyHandler)
@@ -194,6 +218,9 @@ export function createEditor(options: CreateEditorOptions): Crepe {
     // Unit 30D: text colour and background colour, after the highlight, so
     // a colour span draws inside a link and a highlight.
     .use(colorMarkPlugins)
+    // Unit 37C: after the Latex feature of Crepe, which is loaded when
+    // `Crepe` is made. These plugins change what it added.
+    .use(mathMarkdownPlugins)
     .use(normalizeTrailingBreakPlugins)
     .use(taskListPlugins)
     .use(extraShortcutsPlugins)

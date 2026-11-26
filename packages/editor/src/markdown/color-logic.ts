@@ -20,6 +20,11 @@
 // colour name, another CSS property, or a span with two properties stays
 // HTML, so the file keeps every byte of it.
 
+// Unit 37B: the size span `<span style="font-size: 14pt">` has the same
+// shape, the same pairing rule, and the same handler as a colour span, so
+// this module reads both (`size-logic.ts` holds the size rules).
+import { parseSizeOpenTag, sizeOpenTag, SIZE_MDAST_TYPE } from "./size-logic"
+
 export const COLOR_NAMES = ["gray", "brown", "orange", "yellow", "green", "blue", "purple", "pink", "red"] as const
 
 export type ColorName = (typeof COLOR_NAMES)[number]
@@ -105,7 +110,25 @@ export interface ColorMdNode {
   type: string
   value?: string
   color?: string
+  // Unit 37B: the points of an `xFontSize` node.
+  size?: number
   children?: ColorMdNode[]
+}
+
+// The node that a pair of tags becomes, or null when the open tag is not a
+// colour span or a size span of x-editor.
+function spanNodeFor(html: string, children: ColorMdNode[]): ColorMdNode | null {
+  const color = parseColorOpenTag(html)
+  if (color) return { type: COLOR_MDAST_TYPES[color.kind], color: color.name, children }
+  const size = parseSizeOpenTag(html)
+  return size === null ? null : { type: SIZE_MDAST_TYPE, size, children }
+}
+
+// True when `node` or a node inside it has the type. WHY: a mark of one
+// type holds one value, so a span inside a span of the same type would lose
+// the value of the outer span after it. Such a pair stays HTML.
+function holdsType(node: ColorMdNode, type: string): boolean {
+  return node.type === type || (node.children ?? []).some((child) => holdsType(child, type))
 }
 
 function htmlValue(node: ColorMdNode): string | null {
@@ -146,16 +169,19 @@ function wrapChildren(children: readonly ColorMdNode[]): ColorMdNode[] {
   for (let index = 0; index < children.length; index += 1) {
     const child = children[index] as ColorMdNode
     const html = htmlValue(child)
-    const open = html === null ? null : parseColorOpenTag(html)
-    if (open) {
+    if (html !== null && (parseColorOpenTag(html) || parseSizeOpenTag(html) !== null)) {
       const end = closingIndex(children, index)
       const inner = end >= 0 ? children.slice(index + 1, end) : []
       // WHY the exact end tag: x-editor writes `</span>`, so another
       // spelling of the end tag stays HTML, with its bytes.
       if (end >= 0 && htmlValue(children[end] as ColorMdNode) === COLOR_SPAN_CLOSE && hasContent(inner)) {
-        result.push({ type: COLOR_MDAST_TYPES[open.kind], color: open.name, children: wrapChildren(inner) })
-        index = end
-        continue
+        const wrapped = spanNodeFor(html, wrapChildren(inner))
+        // Unit 37B: a size span inside a size span stays HTML (`holdsType`).
+        if (wrapped && !(wrapped.type === SIZE_MDAST_TYPE && (wrapped.children ?? []).some((node) => holdsType(node, SIZE_MDAST_TYPE)))) {
+          result.push(wrapped)
+          index = end
+          continue
+        }
       }
     }
     if (child.children && child.type !== "code" && child.type !== "inlineCode") child.children = wrapChildren(child.children)
@@ -165,8 +191,9 @@ function wrapChildren(children: readonly ColorMdNode[]): ColorMdNode[] {
 }
 
 // The remark transform: every colour span with its end tag in the same
-// parent becomes one `xTextColor` or `xBackgroundColor` node. A code block
-// and inline code hold text, not nodes, so a span there stays text.
+// parent becomes one `xTextColor` or `xBackgroundColor` node (Unit 37B: a
+// size span becomes one `xFontSize` node). A code block and inline code
+// hold text, not nodes, so a span there stays text.
 export function wrapColorSpans<T>(tree: T): T {
   const root = tree as unknown as ColorMdNode
   if (root.children) root.children = wrapChildren(root.children)
@@ -196,7 +223,14 @@ export function colorSpanHandler(node: unknown, _parent: unknown, state: unknown
   const tracker = phrasing.createTracker(info)
   // A node with a name outside the list cannot come from the editor. It
   // still writes valid HTML.
-  const open = isColorName(name) ? colorOpenTag(kind, name) : `<span style="${COLOR_CSS_PROPERTY[kind]}: ${name.replace(/[^a-z]/gi, "")}">`
+  // Unit 37B: the same handler writes the size span. A size that is not a
+  // whole number cannot come from the editor, and writes the nearest one.
+  const open =
+    span.type === SIZE_MDAST_TYPE
+      ? sizeOpenTag(Math.round(Number(span.size) || 0))
+      : isColorName(name)
+        ? colorOpenTag(kind, name)
+        : `<span style="${COLOR_CSS_PROPERTY[kind]}: ${name.replace(/[^a-z]/gi, "")}">`
   let value = tracker.move(open)
   value += tracker.move(phrasing.containerPhrasing(span, { ...tracker.current(), before: value, after: "<" }))
   value += tracker.move(COLOR_SPAN_CLOSE)

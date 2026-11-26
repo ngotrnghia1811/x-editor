@@ -27,6 +27,7 @@ import { insertTableCommand, tableSchema, toggleStrikethroughCommand, strikethro
 import { findParentNode } from "@milkdown/kit/prose"
 import { redo as yRedo, undo as yUndo, yUndoPluginKey } from "y-prosemirror"
 import { toggleHighlightCommand, highlightSchema } from "../markdown/highlight-mark"
+import { sizeAtSelection } from "../markdown/size-commands"
 import { toggleTaskListCommand } from "../markdown/task-list"
 import { isThemeName, THEME_LABELS, THEME_NAMES, type ThemeState } from "../themes"
 import { insertImageWithForm, toggleOrInsertLink } from "../editor/link-image-actions"
@@ -72,6 +73,13 @@ export interface ColorMenuOpener {
   isOpen(): boolean
 }
 
+// Unit 37B: the part of the size menu (`toolbar/size-menu.ts`) that the
+// toolbar button needs.
+export interface SizeMenuOpener {
+  toggle(anchor?: HTMLElement | null): void
+  isOpen(): boolean
+}
+
 export interface ToolbarContext {
   ctx: Ctx
   themeState: ThemeState
@@ -94,6 +102,8 @@ export interface ToolbarContext {
   // Optional, so a test can build a context with no menu. With no menu, the
   // colour button shows as disabled and the palette leaves it out.
   colorMenu?: ColorMenuOpener
+  // Unit 37B: same for the size menu.
+  sizeMenu?: SizeMenuOpener
 }
 
 export interface ToolbarButtonItem {
@@ -119,6 +129,9 @@ export interface ToolbarButtonItem {
   // `aria-haspopup` and `aria-expanded` in place of `aria-pressed`, and
   // `isActive` tells whether the menu is open.
   opensMenu?: boolean
+  // Unit 37B: the text that the button shows in place of the glyph, for
+  // example the size of the selection. An empty text shows the glyph.
+  valueText?: (context: ToolbarContext) => string
 }
 
 export interface ToolbarDropdownItem {
@@ -321,6 +334,24 @@ function allToolbarItems(): ToolbarItem[] {
       toggle: () => toggleHighlightCommand.run(),
       markType: (ctx) => highlightSchema.type(ctx),
     }),
+    // Unit 37B: the size box. It shows the size of the selection, or the
+    // glyph while the text has the default size or a mix of sizes. The keys
+    // that step the size up and down are in `settings/shortcut-list.ts`.
+    {
+      kind: "button",
+      id: "size",
+      label: "Text size",
+      glyph: "\u25BE",
+      run: (context, element) => context.sizeMenu?.toggle(element ?? null),
+      isActive: (context) => context.sizeMenu?.isOpen() ?? false,
+      isDisabled: (context) => context.sizeMenu === undefined,
+      keepsFocus: true,
+      opensMenu: true,
+      valueText: (context) => {
+        const size = sizeAtSelection(context.ctx.get(editorViewCtx).state).size
+        return size === null ? "" : String(size)
+      },
+    },
     // Unit 30D: the colour menu, beside the highlight. The key applies the
     // last colour again, so the button names no key
     // (`settings/shortcut-list.ts` lists the key).

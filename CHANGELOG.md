@@ -47,6 +47,37 @@ The version stays 1.2.2 until the user asks for a release.
 - Known limits: other Markdown apps show the blocks one after the other. An older build and an iPad that is not updated show each marker as a line of plain text. A drag with a finger is not tested on a real iPad.
 - Tests: 79 new unit tests in the editor package. `verify-columns-browser` has 31 rows in Chromium and WebKit with the iPad profile. `verify-ipad-browser` has 1 new row (21 rows). With rule d (one column left turns back into blocks) off, 6 unit tests and 2 rows of `verify-columns-browser` fail.
 
+### Text sizes like Google Docs
+
+- New (unit 37B, user choice "Point sizes", Q-A 24.2 note, 25.4): a size box in the toolbar, left of **A**. It shows the size of the selected text in points. It stays empty for the default size and for a selection with more than one size.
+- New: the menu of the box has **Default** and 8, 9, 10, 11, 12, 14, 18, 24, 30, 36, 48, 60, and 72 pt. A number field takes a whole number from 8 to 72. Another entry shows an error and the menu stays open.
+- New: `Mod+Shift+.` makes the text one size larger and `Mod+Shift+,` makes it one size smaller. Default text counts as 12 pt. `Mod+P` has a row for each size and for the two steps. The keys and the rows are off in Source mode.
+- File form: `<span style="font-size: 14pt">text</span>`. The size span is the outer span when the text also has a color. A size outside 8 to 72, a size in `px` or another unit, a decimal, and a span with two properties stay HTML, byte for byte. Default text has no span.
+- Change: a paste from another app keeps a size in whole points from 8 to 72. A size in `px` is left out.
+- Fix: the toolbar read the selection before the change. The size box and the active state of the other buttons showed the previous selection for one step. The toolbar now refreshes after the change.
+- Change: `.x-toolbar-button` is 26 px wide at the minimum, down from 28 px, so the toolbar stays on one row at 1200 px.
+- Print and **Export as PDF** keep the sizes. GitHub drops the style and shows the plain text.
+
+### Math with LaTeX
+
+- New (unit 37C, user choice "Turn on Crepe LaTeX", Q-A 25.5): type `$x^2$` for a formula in a line. Type `/` and pick **Math**, or type `$$` and a space, for a block. `Mod+P` has **Insert inline math** and **Insert a math block**. KaTeX draws the formulas.
+- File form: `$x^2$` and the lines `$$`, the LaTeX text, `$$`. Source mode shows them as text. The formula takes the text color of each of the 14 themes. A print and a PDF show it in dark text.
+- Fix: a dollar amount stays text. `costs $5 and $10`, `$HOME and $PATH`, `US$5 to US$10`, and `$20,000 and $30,000` make no formula and save with no backslash. The rules are the rules of Pandoc for a single `$`.
+- Change: a fenced block of the language `latex` keeps its fence. Only the exact language `LaTeX` saves as `$$`.
+- Change: the slash item **Math** puts the caret in the new block, so the typing goes into it.
+- iPad: the KaTeX fonts are in the offline copy (59 font files in the shell cache), and a reload with no hub still shows the formulas.
+- Known limits: a `$` before an italic word and a `$` after it are not seen as a pair. A fenced block of the exact language `LaTeX` becomes a math block. GitHub, Typora, and Obsidian are not tested for the formulas.
+
+### A line between columns
+
+- New (unit 37C, Q-A 25.2 note): a thin line in the gap between two columns, in the border color of the theme, in all 14 themes. The line gets stronger when you point at the gap, and the drag handle stays on top. A stacked layout has no line. A print shows a light gray line. The file does not change.
+
+### Tests of units 37B and 37C
+
+- 76 new unit tests in the editor package: `size-markdown.test.ts` 33, `size-commands.test.ts` 16, and `math-markdown.test.ts` 27.
+- New script `verify-text-math-browser.mjs` (35 rows, Chromium and WebKit with the iPad profile). `verify-columns-browser` has 5 new rows (36 rows).
+- Break test: with the check of the dollar pair turned off (`inlineMathAllowed` always true), 5 of 27 unit tests of `math-markdown.test.ts` and 8 rows of `verify-text-math-browser` fail (27 passed, 8 failed). After the restore, a search of `src`, `dist`, `tests`, and `scripts` finds no break marker.
+
 ### Pictures after a move: the root fallback
 
 - Fix (unit 35D, user choice "Root fallback", Q-A 21.2, 22.2): if a picture is not next to the `.md` file, x-editor also looks from the top of the sync folder. For example, a post in `BLOGPOST/` with `![fig](blog-figures/fig.png)` shows `blog-figures/fig.png` at the top. Before, the three posts in `BLOGPOST/` showed no picture for their 11 paths.

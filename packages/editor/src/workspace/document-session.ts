@@ -51,6 +51,10 @@ import { tagAtCursor, type TagHost } from "../tags/tag-plugin"
 import { bodyEntryTransaction } from "../title/body-entry"
 import { createToolbar } from "../toolbar/toolbar"
 import { createColorMenu } from "../toolbar/color-menu"
+import { createSizeMenu } from "../toolbar/size-menu"
+import { setSizeCommand, stepSizeCommand } from "../markdown/size-commands"
+import { insertInlineMathCommand, insertMathBlockCommand } from "../markdown/math-commands"
+import { sizeCommandName, sizeMenuEntries } from "../markdown/size-logic"
 import { applyLastColorCommand, rememberPickedColor, setColorCommand } from "../markdown/color-commands"
 import { COLOR_LABELS, COLOR_NAMES, type ColorKind, type ColorName } from "../markdown/color-logic"
 import { buildToolbarItems, type ToolbarContext } from "../toolbar/toolbar-items"
@@ -367,6 +371,11 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
     view: () => (destroyedRef.value ? null : crepe.editor.ctx.get(editorViewCtx)),
     onChange: () => refreshToolbar(),
   })
+  // Unit 37B: the size menu of the toolbar, built the same way.
+  const sizeMenu = createSizeMenu({
+    view: () => (destroyedRef.value ? null : crepe.editor.ctx.get(editorViewCtx)),
+    onChange: () => refreshToolbar(),
+  })
   const toolbarContext: ToolbarContext = {
     ctx: crepe.editor.ctx,
     themeState,
@@ -374,6 +383,7 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
     lineNumbers: options.lineNumbers,
     ...(options.themeChoice ? { machineColorsNote: () => (options.themeChoice ? machineColorsNote(options.themeChoice.get()) : null) } : {}),
     colorMenu,
+    sizeMenu,
   }
   const toolbar = createToolbar(toolbarContext)
   refreshToolbar = () => toolbar.refresh()
@@ -601,7 +611,15 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
     listenerApi.selectionUpdated(() => {
       // Unit 27A: the number of the cursor block.
       blockGutter.refreshCurrent()
-      toolbar.refresh()
+      // Unit 37B: WHY a microtask. Milkdown calls this listener inside the
+      // `apply` of the plugin state, while `view.state` still holds the
+      // state before the selection moved. A button that reads the view
+      // (the size box shows the size of the selection) would show the
+      // previous selection. The microtask runs after `dispatch` sets the
+      // new state.
+      queueMicrotask(() => {
+        if (!destroyed) toolbar.refresh()
+      })
       wordCountBar.scheduleUpdate()
       options.outlinePanel.refresh()
     })
@@ -851,6 +869,12 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
         // Unit 30D: the last colour of the colour menu again, the same as
         // the key.
         "color:apply-last": source?.mode() === "source" ? null : () => runOnEditor(applyLastColorCommand),
+        // Unit 37B: one step up or down the size list, the same as the keys.
+        "size:larger": source?.mode() === "source" ? null : () => runOnEditor(stepSizeCommand(1)),
+        "size:smaller": source?.mode() === "source" ? null : () => runOnEditor(stepSizeCommand(-1)),
+        // Unit 37C: a math in the line, or a math block, at the caret.
+        "math:inline": source?.mode() === "source" ? null : () => runOnEditor(insertInlineMathCommand),
+        "math:block": source?.mode() === "source" ? null : () => runOnEditor(insertMathBlockCommand),
         "toggle:insert": source?.mode() === "source" ? null : () => {
           if (!insertToggleBlock(crepe.editor.ctx)) options.onNotice("A toggle block goes after a paragraph, a heading, or a list item. Put the cursor there.")
         },
@@ -886,7 +910,14 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
                 }),
               ),
             )
-      return [...commandsFromToolbarItems(buildToolbarItems(), toolbarContext, () => toolbar.refresh()), ...sessionCommands, ...colorRows, ...headings]
+      // Unit 37B: one row for each size of the size menu, and Default.
+      const sizeRows =
+        source?.mode() === "source"
+          ? []
+          : sizeMenuEntries().map(({ size }) =>
+              familyCommand("size:set", size === null ? "default" : String(size), sizeCommandName(size), () => runOnEditor(setSizeCommand(size))),
+            )
+      return [...commandsFromToolbarItems(buildToolbarItems(), toolbarContext, () => toolbar.refresh()), ...sessionCommands, ...colorRows, ...sizeRows, ...headings]
     },
 
     async destroy(): Promise<void> {
@@ -924,6 +955,7 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
       unsubscribeThemeToolbar()
       unsubscribeChoiceToolbar()
       colorMenu.destroy()
+      sizeMenu.destroy()
       toolbar.element.remove()
 
       // Re-point the undo bridge before the Milkdown editor's own destroy

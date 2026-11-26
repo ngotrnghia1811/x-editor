@@ -56,7 +56,17 @@ export function createToolbar(context: ToolbarContext): Toolbar {
       const button = document.createElement("button")
       button.type = "button"
       button.className = "x-toolbar-button"
-      button.textContent = item.glyph
+      // Unit 37B: a button with a value (the size box) shows the value
+      // and a caret in place of the glyph.
+      const valueSpan = item.valueText ? document.createElement("span") : null
+      if (valueSpan) {
+        valueSpan.className = "x-toolbar-value"
+        const caret = document.createElement("span")
+        caret.className = "x-toolbar-caret"
+        caret.setAttribute("aria-hidden", "true")
+        caret.textContent = item.glyph
+        button.append(valueSpan, caret)
+      } else button.textContent = item.glyph
       const accessibleLabel = item.shortcut ? `${item.label} (${item.shortcut})` : item.label
       button.setAttribute("aria-label", accessibleLabel)
       button.title = accessibleLabel
@@ -79,6 +89,15 @@ export function createToolbar(context: ToolbarContext): Toolbar {
         button.classList.toggle("is-active", active)
         button.setAttribute(item.opensMenu ? "aria-expanded" : "aria-pressed", String(active))
         button.disabled = item.isDisabled?.(context) ?? false
+        if (valueSpan && item.valueText) {
+          // Read the value only while the editor shows: in Source mode the
+          // button is disabled and the text stays empty.
+          const value = button.disabled ? "" : item.valueText(context)
+          valueSpan.textContent = value
+          const label = value ? `${item.label}, ${value}` : item.label
+          button.setAttribute("aria-label", label)
+          button.title = label
+        }
       })
       return
     }

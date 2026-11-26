@@ -177,6 +177,13 @@ function inline(nodes: readonly Md[], context: Context): WebNode[] {
         out.push(el("span", { [attr]: String(node.color ?? "") }, inline(node.children ?? [], context)))
         break
       }
+      // Unit 37B parses a size span into this node, so the html branch below never sees it.
+      case "xFontSize": {
+        const style = sanitizeStyle("span", `font-size: ${Math.round(Number(node.size) || 0)}pt`)
+        const children = inline(node.children ?? [], context)
+        out.push(...(style === null ? children : [el("span", { style }, children)]))
+        break
+      }
       case "html": {
         const result = inlineHtml(nodes, index, context)
         out.push(...result.out)

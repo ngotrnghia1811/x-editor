@@ -28,6 +28,30 @@
   -webkit-user-select: none;
 }
 
+/* Unit 37C (Q-A 25.2 note): a thin line in the middle of the gap, so the
+   columns read as columns at rest. It is a border, not a background, so a
+   print keeps it with no "background graphics" setting. The grip below is a
+   later positioned child, so it draws over the line and stays the handle.
+   The line takes no pointer event. The narrow rule further down hides the
+   whole gap, line included. */
+#editor-root .ProseMirror .x-column-gap::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 0;
+  border-left: 1px solid var(--x-border-color, #d0d0d0);
+  pointer-events: none;
+  transition: border-left-color 0.12s;
+}
+
+/* Stronger when the pointer is on the gap or a drag runs. */
+#editor-root .ProseMirror .x-column-gap:hover::before,
+#editor-root .ProseMirror .x-column-gap.x-column-gap-active::before {
+  border-left-color: color-mix(in srgb, var(--x-border-color, #d0d0d0) 55%, var(--x-text-color, #1a1a1a));
+}
+
 #editor-root .ProseMirror .x-column-gap-grip {
   position: absolute;
   top: 0.2em;
@@ -94,6 +118,11 @@
 
   #editor-root .ProseMirror .x-column-gap-grip {
     display: none !important;
+  }
+
+  /* Unit 37C: a light line between the columns on paper, whatever the theme. */
+  #editor-root .ProseMirror .x-column-gap::before {
+    border-left-color: #cccccc !important;
   }
 
   #editor-root .ProseMirror.x-columns-narrow .x-column + .x-column {

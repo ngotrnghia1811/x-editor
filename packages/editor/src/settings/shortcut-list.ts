@@ -11,6 +11,8 @@ import {
   OPEN_TODAY_NOTE_SHORTCUT,
   PASTE_PLAIN_TEXT_SHORTCUT,
   QUICK_OPEN_SHORTCUT,
+  SIZE_LARGER_SHORTCUT,
+  SIZE_SMALLER_SHORTCUT,
   TOGGLE_BLOCK_SHORTCUT,
   TOGGLE_FOCUS_MODE_SHORTCUT,
   UNNEST_BLOCK_SHORTCUT,
@@ -70,6 +72,10 @@ export const WINDOW_SHORTCUT_ROWS: readonly ShortcutRow[] = [
   // Unit 30D: a key of a ProseMirror keymap. The colour button of the
   // toolbar opens a menu and has no key of its own.
   { label: "Apply the last color again", shortcut: APPLY_LAST_COLOR_SHORTCUT },
+  // Unit 37B: keys of a ProseMirror keymap. The size box of the toolbar opens
+  // a menu and has no key of its own.
+  { label: "Make the text one size larger", shortcut: SIZE_LARGER_SHORTCUT },
+  { label: "Make the text one size smaller", shortcut: SIZE_SMALLER_SHORTCUT },
 ]
 
 // The window keys first, then the toolbar keys in toolbar order. A key

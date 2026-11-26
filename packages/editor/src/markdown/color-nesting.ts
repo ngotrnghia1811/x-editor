@@ -1,5 +1,6 @@
 import type { Mark, Node as PMNode } from "@milkdown/kit/prose/model"
 import { COLOR_MARK_NAMES, COLOR_MDAST_TYPES } from "./color-logic"
+import { SIZE_MARK_NAME, SIZE_MDAST_TYPE } from "./size-logic"
 
 // Unit 31A: bold stays in one piece around a colour span. The user chose
 // "Fix the save order" on 2026-10-08 (ADR 0001, Decision 5, amended
@@ -35,6 +36,9 @@ import { COLOR_MARK_NAMES, COLOR_MDAST_TYPES } from "./color-logic"
 //   and before `<`, so remark would write the letter as `&#x61;`.
 // - Two format marks that overlap each other (bold and italic) split as
 //   before. This module moves only the colour spans.
+// - Unit 37B: the size mark (`fontSize`, priority 10) counts as a colour
+//   span here. It is one `<span style="font-size: 14pt">`, so the same
+//   rules keep bold, a link, and the other format marks in one piece.
 //
 // HOW: the serializer reads the marks of one text at a time. The
 // `toMarkdown` runner of the doc node calls `planColorNesting` first, which
@@ -55,7 +59,10 @@ export interface NestingFacts {
   inWord: boolean
 }
 
-const COLOR_NAMES_SET = new Set(Object.values(COLOR_MARK_NAMES))
+// Unit 37B: the size mark is a span mark too. It has the lowest priority (10),
+// so with the same reach it opens outside the colours:
+// `<span style="font-size: 14pt"><span style="color: red">x</span></span>`.
+const COLOR_NAMES_SET = new Set<string>([...Object.values(COLOR_MARK_NAMES), SIZE_MARK_NAME])
 
 export function isColorMark(mark: Mark): boolean {
   return COLOR_NAMES_SET.has(mark.type.name)
@@ -221,7 +228,16 @@ function openWithRunner(state: NestingState, mark: Mark, node: PMNode): void {
 // The runner of a colour mark: the rule above, then the span itself.
 export function openColorMark(state: NestingState, mark: Mark, node: PMNode, color: string): void {
   const type = mark.type.name === COLOR_MARK_NAMES.background ? COLOR_MDAST_TYPES.background : COLOR_MDAST_TYPES.text
-  const openSelf = () => state.withMark(mark, type, undefined, { color })
+  openSpanMark(state, mark, node, type, { color })
+}
+
+// Unit 37B: the runner of the size mark, the same rule.
+export function openSizeMark(state: NestingState, mark: Mark, node: PMNode, size: number): void {
+  openSpanMark(state, mark, node, SIZE_MDAST_TYPE, { size })
+}
+
+function openSpanMark(state: NestingState, mark: Mark, node: PMNode, type: string, props: Record<string, unknown>): void {
+  const openSelf = () => state.withMark(mark, type, undefined, props)
   const facts = plans.get(state)?.get(node)
   const outside = facts ? marksOutside(facts, mark) : []
   if (facts && outside.length > 0) arrangeOutside(state, mark, node, facts, outside, openSelf)

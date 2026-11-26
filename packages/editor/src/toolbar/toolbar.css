@@ -30,9 +30,14 @@
 /* Round 22 (Unit 22E): 1.75rem wide and 2rem high, with a small side
    padding. WHY: at 2rem wide, the row needed about 1010 pixels, and the
    main column of a 1200 pixel window has 959. Each glyph still fits, and
-   the target stays larger than the 24 by 24 pixel minimum of WCAG 2.2. */
+   the target stays larger than the 24 by 24 pixel minimum of WCAG 2.2.
+
+   Unit 37B: 1.625rem wide (26 pixels), down from 1.75rem. WHY: the size
+   box is one more button, and the row had only about 5 pixels to spare at
+   1200 pixels. Each button gives back 2 pixels, so the row stays on one
+   line. The target is still larger than 24 by 24 pixels. */
 .x-toolbar-button {
-  min-width: 1.75rem;
+  min-width: 1.625rem;
   height: 2rem;
   padding: 0 0.25rem;
   border: 1px solid transparent;

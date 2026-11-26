@@ -5,6 +5,8 @@ import { APPLY_LAST_COLOR_SHORTCUT } from "../editor/shortcuts"
 import { applyLastColorCommand, colorMarkSpec } from "./color-commands"
 import { COLOR_MARK_NAMES, COLOR_MDAST_TYPES, colorSpanHandler, wrapColorSpans, type ColorKind } from "./color-logic"
 import { openColorMark, planColorNesting, setNestingPlan, type NestingState } from "./color-nesting"
+import { sizeMarkPlugins } from "./size-marks"
+import { SIZE_MDAST_TYPE } from "./size-logic"
 
 // Unit 30D: the two colour marks in the editor, in the shape of
 // `highlight-mark.ts` (schema, command, keymap, remark plugin). The logic
@@ -61,6 +63,8 @@ export function addColorStringifyHandlers(ctx: Ctx): void {
       ...previous.handlers,
       [COLOR_MDAST_TYPES.text]: colorSpanHandler as never,
       [COLOR_MDAST_TYPES.background]: colorSpanHandler as never,
+      // Unit 37B: the size span uses the same handler.
+      [SIZE_MDAST_TYPE]: colorSpanHandler as never,
     },
   }))
 }
@@ -89,4 +93,6 @@ export const colorNestingDocSchema = $node("doc", () => ({
   },
 }))
 
-export const colorMarkPlugins: MilkdownPlugin[] = [textColorSchema, backgroundColorSchema, colorKeymap, remarkColorPlugin, colorNestingDocSchema].flat()
+// Unit 37B: the size mark loads with the colour marks, because the remark
+// transform, the handler, and the nesting rule are the same.
+export const colorMarkPlugins: MilkdownPlugin[] = [textColorSchema, backgroundColorSchema, colorKeymap, remarkColorPlugin, colorNestingDocSchema, ...sizeMarkPlugins].flat()

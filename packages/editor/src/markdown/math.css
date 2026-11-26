@@ -1,0 +1,22 @@
+/* Unit 37C: math from the Crepe Latex feature, in all 14 themes.
+
+   Crepe draws a math in the line with `--crepe-color-primary`, which
+   `style.css` points at the accent colour of the theme. WHY this rule: a
+   formula is text, so it takes the colour of the text around it, the same
+   as a coloured word does. The KaTeX stylesheet itself comes with the
+   common stylesheet of Crepe (`main.ts`), so the fonts are part of the
+   build and of the iPad cache. */
+#editor-root .milkdown span[data-type="math_inline"] {
+  color: inherit;
+}
+
+/* The preview of a math block sits in the code block. It takes the text
+   colour of the theme and not the chrome colour of the block. */
+#editor-root .milkdown .milkdown-code-block .preview-panel .preview {
+  color: var(--x-text-color);
+}
+
+/* A math in the line keeps its place in a line of text. */
+#editor-root .milkdown span[data-type="math_inline"] .katex {
+  font-size: 1.05em;
+}
