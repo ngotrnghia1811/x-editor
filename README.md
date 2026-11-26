@@ -477,7 +477,7 @@ holds any blocks: text, a list, a toggle, a table, an image, or code.
 - A column with no block goes away. Backspace on the only empty line of a column also takes the column away. A layout with one column left turns back into normal blocks.
 - A layout inside a column is not possible. A layout inside a toggle block is possible, and a toggle block inside a column is possible.
 - On a narrow screen, the columns stack top to bottom with the left column first. The editor must be at least 600 px wide to show columns. An iPad window of 834 px or more keeps the columns down to an editor width of 500 px.
-- A thin vertical line in the gap between two columns shows where one column ends. It uses the border color of the theme, so it fits each of the 14 themes. The line gets stronger when you point at the gap, and the drag handle stays on top of it. A stacked layout on a narrow screen has no line.
+- A thin vertical line in the gap between two columns shows where one column ends. It uses the muted text color of the theme, so it stays clear in each of the 14 themes. The line gets stronger when you point at the gap, and the drag handle stays on top of it. A stacked layout on a narrow screen has no line.
 - Print and **Export as PDF** keep the columns side by side, with a light gray line in the gap. The line is a screen and print style only. It adds nothing to the Markdown file.
 - Source mode shows the markers as text and you can edit them. A change in the source shows in the editor after a short pause.
 - The columns and the widths sync to every machine and the iPad. One `Mod+Z` takes back one move.

@@ -70,7 +70,8 @@ The version stays 1.2.2 until the user asks for a release.
 
 ### A line between columns
 
-- New (unit 37C, Q-A 25.2 note): a thin line in the gap between two columns, in the border color of the theme, in all 14 themes. The line gets stronger when you point at the gap, and the drag handle stays on top. A stacked layout has no line. A print shows a light gray line. The file does not change.
+- New (unit 37C, Q-A 25.2 note): a thin line in the gap between two columns, in all 14 themes. The line gets stronger when you point at the gap, and the drag handle stays on top. A stacked layout has no line. The file does not change.
+- Change (unit 37D, user choice "Make it darker", Q-A 26.4): the line uses the muted text color of the theme, not the pale border color. It is clear in all 14 themes, also in the Web view and in the exported page. A print shows a mid gray line (`#888888`) and not a light gray one.
 
 ### Tests of units 37B and 37C
 
