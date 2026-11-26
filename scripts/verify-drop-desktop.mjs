@@ -19,6 +19,12 @@
 //   of the top-level blog-figures/ when no file sits next to the document.
 //   The second Mac writes the hub copy at the top path and makes no folder
 //   for the group path.
+// - Unit 35E (Q-A 28.4, 29.2): the pictures of every .md file of the sync
+//   folder go to the hub, also for a document that no window opened. A closed
+//   post with `<img src="blog-figures/f.png">` sends f.png to the hub, the
+//   second Mac writes it, and an atomic rewrite of the file by another app
+//   (a new picture line) sends the new picture too. A path that leaves the
+//   folder, a link that points out, and a missing file never reach the hub.
 // - Unit 36B (Q-A 24.6): the image menu of the desktop app. Copy image puts a
 //   PNG on the system clipboard. Show in Finder reveals the real file (the
 //   test run records the path and opens nothing). Replace takes a file from
@@ -45,7 +51,7 @@
 import { spawn, spawnSync } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
-import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, unlink, writeFile } from "node:fs/promises"
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, unlink, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import net from "node:net"
 import os from "node:os"
@@ -1042,6 +1048,80 @@ async function main() {
       `pictures on B ${JSON.stringify(factsBlogB)}, g.png on B equal=${blogOnB !== null}, folder blog-figures on B ${JSON.stringify(await listNames(figDirB))}, folder BLOGPOST on B ${JSON.stringify(await listNames(groupDirB))}`,
     )
     if (OUT_DIR) await pageB.screenshot({ path: path.join(shotDir, "35d-02-second-app-group-document-top-picture.png") })
+
+    // ---- Unit 35E: the pictures of a CLOSED document (Q-A 28.4, 29.2) ----
+    // The real case: three posts in BLOGPOST/ are edited in Finder, in x-pdf,
+    // or on the iPad, and no window of the Mac opens them. The page never names
+    // their pictures, so before unit 35E the hub never got them. This script
+    // writes the post as another app does, and it never opens it in a window.
+    const CLOSED_HUB_LIMIT_MS = 30000
+    const CLOSED_MAC_LIMIT_MS = 60000
+    const pngClosed = makePng(110, 70, [30, 200, 160])
+    const pngLater = makePng(70, 110, [200, 120, 30])
+    const closedFile = path.join(groupDirA, "Closed Post.md")
+    const closedText = [
+      '<img src="blog-figures/f.png" alt="1.00" width="876">',
+      "",
+      "![out](../../outside.png)",
+      "",
+      "![link](blog-figures/link.png)",
+      "",
+      "![gone](blog-figures/missing.png)",
+      "",
+    ].join("\n")
+    await writeFile(path.join(figDirA, "f.png"), pngClosed)
+    await writeFile(closedFile, closedText)
+    const closedRowA = pageA.locator(".x-sidebar-item", { has: pageA.locator(".x-sidebar-item-title", { hasText: "Closed Post" }) })
+    const closedId = await waitUntil(async () => ((await closedRowA.count()) > 0 ? await closedRowA.first().getAttribute("data-document-id") : null), 40000)
+    const closedStart = Date.now()
+    const closedHub = await waitUntil(async () => (sameBytes(await hubPicture("blog-figures/f.png"), pngClosed) ? Date.now() - closedStart : null), CLOSED_HUB_LIMIT_MS)
+    const closedOnB = await waitUntil(async () => (sameBytes(await readBytes(path.join(figDirB, "f.png")), pngClosed) ? Date.now() - closedStart : null), CLOSED_MAC_LIMIT_MS)
+    const closedListA = await hubPictureList()
+    add(
+      `Pictures of a closed document: BLOGPOST/Closed Post.md was never opened in a window, and its <img src="blog-figures/f.png"> reaches the hub within ${CLOSED_HUB_LIMIT_MS / 1000} s and the second Mac writes blog-figures/f.png with the same bytes within ${CLOSED_MAC_LIMIT_MS / 1000} s`,
+      closedId !== null && closedHub !== null && closedOnB !== null && (await readText(closedFile)) === closedText,
+      `row id ${closedId}, hub got f.png after ${closedHub} ms, app B wrote f.png after ${closedOnB} ms, file text unchanged=${(await readText(closedFile)) === closedText}, hub list ${JSON.stringify(closedListA)}`,
+    )
+
+    // The refused paths of the same post never reach the hub, and no Mac makes
+    // a folder for the group path.
+    const closedBytesOutside = await readBytes(outsideA)
+    add(
+      "Pictures of a closed document, refused paths: ../../outside.png (leaves the sync folder), blog-figures/link.png (a link that points out) and blog-figures/missing.png (no file) never reach the hub, nothing is written outside the sync folder, and no BLOGPOST/blog-figures folder is made on either Mac",
+      !closedListA.some((entry) => entry.includes("outside") || entry.includes("link") || entry.includes("missing") || entry.startsWith("BLOGPOST/")) &&
+        sameBytes(closedBytesOutside, pngOutside) &&
+        !existsSync(path.join(figDirB, "link.png")) &&
+        !existsSync(path.join(figDirB, "missing.png")) &&
+        !existsSync(outsideB) &&
+        !existsSync(path.join(groupDirA, "blog-figures")) &&
+        !existsSync(path.join(rootB, "BLOGPOST", "blog-figures")),
+      `hub list ${JSON.stringify(closedListA)}, outside file unchanged=${sameBytes(closedBytesOutside, pngOutside)}, folder blog-figures on B ${JSON.stringify(await listNames(figDirB))}, folder BLOGPOST on A ${JSON.stringify(await listNames(groupDirA))}`,
+    )
+
+    // Another app rewrites the post in one atomic step (a temp file, then a
+    // rename), and adds a picture line. The scan sees the new file and sends
+    // the new picture. The post is still closed.
+    await writeFile(path.join(figDirA, "n.png"), pngLater)
+    const rewrittenText = `${closedText}\n![later](blog-figures/n.png)\n`
+    const rewriteTemp = path.join(groupDirA, ".Closed Post.md.rewrite")
+    await writeFile(rewriteTemp, rewrittenText)
+    await rename(rewriteTemp, closedFile)
+    const rewriteStart = Date.now()
+    const laterHub = await waitUntil(async () => (sameBytes(await hubPicture("blog-figures/n.png"), pngLater) ? Date.now() - rewriteStart : null), CLOSED_HUB_LIMIT_MS)
+    // The second Mac learns about n.png only from its own copy of the post.
+    // The new line reaches that copy through the offline copy queue, which
+    // revisits a closed document every 10 minutes (`REVISIT_INTERVAL_MS`), so
+    // this row does not wait for it. It only reports what B holds now. The
+    // fetch of a picture that a closed post names on B is the first row.
+    const closedFileB = path.join(rootB, "BLOGPOST", "Closed Post.md")
+    const postOnBHasNewLine = (await readText(closedFileB).catch(() => "")).includes("blog-figures/n.png")
+    const pictureOnB = existsSync(path.join(figDirB, "n.png"))
+    add(
+      `Pictures of a changed file: an atomic rewrite of the closed post that adds ![later](blog-figures/n.png) sends n.png to the hub within ${CLOSED_HUB_LIMIT_MS / 1000} s, and the text of the post on this Mac keeps the new line`,
+      laterHub !== null && (await readText(closedFile)).includes("![later](blog-figures/n.png)"),
+      `hub got n.png after ${laterHub} ms, the post on A keeps the new line=${(await readText(closedFile)).includes("![later](blog-figures/n.png)")}, for information: the post on B has the new line=${postOnBHasNewLine}, n.png on B=${pictureOnB}, hub list ${JSON.stringify(await hubPictureList())}`,
+    )
+    if (OUT_DIR) await pageA.screenshot({ path: path.join(shotDir, "35e-01-closed-document-pictures.png") })
 
     // ---- Unit 36B: the image menu of the desktop app (Q-A 24.6) --------
     // Copy image, Show in Finder, Replace and Crop need the desktop app. The

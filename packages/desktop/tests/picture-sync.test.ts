@@ -490,4 +490,129 @@ describe("PictureSync", () => {
       }
     })
   })
+
+  // Unit 35E (Q-A 28.4, 29.2): the pictures of every .md file, open or closed.
+  // The scan of the sync folder names them with `setFolderReferences`.
+  describe("folder references (unit 35E)", () => {
+    const TOP = "blog-figures/f.png"
+    const NEAR = "BLOGPOST/blog-figures/f.png"
+
+    it("sends the picture of a closed document with no page key", async () => {
+      await writeFile(path.join(rootA, TOP), PNG)
+      const a = mac(rootA)
+      await a.sync.setFolderReferences([TOP])
+      expect(await hubHash(TOP)).toBe(null)
+      later()
+      await a.sync.setFolderReferences([TOP])
+      expect(await hubHash(TOP)).toBe(hashBytes(PNG))
+      expect(a.records.get(TOP)).toBe(hashBytes(PNG))
+    })
+
+    it("gives the second Mac the picture of a closed document and tells no page", async () => {
+      await writeFile(path.join(rootA, TOP), PNG)
+      const a = mac(rootA)
+      await a.sync.setFolderReferences([TOP])
+      later()
+      await a.sync.hubPass()
+      const b = mac(rootB)
+      await b.sync.setFolderReferences([TOP])
+      expect((await readFile(path.join(rootB, TOP))).equals(PNG)).toBe(true)
+      expect(b.records.get(TOP)).toBe(hashBytes(PNG))
+      // No page shows this picture, so no page hears about the new file.
+      expect(b.versions).toEqual([])
+    })
+
+    it("sends only the key with a file when the folder names the 35D pair", async () => {
+      await writeFile(path.join(rootA, TOP), PNG)
+      const a = mac(rootA)
+      await a.sync.setFolderReferences([NEAR, TOP])
+      later()
+      await a.sync.hubPass()
+      expect([...((await listHubPictures(origin)) ?? new Map()).keys()]).toEqual([TOP])
+    })
+
+    it("merges the page keys and the folder keys, and tells the page only about its own keys", async () => {
+      await writeFile(path.join(rootA, TOP), PNG)
+      await writeFile(path.join(rootA, KEY), PNG_V2)
+      const a = mac(rootA)
+      await a.sync.setReferences([KEY])
+      await a.sync.setFolderReferences([KEY, TOP])
+      await writeFile(path.join(rootA, KEY), PNG_V3)
+      await writeFile(path.join(rootA, TOP), PNG_V2)
+      await a.sync.localPass()
+      expect(a.versions.map((entry) => entry.key)).toEqual([KEY])
+      later()
+      await a.sync.hubPass()
+      expect([...((await listHubPictures(origin)) ?? new Map()).keys()].sort()).toEqual([KEY, TOP].sort())
+    })
+
+    it("keeps watching a key that leaves the page but stays in the folder", async () => {
+      await writeFile(path.join(rootA, KEY), PNG)
+      const a = mac(rootA)
+      await a.sync.setReferences([KEY])
+      await a.sync.setFolderReferences([KEY])
+      await a.sync.setReferences([])
+      await writeFile(path.join(rootA, KEY), PNG_V2)
+      later()
+      await a.sync.hubPass()
+      later()
+      await a.sync.hubPass()
+      expect(await hubHash(KEY)).toBe(hashBytes(PNG_V2))
+      // The page does not show the picture any more, so it hears nothing.
+      expect(a.versions).toEqual([])
+    })
+
+    it("keeps watching a key that leaves the folder but stays on the page", async () => {
+      await writeFile(path.join(rootA, KEY), PNG)
+      const a = mac(rootA)
+      await a.sync.setFolderReferences([KEY])
+      await a.sync.setReferences([KEY])
+      await a.sync.setFolderReferences([])
+      await writeFile(path.join(rootA, KEY), PNG_V2)
+      await a.sync.localPass()
+      expect(a.versions.map((entry) => entry.key)).toEqual([KEY])
+    })
+
+    it("forgets a key and its kept file only when both sources drop it", async () => {
+      await writeFile(path.join(rootA, KEY), PNG)
+      const a = mac(rootA)
+      await a.sync.setReferences([KEY])
+      later()
+      await a.sync.hubPass()
+      await writeFile(path.join(rootB, KEY), PNG_V3)
+      const b = mac(rootB)
+      await b.sync.setReferences([KEY])
+      await b.sync.setFolderReferences([KEY])
+      expect(b.sync.skips()).toHaveLength(1)
+      await b.sync.setReferences([])
+      expect(b.sync.skips()).toHaveLength(1)
+      await b.sync.setFolderReferences([])
+      expect(b.sync.skips()).toEqual([])
+    })
+
+    it("never overwrites a file of the second Mac that it did not write and that differs", async () => {
+      await writeFile(path.join(rootA, TOP), PNG)
+      const a = mac(rootA)
+      await a.sync.setFolderReferences([TOP])
+      later()
+      await a.sync.hubPass()
+      await writeFile(path.join(rootB, TOP), PNG_V3)
+      const b = mac(rootB)
+      await b.sync.setFolderReferences([TOP])
+      expect((await readFile(path.join(rootB, TOP))).equals(PNG_V3)).toBe(true)
+      expect(b.sync.skips()).toEqual([{ path: TOP, reason: PICTURE_CONFLICT_REASON }])
+    })
+
+    it("writes nothing when the folder is not linked any more", async () => {
+      await writeFile(path.join(rootA, TOP), PNG)
+      const a = mac(rootA)
+      await a.sync.setFolderReferences([TOP])
+      later()
+      await a.sync.hubPass()
+      const b = mac(rootB)
+      b.setRoot(null)
+      await b.sync.setFolderReferences([TOP])
+      expect(await readdir(path.join(rootB, "blog-figures"))).toEqual([])
+    })
+  })
 })
