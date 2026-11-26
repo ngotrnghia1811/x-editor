@@ -539,18 +539,19 @@ group at most.
 7. Point at the header. Click ✎ to rename the group, ↑ or ↓ to move it, or ✕ to delete it. The **...** button at the right end of the header opens the group menu with the same actions and **Color tag**.
 8. After ✕, or after **Delete** in the group menu, a dialog names the group and the number of its documents. For example: Delete the group "Recipes" and its 3 documents? Press Escape or click **Cancel** to keep the group. Click **Delete group** to delete it.
 9. A message at the bottom says that the group and its documents are in the Trash. Click **Open Trash** to see them. Step 12 shows how to restore a document.
+10. Click **Sort** above the list, and click **Name**. Drag a row between two other rows. A line shows the place, and the sort changes to **Custom**.
 
 ![The document list with a pinned document, three groups, and Ungrouped](images/groups.png)
 
 - A deleted group sends its documents to the Trash for 30 days. This includes pinned documents, templates, and daily notes.
 - An empty group has a dialog that says the group is empty. Only the group goes.
-- **Pinned**, **Templates**, and **Ungrouped** keep their places. A drag moves only the custom groups. These sections have no group menu.
+- **Pinned** (pin icon) and **Ungrouped** (tray icon) fold, take a color tag, and move like a group, with no rename and no delete. **Templates** keeps its place and has no menu.
 - The palette command **Delete group: <name>** opens the same dialog.
 - A pinned document shows in **Pinned** only. **Unpin** in the row menu puts it back in its group.
 - The open document has a tinted row and a bar of 8 px on its left edge. A folded group that holds the open document shows the same bar on its header.
-- While you drag a document onto a group, the group shows a ring of 6 px. While you drag a group, a line of 8 px shows where it lands.
+- While you drag a document onto a group, the group shows a ring of 6 px. While you drag a section, a line of 8 px shows where it lands. Between two rows, a line of 4 px shows where the document lands.
 - The groups sync to every machine and the iPad. The collapse of a group belongs to this machine.
-- On the iPad, press and hold a row for half a second, then tap **Move to group**. The buttons of a group header always show there. Use ↑ and ↓ to reorder the groups.
+- On the iPad, press and hold a row for half a second, then tap **Move to group**. To drag a row or a header, hold it for half a second, then move the finger. The buttons of a group header always show there.
 - With the keyboard, press Tab to reach a group header and its buttons, and press Enter. `Mod+P` has **New group**, **Move to group: <name>**, **Move out of group**, and the other group commands.
 
 To tag a document or a group with a color:

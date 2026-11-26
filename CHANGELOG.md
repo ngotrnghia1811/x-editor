@@ -6,6 +6,18 @@ Units 33A, 34A, 34B, 34E, 34C-1, 34C-2, 34F, 35A, 35B, 34D, 35C, 34G, 34H, 35D, 
 Unit 34E also follows Q-A 9.9 and 10.4 to 10.7. Unit 34C-1 follows Q-A 4.3, 6.3, 9.2, 9.4, 9.5, and 11.5. Unit 34C-2 follows Q-A 9.3, 9.4, 9.6, 12.5, and 12.6. Unit 35A follows Q-A 4.1, 11.7, 14.2, 14.4 to 14.6, 16.4, and 16.5. Unit 35B follows Q-A 4.1, 14.7, 17.2, and 17.5. Unit 34D follows Q-A 4.7, 9.7, 18.2, and 18.5. Unit 35C follows Q-A 18.6, 19.1, 19.5, and 19.6. Unit 34G follows Q-A 20.2. Unit 34H follows Q-A 21.1 and 22.3. Unit 35D follows Q-A 21.2 and 22.2. Unit 35E follows Q-A 28.4 and 29.2. Unit 36B follows Q-A 24.6. Unit 37A follows Q-A 24.2 and 25.3. Unit 37D follows Q-A 26.3, 26.4, 28.1, and 28.3.
 The version stays 1.2.2 until the user asks for a release.
 
+### Sidebar: icons, indent, virtual sections, sort, and drag
+
+- New (unit 38B, user choice "Keep both", Q-A 31.5): a group header shows a folder icon in the color of its first tag. The rows of a section are indented by 2.75rem with a thin guide line, as in x-pdf. The 8 px bar of a pinned or open row stays.
+- New (user choice "Virtual sections", Q-A 31.6): **Pinned** (pin icon) and **Ungrouped** (tray icon) fold, take a color tag, and move among the groups with a drag, ↑ and ↓, and the menu (**Move up**, **Move down**, **Color tag**). They have no rename and no delete. **Templates** stays as it is, with the indent.
+- New (user choice "Like x-pdf", Q-A 31.7): a **Sort** button above the list with **Name**, **Date changed**, **Date created**, **Custom**, and **Reverse order**. The choice belongs to each machine. **Date changed** stays the default. **Reverse order** is off in **Custom**.
+- New: a drag of a row between two rows puts it there, with a line of 4 px, and switches the sort to **Custom** with the message "Sort: Custom". The **Custom** order syncs to every machine and the iPad, one order for each section.
+- Change: the drag of rows and headers uses pointer events. A mouse starts it after 6 px, and a finger after a hold of half a second, so the drag works on the iPad. A quick swipe still scrolls the list.
+- Safety: a sort, a **Custom** order, and a change of **Pinned** or **Ungrouped** never move, rename, write, or trash a file of the sync folder. **Ungrouped** files stay at the top of the folder. Only a move into another group moves a file, as before.
+- Safety: the tag and the place of **Pinned** and **Ungrouped** live in a new map `sections` of the synced index, which older builds do not read. An older build keeps the map and the **Custom** order when it edits the list.
+- Tests: no new dependency. New unit tests: `order-key.test.ts` (11), `section-order.test.ts` (15), `list-sort.test.ts` (12), `sidebar-drop.test.ts` (10), 7 in `sidebar-sections.test.ts`, and 4 in `document-index.test.ts`. `verify-groups-browser` has 5 new rows and 2 changed rows (32 rows). `verify-folder-desktop` has 1 new row (52 rows).
+- Known limits: the list does not scroll by itself during a drag. An older build shows **Pinned** on top and **Ungrouped** last. A restore from the Trash puts a document after the placed rows of **Custom**.
+
 ### Pictures of closed documents
 
 - New (unit 35E, user choice "Send all (Unit 35E)", Q-A 28.4, 29.2): the desktop app reads the picture paths of every `.md` file of the sync folder, open or closed, and sends those pictures to the hub. Another Mac writes them to the same paths, and the iPad and a browser tab load them from the hub. Before, only the pictures of an open document went to the hub. A post that you edit in Finder, in x-pdf, or on the iPad now gets its pictures to the iPad with no open on the Mac.
