@@ -2,9 +2,27 @@
 
 ## Unreleased
 
-Units 33A, 34A, 34B, 34E, 34C-1, 34C-2, 34F, 35A, 35B, 34D, 35C, 34G, 34H, and 35D, from the choices of the user on 2026-10-16, 2026-11-22, 2026-11-23, 2026-11-24, and 2026-11-25.
-Unit 34E also follows Q-A 9.9 and 10.4 to 10.7. Unit 34C-1 follows Q-A 4.3, 6.3, 9.2, 9.4, 9.5, and 11.5. Unit 34C-2 follows Q-A 9.3, 9.4, 9.6, 12.5, and 12.6. Unit 35A follows Q-A 4.1, 11.7, 14.2, 14.4 to 14.6, 16.4, and 16.5. Unit 35B follows Q-A 4.1, 14.7, 17.2, and 17.5. Unit 34D follows Q-A 4.7, 9.7, 18.2, and 18.5. Unit 35C follows Q-A 18.6, 19.1, 19.5, and 19.6. Unit 34G follows Q-A 20.2. Unit 34H follows Q-A 21.1 and 22.3. Unit 35D follows Q-A 21.2 and 22.2.
+Units 33A, 34A, 34B, 34E, 34C-1, 34C-2, 34F, 35A, 35B, 34D, 35C, 34G, 34H, 35D, and 36B, from the choices of the user on 2026-10-16, 2026-11-22, 2026-11-23, 2026-11-24, and 2026-11-25.
+Unit 34E also follows Q-A 9.9 and 10.4 to 10.7. Unit 34C-1 follows Q-A 4.3, 6.3, 9.2, 9.4, 9.5, and 11.5. Unit 34C-2 follows Q-A 9.3, 9.4, 9.6, 12.5, and 12.6. Unit 35A follows Q-A 4.1, 11.7, 14.2, 14.4 to 14.6, 16.4, and 16.5. Unit 35B follows Q-A 4.1, 14.7, 17.2, and 17.5. Unit 34D follows Q-A 4.7, 9.7, 18.2, and 18.5. Unit 35C follows Q-A 18.6, 19.1, 19.5, and 19.6. Unit 34G follows Q-A 20.2. Unit 34H follows Q-A 21.1 and 22.3. Unit 35D follows Q-A 21.2 and 22.2. Unit 36B follows Q-A 24.6.
 The version stays 1.2.2 until the user asks for a release.
+
+### Images: caption, alt text, full screen, menu, alignment, link, crop
+
+- New (unit 36B, user choice "All of these", Q-A 24.6): a caption under the image. It is the title of the image: `![alt](fig.png "My caption")`. Click under the image to edit it. An empty caption has no title. A title that an old file has shows as a caption.
+- Fix: a resized image keeps its caption. The tag is `<img src alt width title>`. Before, the title was lost when you resized an image.
+- New: a bar above the image. It has align left, center, and right, **Alt**, **Link**, **Full screen**, **…**, **Original size**, and **Hide image**. **Alt** edits the alt text in a small field.
+- New: full screen. A double click or **Full screen** shows the image large over the page. `Esc` or a click closes it. It works on the desktop app, in a browser, and on the iPad.
+- New: alignment. An aligned image is saved as `<img src alt width title align>` with `align="left"`, `"center"`, or `"right"`. A second click on the same button goes back to the plain form. An image with no alignment is saved as before.
+- New: a link on an image. The text is `[![alt](fig.png)](https://example.com)`, or `[<img ...>](url)` for a resized image. `Cmd+click` (`Ctrl+click` on Ubuntu) opens it with the rules of file links. A plain click selects the image.
+- New: the **…** menu. **Copy image** works on the desktop app and in a browser that allows the clipboard. **Show in Finder** (**Show in folder** on Ubuntu), **Replace image…**, and **Crop image…** work on the desktop app only. **Replace image…** keeps the size, caption, alt text, alignment, and link.
+- New: **Crop image…**. A box with handles shows over the picture. **Apply** writes a new file next to the old one, `fig (crop).png`, then `fig (crop 2).png`. The image points at it. The old file stays, and no file is replaced. The app does not crop an SVG or a GIF.
+- Fix: a pasted `<img>` no longer gets the alt text as a caption.
+- Change: an old tag `<img src alt width title>` was HTML text before. It now loads as an image with a caption. A tag with a title and no width or alignment stays HTML. All 21 forms that stay HTML are in the tests of `image-markdown.test.ts`.
+- Change: five new desktop channels, `images:read`, `images:copy`, `images:show`, `images:replace`, and `images:crop`, all through `handleTrusted` with size limits (20 MB for a read and a write, 64 MB for the clipboard).
+- Safety: the guards of pictures stay. **Show in Finder** and **Crop image…** work on a file inside the sync folder only. The desktop window still allows no `blob:` image, so the editor decodes bytes through a `data:` address (`image-csp-guard.test.ts`).
+- Print and Export as PDF: the caption prints under the image and the alignment holds. The bar, the menu, the full screen layer, and the crop box do not print.
+- Tests: 95 new unit tests (2582: sync 37, editor 1549, hub 451, desktop 545). `verify-images-browser` has 11 new rows (34 rows), and `verify-drop-desktop` has 8 new rows (45 rows) with 0 of 40 samples that showed the test app. A break test that turns off the caption in the `<img>` tag fails 6 unit tests and 3 rows of `verify-images-browser`.
+- Known limits: GitHub, Typora, and Obsidian may not show the alignment of an `<img>` tag. The tests do not check them. An aligned image takes its own line. The bar of a pointed image can cover the caption of the image above it.
 
 ### Pictures after a move: the root fallback
 

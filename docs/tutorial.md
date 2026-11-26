@@ -813,6 +813,25 @@ To hide an image:
 3. To hide or show all images, click **View**, then **Show images**, or run **Show images on or off** from `Mod+P`.
 4. The choice belongs to this Mac. The text of the document does not change, and the other machines still show the images.
 
+To work with an image (caption, alt text, full screen, alignment, link):
+
+1. Point at the image, or tap it on the iPad. A bar shows above the image.
+2. Click under the image, type a caption, and press `Enter`. The text is `![photo](images/photo.png "My caption")`. Clear the caption to remove it. A title that an old file has shows as a caption.
+3. Click **Alt** in the bar. Type the alt text in the small field, and click **Save**. `Esc` closes the field.
+4. Click **Full screen**, or double-click the image. The image shows large over the page. Press `Esc` or click anywhere to close it.
+5. Click one of the three align buttons to put the image left, center, or right. Click the same button again to go back. The text of a resized image is then `<img src="images/photo.png" alt="photo" width="300" align="center">`.
+6. Click **Link**, and type an address. The text is `[![photo](images/photo.png)](https://example.com)`. A plain click selects the image. Hold `Cmd` (`Ctrl` on Ubuntu) and click to open the link. Click **Link** again to edit or remove the link.
+
+To copy, find, replace, or crop an image:
+
+1. Click **…** in the bar of the image, then **Copy image**. The app puts the picture on the clipboard. A browser asks for the clipboard permission first.
+2. On the desktop app, click **…**, then **Show in Finder** (**Show in folder** on Ubuntu). The file shows in its folder.
+3. Click **…**, then **Replace image…**, and choose a new image file. The app places it like a dropped image. The size, caption, alt text, alignment, and link stay.
+4. Click **…**, then **Crop image…**. Drag the handles of the box over the picture, and click **Apply**. Click **Cancel** or press `Esc` to stop.
+5. The app writes a new file next to the old one, for example `fig (crop).png`, and the image points at it. The old file stays. A second crop writes `fig (crop 2).png`.
+6. The app does not crop an `.svg` or a `.gif` file. It shows a message instead. The iPad web app and a browser tab have no **Show in Finder**, **Replace image…**, and **Crop image…**.
+7. Print and Export as PDF show the caption under the image and keep the alignment. They do not show the bar or the crop box.
+
 To add a link to a file:
 
 1. Drag a file that is not an image, for example `report.pdf`, into the document.

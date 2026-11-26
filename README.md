@@ -42,7 +42,7 @@ Version 1.2.2. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
   - The **Search and commands** row at the top of the document list opens the same list, for a touch screen.
   - One Settings dialog for the hub connection, the theme, Page setup, the offline copy, File storage, Spelling and Folder (in the desktop app), Visual issues, the keyboard shortcuts, and About. Open it with the gear (⚙) at the top of the document list, or with `Mod+,`. A search box at the top filters the rows of every section while you type.
   - A visual issue tool: a round button at the bottom right reports a problem with a picture of the screen, a red pen, and a comment. The hub stores each report, and Settings lists them with **Mark resolved**.
-  - Images and file links in the desktop app: drop an image file into a document. x-editor copies it into the folder `images` of the sync folder, and the hub keeps a copy for the other Macs and the iPad. Drag the corner of an image to resize it. Hide one image, or all images, on this Mac. Drop any other file to add a link to it, and `Mod+click` opens the file in its default app.
+  - Images and file links in the desktop app: drop an image file into a document. x-editor copies it into the folder `images` of the sync folder, and the hub keeps a copy for the other Macs and the iPad. Drag the corner of an image to resize it. Add a caption, edit the alt text, align the image, put a link on it, view it full screen, copy it, replace it, and crop it into a new file (section "Images and file links"). Hide one image, or all images, on this Mac. Drop any other file to add a link to it, and `Mod+click` opens the file in its default app.
   - Pictures from any folder of the sync folder: write `![fig](blog-figures/fig.png)` and the document shows the file. The hub keeps a copy, the other Macs and the iPad show it, and the picture updates when the file changes. A document that moves into a group still shows the pictures of the top of the sync folder.
   - Import and export of `.md` files.
   - **Export as PDF**: the desktop app saves a PDF file of the document. A browser and the iPad web app open the print sheet, where you can save a PDF.
@@ -661,6 +661,17 @@ Drop a file from Finder (or the file manager) into a document in the desktop app
   - **Show images** in the **View** menu, and **Show images on or off** in the command palette, hide or show all images.
   - The choice belongs to this machine. The Markdown text and the synced document do not change, so every other app and machine still shows the image.
   - **Hide image** hides every use of the same image file in one document.
+- Point at an image, or select it, to see its bar. The bar holds the buttons of the next points. It sits above the image.
+  - **Caption**: click under the image and type. Press `Enter` to save and `Esc` to undo. The caption is the title of the image in the Markdown text: `![alt](fig.png "My caption")`. An empty caption removes the title. An old title of an image shows as a caption. The caption prints under the image.
+  - **Alt**: the **Alt** button opens a small field for the alt text. A screen reader and a broken image show it.
+  - **Full screen**: a double click on the image, or the **Full screen** button, shows the image large over the page. Press `Esc` or click to close. This works on the iPad (tap the button).
+  - **Align left**, **Align center**, **Align right**: the image is saved as `<img src="fig.png" alt="alt" width="300" title="My caption" align="center">`. A second press on the same button goes back to the plain form. An aligned image has its own line.
+  - **Link**: the **Link** button adds, edits, or removes a link on the image. The text is the standard form `[![alt](fig.png)](https://example.com/)`. `Mod+click` on the image opens the link (`Ctrl+click` on Ubuntu). A plain click selects the image. x-editor opens only web addresses, mail addresses, and documents, never a program or a script.
+  - **More** (the `…` button) lists the actions of the next points. The desktop app shows all of them. A browser tab and the iPad web app show **Copy image** only, and only when the browser allows the clipboard.
+  - **Copy image** puts the picture on the system clipboard as a PNG.
+  - **Show in Finder** (**Show in folder** on Ubuntu) shows the picture file in Finder. It works for a picture file inside the sync folder.
+  - **Replace image…** (desktop app) asks for another image file. The new file is placed like a dropped file. The width, caption, alt text, alignment, and link stay.
+  - **Crop image…** (desktop app) opens a crop box over the picture. Drag the handles or use the arrow keys, then click **Apply**. x-editor writes the new picture as `fig (crop).png` next to the original file, then `fig (crop 2).png` and so on. The original file stays, and the image points at the new file. A `.svg` or a `.gif` picture cannot be cropped, and the app says so.
 - Any other file becomes a link with the file name as text and the full path as the address, for example `[report.pdf](/Users/you/Downloads/report.pdf)`. x-editor does not copy the file.
   - Edit the link text like any link text. The path stays the same. A hover over the link shows the full path.
   - `Mod+click` on the link opens the file in its default app (`Ctrl+click` on Ubuntu). A plain click edits the link text.
@@ -799,7 +810,12 @@ heading, `- ` for a list, `> ` for a quote, or `**text**` for bold.
 - Two Macs that add an image with the same name while they are apart keep two different files. The hub keeps the first one. The second Mac logs the clash and keeps showing its own file under that name. The iPad shows the hub file. Rename one image file to fix it.
 - A file link holds the full path of one machine. Another machine shows "This file is not on this machine." The iPad web app and a browser tab cannot open it.
 - **Hide image** and **Show images** belong to each machine. **Hide image** hides every use of one image file in the same document.
-- A resized image is saved as an `<img>` tag. A title of the image is not part of the tag, so a resize drops the title in the file. Another tag with other attributes, for example `class`, stays as HTML text and does not show as an image.
+- A resized or aligned image is saved as an `<img>` tag with `src`, `alt`, `width`, `title`, and `align`. Another tag with other attributes, for example `class`, or a tag with a title and no width and no align, stays as HTML text and does not show as an image. An old tag with a `width` and a `title` now shows as an image with a caption.
+- The caption of an image is its title, one line of at most 500 characters. Other Markdown tools show it as a tooltip, not under the image.
+- An aligned image takes its own line in the editor. This tool did not test how GitHub, Typora, and Obsidian render `align` on `img`.
+- Copy image needs the desktop app. A browser tab and the iPad web app copy only when the browser allows the clipboard and the page loads the picture from the hub. **Show in Finder**, **Replace image…**, and **Crop image…** need the desktop app.
+- **Crop image…** cannot crop an `.svg` or a `.gif` picture. A crop box works on a picture file that x-editor can read, up to 20 MB.
+- The bar of a pointed image can cover the caption of the image above it while the pointer stays on the lower image. Move the pointer away to see the caption.
 - A document group titled `images` gets the folder name `images 2` in the sync folder, because the folder `images` is the image folder of the app.
 - Images and file links are tested on macOS with scripts. Ubuntu is not tested.
 - Log in and Log out of File storage need the desktop app. The iPad web app uploads, downloads, removes, and shows images through the hub, with the Google login of the hub machine.
