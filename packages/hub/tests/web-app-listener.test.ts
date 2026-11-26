@@ -110,7 +110,7 @@ describe("web app files and rules", () => {
     expect(policy).toContain("worker-src 'self'")
   })
 
-  // Unit 37D, Q-A 27.1 (user choice "Allow https pictures"): the page loads
+  // Unit 37D, Q-A 28.1 (user choice "Allow https pictures"): the page loads
   // https pictures and nothing else new.
   it("allows https pictures in the page policy, blocks http pictures and scripts from other hosts, and keeps the other rules", () => {
     const policy = webAppContentSecurityPolicy(["https://a.local:17018"])

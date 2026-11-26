@@ -123,7 +123,7 @@ export function cleanMathAttribute(name: string, value: string): string | null {
 export const MAX_FORMULA_LABEL = 20_000
 
 // The two attributes of a formula wrapper that give a screen reader the text
-// of the formula (unit 37D, Q-A 27.3). The role is only `math`. The label is
+// of the formula (unit 37D, Q-A 28.3). The role is only `math`. The label is
 // the LaTeX source. The serializer and `setAttribute` escape it, so any text
 // is safe. Only the wrapper that carries the `katex` flag calls this.
 export function cleanFormulaWrapperAttributes(attrs: Readonly<Record<string, string>> | undefined): Record<string, string> {

@@ -25,7 +25,7 @@ export interface WebAppFiles {
 // window of the desktop app (`packages/desktop/src/main/window-csp.ts`),
 // with the WebSocket origins of this listener in place of any `ws:` host,
 // the service worker, and no framing by another site.
-// Unit 37D, Q-A 27.1 (user choice "Allow https pictures"): the image source
+// Unit 37D, Q-A 28.1 (user choice "Allow https pictures"): the image source
 // lists `https:`, as in the desktop window, so a remote `https://` picture
 // shows in the editor, in the Web view, and on the iPad. `http:` pictures stay
 // blocked, and `script-src` and `connect-src` do not change.

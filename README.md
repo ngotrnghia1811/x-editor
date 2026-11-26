@@ -837,13 +837,16 @@ A document can show a picture from any folder inside the sync folder. You write 
 - A path that leaves the sync folder shows a placeholder and nothing is read. This covers `../../secret.png`, an absolute path, and a link in the folder that points outside it.
 - A picture that does not exist shows a placeholder with its path. Nothing else happens.
 - When the file changes on disk, the open document shows the new picture in about 1 second with no reload. For example, an app that draws on `fig.png` and saves it.
-- The hub keeps a copy of each picture that an open document shows. It does not copy the other files of the folder.
-  - Another Mac that opens the document writes the picture to the same path in its own sync folder, for example `~/Documents/x-editor/blog-figures/fig.png`.
+- The hub keeps a copy of each picture that any `.md` file of the sync folder shows, open or closed (unit 35E). It does not copy the other files of the folder.
+  - x-editor reads the picture paths of each `.md` file in the sync folder and in its group folders. It reads again when a file changes, also when another app such as Finder or x-pdf writes it.
+  - It reads `![alt](path)`, `![alt](path "title")`, `![alt](<path with spaces>)`, `<img src="path">`, and a picture inside a link. It skips code spans and code blocks.
+  - Another Mac writes the picture to the same path in its own sync folder, for example `~/Documents/x-editor/blog-figures/fig.png`. It does this when the document is open and when it is closed.
   - x-editor never replaces a file on that Mac that differs from the hub copy and that x-editor did not write. It keeps both files and lists the file in **Settings, Folder** with "Differs from the hub copy. x-editor changed neither."
   - The iPad web app and a browser tab load the picture from the hub. A new version shows in 5 seconds at most.
 - The app x-pdf will write a copy with ink as `<name> (ink).png` next to the original later. Add the path of that copy to the document once, and it shows like any other picture.
 - Limits:
-  - Only the pictures of an open document go to the hub and to the other Macs.
+  - x-editor sends at most 400 picture paths of all `.md` files together. A document in a group counts 2 paths for each picture. The paths are taken in file order, and later paths wait.
+  - x-editor does not read a picture that is written as a reference, for example `![alt][ref]`. It does not read a `.md` file over 2 MB or a file that is not UTF-8 text.
   - Typora and Obsidian still read a path from the folder of the document file. A path that works in x-editor through the top of the sync folder shows no picture in them.
   - If you delete a picture on one Mac, it comes back from the hub while a document shows it.
   - Ubuntu is not tested.

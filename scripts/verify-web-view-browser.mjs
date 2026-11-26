@@ -222,7 +222,7 @@ function mathFacts(page, rootSelector) {
       inline: inline ? { ...box(inline), family: getComputedStyle(inline).fontFamily, hasHtml: inline.querySelector(".katex-html") !== null, hasSuperscript: inline.querySelector(".msupsub") !== null } : null,
       block: block ? { ...box(block), hasFraction: block.querySelector(".mfrac") !== null, hasRoot: block.querySelector(".sqrt") !== null } : null,
       errors: [...article.querySelectorAll(".x-web-math-error")].map((element) => element.textContent ?? ""),
-      // Q-A 27.3: each formula wrapper has role math and its LaTeX source as the label. A bad formula has neither.
+      // Q-A 28.3: each formula wrapper has role math and its LaTeX source as the label. A bad formula has neither.
       labels: [...article.querySelectorAll('[role="math"]')].map((element) => [element.tagName.toLowerCase(), element.className, element.getAttribute("aria-label")]),
       wrappers: article.querySelectorAll(".x-web-math, .x-web-math-block").length,
       errorLabels: article.querySelectorAll(".x-web-math-error[role], .x-web-math-error[aria-label]").length,
@@ -237,7 +237,7 @@ function mathFacts(page, rootSelector) {
   }, rootSelector)
 }
 
-// The label of a formula holds its LaTeX source as text (Q-A 27.3), so a check
+// The label of a formula holds its LaTeX source as text (Q-A 28.3), so a check
 // for `javascript:` in the exported page strips each label first.
 function withoutLabels(text) {
   return text.replace(/ aria-label="[^"]*"/g, "")
@@ -257,7 +257,7 @@ const PIC_TWO = makePng(150, 60, [30, 180, 30])
 const PIC_INK = makePng(90, 40, [30, 30, 220])
 const PIC_REMOTE = makePng(33, 22, [200, 200, 30])
 
-// Unit 37D, Q-A 27.1 (user choice "Allow https pictures"): a remote https
+// Unit 37D, Q-A 28.1 (user choice "Allow https pictures"): a remote https
 // picture loads in the editor, in the Web view, and in the exported page. An
 // http picture never goes out as http. WHY `.test`: the top-level domain
 // `.test` never resolves, so a route of the context answers each request and
@@ -290,7 +290,7 @@ async function routeRemote(context, hits) {
   })
 }
 
-// The CSP of the page for images (Q-A 27.1): an https picture loads and raises
+// The CSP of the page for images (Q-A 28.1): an https picture loads and raises
 // no violation, a plain http picture on a loopback address is blocked and
 // raises one for `img-src`.
 async function imageCspFacts(page) {
@@ -524,7 +524,7 @@ async function main() {
     await page.setViewportSize({ width: 1280, height: 900 })
     await sleep(300)
 
-    // A2. Unit 37D (Q-A 27.1): in the Editor mode a remote https picture loads, no picture goes out as http, the CSP blocks a plain http picture, and a script (inline or from a remote host) never runs.
+    // A2. Unit 37D (Q-A 28.1): in the Editor mode a remote https picture loads, no picture goes out as http, the CSP blocks a plain http picture, and a script (inline or from a remote host) never runs.
     const editorPictures = () => page.evaluate(() => [...document.querySelectorAll(".milkdown img")].map((image) => ({ alt: image.getAttribute("alt"), src: image.getAttribute("src"), naturalWidth: image.naturalWidth })))
     const editorLoaded = await waitUntil(async () => {
       const found = await editorPictures()
@@ -587,7 +587,7 @@ async function main() {
         byAlt("two")?.naturalWidth === 150 &&
         byAlt("two")?.shownWidth === 150 &&
         byAlt("ink")?.naturalWidth === 90 &&
-        // Unit 37D (Q-A 27.1): the CSP of the web app lists https: for images, so the remote https picture loads (33 px). The http picture keeps its address, and the browser upgrades its request to https, so no request goes out as http.
+        // Unit 37D (Q-A 28.1): the CSP of the web app lists https: for images, so the remote https picture loads (33 px). The http picture keeps its address, and the browser upgrades its request to https, so no request goes out as http.
         byAlt("remote")?.src === REMOTE_PICTURE_URL &&
         byAlt("remote")?.naturalWidth === 33 &&
         byAlt("insecure")?.src === INSECURE_PICTURE_URL &&
@@ -846,7 +846,7 @@ async function main() {
         !/\.(woff|ttf)\b/.test(exported.text.replace(/data:font\/woff2;base64,[A-Za-z0-9+/=]+/g, "")) &&
         !/<script/i.test(exported.text) &&
         !/javascript:/i.test(withoutLabels(exported.text.replace(/<style>[\s\S]*?<\/style>/, ""))) &&
-        // Q-A 27.3: the label with the LaTeX source is in the exported file and in the opened page.
+        // Q-A 28.3: the label with the LaTeX source is in the exported file and in the opened page.
         exported.text.includes('role="math" aria-label="x^2 + y^2 = z^2"') &&
         JSON.stringify(exportedMath?.labels) === JSON.stringify(EXPECTED_LABELS) &&
         exportedMath !== null &&
@@ -911,7 +911,7 @@ async function main() {
       ipadMode === "web" && ipadFacts !== null && ipadFacts.visible && ipadFacts.layouts.length === 1 && ipadFacts.layouts[0].columns.length === 2 && ipadFacts.details.length === 1 && ipadFacts.scripts === 0 && ipadFacts.pwned === null && ipadFacts.captions.includes("First figure caption"),
       JSON.stringify({ ipadMode, visible: (ipadFacts ?? lastIpad)?.visible, layouts: (ipadFacts ?? lastIpad)?.layouts.length, columns: (ipadFacts ?? lastIpad)?.layouts[0]?.columns.length, details: (ipadFacts ?? lastIpad)?.details.length, scripts: (ipadFacts ?? lastIpad)?.scripts, pwned: (ipadFacts ?? lastIpad)?.pwned, captions: (ipadFacts ?? lastIpad)?.captions, pictures: (ipadFacts ?? lastIpad)?.pictures.map((picture) => [picture.alt, picture.naturalWidth]) }),
     )
-    // Unit 37D (Q-A 27.1): the same rule in WebKit over https, the iPad web app. The remote https picture loads, the http picture is blocked, and no script runs.
+    // Unit 37D (Q-A 28.1): the same rule in WebKit over https, the iPad web app. The remote https picture loads, the http picture is blocked, and no script runs.
     const ipadRemote = (ipadFacts ?? lastIpad)?.pictures.filter((picture) => picture.alt === "remote" || picture.alt === "insecure").map((picture) => [picture.alt, picture.src, picture.naturalWidth])
     const ipadScripts = await scriptFacts(ipadPage)
     const ipadImageCsp = await imageCspFacts(ipadPage)
@@ -955,7 +955,7 @@ async function main() {
         ipadMath.moneyText &&
         ipadMath.dangerous === 0 &&
         ipadMath.pwned === null &&
-        // Q-A 27.3: the same labels in WebKit.
+        // Q-A 28.3: the same labels in WebKit.
         JSON.stringify(ipadMath.labels) === JSON.stringify(EXPECTED_LABELS) &&
         ipadMath.errorLabels === 0,
       JSON.stringify(ipadMath),

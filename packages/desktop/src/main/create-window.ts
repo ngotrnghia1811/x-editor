@@ -16,7 +16,7 @@ const DEV_SERVER_URL = "http://localhost:5173"
 const WINDOW_BACKGROUND_COLOR = "#ffffff"
 
 // The Content-Security-Policy of the window is in `./window-csp.ts`, with the
-// WHY of each rule. Unit 37D (Q-A 27.1): it allows `https:` pictures.
+// WHY of each rule. Unit 37D (Q-A 28.1): it allows `https:` pictures.
 
 function resolveEditorIndexHtml(): string {
   if (app.isPackaged) {

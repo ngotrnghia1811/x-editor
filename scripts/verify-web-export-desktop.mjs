@@ -11,7 +11,7 @@
 //   style, and the 20 KaTeX fonts as data: addresses, and it holds no script.
 // - The exported page opens alone in a headless Chromium and draws the
 //   formulas, the picture, and the columns.
-// - The content security policy of the real window (Q-A 27.1): a remote https
+// - The content security policy of the real window (Q-A 28.1): a remote https
 //   picture loads, a plain http picture is blocked, and an inline script, a
 //   script from an https address, and a request to an https address are
 //   blocked. The page listens for `securitypolicyviolation`.
@@ -255,7 +255,7 @@ function stubSaveDialog(electronApp, answer) {
 
 const saveDialogCalls = (electronApp) => electronApp.evaluate(() => globalThis.__xEditorSaveDialogCalls ?? [])
 
-// Unit 37D (Q-A 27.1): what the content security policy of the real window does
+// Unit 37D (Q-A 28.1): what the content security policy of the real window does
 // with a picture, a script, and a request. The page asks for each address and
 // listens for `securitypolicyviolation`, so the check reads the answer of the
 // real policy (`window-csp.ts`) and not a copy of its text.
@@ -461,7 +461,7 @@ async function main() {
     ignoreConsole = false
     const hasViolation = (directives, url) => csp.violations.some((entry) => directives.some((directive) => entry === `${directive}|${url}`))
     add(
-      "Content security policy of the window (Q-A 27.1): a remote https picture loads, a plain http picture is blocked, and an inline script, a script from an https address, and a request to an https address are blocked and never reach the server",
+      "Content security policy of the window (Q-A 28.1): a remote https picture loads, a plain http picture is blocked, and an inline script, a script from an https address, and a request to an https address are blocked and never reach the server",
       csp.httpsWidth === 33 &&
         csp.httpWidth === 0 &&
         !hasViolation(["img-src", "img-src-elem"], probeUrls.httpsPicture) &&

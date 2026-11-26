@@ -22,7 +22,7 @@ describe("picture loading and the desktop Content-Security-Policy", () => {
     expect(line).not.toContain("blob:")
   })
 
-  // Unit 37D, Q-A 27.1: a remote picture needs `https:` in the image source.
+  // Unit 37D, Q-A 28.1: a remote picture needs `https:` in the image source.
   it("the policy lists https: but not http: for images", () => {
     const source = readFileSync(WINDOW_FILE, "utf-8")
     const line = source.split("\n").find((entry) => entry.includes("img-src"))

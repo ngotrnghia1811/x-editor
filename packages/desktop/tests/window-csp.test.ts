@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { CONTENT_SECURITY_POLICY } from "../src/main/window-csp"
 
-// Unit 37D, Q-A 27.1 (user choice "Allow https pictures"): the window loads
+// Unit 37D, Q-A 28.1 (user choice "Allow https pictures"): the window loads
 // `https:` pictures and nothing else new. These tests read the real policy
 // string and prove that each other rule stays as it was.
 

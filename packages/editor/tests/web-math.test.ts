@@ -19,7 +19,7 @@ function formula(tex: string, display = false): string {
   return serializeNodes([renderMathNode(tex, display)])
 }
 
-// The label of a formula holds its LaTeX source on purpose (Q-A 27.3). A check
+// The label of a formula holds its LaTeX source on purpose (Q-A 28.3). A check
 // on the drawn markup strips the label first.
 function drawn(text: string): string {
   return text.replace(/ aria-label="[^"]*"/g, "")
@@ -238,7 +238,7 @@ describe("sanitizeNodes in a formula", () => {
   })
 })
 
-// Unit 37D, Q-A 27.3: a screen reader reads the LaTeX source of a formula.
+// Unit 37D, Q-A 28.3: a screen reader reads the LaTeX source of a formula.
 describe("the accessible label of a formula", () => {
   it("gives an inline and a block formula role math and the source as label", () => {
     expect(formula("x^2 + y^2 = z^2")).toContain('<span class="x-web-math" role="math" aria-label="x^2 + y^2 = z^2">')

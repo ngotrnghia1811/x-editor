@@ -247,7 +247,7 @@ export function sanitizeNodes(nodes: readonly WebNode[]): WebNode[] {
     }
     const isFormula = node.katex === true && (tag === "span" || tag === "div")
     const attrs = cleanAttributes(tag, node.attrs)
-    // Only a formula wrapper keeps `role="math"` and its `aria-label` (Q-A 27.3).
+    // Only a formula wrapper keeps `role="math"` and its `aria-label` (Q-A 28.3).
     if (isFormula) Object.assign(attrs, cleanFormulaWrapperAttributes(node.attrs))
     // A picture with no safe address is not a picture of the page.
     if (tag === "img" && attrs.src === undefined) continue

@@ -915,7 +915,9 @@ The picture of a path that has no two dots comes from one of two places:
 
 Other Macs and the iPad show the picture too:
 
-- The hub keeps a copy of each picture that an open document shows.
+- The hub keeps a copy of each picture that any `.md` file of the sync folder shows. The document does not need to be open. A file that you change in Finder or in x-pdf counts too (unit 35E).
+- x-editor reads the paths again when a `.md` file changes. A new picture reaches the hub, and so the iPad, in about 30 seconds at most.
+- Another Mac gets the new picture when its own copy of the post has the new line. After an edit in Finder, that copy can take up to 10 minutes.
 - Another Mac writes the picture to the same path in its own sync folder, for example `~/Documents/x-editor/blog-figures/fig.png`.
 - If that Mac has a different file at that path, x-editor keeps it and does not replace it. **Settings**, then **Folder**, lists the file with "Differs from the hub copy. x-editor changed neither."
 - The iPad web app and a browser tab load the picture from the hub. A new version shows in 5 seconds at most.

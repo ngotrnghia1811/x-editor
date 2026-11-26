@@ -12,7 +12,7 @@
 // process serves (`./drive-files/drive-file-scheme.ts`). No Drive address is
 // allowed: the page never loads a Drive image itself.
 //
-// Unit 37D, Q-A 27.1 (user choice "Allow https pictures"): the image source
+// Unit 37D, Q-A 28.1 (user choice "Allow https pictures"): the image source
 // also lists `https:`, so a picture written as `![x](https://host/a.png)`
 // shows in the editor, in the Web view, and in the exported page. The
 // scripts, the styles, `connect-src`, and the fonts do not change, and an
