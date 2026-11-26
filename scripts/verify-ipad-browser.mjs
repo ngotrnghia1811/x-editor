@@ -835,6 +835,53 @@ async function main() {
       await groupContext.close()
     }
 
+    // Unit 36A (Q-A 24.2, 24.4): a layout of two columns on the iPad page. The
+    // window is 834 px wide, and the open sidebar leaves the editor under 600
+    // px, so this row proves that the narrow rule reads the window too and the
+    // iPad keeps the columns side by side. The Markdown keeps the markers.
+    {
+      const columnsContext = await browser.newContext({ ...devices[DEVICE], ignoreHTTPSErrors: true })
+      const columnsPage = await columnsContext.newPage()
+      await columnsPage.goto(`${origin}/`, { timeout: TIMEOUT_MS })
+      await columnsPage.waitForSelector(".milkdown .ProseMirror", { timeout: TIMEOUT_MS })
+      await columnsPage.waitForFunction(() => document.querySelector(".x-connection-label")?.textContent === "Synced", undefined, { timeout: TIMEOUT_MS })
+      const columnsBefore = await columnsPage.evaluate(() => new URL(location.href).searchParams.get("room"))
+      await columnsPage.getByRole("button", { name: "New document", exact: true }).click()
+      await columnsPage.waitForFunction((previous) => new URL(location.href).searchParams.get("room") !== previous, columnsBefore, { timeout: TIMEOUT_MS })
+      await columnsPage.locator(".milkdown .ProseMirror").first().waitFor({ timeout: TIMEOUT_MS })
+      const columnsMarkdown = ["<!-- columns -->", "", "Left text", "", "<!-- column 40% -->", "", "Right text", "", "<!-- /columns -->", ""].join("\n")
+      await columnsPage.locator('.x-view-switch-option[data-mode="source"]').click()
+      await columnsPage.locator(".x-source .cm-content").waitFor({ state: "visible", timeout: 5000 })
+      await columnsPage.evaluate((next) => {
+        const content = document.querySelector(".x-source .cm-content")
+        const view = content?.cmTile?.root?.view ?? content?.cmView?.rootView?.view ?? null
+        if (!view) throw new Error("no CodeMirror view")
+        view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: next } })
+      }, columnsMarkdown)
+      await sleep(1000)
+      await columnsPage.locator('.x-view-switch-option[data-mode="editor"]').click()
+      await columnsPage.locator(".milkdown .ProseMirror .x-columns").first().waitFor({ state: "visible", timeout: 5000 })
+      const columnsFacts = await columnsPage.evaluate(() => {
+        const editor = document.querySelector(".milkdown .ProseMirror")
+        const row = document.querySelector(".milkdown .x-columns")
+        const columns = Array.from(row?.querySelectorAll(":scope > .x-column") ?? []).map((element) => element.getBoundingClientRect())
+        return {
+          windowWidth: window.innerWidth,
+          editorWidth: Math.round(editor?.getBoundingClientRect().width ?? 0),
+          narrow: editor?.classList.contains("x-columns-narrow") ?? true,
+          display: row ? getComputedStyle(row).display : "",
+          sideBySide: columns.length === 2 && columns[1].left > columns[0].right - 1 && Math.abs(columns[0].top - columns[1].top) < 2,
+          ratio: columns.length === 2 ? Math.round((columns[1].width / (columns[0].width + columns[1].width)) * 100) / 100 : 0,
+        }
+      })
+      add(
+        "Unit 36A: on the iPad page a layout of two columns stays side by side in the window of 834 px, with the second column at about 40 percent",
+        columnsFacts.windowWidth >= 834 && !columnsFacts.narrow && columnsFacts.display === "grid" && columnsFacts.sideBySide && columnsFacts.ratio > 0.3 && columnsFacts.ratio < 0.5,
+        JSON.stringify(columnsFacts),
+      )
+      await columnsContext.close()
+    }
+
     const errorsBeforeStop = [...consoleErrors]
     const failedBeforeStop = [...failedResponses]
 

@@ -1,5 +1,7 @@
 import { Schema, type Node as PMNode } from "@milkdown/kit/prose/model"
 import type { ParserState, SerializerState } from "@milkdown/kit/transformer"
+import { COLUMN_MDAST_TYPE, COLUMNS_MDAST_TYPE, type ColumnMdNode } from "../src/columns/columns-markdown"
+import { COLUMN_BLOCK_SPEC, COLUMNS_BLOCK_SPEC } from "../src/columns/columns-spec"
 import { TOGGLE_MDAST_TYPE, type MdNode } from "../src/toggle/toggle-markdown"
 import { TOGGLE_BLOCK_SPEC, TOGGLE_TITLE_SPEC } from "../src/toggle/toggle-spec"
 
@@ -138,6 +140,39 @@ export const blocksSchema = new Schema({
         },
       },
     },
+    // Unit 36A: the column layout, with the real specs and the same runners
+    // as `columns/columns-schema.ts`.
+    columns_block: {
+      ...COLUMNS_BLOCK_SPEC,
+      parseMarkdown: {
+        match: md(COLUMNS_MDAST_TYPE),
+        runner: (state: P, node: MdRaw, type: never) => state.openNode(type).next(node.children as never).closeNode(),
+      },
+      toMarkdown: {
+        match: pm("columns_block"),
+        runner: (state: S, node: PMNode) => state.openNode(COLUMNS_MDAST_TYPE).next(node.content).closeNode(),
+      },
+    },
+    column_block: {
+      ...COLUMN_BLOCK_SPEC,
+      parseMarkdown: {
+        match: md(COLUMN_MDAST_TYPE),
+        runner: (state: P, node: MdRaw, type: never) => {
+          const column = node as unknown as ColumnMdNode
+          state.openNode(type, { width: column.width ?? null })
+          if ((column.children ?? []).length > 0) state.next(column.children as never)
+          else state.addNode(blocksSchema.nodes["paragraph"] as never)
+          state.closeNode()
+        },
+      },
+      toMarkdown: {
+        match: pm("column_block"),
+        runner: (state: S, node: PMNode) => {
+          const width = node.attrs["width"]
+          state.openNode(COLUMN_MDAST_TYPE, undefined, typeof width === "number" ? { width } : undefined).next(node.content).closeNode()
+        },
+      },
+    },
     // Unit 30B: a code block and a table, where Tab, Shift+Tab, and
     // Cmd+Enter keep their own action.
     code_block: {
@@ -164,6 +199,17 @@ export const blocksSchema = new Schema({
       parseMarkdown: { match: () => false, runner: () => undefined },
       toMarkdown: { match: () => false, runner: () => undefined },
     },
+    // Unit 36A: the inline HTML node of `@milkdown/preset-commonmark`. An
+    // HTML block that no transform takes (a marker that forms no layout)
+    // stays this node, in a paragraph.
+    html: {
+      group: "inline",
+      inline: true,
+      atom: true,
+      attrs: { value: { default: "" } },
+      parseMarkdown: { match: md("html"), runner: (state: P, node: MdRaw, type: never) => state.addNode(type, { value: node.value ?? "" }) },
+      toMarkdown: { match: pm("html"), runner: (state: S, node: PMNode) => state.addNode("html", undefined, node.attrs["value"] as string) },
+    },
     text: {
       group: "inline",
       parseMarkdown: { match: md("text"), runner: (state: P, node: MdRaw) => state.addText(node.value ?? "") },
@@ -189,6 +235,10 @@ export const toggle = (title: string, ...body: PMNode[]): PMNode =>
 // Unit 32A: a toggle with a background colour.
 export const coloredToggle = (color: string, title: string, ...body: PMNode[]): PMNode =>
   nodes["toggle_block"]!.create({ color }, [nodes["toggle_title"]!.create(null, title ? blocksSchema.text(title) : null), ...(body.length > 0 ? body : [p()])])
+// Unit 36A: one column with a width in percent (null for an equal share),
+// and a row of columns.
+export const column = (width: number | null, ...blocks: PMNode[]): PMNode => nodes["column_block"]!.create({ width }, blocks.length > 0 ? blocks : [p()])
+export const columns = (...cols: PMNode[]): PMNode => nodes["columns_block"]!.create(null, cols)
 export const docOf = (...blocks: PMNode[]): PMNode => nodes["doc"]!.create(null, blocks)
 
 // The position at the start of the text of the first text block whose text
@@ -212,7 +262,10 @@ export function shape(node: PMNode): string {
   const parts: string[] = []
   node.forEach((child) => {
     if (child.isTextblock) parts.push(`${child.type.name === "toggle_title" ? "title" : child.type.name === "heading" ? `h${child.attrs["level"]}` : "p"}:${child.textContent}`)
-    else parts.push(`${child.type.name === "toggle_block" ? "toggle" : child.type.name}[${shape(child)}]`)
+    else if (child.type.name === "column_block") {
+      const width = child.attrs["width"]
+      parts.push(`col${typeof width === "number" ? `${width}` : ""}[${shape(child)}]`)
+    } else parts.push(`${child.type.name === "toggle_block" ? "toggle" : child.type.name === "columns_block" ? "cols" : child.type.name}[${shape(child)}]`)
   })
   return parts.join(" ")
 }

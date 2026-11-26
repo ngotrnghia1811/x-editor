@@ -319,6 +319,25 @@ describe("the place of a caret in the source and back (unit 32B)", () => {
     expect(docPointToPos(doc, point(text.indexOf("</details>") + 3))).toBe(textPos(doc, "body words here"))
   })
 
+  it("puts a place on the marker lines of a column layout into the text (unit 36A)", () => {
+    const text = "before\n\n<!-- columns -->\n\n## Left\n\nText A\n\n<!-- column 40% -->\n\nText B\n\n<!-- /columns -->\n\nafter"
+    const at = (needle: string, shift = 0): number => text.indexOf(needle) + shift
+    // The opening marker: the text of the first block, behind the "## " of the heading.
+    expect(snapToTextEdge(text, at("<!-- columns -->", 4))).toBe(at("Left"))
+    expect(snapToTextEdge(text, at("<!-- columns -->"))).toBe(at("Left"))
+    // A next-column marker with a width: the start of the next text.
+    expect(snapToTextEdge(text, at("<!-- column 40% -->", 6))).toBe(at("Text B"))
+    // The closing marker: the end of the text above.
+    expect(snapToTextEdge(text, at("<!-- /columns -->", 5))).toBe(at("Text B", "Text B".length))
+    // A line that only looks like a marker (5% is no valid width) takes the rule of any HTML tag:
+    // behind the tag, not at the next text.
+    const other = "one\n\n<!-- columns 5% -->\n\ntwo"
+    expect(snapToTextEdge(other, other.indexOf("5%"))).toBe(other.indexOf("-->") + 3)
+    // A marker in a code fence is code.
+    const fenced = "```\n<!-- columns -->\n```"
+    expect(snapToTextEdge(fenced, fenced.indexOf("columns"))).toBe(fenced.indexOf("columns"))
+  })
+
   it("does not use a try that changed the number of blocks, and falls back to the ratio", () => {
     const doc = parseBody("one\n\ntwo\n\nthree\n\nfour")
     const other = parseBody("one\n\ntwo")
