@@ -932,7 +932,10 @@ Use this for a blog post. For example, you have a post with pictures from `blog-
 5. In the desktop app, a Save dialog shows the name `<title>.html`. Click **Save**. The app writes the page and a folder `<title> files` with the pictures, next to each other. A notice names the page and the number of pictures.
 6. In a browser or on the iPad, the page downloads as one file. The pictures are inside it.
 7. Open the `.html` file in a browser. It looks the same as the Web mode, and it follows the light or dark setting of the reader.
+8. Add a formula, for example `$x^2 + y^2$` in a line, or a `$$` block with `\frac{a}{b}`. Click ‹› **Web**. The formulas show drawn. Export again. The page file now holds the KaTeX style and fonts, so it shows the formulas with no network.
 
+- A formula that KaTeX cannot read, for example `$\frac{$`, shows the KaTeX error text in red. The rest of the page stays right.
+- Money such as `costs $5 and $10` stays text.
 - The Markdown file does not change. You always edit the Markdown. The page is only a view of it.
 - A picture that x-editor cannot find keeps its path in the page. A notice names it.
 - A remote picture does not show in the Web mode of the app, but it shows in the exported page.

@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-Units 33A, 34A, 34B, 34E, 34C-1, 34C-2, 34F, 35A, 35B, 34D, 35C, 34G, 34H, 35D, 36B, and 37A, from the choices of the user on 2026-10-16, 2026-11-22, 2026-11-23, 2026-11-24, and 2026-11-25.
-Unit 34E also follows Q-A 9.9 and 10.4 to 10.7. Unit 34C-1 follows Q-A 4.3, 6.3, 9.2, 9.4, 9.5, and 11.5. Unit 34C-2 follows Q-A 9.3, 9.4, 9.6, 12.5, and 12.6. Unit 35A follows Q-A 4.1, 11.7, 14.2, 14.4 to 14.6, 16.4, and 16.5. Unit 35B follows Q-A 4.1, 14.7, 17.2, and 17.5. Unit 34D follows Q-A 4.7, 9.7, 18.2, and 18.5. Unit 35C follows Q-A 18.6, 19.1, 19.5, and 19.6. Unit 34G follows Q-A 20.2. Unit 34H follows Q-A 21.1 and 22.3. Unit 35D follows Q-A 21.2 and 22.2. Unit 36B follows Q-A 24.6. Unit 37A follows Q-A 24.2 and 25.3.
+Units 33A, 34A, 34B, 34E, 34C-1, 34C-2, 34F, 35A, 35B, 34D, 35C, 34G, 34H, 35D, 36B, 37A, and 37D, from the choices of the user on 2026-10-16, 2026-11-22, 2026-11-23, 2026-11-24, and 2026-11-25.
+Unit 34E also follows Q-A 9.9 and 10.4 to 10.7. Unit 34C-1 follows Q-A 4.3, 6.3, 9.2, 9.4, 9.5, and 11.5. Unit 34C-2 follows Q-A 9.3, 9.4, 9.6, 12.5, and 12.6. Unit 35A follows Q-A 4.1, 11.7, 14.2, 14.4 to 14.6, 16.4, and 16.5. Unit 35B follows Q-A 4.1, 14.7, 17.2, and 17.5. Unit 34D follows Q-A 4.7, 9.7, 18.2, and 18.5. Unit 35C follows Q-A 18.6, 19.1, 19.5, and 19.6. Unit 34G follows Q-A 20.2. Unit 34H follows Q-A 21.1 and 22.3. Unit 35D follows Q-A 21.2 and 22.2. Unit 36B follows Q-A 24.6. Unit 37A follows Q-A 24.2 and 25.3. Unit 37D follows Q-A 26.3 and 26.4.
 The version stays 1.2.2 until the user asks for a release.
 
 ### Web view and Export HTML
@@ -16,7 +16,7 @@ The version stays 1.2.2 until the user asks for a release.
 - Change: one new desktop channel, `export:html`, through `handleTrusted` with size limits (8 MiB for the page, 25 MiB for a picture, 100 MiB for all pictures, 200 files). A file that the export did not write is never replaced.
 - Fix found by the iPad check: a picture of the Web view asked the page server for the raw path of the document before it had the hub address. The Web view sets no `src` before the address is known.
 - Tests: no new dependency. New unit tests in `web-tree.test.ts` (22), `web-render.test.ts` (26), `web-export.test.ts` (27), `host-html-bridge.test.ts` (6), and `html-export.test.ts` of the desktop package (24). `verify-web-view-browser` has 21 rows in Chromium and WebKit with the iPad profile. With the link rule off, 4 unit tests and 2 rows of `verify-web-view-browser` fail.
-- Known limits: a remote picture does not show in the Web mode of the app (the app loads its own pictures only), but it shows in the exported page. Web and Source do not show side by side. A formula with `$` shows as plain text. The desktop Save dialog and the folder of pictures are checked by unit tests of the file rules, and not in a real Electron window. **Export HTML** has no File menu item.
+- Known limits: a remote picture does not show in the Web mode of the app (the app loads its own pictures only), but it shows in the exported page. Web and Source do not show side by side. The desktop Save dialog and the folder of pictures are checked by unit tests of the file rules, and not in a real Electron window. **Export HTML** has no File menu item.
 
 ### Images: caption, alt text, full screen, menu, alignment, link, crop
 
@@ -72,6 +72,16 @@ The version stays 1.2.2 until the user asks for a release.
 
 - New (unit 37C, Q-A 25.2 note): a thin line in the gap between two columns, in all 14 themes. The line gets stronger when you point at the gap, and the drag handle stays on top. A stacked layout has no line. The file does not change.
 - Change (unit 37D, user choice "Make it darker", Q-A 26.4): the line uses the muted text color of the theme, not the pale border color. It is clear in all 14 themes, also in the Web view and in the exported page. A print shows a mid gray line (`#888888`) and not a light gray one.
+
+### Math in the Web view and in Export HTML
+
+- New (unit 37D, user choice "Fix both (Unit 37D)", Q-A 26.3): the Web view draws a formula with KaTeX. `$x^2$` is a formula in a line, and `$$` on its own lines is a block. The dollar rules are the rules of unit 37C, so `costs $5 and $10` and `$HOME` stay text. A fenced block of another language than `LaTeX` stays code.
+- New: a bad formula shows the KaTeX error text in red, for example `KaTeX parse error: Unexpected end of input ...`. The rest of the page still shows.
+- New: **Export HTML** with a formula writes the KaTeX style and the 20 KaTeX fonts inside the page as `data:` addresses (about 340 KB more), so the page shows the formula when you open it alone, on the desktop, in a browser, and on the iPad. A page with no formula has none of it. The desktop export needs no new file in `<name> files/`.
+- Safety: KaTeX runs with `trust: false` and the HTML output only. A `\href{javascript:...}` formula makes no link. The formula part of the tree has its own small list of tags, attributes, and style values, and the document text cannot open it.
+- Change: `katex` and `remark-math` are now direct dependencies of the editor package, with the ranges that Crepe uses (`^0.18.0` and `^6.0.0`). The store has the same packages as before.
+- Known limits: the exported page has no text version of a formula for a screen reader (the KaTeX HTML output only). A remote picture still does not show in the Web mode of the app, and this unit changes no content security policy.
+- Tests: 44 new unit tests in `web-math.test.ts` and 21 in `column-line-style.test.ts` (2907: sync 37, editor 1850, hub 451, desktop 569). `verify-web-view-browser` has 25 rows (4 new math rows, Chromium and WebKit with the iPad profile). The new script `verify-web-export-desktop.mjs` runs **Export HTML** in a real background Electron app (14 rows). On the code of unit 37A, 6 rows of `verify-web-view-browser` and 5 unit tests of `column-line-style.test.ts` fail. With the math rule off, 9 of 44 unit tests, 6 rows of `verify-web-view-browser`, and 4 rows of `verify-web-export-desktop` fail. After the restore, a search of `src`, `dist`, `tests`, and `scripts` finds no break marker.
 
 ### Tests of units 37B and 37C
 
