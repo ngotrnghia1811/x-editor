@@ -62,38 +62,9 @@
   cursor: not-allowed;
 }
 
-.x-toolbar-select {
-  height: 2rem;
-  border: 1px solid var(--x-border-color, #d0d0d0);
-  border-radius: 4px;
-  background: var(--x-surface-color, #ffffff);
-  color: inherit;
-  padding: 0 0.35rem;
-  font-size: 0.85rem;
-}
-
-/* Unit 30C: the note in the place of the theme list while the Color theme
-   of Page setup sets the colours on this machine (`toolbar.ts`). It has
-   the height and the text size of the list, and a dashed edge, so it reads
-   as a fixed value and not as a control. */
-.x-toolbar-note {
-  display: inline-flex;
-  align-items: center;
-  box-sizing: border-box;
-  height: 2rem;
-  max-width: 11rem;
-  padding: 0 0.45rem;
-  border: 1px dashed var(--x-border-color, #d0d0d0);
-  border-radius: 4px;
-  color: var(--x-chrome-muted-color, #666666);
-  font-size: 0.85rem;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  cursor: help;
-}
-
-.x-toolbar-note[hidden],
-.x-toolbar-select[hidden] {
-  display: none;
+/* Unit 38A: a hidden button keeps its place in the DOM. The attribute is
+   not enough, because the view switch and the buttons set their own
+   `display`. */
+.x-toolbar [hidden] {
+  display: none !important;
 }

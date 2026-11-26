@@ -4,7 +4,9 @@
 //
 // Round 16 grows this list from 3 to 8, per the brief "Add more themes
 // instead of per-word controls." Round 22 (Unit 22C) adds six more, so the
-// list has 14. ADR Decision 5 still stands: every name
+// list has 14. Unit 38A adds `master`, a dark theme from the colors of the
+// oc2 theme "master (custom)", so the list has 15. ADR Decision 5 still
+// stands: every name
 // here is a document-level YAML frontmatter value, for example
 // `theme: warm-reading`, never a per-word font, size, or colour control.
 export type ThemeName =
@@ -22,6 +24,7 @@ export type ThemeName =
   | "gruvbox-dark"
   | "high-contrast"
   | "sepia-paper"
+  | "master"
 
 export const THEME_NAMES: readonly ThemeName[] = [
   "default",
@@ -38,6 +41,7 @@ export const THEME_NAMES: readonly ThemeName[] = [
   "gruvbox-dark",
   "high-contrast",
   "sepia-paper",
+  "master",
 ]
 
 export const THEME_LABELS: Record<ThemeName, string> = {
@@ -55,6 +59,7 @@ export const THEME_LABELS: Record<ThemeName, string> = {
   "gruvbox-dark": "Gruvbox dark",
   "high-contrast": "High contrast",
   "sepia-paper": "Sepia paper",
+  master: "Master",
 }
 
 // The CSS custom properties every theme must set. The first 7 come from

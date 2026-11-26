@@ -456,6 +456,39 @@ html[data-x-colors="sepia-paper"] {
   color-scheme: light;
 }
 
+/* Master (unit 38A): a dark theme from the colors of the oc2 theme "master
+   (custom)": a warm grey page (#272626), white text, a mint accent (#8ef0c3),
+   and a darker chrome (#1e1e1e). The theme has no color for the inline code,
+   the quote, or the list marker, because the 13 color properties above are
+   all that a theme sets. The links use the accent. WHY the status colors
+   are lighter than the oc2 values (#e84f4f and the like): the red of oc2 is
+   3.6:1 on the hover fill, and `tests/theme-css-properties.test.ts` asks
+   for 4.5:1. */
+[data-x-theme="master"] {
+  --x-font-family: "Lucida Grande", "Lucida Sans Unicode", "DejaVu Sans", "Noto Sans", -apple-system, sans-serif;
+  --x-font-family-code: Menlo, "SFMono-Regular", "DejaVu Sans Mono", monospace;
+  --x-font-size: 16px;
+  --x-line-height: 1.6;
+}
+
+[data-x-theme="master"],
+html[data-x-colors="master"] {
+  --x-text-color: #ffffff;
+  --x-bg-color: #272626;
+  --x-accent-color: #8ef0c3;
+  --x-surface-color: #1e1e1e;
+  --x-border-color: #3c3c3c;
+  --x-chrome-text-color: #ffffff;
+  --x-chrome-muted-color: #cecdc3;
+  --x-chrome-hover-color: rgba(255, 255, 255, 0.08);
+  --x-chrome-selected-color: rgba(142, 240, 195, 0.12);
+  --x-danger-color: #f27a7a; /* oc2 red #e84f4f, lighter */
+  --x-warning-color: #eca069;
+  --x-success-color: #71c6a1;
+  --x-color-tint: 0.3;
+  color-scheme: dark;
+}
+
 body {
   margin: 0;
   font-family: var(--x-font-family);
@@ -732,7 +765,6 @@ body {
    every panel and on every theme. `:focus-visible` shows it for keyboard
    focus only, not after a mouse click. */
 .x-toolbar-button:focus-visible,
-.x-toolbar-select:focus-visible,
 .x-sidebar-collapse-button:focus-visible,
 .x-sidebar-new-button:focus-visible,
 .x-sidebar-item-title:focus-visible,

@@ -166,6 +166,12 @@
    the switch to a second row. */
 .x-view-switch {
   display: inline-flex;
+}
+
+/* Unit 38A: the switch sits at the right edge while it is the last button
+   of the bar. A saved order can put it elsewhere (`toolbar/toolbar.ts` sets
+   `data-bar-end`). */
+.x-view-switch:not([data-bar-end="false"]) {
   margin-left: auto;
 }
 

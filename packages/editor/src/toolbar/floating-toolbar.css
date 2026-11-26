@@ -1,0 +1,108 @@
+/* Unit 38A: the floating toolbar (`floating-toolbar.ts`). WHY z-index 30:
+   above the page and the sidebar, below the menus (60) and the dialogs. */
+.x-floating-toolbar {
+  position: fixed;
+  z-index: 30;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.125rem;
+  padding: 0.25rem;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 8px;
+  background: var(--x-surface-color, #ffffff);
+  color: var(--x-chrome-text-color, #1a1a1a);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.22);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  max-width: calc(100vw - 16px);
+}
+
+.x-floating-toolbar[hidden] {
+  display: none;
+}
+
+.x-floating-toolbar[data-vertical="true"] {
+  flex-direction: column;
+}
+
+.x-floating-controls,
+.x-floating-buttons {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1px;
+}
+
+.x-floating-toolbar[data-vertical="true"] .x-floating-controls,
+.x-floating-toolbar[data-vertical="true"] .x-floating-buttons {
+  flex-direction: column;
+}
+
+.x-floating-toolbar[data-folded="true"] .x-floating-controls,
+.x-floating-toolbar[data-folded="true"] .x-floating-buttons {
+  display: none;
+}
+
+.x-floating-toolbar[data-folded="true"] {
+  padding: 0;
+  border-radius: 50%;
+}
+
+.x-floating-toolbar[data-folded="false"] .x-floating-dot {
+  display: none;
+}
+
+.x-floating-toolbar[data-dragging="true"] {
+  user-select: none;
+  cursor: grabbing;
+}
+
+/* The grip, the rotate button, and the fold button have the size of the
+   buttons of the bar. */
+.x-floating-grip,
+.x-floating-control {
+  min-width: 1.625rem;
+  height: 2rem;
+  padding: 0 0.25rem;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--x-chrome-muted-color, #666666);
+  cursor: pointer;
+  font-size: 0.9rem;
+}
+
+.x-floating-grip {
+  cursor: grab;
+  touch-action: none;
+}
+
+.x-floating-grip:hover,
+.x-floating-control:hover {
+  background: var(--x-chrome-hover-color, rgba(0, 0, 0, 0.06));
+}
+
+.x-floating-grip:focus-visible,
+.x-floating-control:focus-visible,
+.x-floating-dot:focus-visible {
+  outline: 2px solid var(--x-accent-color, #1e6fd9);
+  outline-offset: 1px;
+}
+
+.x-floating-control[aria-pressed="true"] {
+  background: var(--x-chrome-selected-color, rgba(30, 111, 217, 0.12));
+}
+
+/* The folded form: one round dot in the accent colour. 2.75rem is the size
+   of a touch target. */
+.x-floating-dot {
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--x-accent-color, #1e6fd9);
+  cursor: pointer;
+  touch-action: none;
+}

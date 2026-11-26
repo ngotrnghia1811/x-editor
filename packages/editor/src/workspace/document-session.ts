@@ -50,6 +50,9 @@ import { ThemeState, type ThemeName } from "../themes"
 import { tagAtCursor, type TagHost } from "../tags/tag-plugin"
 import { bodyEntryTransaction } from "../title/body-entry"
 import { createToolbar } from "../toolbar/toolbar"
+import { createChoiceMenu } from "../toolbar/choice-menu"
+import { createFloatingToolbar } from "../toolbar/floating-toolbar"
+import type { ToolbarPrefs } from "../toolbar/toolbar-prefs"
 import { createColorMenu } from "../toolbar/color-menu"
 import { createSizeMenu } from "../toolbar/size-menu"
 import { setSizeCommand, stepSizeCommand } from "../markdown/size-commands"
@@ -91,6 +94,8 @@ export interface DocumentSessionOptions {
   // display, and binds the picker to its `ThemeState`.
   themeDisplay: ThemeDisplay
   themePicker: ThemePicker
+  // Unit 38A: the toolbar settings of this device. One object for the page.
+  toolbarPrefs: ToolbarPrefs
   // Unit 30C: the Color theme, the Text font, and the Code font of this
   // machine (`page-setup/theme-choice.ts`), owned by `main.ts`. The theme
   // list of the toolbar shows when the machine sets the colours.
@@ -376,6 +381,9 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
     view: () => (destroyedRef.value ? null : crepe.editor.ctx.get(editorViewCtx)),
     onChange: () => refreshToolbar(),
   })
+  // Unit 38A: the menu of the heading button, shared by the bar and the
+  // floating bar.
+  const choiceMenu = createChoiceMenu({ onChange: () => refreshToolbar() })
   const toolbarContext: ToolbarContext = {
     ctx: crepe.editor.ctx,
     themeState,
@@ -384,8 +392,16 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
     ...(options.themeChoice ? { machineColorsNote: () => (options.themeChoice ? machineColorsNote(options.themeChoice.get()) : null) } : {}),
     colorMenu,
     sizeMenu,
+    choiceMenu,
+    // The floating bar builds its own Export and Import buttons. The calls
+    // go to the controls below, which exist when a button is pressed.
+    fileTransfer: { exportDocument: () => fileTransferControls.exportDocument(), chooseImportFile: () => fileTransferControls.chooseImportFile() },
   }
-  const toolbar = createToolbar(toolbarContext)
+  // Unit 38A: the floating toolbar has its own buttons and follows the same
+  // refresh as the bar. It exists before the bar, because the bar calls
+  // `onRefresh` once while it builds.
+  const floatingToolbar = createFloatingToolbar(toolbarContext, { prefs: options.toolbarPrefs })
+  const toolbar = createToolbar(toolbarContext, { prefs: options.toolbarPrefs, onRefresh: () => floatingToolbar.refresh() })
   refreshToolbar = () => toolbar.refresh()
   toolbarRoot.appendChild(toolbar.element)
 
@@ -408,11 +424,10 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
         }
       : {}),
   })
-  toolbar.element.appendChild(fileTransferControls.element)
-  // Unit 28B: the three-part switch of the view modes, at the right end of
-  // the toolbar. It is one element for the page, so each session moves it
-  // into its own toolbar.
-  toolbar.element.appendChild(options.viewMode.switchElement)
+  // Unit 28B: the switch of the view modes. It is one element for the page,
+  // so each session moves it into its own toolbar. Unit 38A: the bar places
+  // the Export and Import buttons and the switch by the saved order.
+  toolbar.adopt({ fileControls: fileTransferControls.element, viewSwitch: options.viewMode.switchElement })
 
   // `toolbar.refresh()` otherwise only runs from `crepe.on("updated" |
   // "selectionUpdated")` below, both of which fire for a ProseMirror
@@ -956,6 +971,9 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
       unsubscribeChoiceToolbar()
       colorMenu.destroy()
       sizeMenu.destroy()
+      choiceMenu.destroy()
+      floatingToolbar.destroy()
+      toolbar.destroy()
       toolbar.element.remove()
 
       // Re-point the undo bridge before the Milkdown editor's own destroy

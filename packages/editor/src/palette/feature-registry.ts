@@ -66,8 +66,10 @@ export const FEATURES: readonly FeatureEntry[] = [
   { feature: "Math block: the slash item Math, or Insert a math block in the palette", reach: { command: "math:block" } },
   { feature: "Toolbar: Image", reach: { command: "toolbar:image" } },
   { feature: "Toolbar: Table", reach: { command: "toolbar:table" } },
-  { feature: "Toolbar: the theme list", reach: { command: "toolbar:theme:nord" } },
-  { feature: "Toolbar: Choose theme (the theme picker)", reach: { command: "toolbar:theme-picker" } },
+  // Unit 38A (Q-A 31.2): the theme list and the theme button are not on the
+  // bar. The palette keeps both.
+  { feature: "Palette: the document theme list", reach: { command: "toolbar:theme:nord" } },
+  { feature: "Palette: Choose theme (the theme picker)", reach: { command: "toolbar:theme-picker" } },
   { feature: "Toolbar: line numbers", reach: { command: "toolbar:line-numbers" } },
   { feature: "Toolbar: Export Markdown", reach: { command: "panel:export" } },
   { feature: "Toolbar: Import Markdown", reach: { command: "panel:import" } },
@@ -97,6 +99,9 @@ export const FEATURES: readonly FeatureEntry[] = [
   // Settings.
   { feature: "Settings: Theme section", reach: { command: "app:settings-theme" } },
   { feature: "Settings: Offline copy section", reach: { command: "app:settings-offline" } },
+  // Unit 38A (Q-A 31.4): the order and the hidden buttons of the toolbar, and
+  // the floating toolbar with its own list.
+  { feature: "Settings: Toolbar (the order, Show, Reset, and the floating toolbar)", reach: { command: "app:settings-toolbar" } },
   { feature: "Settings: Page setup section (page width, side margins, font size, line spacing, paragraph spacing, letter spacing)", reach: { command: "app:settings-page-setup" } },
   { feature: "Settings: Page setup, Reset all", reach: { command: "app:reset-page-setup" } },
   { feature: "Settings: Page setup, Indent guides On or Off", reach: { command: "app:toggle-indent-guides" } },

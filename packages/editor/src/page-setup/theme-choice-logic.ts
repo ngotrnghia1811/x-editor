@@ -42,6 +42,7 @@ export const TEXT_FONTS: readonly FontChoice[] = [
   { id: "optima", label: "Optima", stack: 'Optima, Candara, "Noto Sans", -apple-system, sans-serif' },
   { id: "tahoma", label: "Tahoma", stack: 'Tahoma, "DejaVu Sans", "Noto Sans", -apple-system, sans-serif' },
   { id: "palatino", label: "Palatino", stack: 'Palatino, "Palatino Linotype", "Book Antiqua", P052, "Noto Serif", serif' },
+  { id: "lucida-grande", label: "Lucida Grande", stack: '"Lucida Grande", "Lucida Sans Unicode", "DejaVu Sans", "Noto Sans", -apple-system, sans-serif' },
 ]
 
 // One code font for each first family of the code stacks of the themes.

@@ -29,6 +29,8 @@ import { redo as yRedo, undo as yUndo, yUndoPluginKey } from "y-prosemirror"
 import { toggleHighlightCommand, highlightSchema } from "../markdown/highlight-mark"
 import { sizeAtSelection } from "../markdown/size-commands"
 import { toggleTaskListCommand } from "../markdown/task-list"
+import type { ChoiceMenuSpec } from "./choice-menu"
+import { headingButtonText } from "./heading-label"
 import { isThemeName, THEME_LABELS, THEME_NAMES, type ThemeState } from "../themes"
 import { insertImageWithForm, toggleOrInsertLink } from "../editor/link-image-actions"
 import {
@@ -80,6 +82,21 @@ export interface SizeMenuOpener {
   isOpen(): boolean
 }
 
+// Unit 38A: the part of the choice menu (`toolbar/choice-menu.ts`) that the
+// heading button needs.
+export interface ChoiceMenuOpener {
+  toggle(anchor: HTMLElement, spec: ChoiceMenuSpec): void
+  isOpen(): boolean
+}
+
+// Unit 38A: the Export and Import actions of the open document
+// (`file-transfer/file-transfer-controls.ts`). The floating toolbar builds
+// its own Export and Import buttons and calls these.
+export interface FileTransferActions {
+  exportDocument(): void
+  chooseImportFile(): void
+}
+
 export interface ToolbarContext {
   ctx: Ctx
   themeState: ThemeState
@@ -97,8 +114,12 @@ export interface ToolbarContext {
   lineNumbers?: LineNumbersSwitch
   // Unit 30C: the note while the Color theme of Page setup sets the colours
   // on this machine (`page-setup/theme-choice-logic.ts`), or null while the
-  // document theme sets them.
+  // document theme sets them. Unit 38A: only the palette reads it now, to
+  // leave the theme list out. The bar shows no note.
   machineColorsNote?: () => { label: string; title: string } | null
+  // Unit 38A: with no menu, the heading button shows as disabled.
+  choiceMenu?: ChoiceMenuOpener
+  fileTransfer?: FileTransferActions
   // Optional, so a test can build a context with no menu. With no menu, the
   // colour button shows as disabled and the palette leaves it out.
   colorMenu?: ColorMenuOpener
@@ -132,6 +153,21 @@ export interface ToolbarButtonItem {
   // Unit 37B: the text that the button shows in place of the glyph, for
   // example the size of the selection. An empty text shows the glyph.
   valueText?: (context: ToolbarContext) => string
+  // Unit 38A: true for an item that has no button on the bar and no entry in
+  // Settings, Toolbar. The palette keeps its command. WHY: the user took the
+  // theme button off the bar (Q-A 31.2), and Settings and the palette keep
+  // every path to a theme.
+  barless?: boolean
+}
+
+// Unit 38A: how the bar draws a dropdown item: one square button, with a
+// menu of the options under it.
+export interface ToolbarMenuButton {
+  // The accessible name of the button and of the menu, for example "Text
+  // style".
+  label: string
+  // The text of the button for the current value, for example "H2".
+  text: (value: string) => string
 }
 
 export interface ToolbarDropdownItem {
@@ -145,9 +181,9 @@ export interface ToolbarDropdownItem {
   // palette.
   isDisabled?: (context: ToolbarContext) => boolean
   worksInSource?: boolean
-  // Unit 30C: a short note that takes the place of the list while it gives
-  // one, with a tooltip.
-  note?: (context: ToolbarContext) => { label: string; title: string } | null
+  // Unit 38A: a dropdown item with no `menuButton` has no place on the bar.
+  menuButton?: ToolbarMenuButton
+  barless?: boolean
 }
 
 export interface ToolbarSeparator {
@@ -281,7 +317,6 @@ function allToolbarItems(): ToolbarItem[] {
         context.source?.active() ? !context.source.canRedo() : !(yUndoPluginKey.getState(context.ctx.get(editorViewCtx).state)?.hasRedoOps ?? false),
       worksInSource: true,
     },
-    { kind: "separator" },
     {
       kind: "dropdown",
       id: "heading",
@@ -291,8 +326,9 @@ function allToolbarItems(): ToolbarItem[] {
       setValue: (_context, value) => {
         wrapInHeadingCommand.run(Number(value))
       },
+      // Unit 38A (Q-A 31.3): one square button that shows the level.
+      menuButton: { label: "Text style", text: headingButtonText },
     },
-    { kind: "separator" },
     markButton({
       id: "bold",
       label: "Bold",
@@ -325,7 +361,6 @@ function allToolbarItems(): ToolbarItem[] {
       toggle: () => toggleInlineCodeCommand.run(),
       markType: (ctx) => inlineCodeSchema.type(ctx),
     }),
-    { kind: "separator" },
     markButton({
       id: "highlight",
       label: "Highlight",
@@ -366,7 +401,6 @@ function allToolbarItems(): ToolbarItem[] {
       keepsFocus: true,
       opensMenu: true,
     },
-    { kind: "separator" },
     {
       kind: "button",
       id: "link",
@@ -376,7 +410,6 @@ function allToolbarItems(): ToolbarItem[] {
       run: (context) => toggleOrInsertLink(context.ctx),
       isActive: (context) => isMarkSelectedCommand.run(linkSchema.type(context.ctx)),
     },
-    { kind: "separator" },
     nodeButton({
       id: "bullet-list",
       label: "Bullet list",
@@ -403,7 +436,6 @@ function allToolbarItems(): ToolbarItem[] {
         toggleTaskListCommand.run()
       },
     },
-    { kind: "separator" },
     nodeButton({
       id: "blockquote",
       label: "Blockquote",
@@ -446,7 +478,6 @@ function allToolbarItems(): ToolbarItem[] {
       shortcut: INSERT_IMAGE_SHORTCUT,
       run: (context) => insertImageWithForm(context.ctx),
     },
-    { kind: "separator" },
     {
       kind: "dropdown",
       id: "theme",
@@ -459,18 +490,19 @@ function allToolbarItems(): ToolbarItem[] {
         }
       },
       worksInSource: true,
-      // Unit 30C: the user chose "toolbar theme menu shows colors only".
-      // While the Color theme of Page setup sets the colours on this
-      // machine, this list cannot change the colours of the page, so it is
-      // off, and a note in its place names the colours of the machine.
-      // Settings, Theme, still changes the theme of the document.
+      // Unit 30C: while the Color theme of Page setup sets the colours on
+      // this machine, this list cannot change the colours of the page, so
+      // the palette leaves it out. Settings, Theme, still changes the theme
+      // of the document.
       isDisabled: (context) => (context.machineColorsNote?.() ?? null) !== null,
-      note: (context) => context.machineColorsNote?.() ?? null,
+      // Unit 38A (Q-A 31.2): not on the bar. The palette keeps the
+      // "Document theme: <name>" commands.
+      barless: true,
     },
-    // Round 22 (Unit 22C): the theme dropdown above stays, so every theme
-    // stays one keyboard step away and the palette keeps its
-    // "Document theme: <name>" entries. This button opens the picker with
-    // a live preview of each theme. The palette lists it as "Choose theme".
+    // Round 22 (Unit 22C): this item opens the picker with a live preview of
+    // each theme. The palette lists it as "Choose theme". Unit 38A (Q-A
+    // 31.2): the bar has no button for it. Settings, Theme, has its own
+    // picker button.
     {
       kind: "button",
       id: "theme-picker",
@@ -480,8 +512,8 @@ function allToolbarItems(): ToolbarItem[] {
       isDisabled: (context) => context.themePicker === undefined,
       keepsFocus: true,
       worksInSource: true,
+      barless: true,
     },
-    { kind: "separator" },
     // Round 22 (Unit 22C): one toggle for the numbers of the document
     // gutter, of the code blocks, and of the Markdown source (Unit 28B).
     // The palette lists it by this label.

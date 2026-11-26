@@ -15,6 +15,9 @@ import "./markdown/math.css"
 import "./toolbar/toolbar.css"
 import "./toolbar/color-menu.css"
 import "./toolbar/size-menu.css"
+import "./toolbar/choice-menu.css"
+import "./toolbar/floating-toolbar.css"
+import "./settings/toolbar-section.css"
 import "./code-block/code-block.css"
 import "./collab/connection-panel.css"
 import "./collab/live-cursors.css"
@@ -141,6 +144,8 @@ import { createSettingsRegistry } from "./settings/settings-registry"
 import { shortcutRows } from "./settings/shortcut-list"
 import { createShortcutsSection } from "./settings/shortcuts-section"
 import { createThemeSection } from "./settings/theme-section"
+import { createToolbarSection } from "./settings/toolbar-section"
+import { createToolbarPrefs } from "./toolbar/toolbar-prefs"
 import { createSidebar } from "./sidebar/sidebar"
 import { currentTarget, groupDeletedNotice, groupDeleteMessage, groupDeleteTitle, sameTarget, TEMPLATES_SECTION_NAME, UNGROUPED_SECTION_NAME, type MoveTarget } from "./sidebar/sidebar-sections"
 import { createSidebarResizer } from "./sidebar/sidebar-resizer"
@@ -686,6 +691,7 @@ async function main(): Promise<void> {
         sourceRoot,
         themeDisplay,
         themePicker,
+        toolbarPrefs,
         themeChoice,
         lineNumbers,
         leftMargin,
@@ -1410,6 +1416,10 @@ async function main(): Promise<void> {
   // `localStorage` (`x-editor.left-margin`), Normal by default. It lives
   // here, before the sessions, because the Theme section shows it.
   const leftMargin = createLeftMarginSetting()
+  // Unit 38A: the order, the hidden buttons, and the floating toolbar of this
+  // device (`x-editor.toolbar-*`). Each session draws its bars from it, and
+  // Settings, Toolbar edits it.
+  const toolbarPrefs = createToolbarPrefs()
   const themeSection = createThemeSection({ openPicker: (state) => themePicker.open(state), leftMargin, themeChoice })
   // Unit 28C: the Page setup of this machine, in `localStorage`
   // (`x-editor.page-setup`), for every document. It applies to the page at
@@ -1424,6 +1434,7 @@ async function main(): Promise<void> {
   settingsRegistry.register(hubSection.section)
   settingsRegistry.register(themeSection.section)
   settingsRegistry.register(createPageSetupSection({ pageSetup, extraRows: [createThemeChoiceRows(themeChoice), createIndentGuidesRows(indentGuides)] }))
+  settingsRegistry.register(createToolbarSection(toolbarPrefs))
   settingsRegistry.register(createOfflineSection(offlineStatus))
   settingsRegistry.register(
     createFileStorageSection({

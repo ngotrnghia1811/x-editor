@@ -110,6 +110,9 @@ export const SETTINGS_COMMANDS = {
   // Unit 28C: the name that the user asked for, in the order of the
   // sections in Settings.
   "app:settings-page-setup": { label: "Open page setup", section: "page-setup" },
+  // Unit 38A (Q-A 31.4): the order of the toolbar buttons and the floating
+  // toolbar.
+  "app:settings-toolbar": { label: "Settings: Toolbar", section: "toolbar" },
   "app:settings-offline": { label: "Settings: Offline copy", section: "offline" },
   "app:settings-file-storage": { label: "Settings: File storage", section: "file-storage" },
   // Unit 28D, D2: the desktop app only. A page with no such section leaves

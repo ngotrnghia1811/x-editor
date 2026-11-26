@@ -103,6 +103,21 @@ export function readSourceMarkdown(ctx: Ctx, themeState: ThemeState, meta: Y.Map
   return buildExportContent(themeState.get(), getMarkdown()(ctx), readFrontmatterExtrasFromMeta(meta))
 }
 
+// Unit 38A: the two buttons of the bar. The main bar and the floating bar
+// each build their own copy with `createFileActionButton`. The ids are the
+// ids of `toolbar/toolbar-layout.ts`.
+export const FILE_ACTION_BUTTONS = {
+  export: { label: "Export Markdown", shortcut: EXPORT_MARKDOWN_SHORTCUT, glyph: "\u2B07" },
+  import: { label: "Import Markdown", shortcut: IMPORT_MARKDOWN_SHORTCUT, glyph: "\u2B06" },
+} as const
+
+export function createFileActionButton(id: keyof typeof FILE_ACTION_BUTTONS): HTMLButtonElement {
+  const spec = FILE_ACTION_BUTTONS[id]
+  const button = createActionButton(spec.label, spec.shortcut, spec.glyph)
+  button.dataset.toolbarId = id
+  return button
+}
+
 function createActionButton(label: string, shortcut: string, glyph: string): HTMLButtonElement {
   const button = document.createElement("button")
   button.type = "button"
@@ -142,8 +157,8 @@ export function createFileTransferControls(options: FileTransferControlsOptions)
 
   const statusLine = createStatusLine()
 
-  const exportButton = createActionButton("Export Markdown", EXPORT_MARKDOWN_SHORTCUT, "\u2B07")
-  const importButton = createActionButton("Import Markdown", IMPORT_MARKDOWN_SHORTCUT, "\u2B06")
+  const exportButton = createFileActionButton("export")
+  const importButton = createFileActionButton("import")
 
   const fileInput = document.createElement("input")
   fileInput.type = "file"

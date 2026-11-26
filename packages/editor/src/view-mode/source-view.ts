@@ -29,7 +29,7 @@ import type { TextChange } from "./text-merge"
 const programChange = Annotation.define<SourceWriteOrigin>()
 
 // The colours come from the theme of the open document, so the source
-// follows all 14 themes, the dark ones included.
+// follows all 15 themes, the dark ones included.
 const sourceTheme = EditorView.theme({
   "&": {
     height: "100%",
