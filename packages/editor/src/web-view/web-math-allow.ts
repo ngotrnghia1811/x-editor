@@ -118,6 +118,26 @@ export function cleanMathAttribute(name: string, value: string): string | null {
   }
 }
 
+// The longest label of a formula. It equals the longest formula source that
+// `web-math.ts` draws.
+export const MAX_FORMULA_LABEL = 20_000
+
+// The two attributes of a formula wrapper that give a screen reader the text
+// of the formula (unit 37D, Q-A 27.3). The role is only `math`. The label is
+// the LaTeX source. The serializer and `setAttribute` escape it, so any text
+// is safe. Only the wrapper that carries the `katex` flag calls this.
+export function cleanFormulaWrapperAttributes(attrs: Readonly<Record<string, string>> | undefined): Record<string, string> {
+  const clean: Record<string, string> = {}
+  if (!attrs) return clean
+  for (const [name, value] of Object.entries(attrs)) {
+    const lower = name.toLowerCase()
+    const text = String(value)
+    if (lower === "role" && text === "math") clean.role = text
+    if (lower === "aria-label" && text.length > 0 && text.length <= MAX_FORMULA_LABEL) clean["aria-label"] = text
+  }
+  return clean
+}
+
 // True for the tags that live in the SVG namespace. `buildDom` makes them
 // with `createElementNS`.
 export function isSvgTag(tag: string): boolean {

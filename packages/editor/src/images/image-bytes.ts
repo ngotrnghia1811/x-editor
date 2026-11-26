@@ -14,7 +14,7 @@ const UNREADABLE_MESSAGE = "x-editor cannot read this picture."
 
 // Decodes the bytes of a picture into an image element. WHY a data address,
 // not a `blob:` address: the Content-Security-Policy of the desktop window
-// allows `data:` images and no `blob:` images (`create-window.ts`).
+// allows `data:` images and no `blob:` images (`window-csp.ts`).
 export function loadPicture(source: Blob): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()

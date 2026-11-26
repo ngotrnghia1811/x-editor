@@ -4,7 +4,7 @@ import { describeError, validateRoomName } from "@x-editor/hub"
 //
 // WHY not a renderer `fetch`, measured on Electron 44.4.3 (the round 19
 // report quotes the probe):
-// - The window's Content-Security-Policy (`create-window.ts`,
+// - The window's Content-Security-Policy (`window-csp.ts`,
 //   `connect-src 'self' ws: wss:`) blocks a renderer `fetch` to the hub's
 //   `http:` address, so a desktop delete never reached the hub.
 // - With `http:` allowed for the probe, the `file://` page sent the

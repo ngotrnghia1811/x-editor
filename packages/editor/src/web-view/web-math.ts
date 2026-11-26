@@ -46,9 +46,12 @@ export function renderMathNode(tex: string, display: boolean): WebElement {
   try {
     const html = renderToString(tex, { ...KATEX_OPTIONS, displayMode: display })
     if (html.length > MAX_FORMULA_MARKUP_CHARS) return errorNode("This formula is too large to show.", display)
+    // WHY `role="math"` and the source as the label: the drawn formula is
+    // `aria-hidden` letters in many spans, so a screen reader would read
+    // nothing. The LaTeX source is the text version (Q-A 27.3).
     return {
       tag: display ? "div" : "span",
-      attrs: { class: display ? "x-web-math-block" : "x-web-math" },
+      attrs: { class: display ? "x-web-math-block" : "x-web-math", role: "math", "aria-label": tex },
       children: parseKatexMarkup(html),
       katex: true,
     }

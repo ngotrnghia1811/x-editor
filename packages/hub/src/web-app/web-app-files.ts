@@ -22,16 +22,22 @@ export interface WebAppFiles {
 }
 
 // The Content-Security-Policy of the page. WHY: the same rules as the
-// window of the desktop app (`packages/desktop/src/main/create-window.ts`),
+// window of the desktop app (`packages/desktop/src/main/window-csp.ts`),
 // with the WebSocket origins of this listener in place of any `ws:` host,
 // the service worker, and no framing by another site.
+// Unit 37D, Q-A 27.1 (user choice "Allow https pictures"): the image source
+// lists `https:`, as in the desktop window, so a remote `https://` picture
+// shows in the editor, in the Web view, and on the iPad. `http:` pictures stay
+// blocked, and `script-src` and `connect-src` do not change.
+// PRIVACY COST: opening a document fetches each remote picture from its host.
+// The host learns the IP address of the device and that the document is open.
 export function webAppContentSecurityPolicy(origins: readonly string[]): string {
   const sockets = origins.map((origin) => origin.replace(/^https:/, "wss:"))
   return [
     "default-src 'self'",
     "script-src 'self'",
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: blob:",
+    "img-src 'self' data: blob: https:",
     "font-src 'self' data:",
     `connect-src 'self' ${sockets.join(" ")}`.trim(),
     "worker-src 'self'",

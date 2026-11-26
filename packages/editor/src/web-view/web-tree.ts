@@ -7,7 +7,7 @@
 // attribute and address passes the allowlist below, in this one file, for
 // both writers. A tag or attribute that the list does not name is dropped.
 import { COLOR_NAMES } from "../markdown/color-logic"
-import { cleanMathAttribute, isSvgTag, mathAttributeName, MATH_TAGS } from "./web-math-allow"
+import { cleanFormulaWrapperAttributes, cleanMathAttribute, isSvgTag, mathAttributeName, MATH_TAGS } from "./web-math-allow"
 
 export interface WebElement {
   tag: string
@@ -245,7 +245,10 @@ export function sanitizeNodes(nodes: readonly WebNode[]): WebNode[] {
       out.push(...sanitizeNodes(node.children ?? []))
       continue
     }
+    const isFormula = node.katex === true && (tag === "span" || tag === "div")
     const attrs = cleanAttributes(tag, node.attrs)
+    // Only a formula wrapper keeps `role="math"` and its `aria-label` (Q-A 27.3).
+    if (isFormula) Object.assign(attrs, cleanFormulaWrapperAttributes(node.attrs))
     // A picture with no safe address is not a picture of the page.
     if (tag === "img" && attrs.src === undefined) continue
     // A link with no safe address keeps its text.
@@ -256,7 +259,7 @@ export function sanitizeNodes(nodes: readonly WebNode[]): WebNode[] {
     if (tag === "input" && attrs.type !== "checkbox") continue
     const element: WebElement = { tag, attrs }
     // Only a span or a div can wrap a formula.
-    if (node.katex === true && (tag === "span" || tag === "div")) {
+    if (isFormula) {
       element.children = sanitizeMathNodes(node.children ?? [])
       element.katex = true
     } else if (!VOID_TAGS.has(tag)) {

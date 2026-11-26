@@ -4,6 +4,7 @@ import { app, BrowserWindow, session, shell } from "electron"
 import { keepExternalLink, presentMainWindow } from "./background-electron"
 import { isAllowedNavigationTarget, isSafeExternalUrl, type AppPageLocation } from "./navigation-policy"
 import type { InitialWindowBounds } from "./window-bounds"
+import { CONTENT_SECURITY_POLICY } from "./window-csp"
 import { windowIconPath } from "./window-icon"
 
 const DEV_SERVER_URL = "http://localhost:5173"
@@ -14,24 +15,8 @@ const DEV_SERVER_URL = "http://localhost:5173"
 // during a resize.
 const WINDOW_BACKGROUND_COLOR = "#ffffff"
 
-// Allows the app's own local bundle plus the LAN WebSocket hub (ADR
-// Decision 3), and nothing else. `ws:` and `wss:` cover both a plain LAN
-// hub and a future TLS-fronted one. No remote script, style, or image
-// source is allowed, so a compromised dependency cannot phone home
-// through the renderer. `http:` stays out on purpose: the hub's room
-// delete runs in the main process instead (round 19, L1), and
-// `./hub-room-delete.ts` records why. Unit 26B: `x-editor-file:` is the
-// scheme of the inline Drive images, which the main process serves
-// (`./drive-files/drive-file-scheme.ts`). No Drive address is allowed: the
-// page never loads a Drive image itself.
-const CONTENT_SECURITY_POLICY = [
-  "default-src 'self'",
-  "script-src 'self'",
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: x-editor-file: x-editor-image:",
-  "font-src 'self' data:",
-  "connect-src 'self' ws: wss:",
-].join("; ")
+// The Content-Security-Policy of the window is in `./window-csp.ts`, with the
+// WHY of each rule. Unit 37D (Q-A 27.1): it allows `https:` pictures.
 
 function resolveEditorIndexHtml(): string {
   if (app.isPackaged) {

@@ -10,7 +10,8 @@ import { isDriveId } from "./drive-rest"
 // (`packages/editor/src/editor/drive-file-display.ts`), and the main
 // process answers it with the bytes from the disk cache or from Drive.
 // WHY the main process: the token stays there, and the
-// Content-Security-Policy of the window allows no image from the network.
+// Content-Security-Policy of the window allows no Drive address (it lists
+// `https:` for other pictures since unit 37D, but a Drive image needs the token).
 
 export const DRIVE_FILE_SCHEME = "x-editor-file"
 const HOST = "drive"
