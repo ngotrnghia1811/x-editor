@@ -55,6 +55,11 @@ export const FEATURES: readonly FeatureEntry[] = [
   { feature: "Colour menu: a text colour, or Default", reach: { command: "color:text" } },
   { feature: "Colour menu: a background colour, or Default", reach: { command: "color:background" } },
   { feature: "Editor: Cmd+Shift+H (Ctrl+Shift+H) applies the last colour again", reach: { command: "color:apply-last" } },
+  // Unit 37B: point text sizes.
+  { feature: "Toolbar: Text size (the size box)", reach: { command: "toolbar:size" } },
+  { feature: "Size box: a size from 8 to 72 pt, or Default", reach: { command: "size:set" } },
+  { feature: "Editor: Cmd+Shift+. (Ctrl+Shift+.) makes the text one size larger", reach: { command: "size:larger" } },
+  { feature: "Editor: Cmd+Shift+, (Ctrl+Shift+,) makes the text one size smaller", reach: { command: "size:smaller" } },
   { feature: "Toolbar: Image", reach: { command: "toolbar:image" } },
   { feature: "Toolbar: Table", reach: { command: "toolbar:table" } },
   { feature: "Toolbar: the theme list", reach: { command: "toolbar:theme:nord" } },

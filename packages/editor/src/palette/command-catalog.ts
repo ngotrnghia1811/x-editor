@@ -9,6 +9,8 @@ import {
   OPEN_TODAY_NOTE_SHORTCUT,
   OPEN_SETTINGS_SHORTCUT,
   PASTE_PLAIN_TEXT_SHORTCUT,
+  SIZE_LARGER_SHORTCUT,
+  SIZE_SMALLER_SHORTCUT,
   TOGGLE_BLOCK_SHORTCUT,
   TOGGLE_FOCUS_MODE_SHORTCUT,
   UNNEST_BLOCK_SHORTCUT,
@@ -151,6 +153,9 @@ export const SESSION_COMMANDS = {
   "nest:outdent": { label: "Move the block out one level", shortcut: UNNEST_BLOCK_SHORTCUT },
   // Unit 30D: the last text or background colour of the colour menu again.
   "color:apply-last": { label: "Apply the last color again", shortcut: APPLY_LAST_COLOR_SHORTCUT },
+  // Unit 37B: one step up or down the size list, the same as the two keys.
+  "size:larger": { label: "Make the text one size larger", shortcut: SIZE_LARGER_SHORTCUT },
+  "size:smaller": { label: "Make the text one size smaller", shortcut: SIZE_SMALLER_SHORTCUT },
 } as const satisfies Record<string, CommandSpec>
 
 export type SessionCommandId = keyof typeof SESSION_COMMANDS
@@ -175,6 +180,9 @@ export const COMMAND_FAMILIES = {
   // which removes the colour of that kind.
   "color:text": { label: "Text color" },
   "color:background": { label: "Background color" },
+  // Unit 37B: one row for each size of the size menu, and Default, which
+  // removes the size.
+  "size:set": { label: "Text size" },
 } as const satisfies Record<string, CommandSpec>
 
 export type CommandFamilyId = keyof typeof COMMAND_FAMILIES

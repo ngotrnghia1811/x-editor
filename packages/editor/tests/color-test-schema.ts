@@ -2,7 +2,9 @@ import { Schema, type Mark, type Node as PMNode } from "@milkdown/kit/prose/mode
 import type { ParserState, SerializerState } from "@milkdown/kit/transformer"
 import { colorMarkSpec } from "../src/markdown/color-commands"
 import { COLOR_MARK_NAMES, COLOR_MDAST_TYPES, type ColorKind } from "../src/markdown/color-logic"
-import { openColorMark, planColorNesting, setNestingPlan, type NestingState } from "../src/markdown/color-nesting"
+import { openColorMark, openSizeMark, planColorNesting, setNestingPlan, type NestingState } from "../src/markdown/color-nesting"
+import { sizeMarkSpec } from "../src/markdown/size-commands"
+import { SIZE_MARK_NAME, SIZE_MDAST_TYPE } from "../src/markdown/size-logic"
 import { TOGGLE_MDAST_TYPE, type MdNode } from "../src/toggle/toggle-markdown"
 import { TOGGLE_BLOCK_SPEC, TOGGLE_TITLE_SPEC } from "../src/toggle/toggle-spec"
 
@@ -68,6 +70,28 @@ function colorMark(kind: ColorKind) {
       match: pmMark(name),
       runner: (state: S, mark: Mark, node: PMNode) => {
         openColorMark(state as unknown as NestingState, mark, node, String(mark.attrs["color"]))
+      },
+    },
+  }
+}
+
+// Unit 37B: the size mark, with the real spec and the same runners as
+// `markdown/size-marks.ts`.
+function sizeMark() {
+  return {
+    ...sizeMarkSpec(),
+    parseMarkdown: {
+      match: md(SIZE_MDAST_TYPE),
+      runner: (state: P, node: MdRaw & { size?: number }, type: never) => {
+        state.openMark(type, { size: Number(node.size) })
+        state.next(node.children as never)
+        state.closeMark(type)
+      },
+    },
+    toMarkdown: {
+      match: pmMark(SIZE_MARK_NAME),
+      runner: (state: S, mark: Mark, node: PMNode) => {
+        openSizeMark(state as unknown as NestingState, mark, node, Number(mark.attrs["size"]))
       },
     },
   }
@@ -236,5 +260,6 @@ export const colorSchema = new Schema({
     highlight: simpleMark("highlight", "highlight"),
     textColor: colorMark("text"),
     backgroundColor: colorMark("background"),
+    fontSize: sizeMark(),
   },
 })

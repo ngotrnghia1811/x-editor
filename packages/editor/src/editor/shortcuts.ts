@@ -29,6 +29,20 @@ export const TOGGLE_HIGHLIGHT_SHORTCUT = "Mod-Alt-h"
 // editor. Not verified: Safari on a real iPad.
 export const APPLY_LAST_COLOR_SHORTCUT = "Mod-Shift-h"
 
+// Unit 37B, `markdown/size-marks.ts`: the text size one step larger or
+// smaller on the list of the size box (`markdown/size-logic.ts`). The user
+// asked for these two keys. A grep of `packages/editor/src`,
+// `packages/desktop/src`, and of the installed Milkdown, ProseMirror,
+// y-prosemirror, and CodeMirror packages found no binding for either key in
+// any spelling ("Mod-Shift-.", "Shift-Mod-.", "Mod->", "Ctrl-Shift-.", and
+// the rest). The menu roles of Electron 44 (Edit, View, Window, File) use
+// Cmd+Plus (Cmd+Shift+=) and Cmd+- for the zoom, and no Shift+Cmd+. or
+// Shift+Cmd+, . ProseMirror reads the key of a Shift press by its key code
+// when Cmd or Ctrl is down, so the name "Mod-Shift-." matches ">" on a US
+// keyboard (`prosemirror-keymap`, the `base[event.keyCode]` fallback).
+export const SIZE_LARGER_SHORTCUT = "Mod-Shift-."
+export const SIZE_SMALLER_SHORTCUT = "Mod-Shift-,"
+
 // `editor/extra-keymap.ts`. `Mod-k` for link follows the convention most
 // editors use. The other three extend the same `Mod-Alt-<letter>` family.
 export const TOGGLE_LINK_SHORTCUT = "Mod-k"

@@ -1,0 +1,129 @@
+/* Unit 37B: the size menu of the toolbar (`size-menu.ts`). It takes the
+   colours of the chrome of the theme, like the colour menu. */
+.x-size-menu {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 7rem;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 0.375rem;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 6px;
+  background: var(--x-surface-color, #ffffff);
+  color: var(--x-chrome-text-color, #1a1a1a);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  font-size: 0.85rem;
+}
+
+.x-size-menu[hidden] {
+  display: none;
+}
+
+/* The number box: at least 28 px high, for a finger on the iPad. */
+.x-size-menu-field {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.125rem 0.125rem 0.25rem;
+  border-bottom: 1px solid var(--x-border-color, #d0d0d0);
+}
+
+.x-size-menu-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 1.75rem;
+  box-sizing: border-box;
+  padding: 0 0.375rem;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 4px;
+  background: var(--x-bg-color, #ffffff);
+  color: var(--x-chrome-text-color, #1a1a1a);
+  font: inherit;
+}
+
+.x-size-menu-input[aria-invalid="true"] {
+  border-color: var(--x-danger-color, #c0392b);
+}
+
+.x-size-menu-input:focus-visible {
+  outline: 2px solid var(--x-accent-color, #1e6fd9);
+  outline-offset: -2px;
+}
+
+.x-size-menu-unit {
+  color: var(--x-chrome-muted-color, #666666);
+  font-size: 0.75rem;
+}
+
+.x-size-menu-list {
+  display: flex;
+  flex-direction: column;
+}
+
+/* Each entry is at least 28 px high, above the 24 px target of WCAG 2.2,
+   for a finger on the iPad. */
+.x-size-menu-item {
+  display: flex;
+  align-items: center;
+  min-height: 1.75rem;
+  padding: 0.125rem 0.375rem;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.x-size-menu-item:hover,
+.x-size-menu-item:focus-visible {
+  background: var(--x-chrome-hover-color, rgba(0, 0, 0, 0.06));
+}
+
+.x-size-menu-item:focus-visible {
+  outline: 2px solid var(--x-accent-color, #1e6fd9);
+  outline-offset: -2px;
+}
+
+.x-size-menu-item[aria-checked="true"] {
+  background: var(--x-chrome-selected-color, rgba(30, 111, 217, 0.12));
+}
+
+.x-size-menu-item[aria-checked="true"]::after {
+  content: "\2713";
+  margin-left: auto;
+  padding-left: 0.75rem;
+}
+
+/* The toolbar button: the size of the selection, or a caret when there is
+   no size (the default text, or a mix of sizes). WHY only one of the two:
+   the row of the toolbar has no room for a number and a caret together. */
+.x-toolbar-button[data-toolbar-id="size"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.125rem;
+}
+
+.x-toolbar-value {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.x-toolbar-value:empty {
+  display: none;
+}
+
+.x-toolbar-caret {
+  font-size: 0.7rem;
+}
+
+.x-toolbar-value:not(:empty) + .x-toolbar-caret {
+  display: none;
+}
