@@ -22,6 +22,7 @@ Version 1.2.2. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
   - Three view modes: Editor, Source (an editable Markdown source), and Side by side. Type Markdown in the source, and the editor follows after a short pause.
   - Folds: fold a heading with its section, or a list item with its sub-items. The folds belong to each machine and stay after a restart.
   - A toggle block: a title line and a body that opens and closes. The Markdown is `<details>` with `<summary>`.
+  - Columns, like Notion: 2 to 4 blocks side by side. Drag a block by its handle to the side of another block, or type `/` and pick **2 columns**. Drag the gap to change the widths. The Markdown keeps hidden comment markers, so other apps show the blocks one after the other.
   - Indent guides in nested lists, in toggle blocks, in code blocks, and in the Markdown source, in three modes: under the parent markers, a grid inside the indents, or page rulers.
   - Page setup for each machine: page width, side margins, font size, line spacing, paragraph spacing, letter spacing, and the gap after a list marker, and a Color theme, a Text font, and a Code font for every document.
   - Colored text and colored background, like Notion: 9 colors from the toolbar menu, with shades for each theme. A background color with nothing selected colors the whole block, or the whole toggle. The Markdown keeps an HTML `<span>`, and `<details style="background-color: yellow">` for a toggle.
@@ -440,6 +441,44 @@ the toggle blocks and the lists, like Notion.
   </details>
   ```
 
+## Columns
+
+A layout of columns puts 2 to 4 blocks side by side, like Notion. Each column
+holds any blocks: text, a list, a toggle, a table, an image, or code.
+
+- Make columns with a drag. Point at a block, and drag its block handle to the left or right edge of another block. A vertical line shows where the new column goes. Drop the block, and the two blocks sit side by side.
+- Drag a block to the left or right edge of a block in a layout. The block becomes a new column. A layout has 4 columns at most. A drop on the edge of a layout with 4 columns is a normal move.
+- Make columns with a menu. Type `/` and pick **2 columns**, **3 columns**, or **4 columns**. The palette has **Insert 2 columns**, **Insert 3 columns**, and **Insert 4 columns**. Each column starts with one empty line.
+- Change the widths. Point at the gap between two columns, and drag it. The two columns next to the gap change, and the width of each column is a whole percent from 10 to 90. Equal widths are the default and save no number.
+- Drag a block out of a column to above or below the layout. It moves like any other block.
+- A column with no block goes away. Backspace on the only empty line of a column also takes the column away. A layout with one column left turns back into normal blocks.
+- A layout inside a column is not possible. A layout inside a toggle block is possible, and a toggle block inside a column is possible.
+- On a narrow screen, the columns stack top to bottom with the left column first. The editor must be at least 600 px wide to show columns. An iPad window of 834 px or more keeps the columns down to an editor width of 500 px.
+- Print and **Export as PDF** keep the columns side by side.
+- Source mode shows the markers as text and you can edit them. A change in the source shows in the editor after a short pause.
+- The columns and the widths sync to every machine and the iPad. One `Mod+Z` takes back one move.
+- The Markdown file has hidden comment markers. The first column has no marker of its own, because `<!-- columns -->` opens it. The width of a column goes in the marker that starts it:
+
+  ```
+  <!-- columns -->
+
+  ## Left
+
+  Text A
+
+  <!-- column 40% -->
+
+  ## Right
+
+  Text B
+
+  <!-- /columns -->
+  ```
+
+  - `<!-- columns 60% -->` gives the first column a width. `<!-- column -->` starts a column with no width.
+  - A width outside 10 to 90, a layout with 1 or 5 columns, and a marker with no partner stay as HTML text, byte for byte.
+  - A Markdown tool that hides HTML comments shows the blocks one after the other, with no visible marker.
+
 ## Settings
 
 Settings holds the hub connection, the theme, Page setup, the offline copy, File
@@ -827,6 +866,10 @@ heading, `- ` for a list, `> ` for a quote, or `**text**` for bold.
 - A fold finds its block again by the text of the block and its place among the blocks with the same text. A fold of a heading that another machine renamed opens.
 - The title of a toggle block is plain text, with no bold, link, or other format.
 - An older build of the app does not know the toggle block. Update every machine and reload the iPad web app before you use toggle blocks.
+- Other Markdown apps that hide HTML comments show the blocks of a layout of columns one after the other, with no visible marker. Not tested: how each app keeps the markers when it saves the file.
+- An older build of the app, and an iPad that is not updated, show each column marker as a line of plain text and the blocks stacked. Update every machine and reload the iPad web app before you use columns.
+- A drag with a finger to make columns is not tested on a real iPad. The iPad row checks the layout only. `/columns` and the palette work on the iPad.
+- The block handle floats left of a block, so in a layout it covers the last part of the column on its left while it shows for the next column.
 - A Markdown file that opens on a new desktop machine with no document also leaves the empty `Untitled` document of the first start.
 - On Ubuntu, the spellcheck needs one download of the dictionary from Google. With no network at the first use, the red lines show after the next start with a network.
 - The print sheet of a browser can add its own header and footer. Turn them off in the print sheet.

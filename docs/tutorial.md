@@ -655,6 +655,24 @@ again, like Notion.
 - In a table and in a code block, `Tab` keeps its own action.
 - `Mod+Z` takes back one move.
 
+### Put blocks in columns
+
+A layout of columns puts 2 to 4 blocks side by side, like Notion.
+
+1. Type two paragraphs, `Alpha` and `Bravo`.
+2. Point at `Bravo`. The block handle shows left of it. Drag the handle to the left edge of `Alpha`. A vertical blue line shows.
+3. Drop the block. `Bravo` and `Alpha` sit side by side, in two columns.
+4. Point at the gap between the two columns. A thin line shows. Drag the gap to the right. The left column gets wider.
+5. On an empty line, type `/` and pick **3 columns**. A layout with three empty columns shows.
+6. Drag a block out of a column to above or below the layout. When one column is left, the blocks turn back into normal blocks.
+7. Click **Export Markdown**. The file holds `<!-- columns -->`, `<!-- column 40% -->`, and `<!-- /columns -->`. Another Markdown app hides the comments and shows the blocks one after the other.
+
+- The palette has **Insert 2 columns**, **Insert 3 columns**, and **Insert 4 columns**.
+- Backspace on the only empty line of a column takes the column away.
+- Below 600 px of editor width, the columns stack. The iPad keeps the columns.
+- Print and **Export as PDF** keep the columns side by side.
+- Source mode shows the markers as text.
+
 ## 27. Page setup and indent guides
 
 **Page setup** sets the look of every document on this machine.

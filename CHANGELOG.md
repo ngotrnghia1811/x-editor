@@ -6,6 +6,17 @@ Units 33A, 34A, 34B, 34E, 34C-1, 34C-2, 34F, 35A, 35B, 34D, 35C, 34G, 34H, and 3
 Unit 34E also follows Q-A 9.9 and 10.4 to 10.7. Unit 34C-1 follows Q-A 4.3, 6.3, 9.2, 9.4, 9.5, and 11.5. Unit 34C-2 follows Q-A 9.3, 9.4, 9.6, 12.5, and 12.6. Unit 35A follows Q-A 4.1, 11.7, 14.2, 14.4 to 14.6, 16.4, and 16.5. Unit 35B follows Q-A 4.1, 14.7, 17.2, and 17.5. Unit 34D follows Q-A 4.7, 9.7, 18.2, and 18.5. Unit 35C follows Q-A 18.6, 19.1, 19.5, and 19.6. Unit 34G follows Q-A 20.2. Unit 34H follows Q-A 21.1 and 22.3. Unit 35D follows Q-A 21.2 and 22.2.
 The version stays 1.2.2 until the user asks for a release.
 
+### Columns like Notion
+
+- New (unit 36A, user choices "Hidden markers", "Drag and menu", and "Keep all three", Q-A 24.2 to 24.5): a layout of 2 to 4 columns. Each column holds any blocks. A layout inside a column is not possible. A layout inside a toggle block is possible.
+- New: make columns by a drag of the block handle to the left or right edge of another block, with a vertical line. Or type `/` and pick **2 columns**, **3 columns**, or **4 columns**. The palette has **Insert 2 columns**, **Insert 3 columns**, and **Insert 4 columns**.
+- New: drag the gap between two columns to change the widths. The width is a whole percent from 10 to 90 and syncs to every machine and the iPad. Equal widths save no number.
+- New: a column with no block goes away, and Backspace on its only empty line does the same. A layout with one column left turns back into normal blocks.
+- New: below 600 px of editor width the columns stack with the left column first. An iPad window of 834 px or more keeps the columns down to 500 px. Print and **Export as PDF** keep the columns side by side.
+- File form: hidden HTML comments. `<!-- columns -->` opens the layout and the first column. `<!-- column -->` or `<!-- column 40% -->` starts each next column. `<!-- /columns -->` closes it. `<!-- columns 60% -->` gives the first column a width. A marker that forms no valid layout stays HTML, byte for byte.
+- Known limits: other Markdown apps show the blocks one after the other. An older build and an iPad that is not updated show each marker as a line of plain text. A drag with a finger is not tested on a real iPad.
+- Tests: 79 new unit tests in the editor package. `verify-columns-browser` has 31 rows in Chromium and WebKit with the iPad profile. `verify-ipad-browser` has 1 new row (21 rows). With rule d (one column left turns back into blocks) off, 6 unit tests and 2 rows of `verify-columns-browser` fail.
+
 ### Pictures after a move: the root fallback
 
 - Fix (unit 35D, user choice "Root fallback", Q-A 21.2, 22.2): if a picture is not next to the `.md` file, x-editor also looks from the top of the sync folder. For example, a post in `BLOGPOST/` with `![fig](blog-figures/fig.png)` shows `blog-figures/fig.png` at the top. Before, the three posts in `BLOGPOST/` showed no picture for their 11 paths.
