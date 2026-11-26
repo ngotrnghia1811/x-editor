@@ -585,9 +585,9 @@ that belong together, across groups.
 
 ## 25. View modes
 
-The switch at the right end of the toolbar shows the document in three
-ways: ¶ **Editor**, M↓ **Source**, and ◫ **Side by side**. Point at a part
-of the switch to see its name.
+The switch at the right end of the toolbar shows the document in four
+ways: ¶ **Editor**, M↓ **Source**, ◫ **Side by side**, and ‹› **Web**. Point at a part
+of the switch to see its name. Step 35 explains **Web**.
 
 1. Open a document, and click ◫ **Side by side**. The Markdown of the document shows on the left, and the editor on the right.
 2. Click in the source, and type `## Shopping` on a new line. Stop typing. After about 0.6 seconds, the editor shows the heading.
@@ -599,7 +599,7 @@ of the switch to see its name.
 ![Side by side: the Markdown source on the left, the editor on the right](images/view-modes.png)
 
 - The mode is a setting of each machine and each iPad, for all documents. It stays after a restart. The first mode is **Editor**.
-- The palette has **View: Editor**, **View: Source**, **View: Side by side**, and **View: Next mode**.
+- The palette has **View: Editor**, **View: Source**, **View: Side by side**, **View: Web**, and **View: Next mode**.
 - In a narrow window, for example an iPad in portrait, **Side by side** puts the source above the editor. Both stay editable.
 - The source keeps a space that you typed, also when you wait a few seconds before the next word. The standard form comes when the cursor leaves the source.
 - An edit from another machine that arrives while you type in the source goes into the source too. The source keeps your text and the other text.
@@ -889,6 +889,25 @@ Other Macs and the iPad show the picture too:
 - If that Mac has a different file at that path, x-editor keeps it and does not replace it. **Settings**, then **Folder**, lists the file with "Differs from the hub copy. x-editor changed neither."
 - The iPad web app and a browser tab load the picture from the hub. A new version shows in 5 seconds at most.
 - The text of the document keeps the path as you wrote it.
+
+## 35. Show a document as a web page and export HTML
+
+Use this for a blog post. For example, you have a post with pictures from `blog-figures/` and two columns.
+
+1. Open the post. Click ‹› **Web** in the switch at the right end of the toolbar. The post shows as a web page in a column of about 720 px, with no editor bars.
+2. Check the page. The headings, the lists, the pictures with their captions, and the columns show as a reader sees them. A toggle block opens when you click its title.
+3. Click ¶ **Editor**, and change a word. Click ‹› **Web** again. The page shows the change. If another machine edits the post while you look at the page, the page updates by itself.
+4. Click **Export HTML** at the top of the page, or press `Mod+P` and run **Export HTML**.
+5. In the desktop app, a Save dialog shows the name `<title>.html`. Click **Save**. The app writes the page and a folder `<title> files` with the pictures, next to each other. A notice names the page and the number of pictures.
+6. In a browser or on the iPad, the page downloads as one file. The pictures are inside it.
+7. Open the `.html` file in a browser. It looks the same as the Web mode, and it follows the light or dark setting of the reader.
+
+- The Markdown file does not change. You always edit the Markdown. The page is only a view of it.
+- A picture that x-editor cannot find keeps its path in the page. A notice names it.
+- A remote picture does not show in the Web mode of the app, but it shows in the exported page.
+- A script, an `onclick` attribute, an iframe, and a `javascript:` link in your text show as plain text. They never run.
+- To send the post, move the `.html` file and its `<title> files` folder together.
+- `Mod+Shift+E` goes through Editor, Source, Side by side, and Web.
 
 ## Reference
 

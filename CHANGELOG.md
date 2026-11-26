@@ -2,9 +2,21 @@
 
 ## Unreleased
 
-Units 33A, 34A, 34B, 34E, 34C-1, 34C-2, 34F, 35A, 35B, 34D, 35C, 34G, 34H, 35D, and 36B, from the choices of the user on 2026-10-16, 2026-11-22, 2026-11-23, 2026-11-24, and 2026-11-25.
-Unit 34E also follows Q-A 9.9 and 10.4 to 10.7. Unit 34C-1 follows Q-A 4.3, 6.3, 9.2, 9.4, 9.5, and 11.5. Unit 34C-2 follows Q-A 9.3, 9.4, 9.6, 12.5, and 12.6. Unit 35A follows Q-A 4.1, 11.7, 14.2, 14.4 to 14.6, 16.4, and 16.5. Unit 35B follows Q-A 4.1, 14.7, 17.2, and 17.5. Unit 34D follows Q-A 4.7, 9.7, 18.2, and 18.5. Unit 35C follows Q-A 18.6, 19.1, 19.5, and 19.6. Unit 34G follows Q-A 20.2. Unit 34H follows Q-A 21.1 and 22.3. Unit 35D follows Q-A 21.2 and 22.2. Unit 36B follows Q-A 24.6.
+Units 33A, 34A, 34B, 34E, 34C-1, 34C-2, 34F, 35A, 35B, 34D, 35C, 34G, 34H, 35D, 36B, and 37A, from the choices of the user on 2026-10-16, 2026-11-22, 2026-11-23, 2026-11-24, and 2026-11-25.
+Unit 34E also follows Q-A 9.9 and 10.4 to 10.7. Unit 34C-1 follows Q-A 4.3, 6.3, 9.2, 9.4, 9.5, and 11.5. Unit 34C-2 follows Q-A 9.3, 9.4, 9.6, 12.5, and 12.6. Unit 35A follows Q-A 4.1, 11.7, 14.2, 14.4 to 14.6, 16.4, and 16.5. Unit 35B follows Q-A 4.1, 14.7, 17.2, and 17.5. Unit 34D follows Q-A 4.7, 9.7, 18.2, and 18.5. Unit 35C follows Q-A 18.6, 19.1, 19.5, and 19.6. Unit 34G follows Q-A 20.2. Unit 34H follows Q-A 21.1 and 22.3. Unit 35D follows Q-A 21.2 and 22.2. Unit 36B follows Q-A 24.6. Unit 37A follows Q-A 24.2 and 25.3.
 The version stays 1.2.2 until the user asks for a release.
+
+### Web view and Export HTML
+
+- New (unit 37A, user choice "Preview as web page", Q-A 25.3): a fourth view mode, ‹› **Web**. It shows the open document as a clean web page in a column of about 720 px. The page is read only and follows your edits and the edits of other machines. The palette has **View: Web**, and `Mod+Shift+E` cycles Editor, Source, Side by side, Web.
+- New: the page shows headings, lists, task lists, tables, code blocks, quotes, toggle blocks, columns (side by side, stacked below 600 px), colored text, highlights, and pictures with caption, width, alignment, and link. Pictures use the same paths as the editor, with the root fallback for a post in a group.
+- New: **Export HTML** (the palette and a button on the page). The desktop app shows a Save dialog and writes `<title>.html` and a folder `<title> files` with the pictures. A browser and the iPad download one file with the pictures inside it. A picture that is missing keeps its path, and a notice names it. The page has a light and a dark style. The Markdown file does not change.
+- Safety: a script, an `on*` attribute, an iframe, and a `javascript:` link in the text show as plain text and never run, in the app and in the exported file.
+- Change: the switch has four parts of 18 px (22 px for M↓), so the toolbar stays on one row in a window of 1200 px.
+- Change: one new desktop channel, `export:html`, through `handleTrusted` with size limits (8 MiB for the page, 25 MiB for a picture, 100 MiB for all pictures, 200 files). A file that the export did not write is never replaced.
+- Fix found by the iPad check: a picture of the Web view asked the page server for the raw path of the document before it had the hub address. The Web view sets no `src` before the address is known.
+- Tests: no new dependency. New unit tests in `web-tree.test.ts` (22), `web-render.test.ts` (26), `web-export.test.ts` (27), `host-html-bridge.test.ts` (6), and `html-export.test.ts` of the desktop package (24). `verify-web-view-browser` has 21 rows in Chromium and WebKit with the iPad profile. With the link rule off, 4 unit tests and 2 rows of `verify-web-view-browser` fail.
+- Known limits: a remote picture does not show in the Web mode of the app (the app loads its own pictures only), but it shows in the exported page. Web and Source do not show side by side. A formula with `$` shows as plain text. The desktop Save dialog and the folder of pictures are checked by unit tests of the file rules, and not in a real Electron window. **Export HTML** has no File menu item.
 
 ### Images: caption, alt text, full screen, menu, alignment, link, crop
 

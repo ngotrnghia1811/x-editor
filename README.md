@@ -19,7 +19,8 @@ Version 1.2.2. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
   - A divider (`---`, `Mod+Alt+R`) with room above and below it.
   - 14 themes for each document, with a picker that shows a live preview.
   - Find and replace, a word count, a document outline, and line numbers next to the text, with a Normal or a Minimal left margin.
-  - Three view modes: Editor, Source (an editable Markdown source), and Side by side. Type Markdown in the source, and the editor follows after a short pause.
+  - Four view modes: Editor, Source (an editable Markdown source), Side by side, and Web. Type Markdown in the source, and the editor follows after a short pause.
+  - Web view: the document as a clean web page, for a blog post. **Export HTML** saves it as a page file with its pictures. The Markdown file stays the source.
   - Folds: fold a heading with its section, or a list item with its sub-items. The folds belong to each machine and stay after a restart.
   - A toggle block: a title line and a body that opens and closes. The Markdown is `<details>` with `<summary>`.
   - Columns, like Notion: 2 to 4 blocks side by side. Drag a block by its handle to the side of another block, or type `/` and pick **2 columns**. Drag the gap to change the widths. The Markdown keeps hidden comment markers, so other apps show the blocks one after the other.
@@ -370,8 +371,8 @@ same form as in Obsidian. The Markdown keeps the tag as plain text.
 
 ## View modes
 
-The switch at the right end of the toolbar has three parts: ¶ Editor, M↓
-Source, and ◫ Side by side. The mode is a setting of each machine and each
+The switch at the right end of the toolbar has four parts: ¶ Editor, M↓
+Source, ◫ Side by side, and ‹› Web. The mode is a setting of each machine and each
 iPad, for all documents, and it stays after a restart.
 
 ![Side by side: the Markdown source on the left, the editor on the right](docs/images/view-modes.png)
@@ -379,7 +380,8 @@ iPad, for all documents, and it stays after a restart.
 - **Editor** shows the editor only.
 - **Source** shows the Markdown of the document in one editable text column. The formatting buttons of the toolbar are off there, because you type the Markdown.
 - **Side by side** shows the source on the left and the editor on the right. Both are editable. In a narrow window, for example an iPad in portrait, the source goes above the editor.
-- `Mod+Shift+E` moves to the next mode. The palette has **View: Editor**, **View: Source**, **View: Side by side**, and **View: Next mode**.
+- **Web** shows the document as a web page. See "Web view and Export HTML" below.
+- `Mod+Shift+E` moves to the next mode. The palette has **View: Editor**, **View: Source**, **View: Side by side**, **View: Web**, and **View: Next mode**.
 - Type Markdown in the source. After a pause of 0.6 seconds, the document takes the change, and the editor shows it. While the cursor is in the source, the source text stays exactly as you typed it, for example a space at the end of a line. The source shows the standard form of the Markdown, for example `* item` for `+ item`, when the cursor leaves the source or when you change the mode.
 - A change of the mode keeps the cursor, the selection, and the scroll position, in all six directions. The cursor lands on the same text in the new mode, and the page keeps the same line at the same height on the screen. A cursor in a tag, in the line of a table that holds no text, in a code fence, or in the front matter lands on the nearest text. In **Side by side**, the pane that had the cursor last gives the place.
 - An edit from the editor or from another machine shows in the source. When it arrives while you type, the source keeps both texts.
@@ -387,6 +389,25 @@ iPad, for all documents, and it stays after a restart.
 - Markdown that the editor has no place for, for example a link reference definition `[ref]: https://…`, stays in the source with a note above it. The document, the export, and the other machines do not get that text.
 - In Source mode, `Mod+F` searches the source, and **Go to heading** puts the cursor on the heading line.
 - The **Copy** button above the source copies the Markdown for use outside x-editor. A link to a document becomes its title. The command **Copy the document as Markdown** does the same in every mode.
+
+## Web view and Export HTML
+
+The **Web** mode shows the open document as a clean web page. Use it to read a
+blog post the way a reader sees it. The page is read only. To edit, go back to
+Editor, Source, or Side by side.
+
+- The page has a column of about 720 px with no editor bars. It shows headings, lists, task lists, tables, code blocks, quotes, toggle blocks (closed, they open with a click), columns, colored text, and highlights.
+- Pictures show with their width, their alignment, and their caption (the title of the picture). A picture inside a link stays a link. The pictures use the same paths as the editor, also for a post in a group that uses the `blog-figures/` folder at the top of the sync folder.
+- The page follows what you type. Type in Editor or Source, then switch to **Web**, and the text is there. An edit from another machine shows within a second while you look at the page.
+- Columns sit side by side with a thin line between them. Below 600 px of page width they stack.
+- Links open in the browser. A link to another document shows as plain text.
+- The page is safe. A script tag, an `onclick` attribute, an iframe, and a `javascript:` link in your text show as plain text and never run.
+- The palette has **View: Web** and **Export HTML**. The page has an **Export HTML** button too.
+- **Export HTML** in the desktop app shows a Save dialog with `<title>.html`. It saves one page with its style inside and a folder `<title> files` next to it with the pictures. The page uses relative paths to the folder, so you can move both together. A picture file with the same name and other content gets a number, for example `fig 2.png`. The app never replaces a file that it did not write.
+- **Export HTML** in a browser and on the iPad downloads one page file with the pictures inside it. A remote picture keeps its web address.
+- A picture that x-editor cannot read keeps its path in the page, and a short message names it.
+- The exported page has a light style and a dark style, and it follows the setting of the reader. It does not use the theme of the document.
+- The Markdown file does not change. Export HTML never writes into it.
 
 ## Folds and toggle blocks
 
@@ -825,7 +846,7 @@ The desktop app checks the spelling of the document as you type.
 | Export Markdown | Mod+S |
 | Import Markdown | Mod+O |
 | Paste as plain text | Mod+Shift+V |
-| Next view mode (Editor, Source, Side by side) | Mod+Shift+E |
+| Next view mode (Editor, Source, Side by side, Web) | Mod+Shift+E |
 | Focus mode | Mod+Shift+Enter |
 | Fold or unfold the block at the cursor | Mod+Alt+Enter |
 | Enter in a toggle title: go into the toggle | Enter |
@@ -844,6 +865,11 @@ heading, `- ` for a list, `> ` for a quote, or `**text**` for bold.
 
 ## Known limits
 
+- Web view: a remote picture (a web address) does not show in the Web mode of the app, because the app only loads its own pictures. The exported page shows it.
+- Web view: the page is a mode of its own. Web and Source do not show side by side.
+- Web view: the formatting buttons stay on in Web mode and act on the hidden editor. `Mod+F` opens the find panel of the hidden editor, and a click in the outline does not move the page.
+- Web view: a formula with `$` shows as plain text, and the exported page has no formula style. A link to another document is plain text on the page.
+- Web view: the desktop part of **Export HTML** (the Save dialog and the folder of pictures) has no File menu item. Use the palette or the button.
 - A browser tab and the iPad web app refuse a pasted image file, because it has no folder to go to. Drag the image file onto the Files table, and insert it from there. The desktop app copies a pasted or dropped image into the folder `images`.
 - An image of the folder `images` needs the hub for the iPad web app and for a second Mac. A Mac with no hub connection shows only the images that it has in its own `images` folder.
 - Two Macs that add an image with the same name while they are apart keep two different files. The hub keeps the first one. The second Mac logs the clash and keeps showing its own file under that name. The iPad shows the hub file. Rename one image file to fix it.
