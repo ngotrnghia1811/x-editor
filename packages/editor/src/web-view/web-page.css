@@ -194,6 +194,30 @@
   color: var(--x-chrome-muted-color, #666666);
 }
 
+/* Unit 37D: a formula drawn by KaTeX. The KaTeX style (the app loads it with
+   Crepe, the exported page carries it) sets the glyphs. These rules set the
+   block box and the error text. A wide block formula scrolls inside the page. */
+.x-web-page .x-web-math-block {
+  margin: 1em 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.x-web-page .x-web-math-block .katex-display {
+  margin: 0;
+}
+
+.x-web-page .x-web-math-error {
+  color: var(--x-danger-color, #b3261e);
+  font-family: var(--x-font-family-code, monospace);
+  font-size: 0.85em;
+  white-space: pre-wrap;
+}
+
+.x-web-page div.x-web-math-error {
+  margin: 1em 0;
+}
+
 .x-web-page .x-web-toggle {
   padding: 0.35em 0.75em;
   border-radius: 6px;

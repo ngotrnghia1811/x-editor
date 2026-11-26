@@ -7,11 +7,17 @@
 // attribute and address passes the allowlist below, in this one file, for
 // both writers. A tag or attribute that the list does not name is dropped.
 import { COLOR_NAMES } from "../markdown/color-logic"
+import { cleanMathAttribute, isSvgTag, mathAttributeName, MATH_TAGS } from "./web-math-allow"
 
 export interface WebElement {
   tag: string
   attrs?: Record<string, string>
   children?: WebNode[]
+  // Unit 37D: true on the one wrapper (`span` or `div`) that `web-math.ts`
+  // makes for a formula. The sub tree of that wrapper passes the KaTeX
+  // allowlist of `web-math-allow.ts`, not the list of the page. The text of a
+  // document can never set this flag, because the renderer sets it in code.
+  katex?: true
 }
 
 export type WebNode = string | WebElement
@@ -183,9 +189,49 @@ function holdsPicture(node: WebNode): boolean {
   return (node.children ?? []).some(holdsPicture)
 }
 
+// The attributes of a tag inside a formula. `class` follows the page rule.
+// Every other name must be on the list of `web-math-allow.ts`.
+function cleanMathAttributes(tag: string, attrs: Record<string, string> | undefined): Record<string, string> {
+  const clean: Record<string, string> = {}
+  if (!attrs) return clean
+  for (const [name, value] of Object.entries(attrs)) {
+    const lower = name.toLowerCase()
+    if (lower === "class") {
+      if (CLASS_PATTERN.test(String(value))) clean.class = String(value)
+      continue
+    }
+    const canonical = mathAttributeName(tag, lower)
+    if (canonical === null) continue
+    const result = cleanMathAttribute(canonical, String(value))
+    if (result !== null) clean[canonical] = result
+  }
+  return clean
+}
+
+// The sub tree of a formula. Only the tags of `MATH_TAGS` stay. A tag that is
+// not on the list is replaced by its children, as on the page.
+function sanitizeMathNodes(nodes: readonly WebNode[]): WebNode[] {
+  const out: WebNode[] = []
+  for (const node of nodes) {
+    if (typeof node === "string") {
+      out.push(node)
+      continue
+    }
+    const tag = String(node.tag).toLowerCase()
+    if (DROP_WITH_CONTENT.has(tag)) continue
+    if (!Object.prototype.hasOwnProperty.call(MATH_TAGS, tag)) {
+      out.push(...sanitizeMathNodes(node.children ?? []))
+      continue
+    }
+    out.push({ tag, attrs: cleanMathAttributes(tag, node.attrs), children: sanitizeMathNodes(node.children ?? []) })
+  }
+  return out
+}
+
 // A copy of `nodes` that holds only allowed tags, attributes and addresses.
 // A tag that is not allowed is replaced by its children. The content of a
-// script, a style or a frame is dropped.
+// script, a style or a frame is dropped. The sub tree of a formula wrapper
+// passes the KaTeX list instead (unit 37D).
 export function sanitizeNodes(nodes: readonly WebNode[]): WebNode[] {
   const out: WebNode[] = []
   for (const node of nodes) {
@@ -209,7 +255,13 @@ export function sanitizeNodes(nodes: readonly WebNode[]): WebNode[] {
     }
     if (tag === "input" && attrs.type !== "checkbox") continue
     const element: WebElement = { tag, attrs }
-    if (!VOID_TAGS.has(tag)) element.children = sanitizeNodes(node.children ?? [])
+    // Only a span or a div can wrap a formula.
+    if (node.katex === true && (tag === "span" || tag === "div")) {
+      element.children = sanitizeMathNodes(node.children ?? [])
+      element.katex = true
+    } else if (!VOID_TAGS.has(tag)) {
+      element.children = sanitizeNodes(node.children ?? [])
+    }
     // A figure whose picture was refused has nothing to show.
     if (tag === "figure" && !holdsPicture(element)) continue
     out.push(element)
@@ -251,8 +303,12 @@ export interface BuildDomOptions {
   onPicture?: (image: HTMLImageElement, src: string) => void
 }
 
-function buildElement(element: WebElement, doc: Document, options: BuildDomOptions): HTMLElement {
-  const made = doc.createElement(element.tag)
+const SVG_NAMESPACE = "http://www.w3.org/2000/svg"
+
+function buildElement(element: WebElement, doc: Document, options: BuildDomOptions): Element {
+  // WHY the namespace: an `svg` made with `createElement` is an unknown HTML
+  // element, and the browser draws nothing for it. Only a formula has these tags.
+  const made = isSvgTag(element.tag) ? doc.createElementNS(SVG_NAMESPACE, element.tag) : doc.createElement(element.tag)
   for (const [name, value] of Object.entries(element.attrs ?? {})) {
     if (element.tag === "img" && name === "src") {
       if (options.pictureSrc) made.setAttribute("src", options.pictureSrc(value))

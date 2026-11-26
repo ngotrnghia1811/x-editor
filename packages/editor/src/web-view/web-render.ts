@@ -9,16 +9,22 @@ import type { Root } from "mdast"
 import { remark } from "remark"
 import remarkGfm from "remark-gfm"
 import { remarkHighlightMark } from "remark-highlight-mark"
+import remarkMath from "remark-math"
 import { effectiveWidths } from "../columns/columns-logic"
 import { COLUMNS_MDAST_TYPE, COLUMN_MDAST_TYPE, wrapColumns } from "../columns/columns-markdown"
 import { documentIdFromHref } from "../links/document-link"
 import { wrapColorSpans } from "../markdown/color-logic"
 import { extractFrontmatter } from "../markdown/frontmatter"
+import { mathDollarRules } from "../markdown/math-markdown"
 import { convertImgTags } from "../images/image-markdown"
 import { TOGGLE_MDAST_TYPE } from "../toggle/toggle-markdown"
+import { renderMathNode } from "./web-math"
 import { isLocalPictureSrc, sanitizeNodes, sanitizeStyle, type WebElement, type WebNode } from "./web-tree"
 
-const processor = remark().use(remarkGfm).use(remarkHighlightMark)
+// Unit 37D: `remark-math` parses `$x$` and `$$` blocks, and `mathDollarRules`
+// (it must come after `remark-math`) applies the Pandoc dollar rules of the
+// editor, so money such as `$5 and $10` stays text in this view too.
+const processor = remark().use(remarkGfm).use(remarkHighlightMark).use(remarkMath).use(mathDollarRules)
 
 interface Md {
   type: string
@@ -147,6 +153,9 @@ function inline(nodes: readonly Md[], context: Context): WebNode[] {
         break
       case "inlineCode":
         out.push(el("code", null, [String(node.value ?? "")]))
+        break
+      case "inlineMath":
+        out.push(renderMathNode(String(node.value ?? ""), false))
         break
       case "break":
         out.push(el("br", null))
@@ -300,6 +309,8 @@ function block(node: Md, context: Context): WebNode[] {
       const cleaned = lang.replace(/[^A-Za-z0-9_-]+/g, "-")
       return [el("pre", null, [el("code", cleaned === "" ? null : { class: `language-${cleaned}` }, [String(node.value ?? "")])])]
     }
+    case "math":
+      return [renderMathNode(String(node.value ?? ""), true)]
     case "table":
       return [tableNode(node, context)]
     case "html": {

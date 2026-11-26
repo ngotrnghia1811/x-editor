@@ -14,7 +14,7 @@ import { createImageDisplayUrl } from "../images/image-display"
 import { PENDING_PICTURE_URL, getPictureContext } from "../images/picture-context"
 import type { ViewModeController } from "../view-mode/view-mode"
 import { getHostHtmlBridge, htmlAnswerNotice, readHostHtmlAnswer } from "./host-html-bridge"
-import { exportHtmlFileName, missingNotice, planExport, type ExportPicture } from "./web-export"
+import { exportHtmlFileName, missingNotice, planExport, treeHasMath, type ExportPicture } from "./web-export"
 import { renderWebMarkdown } from "./web-render"
 import { buildDom } from "./web-tree"
 
@@ -197,7 +197,10 @@ export function createWebView(options: WebViewOptions): WebView {
       for (const src of result.pictures) pictures.set(src, await readPicture(src, documentId))
       const title = options.title()
       const bridge = getHostHtmlBridge()
-      const plan = planExport({ title, nodes: result.nodes, pictures, mode: bridge ? "files" : "inline" })
+      // Unit 37D: the KaTeX style with its fonts is a separate chunk. It loads
+      // only for a page that holds a formula.
+      const mathCss = treeHasMath(result.nodes) ? (await import("./web-math-assets")).KATEX_EXPORT_CSS : undefined
+      const plan = planExport({ title, nodes: result.nodes, pictures, mode: bridge ? "files" : "inline", mathCss })
       const notices: string[] = []
       if (bridge) {
         const files = plan.files.map((file) => ({ name: file.name, bytes: file.bytes.slice().buffer as ArrayBuffer }))

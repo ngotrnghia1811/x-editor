@@ -90,7 +90,6 @@ export function mathDollarRules(this: { data: () => unknown }): void {
 export const remarkMathDollarRulesPlugin = $remark("remarkXEditorMathDollar", () => mathDollarRules)
 
 // The handlers of the serializer, in the form of `mdast-util-to-markdown`.
-type Handler = (node: never, parent: never, state: never, info: never) => string
 type TextHandler = (node: { value: string }, parent: unknown, state: unknown, info: { before?: string; after?: string }) => string
 interface MdastNode extends Dict {
   type?: unknown
@@ -129,7 +128,8 @@ export function addMathStringifyHandlers(ctx: Ctx): void {
       handlers: {
         ...previous.handlers,
         ...(text ? { text: mathTextHandler(text) as never } : {}),
-        inlineMath: mathInlineHandler as never as Handler,
+        // `never` fits the handler type of `mdast-util-math`, once its types load (unit 37D).
+        inlineMath: mathInlineHandler as never,
       },
     }
   })

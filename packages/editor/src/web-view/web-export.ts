@@ -10,7 +10,7 @@
 import colorsCss from "../markdown/colors.css?raw"
 import pageCss from "./web-page.css?raw"
 import { buildExportFilename } from "../file-transfer/filename"
-import { escapeHtml, serializeNodes, type WebNode } from "./web-tree"
+import { escapeHtml, serializeNodes, type WebElement, type WebNode } from "./web-tree"
 
 // The folder part of the `src` of a picture before the save dialog. The
 // desktop main process swaps it for the real folder name, for example
@@ -103,8 +103,18 @@ export function rewritePictures(nodes: readonly WebNode[], addresses: ReadonlyMa
       const next = addresses.get(attrs.src)
       if (next !== undefined) attrs.src = next
     }
-    return { tag: node.tag, attrs, children: rewritePictures(node.children ?? [], addresses) }
+    const copy: WebElement = { tag: node.tag, attrs, children: rewritePictures(node.children ?? [], addresses) }
+    // WHY: the flag opens the KaTeX allowlist for the sub tree. A copy with no
+    // flag would lose every formula in `serializeNodes`.
+    if (node.katex === true) copy.katex = true
+    return copy
   })
+}
+
+// True when a formula wrapper is anywhere in `nodes`. The export adds the
+// KaTeX style only for such a page.
+export function treeHasMath(nodes: readonly WebNode[]): boolean {
+  return nodes.some((node) => typeof node !== "string" && (node.katex === true || treeHasMath(node.children ?? [])))
 }
 
 export function filesFolderAddress(name: string): string {
@@ -118,6 +128,10 @@ export interface PlanExportInput {
   // could not read the picture.
   pictures: ReadonlyMap<string, ExportPicture | null>
   mode: ExportMode
+  // The KaTeX CSS with its fonts as `data:` addresses (`web-math-assets.ts`).
+  // The page carries it only when the nodes hold a formula, so a page with
+  // no formula stays small. The caller loads it only for such a page.
+  mathCss?: string
 }
 
 // The page, the files and the missing list of one export.
@@ -156,7 +170,8 @@ export function planExport(input: PlanExportInput): ExportPlan {
     }
     sum += picture.bytes.length
   }
-  const html = buildExportHtml({ title: input.title, nodes: rewritePictures(input.nodes, addresses) })
+  const extraCss = input.mathCss !== undefined && treeHasMath(input.nodes) ? input.mathCss : undefined
+  const html = buildExportHtml({ title: input.title, nodes: rewritePictures(input.nodes, addresses), extraCss })
   return { html, files, missing }
 }
 
@@ -185,6 +200,7 @@ const EXPORT_ROOT_CSS = `:root {
   --x-border-color: #d0d0d0;
   --x-surface-color: #f6f6f6;
   --x-chrome-muted-color: #666666;
+  --x-danger-color: #b3261e;
   --x-color-tint: 0.18;
   color-scheme: light dark;
 }
@@ -196,6 +212,7 @@ const EXPORT_ROOT_CSS = `:root {
     --x-border-color: #3a3a3a;
     --x-surface-color: #262626;
     --x-chrome-muted-color: #a0a0a0;
+    --x-danger-color: #f2b8b5;
     --x-color-tint: 0.24;
   }
 }
@@ -210,6 +227,8 @@ export function exportCss(): string {
 export interface ExportHtmlInput {
   title: string
   nodes: readonly WebNode[]
+  // Style text that follows `exportCss()` in the same `<style>` element.
+  extraCss?: string
 }
 
 // One HTML page with the style inside. The nodes pass the allowlist again
@@ -224,7 +243,7 @@ export function buildExportHtml(input: ExportHtmlInput): string {
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
     '<meta name="generator" content="x-editor">',
     `<title>${escapeHtml(title)}</title>`,
-    `<style>\n${exportCss()}</style>`,
+    `<style>\n${exportCss()}${input.extraCss === undefined ? "" : `${input.extraCss}\n`}</style>`,
     "</head>",
     "<body>",
     `<article class="x-web-page">${serializeNodes(input.nodes)}</article>`,
