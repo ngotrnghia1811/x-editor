@@ -107,7 +107,7 @@ export function toggleMarkdown(title: string, body: string, color?: string | nul
 // the top level in a paragraph (`remarkHtmlTransformer` of
 // `@milkdown/preset-commonmark`), and the plugins run in an order that this
 // module does not control.
-function htmlOf(node: MdNode): string | null {
+export function htmlOf(node: MdNode): string | null {
   if (node.type === "html" && typeof node.value === "string") return node.value
   if (node.type === "paragraph" && node.children?.length === 1) {
     const only = node.children[0] as MdNode

@@ -136,6 +136,11 @@ export const FEATURES: readonly FeatureEntry[] = [
   { feature: "Fold every heading of the document", reach: { command: "fold:fold-all" } },
   { feature: "Unfold every block of the document", reach: { command: "fold:unfold-all" } },
   { feature: "Slash menu and block handle: Toggle, and the typed >> rule", reach: { command: "toggle:insert" } },
+  // Unit 36A: the column layout. The side drag with the block handle has no
+  // command, so only the three insert commands are listed.
+  { feature: "Slash menu: 2 columns", reach: { command: "columns:insert-2" } },
+  { feature: "Slash menu: 3 columns", reach: { command: "columns:insert-3" } },
+  { feature: "Slash menu: 4 columns", reach: { command: "columns:insert-4" } },
   // Cmd+Enter and the nesting keys (Unit 30B).
   { feature: "Editor: Cmd+Enter (Ctrl+Enter) opens or closes a toggle, folds a heading or a list item, or ticks a task", reach: { command: "toggle:act-at-cursor" } },
   { feature: "Editor: Tab moves a block into the toggle or the list item above it", reach: { command: "nest:indent" } },

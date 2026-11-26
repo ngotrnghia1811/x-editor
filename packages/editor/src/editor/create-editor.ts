@@ -27,6 +27,9 @@ import { clearTextInCurrentBlockCommand, inlineCodeAttr } from "@milkdown/kit/pr
 import { foldPlugins, type FoldHost } from "../folding/fold-plugin"
 import { insertToggleBlock, TOGGLE_MENU_ICON, togglePlugins } from "../toggle/toggle-plugin"
 import { addToggleStringifyHandler } from "../toggle/toggle-schema"
+// Unit 36A: the column layout.
+import { columnsMenuIcon, columnsPlugins, insertColumnsBlock } from "../columns/columns-plugin"
+import { addColumnsStringifyHandler } from "../columns/columns-schema"
 
 // The icon of the slash menu item "Image". The same picture as the Crepe item.
 const IMAGE_MENU_ICON =
@@ -114,6 +117,17 @@ export function createEditor(options: CreateEditorOptions): Crepe {
               insertToggleBlock(ctx)
             },
           })
+          // Unit 36A (Q-A 24.3): "2 columns", "3 columns", "4 columns".
+          for (const count of [2, 3, 4]) {
+            builder.getGroup("advanced").addItem(`columns${count}`, {
+              label: `${count} columns`,
+              icon: columnsMenuIcon(count),
+              onRun: (ctx) => {
+                ctx.get(commandsCtx).call(clearTextInCurrentBlockCommand.key)
+                insertColumnsBlock(ctx, count)
+              },
+            })
+          }
         },
       },
     },
@@ -145,6 +159,10 @@ export function createEditor(options: CreateEditorOptions): Crepe {
   // Unit 28C: the toggle block writes `<details><summary>` in the Markdown.
   crepe.editor.config(addToggleStringifyHandler)
 
+  // Unit 36A: the column layout writes the markers `<!-- columns -->`,
+  // `<!-- column NN% -->`, and `<!-- /columns -->` in the Markdown.
+  crepe.editor.config(addColumnsStringifyHandler)
+
   // Unit 30D: the colour marks write `<span style="...">` in the Markdown.
   crepe.editor.config(addColorStringifyHandlers)
 
@@ -169,6 +187,8 @@ export function createEditor(options: CreateEditorOptions): Crepe {
     .use(plainEmptyLineParagraphSchema)
     // Unit 28C: the toggle block, and the folds of this machine.
     .use(togglePlugins)
+    // Unit 36A: the column layout, after the toggle (a toggle can sit in a column).
+    .use(columnsPlugins)
     .use(foldPlugins(options.folds ?? null))
     .use(highlightMarkPlugins)
     // Unit 30D: text colour and background colour, after the highlight, so

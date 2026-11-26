@@ -1,0 +1,124 @@
+/* Unit 36A: the column layout (`columns-plugin.ts`). The grid template of
+   each row comes from the plugin (`grid-template-columns` on the row), with
+   a 16 px track for the grip between two columns. */
+
+#editor-root .ProseMirror .x-columns {
+  display: grid;
+  align-items: start;
+  margin: 0.4em 0;
+}
+
+#editor-root .ProseMirror .x-column {
+  min-width: 0;
+}
+
+/* The first block of a column sits at the top of the row. */
+#editor-root .ProseMirror .x-column > :first-child {
+  margin-top: 0;
+}
+
+/* The grip between two columns. Quiet at rest, clear on hover and on a drag.
+   A touch screen has no hover, so the line stays faint there. */
+#editor-root .ProseMirror .x-column-gap {
+  position: relative;
+  align-self: stretch;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#editor-root .ProseMirror .x-column-gap-grip {
+  position: absolute;
+  top: 0.2em;
+  bottom: 0.2em;
+  left: 50%;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--x-accent-color, #1e6fd9);
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+#editor-root .ProseMirror .x-columns:hover > .x-column-gap > .x-column-gap-grip {
+  opacity: 0.18;
+}
+
+#editor-root .ProseMirror .x-column-gap:hover > .x-column-gap-grip,
+#editor-root .ProseMirror .x-column-gap.x-column-gap-active > .x-column-gap-grip {
+  opacity: 0.85;
+}
+
+@media (hover: none) {
+  #editor-root .ProseMirror .x-column-gap > .x-column-gap-grip {
+    opacity: 0.25;
+  }
+}
+
+/* While a gap drag runs, a text selection or a drag image must not start. */
+#editor-root .ProseMirror .x-columns.x-columns-resizing {
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: col-resize;
+}
+
+/* Below 600 px of editor width (Q-A 24.4 c) the columns stack, left first.
+   The plugin sets `x-columns-narrow` on the editor from its width. */
+#editor-root .ProseMirror.x-columns-narrow .x-columns {
+  display: block;
+}
+
+#editor-root .ProseMirror.x-columns-narrow .x-column-gap {
+  display: none;
+}
+
+#editor-root .ProseMirror.x-columns-narrow .x-column + .x-column {
+  margin-top: 0.6em;
+}
+
+/* Print and Export as PDF keep the columns side by side, as on the screen
+   (Q-A 24.5 f), also when the editor on the screen is narrow. The grip
+   track stays as a blank space between the columns. This block sits here
+   and not in `print/print.css`, so the unit changes no other print rule. */
+@media print {
+  #editor-root .ProseMirror .x-columns,
+  #editor-root .ProseMirror.x-columns-narrow .x-columns {
+    display: grid !important;
+  }
+
+  #editor-root .ProseMirror .x-column-gap,
+  #editor-root .ProseMirror.x-columns-narrow .x-column-gap {
+    display: block !important;
+  }
+
+  #editor-root .ProseMirror .x-column-gap-grip {
+    display: none !important;
+  }
+
+  #editor-root .ProseMirror.x-columns-narrow .x-column + .x-column {
+    margin-top: 0;
+  }
+
+  .x-columns-drop-line {
+    display: none !important;
+  }
+}
+
+/* The vertical drop line of a side drag (a block over the left or right
+   strip of another block). It sits on the page, not in the editor, so the
+   scroll box of the editor does not clip it. */
+.x-columns-drop-line {
+  position: fixed;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--x-accent-color, #1e6fd9);
+  pointer-events: none;
+  z-index: 60;
+}
+
+/* The line of Crepe (a horizontal bar) hides while the vertical line shows. */
+.x-columns-dropping .milkdown-drop-indicator,
+.x-columns-dropping .crepe-drop-cursor {
+  display: none !important;
+}
