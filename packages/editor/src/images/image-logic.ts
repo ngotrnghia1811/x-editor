@@ -11,8 +11,11 @@
 //   (Q-A 16.5, "HTML img width"). Typora, GitHub, and VS Code show that
 //   size.
 // - The read of an `<img>` tag is strict, as the read of a colour span is
-//   (unit 30D): src, alt, and width only, in double quotes, a whole number
-//   for the width. Any other `<img>` tag stays HTML byte for byte.
+//   (unit 30D): src, alt, width, title, and align only, in double quotes, a
+//   whole number for the width. Any other `<img>` tag stays HTML byte for
+//   byte.
+// - Unit 36B (Q-A 24.6): the title of an image is its caption. An aligned
+//   image is written as the `<img>` tag with `align`.
 
 export const IMAGES_FOLDER = "images"
 // The same limit as the hub and the desktop app (`IMAGE_BYTE_LIMIT`).
@@ -132,10 +135,24 @@ export function clampImageWidth(width: number, max: number = MAX_IMAGE_WIDTH): n
 
 // ---- The `<img>` tag --------------------------------------------------
 
+// Unit 36B (Q-A 24.6): the alignment of an image. No attribute means the
+// default place of the text flow.
+export const IMAGE_ALIGNS = ["left", "center", "right"] as const
+export type ImageAlign = (typeof IMAGE_ALIGNS)[number]
+
+export function readImageAlign(value: unknown): ImageAlign | null {
+  return typeof value === "string" && (IMAGE_ALIGNS as readonly string[]).includes(value) ? (value as ImageAlign) : null
+}
+
+// The facts of an `<img>` tag. `width` and `align` are null when the tag has
+// no such attribute, and `title` is "" for no title. A tag holds at least one
+// of `width` and `align` (see `parseImgTag`).
 export interface ImgTag {
   src: string
   alt: string
-  width: number
+  width: number | null
+  title: string
+  align: ImageAlign | null
 }
 
 const ENTITY = /&(amp|lt|gt|quot);/g
@@ -154,10 +171,17 @@ function unescapeAttribute(value: string): string | null {
 const ATTRIBUTE = /\s+([a-z]+)="([^"]*)"/gy
 const TAG_START = /^<img(?=\s)/
 
+const TAG_ATTRIBUTES = new Set(["src", "alt", "width", "title", "align"])
+
 // The facts of a strict `<img>` tag, or null when the tag is anything else.
-// Strict means: only `src`, `alt`, and `width`, each at most once, each in
-// double quotes, `src` not empty, `width` a whole number of 1 to 10000, and
-// one optional "/" before the ">".
+// Strict means:
+// - only `src`, `alt`, `width`, `title`, and `align`, each at most once, each
+//   in double quotes, and one optional "/" before the ">".
+// - `src` is not empty. `width` is a whole number of 1 to 10000. `title` is
+//   not empty and has no control character. `align` is left, center, or
+//   right.
+// - The tag holds a `width` or an `align`. WHY: a tag with neither is the
+//   same picture as `![alt](src "title")`, and x-editor never rewrites it.
 export function parseImgTag(html: string): ImgTag | null {
   const text = html.trim()
   if (!TAG_START.test(text)) return null
@@ -172,24 +196,65 @@ export function parseImgTag(html: string): ImgTag | null {
     const match = ATTRIBUTE.exec(attributes)
     if (!match) return null
     const name = match[1] ?? ""
-    if (name !== "src" && name !== "alt" && name !== "width") return null
+    if (!TAG_ATTRIBUTES.has(name)) return null
     if (name in found) return null
     found[name] = match[2] ?? ""
     position = ATTRIBUTE.lastIndex
   }
   const rawSrc = found["src"]
   const rawWidth = found["width"]
-  if (rawSrc === undefined || rawSrc === "" || rawWidth === undefined) return null
-  if (!/^[1-9]\d{0,4}$/.test(rawWidth)) return null
-  const width = Number(rawWidth)
-  if (width > MAX_IMAGE_WIDTH) return null
+  const rawAlign = found["align"]
+  const rawTitle = found["title"]
+  if (rawSrc === undefined || rawSrc === "") return null
+  if (rawWidth === undefined && rawAlign === undefined) return null
+  let width: number | null = null
+  if (rawWidth !== undefined) {
+    if (!/^[1-9]\d{0,4}$/.test(rawWidth)) return null
+    width = Number(rawWidth)
+    if (width > MAX_IMAGE_WIDTH) return null
+  }
+  let align: ImageAlign | null = null
+  if (rawAlign !== undefined) {
+    align = readImageAlign(rawAlign)
+    if (align === null) return null
+  }
+  // eslint-disable-next-line no-control-regex
+  if (rawTitle !== undefined && (rawTitle === "" || /[\u0000-\u001f\u007f]/.test(rawTitle))) return null
   const src = unescapeAttribute(rawSrc)
   const alt = unescapeAttribute(found["alt"] ?? "")
-  if (src === null || alt === null) return null
-  return { src, alt, width }
+  const title = unescapeAttribute(rawTitle ?? "")
+  if (src === null || alt === null || title === null) return null
+  return { src, alt, width, title, align }
 }
 
-// The tag of a resized image, in the one form that x-editor writes.
-export function buildImgTag(tag: ImgTag): string {
-  return `<img src="${escapeAttribute(tag.src)}" alt="${escapeAttribute(tag.alt)}" width="${Math.round(tag.width)}">`
+export interface ImgTagFacts {
+  src: string
+  alt: string
+  width?: number | null
+  title?: string | null
+  align?: ImageAlign | null
+}
+
+// The tag of a resized or aligned image, in the one form that x-editor
+// writes: src, alt, then width, title, and align when they are set. A tag
+// with neither width nor align is not an x-editor tag (`parseImgTag` reads
+// none back), so the caller writes `![alt](src "title")` for that image.
+export function buildImgTag(tag: ImgTagFacts): string {
+  const parts = [`src="${escapeAttribute(tag.src)}"`, `alt="${escapeAttribute(tag.alt)}"`]
+  if (typeof tag.width === "number" && tag.width > 0) parts.push(`width="${Math.round(tag.width)}"`)
+  if (typeof tag.title === "string" && tag.title !== "") parts.push(`title="${escapeAttribute(tag.title)}"`)
+  if (tag.align !== undefined && tag.align !== null) parts.push(`align="${tag.align}"`)
+  return `<img ${parts.join(" ")}>`
+}
+
+// The caption and the alt text of an image: one line of text, at most 500
+// characters. A line break or a run of spaces becomes one space. WHY: a
+// caption is the title of the image, and a title never holds a line break
+// (`parseImgTag` refuses one).
+export const CAPTION_LIMIT = 500
+
+export function normalizeImageText(text: string): string {
+  // eslint-disable-next-line no-control-regex
+  const flat = text.replace(/[\u0000-\u001f\u007f\s]+/g, " ").trim()
+  return Array.from(flat).slice(0, CAPTION_LIMIT).join("").trim()
 }

@@ -70,6 +70,11 @@ const IPC_IMAGES_IMPORT = "images:import"
 const IPC_IMAGES_USE_HUB = "images:use-hub"
 const IPC_IMAGES_SYNC_NOW = "images:sync-now"
 const IPC_IMAGES_SET_SHOWN = "images:set-shown"
+const IPC_IMAGES_READ = "images:read"
+const IPC_IMAGES_COPY = "images:copy"
+const IPC_IMAGES_SHOW = "images:show"
+const IPC_IMAGES_REPLACE = "images:replace"
+const IPC_IMAGES_CROP = "images:crop"
 const IPC_MENU_TOGGLE_IMAGES = "menu:toggle-images"
 const IPC_FILE_LINK_OPEN = "file-link:open"
 const IPC_PICTURES_SET_REFERENCES = "pictures:set-references"
@@ -365,6 +370,13 @@ contextBridge.exposeInMainWorld("xEditorHostImages", {
     }
   },
   openFile: (filePath: string): Promise<unknown> => ipcRenderer.invoke(IPC_FILE_LINK_OPEN, filePath),
+  // Unit 36B (Q-A 24.6): the image menu. The key is a path inside the sync
+  // folder. The main process checks every key and every size.
+  readImage: (key: string): Promise<unknown> => ipcRenderer.invoke(IPC_IMAGES_READ, key),
+  copyImage: (bytes: ArrayBuffer): Promise<unknown> => ipcRenderer.invoke(IPC_IMAGES_COPY, bytes),
+  showImage: (key: string): Promise<unknown> => ipcRenderer.invoke(IPC_IMAGES_SHOW, key),
+  replaceImage: (): Promise<unknown> => ipcRenderer.invoke(IPC_IMAGES_REPLACE),
+  cropImage: (key: string, bytes: ArrayBuffer): Promise<unknown> => ipcRenderer.invoke(IPC_IMAGES_CROP, key, bytes),
   // Unit 35C (Q-A 19.5): the pictures that the open documents show by a path
   // inside the sync folder. The page sends the paths. The main process keeps
   // the files and the hub copies the same and tells the page when a file

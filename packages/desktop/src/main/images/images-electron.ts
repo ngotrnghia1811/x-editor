@@ -1,10 +1,15 @@
 import { realpath, stat } from "node:fs/promises"
-import { app, Menu, protocol, shell, type BrowserWindow } from "electron"
-import { describeError, IMAGE_BYTE_LIMIT, imageMimeOf } from "@x-editor/hub"
+import { app, clipboard, ClipboardItem, dialog, Menu, nativeImage, protocol, shell, type BrowserWindow } from "electron"
+import { describeError, IMAGE_BYTE_LIMIT, IMAGE_EXTENSIONS, imageMimeOf } from "@x-editor/hub"
 import {
   IPC_FILE_LINK_OPEN,
+  IPC_IMAGES_COPY,
+  IPC_IMAGES_CROP,
   IPC_IMAGES_IMPORT,
+  IPC_IMAGES_READ,
+  IPC_IMAGES_REPLACE,
   IPC_IMAGES_SET_SHOWN,
+  IPC_IMAGES_SHOW,
   IPC_IMAGES_SYNC_NOW,
   IPC_IMAGES_USE_HUB,
   IPC_PICTURES_CHANGED,
@@ -25,6 +30,7 @@ import { hubImagesOrigin } from "./hub-images"
 import { ImageSync, IMAGE_TOO_LARGE_MESSAGE, type ImportAnswer } from "./image-sync"
 import { IMAGE_SCHEME, imageNameFromSchemeUrl, isPictureSchemeUrl, pictureKeyFromSchemeUrl } from "./image-scheme"
 import { LocalImages } from "./local-images"
+import { CROP_WRITE_FAILED_MESSAGE, PictureActions, type CropAnswer } from "./picture-actions"
 import { readPicture } from "./picture-files"
 import { readPictureReferences } from "./picture-rules"
 import { PictureSync } from "./picture-sync"
@@ -54,9 +60,28 @@ import { PictureRecords, pictureRecordsPath } from "./picture-store"
 // - `pictures:document-folder`: the folder of the .md file of a document,
 //   so the page can resolve a relative picture path.
 //
+// Unit 36B (Q-A 24.6) adds the five channels of the image menu. The rules sit
+// in `./picture-actions-rules.ts` and `./picture-actions.ts`, which run under
+// plain Node in the unit tests:
+// - `images:read`: the bytes of a picture of the sync folder, for Copy and
+//   Crop in the page. A page cannot read the picture from its address,
+//   because the scheme has no CORS headers and a canvas would be tainted.
+// - `images:copy`: PNG bytes on the system clipboard as an image.
+// - `images:show`: Show in Finder for a picture file inside the sync folder.
+// - `images:replace`: the dialog for a new image file. The file gets the
+//   place of a drop.
+// - `images:crop`: the bytes of a crop. The main process writes a new file
+//   next to the source and never replaces a file.
+//
 // The test switch: `X_EDITOR_TEST_OPEN_STUB=1` makes "open in the default
 // app" record the path in `globalThis.__xEditorOpenedPaths` and open
 // nothing, so a check never starts a real app.
+//
+// With `X_EDITOR_TEST_FOLDER_DIR` set (the switch of the folder checks), Show
+// in Finder records `{ kind: "picture", path }` in
+// `globalThis.__xEditorFolderReveals` and opens nothing, and Replace takes the
+// path in `globalThis.__xEditorImageNextPick` (cleared after one use, null for
+// a cancel) and opens no dialog.
 
 const REFUSED = "The images answer the x-editor page only."
 const POLL_MS = 10_000
@@ -64,9 +89,18 @@ const PICTURE_LOCAL_POLL_MS = 1_000
 const PICTURE_HUB_POLL_MS = 5_000
 const MAX_NAME_LENGTH = 512
 const OPEN_STUB = process.env["X_EDITOR_TEST_OPEN_STUB"] === "1"
+const TEST_PICTURE_HOOKS = typeof process.env["X_EDITOR_TEST_FOLDER_DIR"] === "string" && process.env["X_EDITOR_TEST_FOLDER_DIR"] !== ""
+const COPY_FAILED_MESSAGE = "x-editor could not copy this picture."
+const COPY_TOO_LARGE_MESSAGE = "This picture is too large to copy."
+// WHY 64 MB: the page sends the PNG of a canvas. A 20 MB JPEG can give a PNG
+// that is several times larger.
+const COPY_BYTE_LIMIT = 64 * 1024 * 1024
+const SHOW_FAILED_MESSAGE = "x-editor could not show this picture in the file manager."
 
 interface TestHooks {
   __xEditorOpenedPaths?: string[]
+  __xEditorFolderReveals?: { kind: string; path: string }[]
+  __xEditorImageNextPick?: string | null
 }
 
 function toBuffer(value: unknown): Buffer | null {
@@ -85,6 +119,11 @@ export type PictureFolderHost = Pick<FolderLink, "documentFolder" | "setExtraSki
 export function startImages(getWindow: () => BrowserWindow | null, rootOf: () => string | null, folder: PictureFolderHost): ImagesHandle {
   const local = new LocalImages(rootOf)
   const sync = new ImageSync(local, (message) => console.warn(`[desktop] ${message}`))
+  const actions = new PictureActions({
+    rootOf,
+    importBytes: (rawName, bytes) => sync.importBytes(rawName, bytes),
+    imageWritten: () => void sync.reconcile().catch(logPassFailure),
+  })
   // Unit 35C: the pictures of the open documents, from any folder of the
   // sync folder. See `./picture-sync.ts`.
   const pictures = new PictureSync({
@@ -170,6 +209,56 @@ export function startImages(getWindow: () => BrowserWindow | null, rootOf: () =>
     if (item && typeof shown === "boolean") item.checked = shown
   })
 
+  // Unit 36B (Q-A 24.6): the image menu. See `./picture-actions.ts`.
+  handleTrusted(IPC_IMAGES_READ, getWindow, REFUSED, (_event, key: unknown) => actions.read(key))
+
+  handleTrusted(IPC_IMAGES_COPY, getWindow, REFUSED, async (_event, rawBytes: unknown): Promise<ActionAnswer> => {
+    const bytes = toBuffer(rawBytes)
+    if (bytes === null || bytes.length === 0) return { ok: false, message: COPY_FAILED_MESSAGE }
+    if (bytes.length > COPY_BYTE_LIMIT) return { ok: false, message: COPY_TOO_LARGE_MESSAGE }
+    // WHY: the page sends the PNG of a canvas. A buffer that is no picture
+    // gives an empty image, and nothing goes to the clipboard.
+    if (nativeImage.createFromBuffer(bytes).isEmpty()) return { ok: false, message: COPY_FAILED_MESSAGE }
+    try {
+      // Electron 44: `clipboard.write` takes `ClipboardItem` entries and
+      // returns a Promise (`electron.d.ts`).
+      await clipboard.write([new ClipboardItem({ "image/png": new Blob([new Uint8Array(bytes)], { type: "image/png" }) })])
+      return { ok: true }
+    } catch (error) {
+      console.warn(`[desktop] the image copy failed: ${describeError(error)}`)
+      return { ok: false, message: COPY_FAILED_MESSAGE }
+    }
+  })
+
+  handleTrusted(IPC_IMAGES_SHOW, getWindow, REFUSED, async (_event, key: unknown): Promise<ActionAnswer> => {
+    const found = await actions.realPath(key)
+    if (!found.ok) return found
+    if (TEST_PICTURE_HOOKS) {
+      const hooks = globalThis as TestHooks
+      hooks.__xEditorFolderReveals = [...(hooks.__xEditorFolderReveals ?? []), { kind: "picture", path: found.path }]
+      return { ok: true }
+    }
+    try {
+      shell.showItemInFolder(found.path)
+      return { ok: true }
+    } catch {
+      return { ok: false, message: SHOW_FAILED_MESSAGE }
+    }
+  })
+
+  handleTrusted(IPC_IMAGES_REPLACE, getWindow, REFUSED, async (): Promise<ReplaceAnswer> => {
+    const picked = await pickImageFile(getWindow())
+    if (picked === null) return { ok: false, cancelled: true, message: "" }
+    const answer = await actions.replace(picked)
+    return answer.ok ? answer : { ok: false, cancelled: false, message: answer.message }
+  })
+
+  handleTrusted(IPC_IMAGES_CROP, getWindow, REFUSED, async (_event, key: unknown, rawBytes: unknown): Promise<CropAnswer> => {
+    const bytes = toBuffer(rawBytes)
+    if (bytes === null) return { ok: false, message: CROP_WRITE_FAILED_MESSAGE }
+    return actions.crop(key, bytes)
+  })
+
   handleTrusted(IPC_FILE_LINK_OPEN, getWindow, REFUSED, async (_event, filePath: unknown): Promise<{ ok: true } | { ok: false; message: string }> => {
     const fromText = openRefusalFromText(filePath)
     if (fromText !== null || typeof filePath !== "string") return { ok: false, message: fromText ?? "" }
@@ -218,6 +307,26 @@ export function startImages(getWindow: () => BrowserWindow | null, rootOf: () =>
     clearInterval(hubTimer)
   })
   return { syncNow: () => sync.reconcile() }
+}
+
+type ActionAnswer = { ok: true } | { ok: false; message: string }
+type ReplaceAnswer = { ok: true; name: string; src: string } | { ok: false; cancelled: boolean; message: string }
+
+// The path of the image file that the user picks, or null for a cancel.
+async function pickImageFile(window: BrowserWindow | null): Promise<string | null> {
+  if (TEST_PICTURE_HOOKS) {
+    const hooks = globalThis as TestHooks
+    const pick = hooks.__xEditorImageNextPick ?? null
+    hooks.__xEditorImageNextPick = null
+    return pick
+  }
+  const options = {
+    title: "Replace image",
+    properties: ["openFile" as const],
+    filters: [{ name: "Images", extensions: [...IMAGE_EXTENSIONS] }],
+  }
+  const result = window && !window.isDestroyed() ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options)
+  return result.canceled || result.filePaths.length === 0 ? null : (result.filePaths[0] ?? null)
 }
 
 function logPassFailure(error: unknown): void {

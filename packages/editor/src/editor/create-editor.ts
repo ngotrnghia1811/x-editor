@@ -187,6 +187,7 @@ export function createEditor(options: CreateEditorOptions): Crepe {
       imageViewPlugins({
         documentId: options.images?.documentId ?? (() => null),
         displayUrl: options.images?.displayUrl ?? createImageDisplayUrl(),
+        ...(options.images?.notify ? { notify: options.images.notify } : {}),
       }),
     )
     .use(imageRefusalPlugin(options.onImageRefused, options.images?.pasteImages))

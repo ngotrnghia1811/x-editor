@@ -79,6 +79,13 @@ export const IPC_IMAGES_IMPORT = "images:import"
 export const IPC_IMAGES_USE_HUB = "images:use-hub"
 export const IPC_IMAGES_SYNC_NOW = "images:sync-now"
 export const IPC_IMAGES_SET_SHOWN = "images:set-shown"
+// Unit 36B: the image menu. Read, copy, show, replace, and crop of a picture
+// file in the sync folder. See `../main/images/picture-actions.ts`.
+export const IPC_IMAGES_READ = "images:read"
+export const IPC_IMAGES_COPY = "images:copy"
+export const IPC_IMAGES_SHOW = "images:show"
+export const IPC_IMAGES_REPLACE = "images:replace"
+export const IPC_IMAGES_CROP = "images:crop"
 export const IPC_MENU_TOGGLE_IMAGES = "menu:toggle-images"
 export const IPC_FILE_LINK_OPEN = "file-link:open"
 // Unit 35C: pictures from any folder of the sync folder. See

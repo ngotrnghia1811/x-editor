@@ -316,6 +316,8 @@ async function buildSession(options: DocumentSessionOptions, syncClient: SyncCli
     images: {
       documentId: () => room,
       displayUrl: createImageDisplayUrl(),
+      // Unit 36B: the messages of the image menu (Copy, Crop, Replace).
+      notify: options.onNotice,
       openFile: (path) => void openLinkedFile(path, options.onNotice),
       ...(getHostImagesBridge()
         ? { pasteImages: (files: File[], view: EditorView) => void handleDroppedFiles(view, files, view.state.selection.to, options.onNotice) }

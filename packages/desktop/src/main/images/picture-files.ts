@@ -48,8 +48,9 @@ async function realRootOf(root: string): Promise<string | null> {
 }
 
 // The real path of an existing picture file, or null when the file is
-// missing or its real path is outside the sync folder.
-async function realFileOf(root: string, key: string): Promise<string | null> {
+// missing or its real path is outside the sync folder. Unit 36B uses it for
+// "Show in Finder".
+export async function realFileOf(root: string, key: string): Promise<string | null> {
   if (!isPictureKey(key)) return null
   const realRoot = await realRootOf(root)
   if (realRoot === null) return null
