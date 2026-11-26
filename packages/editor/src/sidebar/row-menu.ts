@@ -84,7 +84,7 @@ export function createRowMenu(): RowMenu {
     return buttons().map((button) => button.disabled)
   }
 
-  function itemButton(label: string, role: "menuitem" | "menuitemradio", attributes: Record<string, string>): HTMLButtonElement {
+  function itemButton(label: string, role: "menuitem" | "menuitemradio" | "menuitemcheckbox", attributes: Record<string, string>): HTMLButtonElement {
     const button = document.createElement("button")
     button.type = "button"
     button.className = "x-row-menu-item"
@@ -104,7 +104,19 @@ export function createRowMenu(): RowMenu {
 
   function mainList(request: RowMenuRequest): HTMLButtonElement[] {
     return request.items.map((item) => {
-      const button = itemButton(item.label, "menuitem", { "data-action": item.action })
+      // Unit 38B: a check item (the sort menu) is a `menuitemcheckbox` with
+      // `aria-checked` and the same check mark as the list of colors.
+      const button =
+        item.checked === undefined
+          ? itemButton(item.label, "menuitem", { "data-action": item.action })
+          : itemButton(item.label, "menuitemcheckbox", { "data-action": item.action, "aria-checked": String(item.checked) })
+      if (item.checked === true) {
+        const check = document.createElement("span")
+        check.className = "x-row-menu-check"
+        check.setAttribute("aria-hidden", "true")
+        check.textContent = "\u2713"
+        button.append(check)
+      }
       if (item.disabled === true) button.disabled = true
       if (item.danger === true) button.classList.add("is-danger")
       if (item.opensColors === true) {

@@ -1,6 +1,8 @@
 import { effectiveGroupId, type GroupSummary } from "../documents/document-groups"
 import type { DocumentSummary } from "../documents/document-index"
+import { NO_VIRTUAL_SECTIONS, orderedSections, type VirtualSections } from "../documents/section-order"
 import type { ColorName } from "../markdown/color-logic"
+import { DEFAULT_SORT, sortRows, type SortChoice } from "./list-sort"
 
 // Unit 27D, W2: the sections of the sidebar list. No DOM code, so
 // `tests/sidebar-sections.test.ts` checks each rule under plain Node.
@@ -15,8 +17,30 @@ import type { ColorName } from "../markdown/color-logic"
 //
 // With no custom group and no template, the list has no headers, and it
 // looks the same as before Unit 27D: the pinned rows, then the rest.
+//
+// Unit 38B (Q-A 31.5 to 31.7):
+// - Pinned and Ungrouped are virtual sections. They fold, carry a color tag,
+//   and move among the groups (`documents/section-order.ts`). Templates keeps
+//   its place: the end of the list, or above Ungrouped when Ungrouped is last.
+// - The sort button orders the rows inside each section (`list-sort.ts`). The
+//   default sort is the order above.
+// - Each header has an icon: a folder for a group, a pin for Pinned, a tray
+//   for Ungrouped. Templates has none. With headers, the rows are indented.
 
 export type SectionKind = "pinned" | "group" | "templates" | "ungrouped"
+
+// Unit 38B: the icon of a section header. WHY another icon for a virtual
+// section: the user asked for "an different icon to indicate virtual
+// sections" (Q-A 31.6), so a section with no folder on disk does not look
+// like a folder.
+export type SectionIcon = "folder" | "pin" | "tray"
+
+export function sectionIcon(kind: SectionKind): SectionIcon | null {
+  if (kind === "group") return "folder"
+  if (kind === "pinned") return "pin"
+  if (kind === "ungrouped") return "tray"
+  return null
+}
 
 export interface SidebarSection {
   kind: SectionKind
@@ -29,14 +53,26 @@ export interface SidebarSection {
   groupId?: string
   groupIndex?: number
   // Unit 34B: the color tag of a custom group. It tints the header and the
-  // rows of the section.
+  // rows of the section. Unit 38B: of Pinned and Ungrouped too.
   colorTag?: ColorName
+  // Unit 38B: the place of the section among the sections that move (the
+  // groups, Pinned, and Ungrouped), from 0. Absent for Templates and for a
+  // list with no headers.
+  place?: number
 }
 
 export interface SidebarLayout {
   sections: SidebarSection[]
   // False when the list needs no section headers (no group, no template).
   showHeaders: boolean
+  // Unit 38B: the keys of the sections that move, in the order that shows.
+  // `moveSection` takes them, so a move counts only the sections that show.
+  movableKeys: string[]
+}
+
+export interface SidebarLayoutOptions {
+  virtual?: VirtualSections
+  sort?: SortChoice
 }
 
 export const TEMPLATES_SECTION_NAME = "Templates"
@@ -48,7 +84,9 @@ export function groupKey(groupId: string): string {
   return `group:${groupId}`
 }
 
-export function sidebarLayout(list: readonly DocumentSummary[], groups: readonly GroupSummary[]): SidebarLayout {
+export function sidebarLayout(list: readonly DocumentSummary[], groups: readonly GroupSummary[], options: SidebarLayoutOptions = {}): SidebarLayout {
+  const virtual = options.virtual ?? NO_VIRTUAL_SECTIONS
+  const sort = options.sort ?? DEFAULT_SORT
   const groupIds = new Set(groups.map((group) => group.id))
   const pinned: DocumentSummary[] = []
   const templates: DocumentSummary[] = []
@@ -65,21 +103,49 @@ export function sidebarLayout(list: readonly DocumentSummary[], groups: readonly
   }
   const showHeaders = groups.length > 0 || templates.length > 0
   const sections: SidebarSection[] = []
-  if (pinned.length > 0) sections.push({ kind: "pinned", key: "pinned", name: PINNED_SECTION_NAME, rows: pinned })
-  groups.forEach((group, index) => {
-    sections.push({
-      kind: "group",
-      key: groupKey(group.id),
-      name: group.name,
-      rows: byGroup.get(group.id) ?? [],
-      groupId: group.id,
-      groupIndex: index,
-      ...(group.colorTag ? { colorTag: group.colorTag } : {}),
-    })
+  // With no headers, the list looks as before Unit 27D: no section moves and
+  // no section tag shows, because no header shows them.
+  if (!showHeaders) {
+    if (pinned.length > 0) sections.push({ kind: "pinned", key: "pinned", name: PINNED_SECTION_NAME, rows: sortRows(pinned, sort, "pinned") })
+    if (ungrouped.length > 0) sections.push({ kind: "ungrouped", key: "ungrouped", name: UNGROUPED_SECTION_NAME, rows: sortRows(ungrouped, sort, "ungrouped") })
+    return { sections, showHeaders, movableKeys: [] }
+  }
+  const groupIndex = new Map(groups.map((group, index) => [group.id, index]))
+  const tagOf = (colorTag: ColorName | undefined): { colorTag?: ColorName } => (colorTag ? { colorTag } : {})
+  for (const item of orderedSections(groups, virtual)) {
+    if (item.key === "pinned") {
+      // An empty Pinned does not show, as before Unit 38B.
+      if (pinned.length > 0) sections.push({ kind: "pinned", key: "pinned", name: PINNED_SECTION_NAME, rows: sortRows(pinned, sort, "pinned"), ...tagOf(virtual.pinned.colorTag) })
+    } else if (item.key === "ungrouped") {
+      sections.push({ kind: "ungrouped", key: "ungrouped", name: UNGROUPED_SECTION_NAME, rows: sortRows(ungrouped, sort, "ungrouped"), ...tagOf(virtual.ungrouped.colorTag) })
+    } else if (item.groupId !== undefined) {
+      const index = groupIndex.get(item.groupId) ?? 0
+      const group = groups[index] as GroupSummary
+      const key = groupKey(group.id)
+      sections.push({
+        kind: "group",
+        key,
+        name: group.name,
+        rows: sortRows(byGroup.get(group.id) ?? [], sort, key),
+        groupId: group.id,
+        groupIndex: index,
+        ...tagOf(group.colorTag),
+      })
+    }
+  }
+  const movableKeys = sections.map((section) => section.key)
+  sections.forEach((section, place) => {
+    section.place = place
   })
-  if (templates.length > 0) sections.push({ kind: "templates", key: TEMPLATES_KEY, name: TEMPLATES_SECTION_NAME, rows: templates })
-  if (ungrouped.length > 0 || showHeaders) sections.push({ kind: "ungrouped", key: "ungrouped", name: UNGROUPED_SECTION_NAME, rows: ungrouped })
-  return { sections, showHeaders }
+  if (templates.length > 0) {
+    const section: SidebarSection = { kind: "templates", key: TEMPLATES_KEY, name: TEMPLATES_SECTION_NAME, rows: sortRows(templates, sort, TEMPLATES_KEY) }
+    // WHY above a last Ungrouped: the list that nobody moved looks as before
+    // Unit 38B, with Ungrouped at the bottom.
+    const last = sections[sections.length - 1]
+    if (last?.kind === "ungrouped") sections.splice(sections.length - 1, 0, section)
+    else sections.push(section)
+  }
+  return { sections, showHeaders, movableKeys }
 }
 
 // Where a document goes. The same rules for a drop, the Move picker, and

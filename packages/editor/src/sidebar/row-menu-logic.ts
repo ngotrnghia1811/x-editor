@@ -21,6 +21,9 @@ export interface MenuItemSpec<Action extends string = string> {
   opensColors?: boolean
   // The item deletes something, so it shows in the danger color.
   danger?: boolean
+  // Unit 38B: a check item, for example a kind of the sort menu. True or false
+  // shows a check box state. Absent for a plain item.
+  checked?: boolean
 }
 
 export interface DocumentMenuFacts {
@@ -62,7 +65,8 @@ export function openedMenuItems(revealLabel: string | null): MenuItemSpec<Opened
 }
 
 export interface GroupMenuFacts {
-  // The place of the group among the custom groups, from 0.
+  // The place of the group among the sections that move, from 0. Unit 38B:
+  // Pinned and Ungrouped move too, so a group above Ungrouped can move down.
   index: number
   count: number
   // Unit 34C-1: as in `DocumentMenuFacts`.
@@ -82,6 +86,19 @@ export function groupMenuItems(facts: GroupMenuFacts): MenuItemSpec<GroupMenuAct
   if (facts.revealLabel) items.push({ action: "reveal", label: facts.revealLabel })
   items.push({ action: "delete", label: "Delete", danger: true })
   return items
+}
+
+// Unit 38B: the items of the header of Pinned and of Ungrouped, the virtual
+// sections (Q-A 31.6): Move up, Move down, Color tag. No Rename and no
+// Delete, because the section has no entry of its own and no folder.
+export type SectionMenuAction = "up" | "down" | "color"
+
+export function sectionMenuItems(facts: { index: number; count: number }): MenuItemSpec<SectionMenuAction>[] {
+  return [
+    { action: "up", label: "Move up", disabled: facts.index <= 0 },
+    { action: "down", label: "Move down", disabled: facts.index >= facts.count - 1 },
+    { action: "color", label: "Color tag", opensColors: true },
+  ]
 }
 
 // Unit 34C-1: the name of the file manager of the system. Finder on macOS,
