@@ -19,9 +19,9 @@ import {
 // Unit 28B: the rules of the three view modes.
 
 describe("view modes (unit 28B)", () => {
-  it("has three modes with their labels", () => {
-    expect(VIEW_MODES).toEqual(["editor", "source", "side"])
-    expect(VIEW_MODES.map((mode) => VIEW_MODE_LABELS[mode])).toEqual(["Editor", "Source", "Side by side"])
+  it("has four modes with their labels (unit 37A adds Web)", () => {
+    expect(VIEW_MODES).toEqual(["editor", "source", "side", "web"])
+    expect(VIEW_MODES.map((mode) => VIEW_MODE_LABELS[mode])).toEqual(["Editor", "Source", "Side by side", "Web"])
   })
 
   it("starts in Editor with no stored mode or an unknown one, and keeps a stored mode", () => {
@@ -29,7 +29,9 @@ describe("view modes (unit 28B)", () => {
     expect(parseStoredViewMode("columns")).toBe("editor")
     expect(parseStoredViewMode("source")).toBe("source")
     expect(parseStoredViewMode("side")).toBe("side")
+    expect(parseStoredViewMode("web")).toBe("web")
     expect(isViewMode("side")).toBe(true)
+    expect(isViewMode("web")).toBe(true)
     expect(isViewMode(3)).toBe(false)
   })
 
@@ -39,17 +41,19 @@ describe("view modes (unit 28B)", () => {
     expect(parseStoredViewMode(null, null)).toBe("editor")
   })
 
-  it("cycles Editor, Source, Side by side, then Editor", () => {
+  it("cycles Editor, Source, Side by side, Web, then Editor", () => {
     expect(nextViewMode("editor")).toBe("source")
     expect(nextViewMode("source")).toBe("side")
-    expect(nextViewMode("side")).toBe("editor")
+    expect(nextViewMode("side")).toBe("web")
+    expect(nextViewMode("web")).toBe("editor")
   })
 
-  it("shows the source and the editor by the mode", () => {
+  it("shows the source and the editor by the mode, and shows neither in Web", () => {
     expect(VIEW_MODES.map((mode) => [showsSource(mode), showsEditor(mode)])).toEqual([
       [false, true],
       [true, false],
       [true, true],
+      [false, false],
     ])
   })
 

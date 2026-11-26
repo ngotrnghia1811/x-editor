@@ -2856,13 +2856,16 @@ async function runViewModeChecks(rows, page, hub) {
   const keyFocus = await readSourceFacts(page)
   await page.keyboard.press(`${MOD_KEY}+Shift+e`)
   const keySide = await waitForViewMode(page, "side")
+  // Unit 37A: the fourth mode, Web, comes after Side by side.
+  await page.keyboard.press(`${MOD_KEY}+Shift+e`)
+  const keyWeb = await waitForViewMode(page, "web")
   await page.keyboard.press(`${MOD_KEY}+Shift+e`)
   const keyEditor = await waitForViewMode(page, "editor")
   addResult(
     rows,
-    "View modes: Mod-Shift-e cycles Editor, Source, Side by side, and Editor again, and Source puts the focus in the source",
-    keySource?.mode === "source" && keyFocus?.focused === true && keySide?.mode === "side" && keyEditor?.mode === "editor",
-    `modes ${keySource?.mode}, ${keySide?.mode}, ${keyEditor?.mode}, focus in the source=${keyFocus?.focused}`,
+    "View modes: Mod-Shift-e cycles Editor, Source, Side by side, Web, and Editor again, and Source puts the focus in the source",
+    keySource?.mode === "source" && keyFocus?.focused === true && keySide?.mode === "side" && keyWeb?.mode === "web" && keyEditor?.mode === "editor",
+    `modes ${keySource?.mode}, ${keySide?.mode}, ${keyWeb?.mode}, ${keyEditor?.mode}, focus in the source=${keyFocus?.focused}`,
   )
 
   // 4. Typing Markdown in Source changes the document after the pause.

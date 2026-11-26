@@ -349,12 +349,12 @@ async function main() {
     const toolbarBox = await page.locator(".x-toolbar").first().boundingBox()
     const groupFacts = await page.locator(".x-view-switch").evaluate((element) => ({ role: element.getAttribute("role"), name: element.getAttribute("aria-label"), labels: [...element.children].map((child) => `${child.getAttribute("role")}:${child.getAttribute("aria-label")}`), glyphs: [...element.children].map((child) => child.textContent), tooltips: [...element.children].map((child) => child.title) }))
     add(
-      "The toolbar has a three-part switch (a radio group with the names Editor, Source, and Side by side, a glyph and a tooltip for each) at its right end; Editor is on by default, and the source does not show",
+      "The toolbar has a four-part switch (a radio group with the names Editor, Source, Side by side, and Web, a glyph and a tooltip for each) at its right end; Editor is on by default, and the source does not show",
       syncedA &&
         syncedB &&
         groupFacts.role === "radiogroup" &&
-        JSON.stringify(groupFacts.labels) === JSON.stringify(["radio:Editor", "radio:Source", "radio:Side by side"]) &&
-        groupFacts.tooltips.every((tooltip, index) => tooltip.startsWith(["Editor", "Source", "Side by side"][index])) &&
+        JSON.stringify(groupFacts.labels) === JSON.stringify(["radio:Editor", "radio:Source", "radio:Side by side", "radio:Web"]) &&
+        groupFacts.tooltips.every((tooltip, index) => tooltip.startsWith(["Editor", "Source", "Side by side", "Web"][index])) &&
         startFacts.mode === "editor" &&
         JSON.stringify(startFacts.checked) === '["Editor"]' &&
         !startFacts.sourceShown &&
@@ -401,7 +401,8 @@ async function main() {
       return active ? { text: active.getAttribute("aria-label"), outline: getComputedStyle(active).outlineStyle, width: getComputedStyle(active).outlineWidth } : null
     })
     await page.keyboard.press("End")
-    const afterEnd = await waitForMode(page, "side")
+    // Unit 37A: the last mode is Web now, so End and the wrap start from it.
+    const afterEnd = await waitForMode(page, "web")
     await page.keyboard.press("ArrowRight")
     const afterWrap = await waitForMode(page, "editor")
     add(
@@ -464,12 +465,15 @@ async function main() {
     const keyFocus = await sourceFacts(page)
     await page.keyboard.press(`${MOD}+Shift+E`)
     const keySide = await waitForMode(page, "side")
+    // Unit 37A: the fourth mode, Web, comes after Side by side.
+    await page.keyboard.press(`${MOD}+Shift+E`)
+    const keyWeb = await waitForMode(page, "web")
     await page.keyboard.press(`${MOD}+Shift+E`)
     const keyEditor = await waitForMode(page, "editor")
     add(
-      `${MOD}+Shift+E cycles Editor, Source, Side by side, and Editor again, also with the focus in the source`,
-      keySource !== null && keyFocus?.focused === true && keySide !== null && keyEditor !== null,
-      `source ${keySource?.mode} (focus in the source ${keyFocus?.focused}), side ${keySide?.mode}, editor ${keyEditor?.mode}`,
+      `${MOD}+Shift+E cycles Editor, Source, Side by side, Web, and Editor again, also with the focus in the source`,
+      keySource !== null && keyFocus?.focused === true && keySide !== null && keyWeb !== null && keyEditor !== null,
+      `source ${keySource?.mode} (focus in the source ${keyFocus?.focused}), side ${keySide?.mode}, web ${keyWeb?.mode}, editor ${keyEditor?.mode}`,
     )
 
     // 6. The mode stays after a reload.
