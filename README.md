@@ -22,10 +22,12 @@ Version 1.2.2. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
   - Three view modes: Editor, Source (an editable Markdown source), and Side by side. Type Markdown in the source, and the editor follows after a short pause.
   - Folds: fold a heading with its section, or a list item with its sub-items. The folds belong to each machine and stay after a restart.
   - A toggle block: a title line and a body that opens and closes. The Markdown is `<details>` with `<summary>`.
-  - Columns, like Notion: 2 to 4 blocks side by side. Drag a block by its handle to the side of another block, or type `/` and pick **2 columns**. Drag the gap to change the widths. The Markdown keeps hidden comment markers, so other apps show the blocks one after the other.
+  - Columns, like Notion: 2 to 4 blocks side by side. Drag a block by its handle to the side of another block, or type `/` and pick **2 columns**. Drag the gap to change the widths. A thin line in the gap separates the columns. The Markdown keeps hidden comment markers, so other apps show the blocks one after the other.
   - Indent guides in nested lists, in toggle blocks, in code blocks, and in the Markdown source, in three modes: under the parent markers, a grid inside the indents, or page rulers.
   - Page setup for each machine: page width, side margins, font size, line spacing, paragraph spacing, letter spacing, and the gap after a list marker, and a Color theme, a Text font, and a Code font for every document.
   - Colored text and colored background, like Notion: 9 colors from the toolbar menu, with shades for each theme. A background color with nothing selected colors the whole block, or the whole toggle. The Markdown keeps an HTML `<span>`, and `<details style="background-color: yellow">` for a toggle.
+  - Text sizes, like Google Docs: a size box in the toolbar with 8 to 72 pt. Type a whole number or pick one from the list. The Markdown keeps `<span style="font-size: 14pt">`.
+  - Math with LaTeX: type `$x^2$` for a formula in a line, or type `/` and pick **Math** for a block. The Markdown keeps `$x^2$` and `$$` lines. A dollar amount such as `costs $5 and $10` stays text.
   - Focus mode.
   - Paste as plain text, and a Copy button on each code block.
 - Documents
@@ -454,7 +456,8 @@ holds any blocks: text, a list, a toggle, a table, an image, or code.
 - A column with no block goes away. Backspace on the only empty line of a column also takes the column away. A layout with one column left turns back into normal blocks.
 - A layout inside a column is not possible. A layout inside a toggle block is possible, and a toggle block inside a column is possible.
 - On a narrow screen, the columns stack top to bottom with the left column first. The editor must be at least 600 px wide to show columns. An iPad window of 834 px or more keeps the columns down to an editor width of 500 px.
-- Print and **Export as PDF** keep the columns side by side.
+- A thin vertical line in the gap between two columns shows where one column ends. It uses the border color of the theme, so it fits each of the 14 themes. The line gets stronger when you point at the gap, and the drag handle stays on top of it. A stacked layout on a narrow screen has no line.
+- Print and **Export as PDF** keep the columns side by side, with a light gray line in the gap. The line is a screen and print style only. It adds nothing to the Markdown file.
 - Source mode shows the markers as text and you can edit them. A change in the source shows in the editor after a short pause.
 - The columns and the widths sync to every machine and the iPad. One `Mod+Z` takes back one move.
 - The Markdown file has hidden comment markers. The first column has no marker of its own, because `<!-- columns -->` opens it. The width of a column goes in the marker that starts it:
@@ -636,6 +639,77 @@ the box of a `<details>` with a color. GitHub shows a plain toggle. Another
 `<details>` attribute or style, for example `open`, loads as a toggle with no
 color and saves as a plain `<details>`. A `<details>` with no style loads as
 before.
+
+## Text sizes
+
+Select text, then use the size box in the toolbar, left of the **A** button. The
+box shows the size of the selected text in points, for example `14`. It stays
+empty for the default size and for a selection with more than one size.
+
+- Click the box. The menu has a number field and a list: **Default**, 8, 9, 10, 11, 12, 14, 18, 24, 30, 36, 48, 60, and 72 pt.
+- Pick a size from the list, or type a whole number from 8 to 72 and press Enter. Any other entry shows an error and the menu stays open.
+- **Default** removes the size. Default text has no span in the file.
+- With text selected, a pick sizes the selected text, and the selection stays. With nothing selected, a pick applies to the text that you type next.
+- `Mod+Shift+.` makes the text one size larger and `Mod+Shift+,` makes it one size smaller. Each key moves one step in the list. Default text counts as 12 pt, so one step up gives 14 pt. The steps stop at 8 and 72.
+- `Mod+P` has a row for each size, for example **Text size: 24 pt**, and the rows **Text size: Default**, **Make the text one size larger**, and **Make the text one size smaller**.
+- A heading keeps its own size until you set a size inside it. A size inside a heading sets the text to that size.
+- Text can have a size, a text color, and a background color at the same time.
+- The Source mode shows the span as text, and the size box is off there. A print and a PDF keep the sizes.
+- On the iPad, tap the box and an entry. The menu puts the focus on the list and not in the number field, so the soft keyboard stays closed. Tap the number field to type a size.
+- A paste from another app keeps a size in whole points from 8 to 72, for example `font-size: 20pt`. A size in px, a size in other units, and a size out of range are left out. A copy and a paste inside x-editor keep every size.
+
+The Markdown file keeps each size as an HTML span with a CSS size in points:
+
+```markdown
+<span style="font-size: 14pt">fourteen points</span>
+<span style="font-size: 18pt"><span style="color: red">red and large</span></span>
+```
+
+A size and a color are separate spans, because each span holds one property.
+The size span is always the outer one. x-editor reads a span with other spaces
+or a semicolon at the end, and saves it in the form above. Any other HTML, for
+example a size of 7 pt, 73 pt, `12px`, `1.5em`, `14.5pt`, `14PT`, a span with two
+properties, or a size span inside a size span, stays as it is, byte for byte.
+
+GitHub drops the style and shows the plain text. The Markdown source and Side
+by side show the raw span.
+
+## Math
+
+x-editor draws LaTeX formulas with KaTeX, in the editor, in a print, and in a PDF.
+
+- Type `$x^2$` in a line. The formula appears when you type the closing `$`. Click the formula to edit it in a small box.
+- Make a block. Type `/` and pick **Math**, or type `$$` and a space at the start of an empty line. The block shows the LaTeX text, and the formula below it. Edit the LaTeX text in the block.
+- `Mod+P` has **Insert inline math** and **Insert a math block**. **Insert inline math** turns the selected text into a formula, or inserts `x` at the cursor and opens the box.
+- The formula takes the text color of the theme, in all 14 themes. A print and a PDF show it in dark text on white.
+- The Source mode shows `$x^2$` and the `$$` lines as text. The KaTeX fonts load with the app, and the iPad keeps them in its offline copy.
+
+The Markdown file keeps the common forms:
+
+```markdown
+The area is $x^2 + y^2$ here.
+
+$$
+\int_0^1 x\,dx = \frac{1}{2}
+$$
+```
+
+A dollar amount stays text, so the file does not change on a save. x-editor
+follows the Pandoc rule for a formula in a line:
+
+- The opening `$` needs a character that is not a space right after it.
+- The closing `$` needs a character that is not a space right before it, and no digit right after it.
+- So `costs $5 and $10`, `$HOME and $PATH`, and `US$5 to US$10` are text. x-editor saves a lone `$` with no backslash.
+- A pair of `$$` in a line is always a formula.
+- When a text has a dollar pair that reads as a formula, x-editor saves each of its dollar signs with a backslash, for example `\$x\$`. A text with a pair of `\$` stays text.
+- While you type, a closing `$` after a space, for example `costs $7 and $`, does not start a formula.
+
+A fenced code block with the language `latex` stays a code block with a
+preview, and its file keeps the fence. Only the exact language `LaTeX`, with
+those capitals, is a math block and is saved as `$$` lines.
+
+A tool with no math support shows the dollar signs and the LaTeX text as plain
+text.
 
 ## Sync folder (desktop app)
 
@@ -833,6 +907,7 @@ The desktop app checks the spelling of the document as you type.
 | Bold, italic, inline code | Mod+B, Mod+I, Mod+E |
 | Strikethrough, highlight | Mod+Alt+X, Mod+Alt+H |
 | Apply the last text or background color again | Mod+Shift+H |
+| Make the text one size larger, one size smaller | Mod+Shift+., Mod+Shift+, |
 | Link, image | Mod+K, Mod+Alt+M |
 | Open a link, list the documents with a tag | Mod+click |
 | Bullet, ordered, task list | Mod+Alt+8, Mod+Alt+7, Mod+Alt+9 |
@@ -892,6 +967,10 @@ heading, `- ` for a list, `> ` for a quote, or `**text**` for bold.
 - GitHub and other tools with no HTML show colored text as plain text.
 - When a color and a format overlap and neither holds the other, the saved Markdown splits the color span in two, for example `<span style="color: red">a</span> **<span style="color: red">b</span> c**`. Inside a word, for example a bold and colored second letter, the format goes inside the span and can split. The look and the text stay the same.
 - The print sheet of a browser leaves out background colors when its option for backgrounds is off.
+- GitHub and other tools with no HTML style show sized text at the normal size. Typora, Obsidian, and other apps with math are not tested for the size spans and the formulas.
+- A size is a whole number of points from 8 to 72. A size outside that range, a size in px or another unit, and a decimal size stay as HTML text, byte for byte, and show no size in the editor. A paste from another app drops a size in px.
+- x-editor looks for a dollar pair inside one piece of text. A `$` before an italic word and a `$` after it are in different pieces. x-editor saves them with no backslash, so the next read of the file can turn them into a formula.
+- A fenced code block with the exact language `LaTeX` becomes a math block and is saved as `$$` lines. Use `latex` in small letters for a fenced code block of LaTeX.
 - A background color of a whole block is a span around its text, so it covers the text and not the full width of the block. A toggle box covers the full width.
 - The space around a divider has no setting. It is 12 px above and 12 px below the line, and 12 px above and 44 px below in a quote, twice the space of 1.2.1, in px for every theme and every font size.
 - The visual issue tool has no pairing on port 17018. Any device on the same Wi-Fi that reaches the port can send reports and read reports and pictures. The hub accepts a write only from an allowed origin.

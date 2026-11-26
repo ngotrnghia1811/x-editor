@@ -885,6 +885,22 @@ async function main() {
       JSON.stringify(printMath),
     )
 
+    // The Markdown shortcut of Crepe: $$ and a space at the start of an empty line make a math block.
+    await importDocument(page, "Math Dollar.md", ["# Dollar", "", "x", ""].join("\n"))
+    await caretAtEnd(page, "x")
+    await page.keyboard.press("Enter")
+    await page.keyboard.type("$$ ", { delay: 30 })
+    await sleep(400)
+    await page.keyboard.type("c=d", { delay: 30 })
+    await sleep(600)
+    const dollarBlock = await mathState(page)
+    const dollarExport = await exportMarkdown(page)
+    add(
+      "Typing $$ and a space at the start of an empty line makes a math block that holds the typed c=d and writes the lines $$, c=d, $$",
+      dollarBlock.blocks.length === 1 && dollarBlock.blocks[0]?.katex >= 1 && dollarExport.includes("\n$$\nc=d\n$$\n"),
+      JSON.stringify({ blocks: dollarBlock.blocks.length, exportLines: dollarExport.split("\n").slice(-6) }),
+    )
+
     add("No console error in the Chromium page", consoleErrors.length === 0, JSON.stringify(consoleErrors))
     await context.close()
 

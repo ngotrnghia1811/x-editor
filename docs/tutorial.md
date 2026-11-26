@@ -77,6 +77,37 @@ Press `Mod+Z` to undo and `Mod+Y` to redo.
 - A new pick replaces the background color of a block. If the block has a color on part of its text, the new color takes the whole block.
 - The Markdown file keeps `<span style="color: blue">text</span>`. A whole block saves as one span around all its text, and a toggle saves as `<details style="background-color: blue">`. A viewer that reads the HTML style, for example Typora and Obsidian, shows the color, and GitHub shows the plain text.
 
+### Change the text size
+
+1. Select a word.
+2. Click the size box in the toolbar, left of **A**. A menu opens with a number field and a list from 8 to 72 pt.
+3. Click **24** in the list. The word grows to 24 pt, and stays selected. The box shows `24`.
+4. Click the box again, type `14` in the number field, and press Enter. The word shrinks to 14 pt.
+5. Press `Mod+Shift+.` to make the word one step larger in the list. Press `Mod+Shift+,` for one step smaller.
+6. Select a word with a size and a word with no size. The box stays empty, because the sizes differ.
+7. To remove a size, select the text, click the box, and click **Default**.
+8. Click **Export Markdown**. The file holds `<span style="font-size: 24pt">word</span>`. GitHub shows the plain text.
+
+- A size from 8 to 72 pt only. Other numbers show an error in the number field.
+- With nothing selected, a pick applies to the text that you type next.
+- Default text has no span in the file.
+- The palette (`Mod+P`) has a row for each size, for example **Text size: 24 pt**.
+- On the iPad, tap the box and tap a size in the list.
+
+### Write a formula
+
+1. Type `The area is $x^2$ here.` The formula shows as soon as you type the closing `$`.
+2. Click the formula. A small box opens with the LaTeX text. Change `x^2` to `x^3`, and click away.
+3. On an empty line, type `/` and pick **Math**. A math block opens. Type `\int_0^1 x\,dx = \frac{1}{2}`. The formula shows below the text.
+4. On another empty line, type `$$` and a space. A second math block opens.
+5. Type `Total: costs $5 and $10`. The text stays text. A dollar amount makes no formula.
+6. Click **Export Markdown**. The file holds `$x^3$`, the `$$` lines of the blocks, and the dollar text as you typed it.
+
+- The palette (`Mod+P`) has **Insert inline math** and **Insert a math block**.
+- A formula takes the text color of the theme. A print and a PDF show it in dark text.
+- Source mode shows the `$` and `$$` lines as text.
+- The iPad shows formulas with no network after its first load.
+
 ## 4. Add links and images
 
 To add a link:
@@ -662,7 +693,7 @@ A layout of columns puts 2 to 4 blocks side by side, like Notion.
 1. Type two paragraphs, `Alpha` and `Bravo`.
 2. Point at `Bravo`. The block handle shows left of it. Drag the handle to the left edge of `Alpha`. A vertical blue line shows.
 3. Drop the block. `Bravo` and `Alpha` sit side by side, in two columns.
-4. Point at the gap between the two columns. A thin line shows. Drag the gap to the right. The left column gets wider.
+4. Look at the gap between the two columns. A thin line separates them. Point at the gap, and the line gets stronger. Drag the gap to the right. The left column gets wider.
 5. On an empty line, type `/` and pick **3 columns**. A layout with three empty columns shows.
 6. Drag a block out of a column to above or below the layout. When one column is left, the blocks turn back into normal blocks.
 7. Click **Export Markdown**. The file holds `<!-- columns -->`, `<!-- column 40% -->`, and `<!-- /columns -->`. Another Markdown app hides the comments and shows the blocks one after the other.
