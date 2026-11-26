@@ -5,7 +5,7 @@ import { parseKatexMarkup, unescapeKatexText } from "../src/web-view/katex-marku
 import { buildExportHtml, planExport, rewritePictures, treeHasMath } from "../src/web-view/web-export"
 import { MAX_FORMULA_CHARS, renderMathNode } from "../src/web-view/web-math"
 import { KATEX_EXPORT_CSS, KATEX_FONTS } from "../src/web-view/web-math-assets"
-import { cleanMathAttribute, sanitizeMathStyle } from "../src/web-view/web-math-allow"
+import { cleanFormulaWrapperAttributes, cleanMathAttribute, MAX_FORMULA_LABEL, sanitizeMathStyle } from "../src/web-view/web-math-allow"
 import { renderWebMarkdown } from "../src/web-view/web-render"
 import { buildDom, sanitizeNodes, serializeNodes, type WebElement, type WebNode } from "../src/web-view/web-tree"
 
@@ -17,6 +17,12 @@ function html(markdown: string): string {
 
 function formula(tex: string, display = false): string {
   return serializeNodes([renderMathNode(tex, display)])
+}
+
+// The label of a formula holds its LaTeX source on purpose (Q-A 27.3). A check
+// on the drawn markup strips the label first.
+function drawn(text: string): string {
+  return text.replace(/ aria-label="[^"]*"/g, "")
 }
 
 function wrapper(children: WebNode[], tag = "span"): WebElement {
@@ -63,16 +69,16 @@ describe("renderMathNode", () => {
     const node = renderMathNode("x^2", false)
     expect(node.tag).toBe("span")
     expect(node.katex).toBe(true)
-    expect(node.attrs).toEqual({ class: "x-web-math" })
+    expect(node.attrs).toEqual({ class: "x-web-math", role: "math", "aria-label": "x^2" })
     const text = serializeNodes([node])
-    expect(text.startsWith('<span class="x-web-math"><span class="katex">')).toBe(true)
+    expect(text.startsWith('<span class="x-web-math" role="math" aria-label="x^2"><span class="katex">')).toBe(true)
     expect(text).toContain("msupsub")
   })
 
   it("draws a block formula with a fraction and a root inside a flagged div", () => {
     const node = renderMathNode("\\frac{a}{b} + \\sqrt{c}", true)
     expect(node.tag).toBe("div")
-    expect(node.attrs).toEqual({ class: "x-web-math-block" })
+    expect(node.attrs).toEqual({ class: "x-web-math-block", role: "math", "aria-label": "\\frac{a}{b} + \\sqrt{c}" })
     const text = serializeNodes([node])
     expect(text).toContain("katex-display")
     expect(text).toContain("mfrac")
@@ -115,7 +121,7 @@ describe("renderMathNode", () => {
 
   it("makes no link from href and url, because trust is off", () => {
     for (const tex of ["\\href{javascript:alert(1)}{click}", "\\url{https://example.com}", "\\href{https://example.com}{x}"]) {
-      const text = formula(tex)
+      const text = drawn(formula(tex))
       // With trust off, KaTeX shows the command as red text, so the word stays. It is not an attribute.
       expect(text).not.toContain("<a ")
       expect(text).not.toContain("href=")
@@ -124,11 +130,11 @@ describe("renderMathNode", () => {
   })
 
   it("makes no picture, no class and no id from the trusted commands", () => {
-    expect(formula("\\includegraphics{a.png}")).not.toContain("<img")
-    expect(formula("\\htmlClass{evil}{x}")).not.toContain("evil")
-    expect(formula("\\htmlId{evil}{x}")).not.toContain("evil")
-    expect(formula("\\htmlStyle{position:fixed}{x}")).not.toContain("fixed")
-    expect(formula("\\htmlData{a=b}{x}")).not.toContain("data-")
+    expect(drawn(formula("\\includegraphics{a.png}"))).not.toContain("<img")
+    expect(drawn(formula("\\htmlClass{evil}{x}"))).not.toContain("evil")
+    expect(drawn(formula("\\htmlId{evil}{x}"))).not.toContain("evil")
+    expect(drawn(formula("\\htmlStyle{position:fixed}{x}"))).not.toContain("fixed")
+    expect(drawn(formula("\\htmlData{a=b}{x}"))).not.toContain("data-")
   })
 
   it("keeps a script tag in the formula as text", () => {
@@ -138,7 +144,7 @@ describe("renderMathNode", () => {
   })
 
   it("limits the size of a box with maxSize", () => {
-    expect(formula("\\rule{1000em}{1em}")).not.toContain("1000em")
+    expect(drawn(formula("\\rule{1000em}{1em}"))).not.toContain("1000em")
   })
 
   it("stops a macro loop with maxExpand", () => {
@@ -232,6 +238,107 @@ describe("sanitizeNodes in a formula", () => {
   })
 })
 
+// Unit 37D, Q-A 27.3: a screen reader reads the LaTeX source of a formula.
+describe("the accessible label of a formula", () => {
+  it("gives an inline and a block formula role math and the source as label", () => {
+    expect(formula("x^2 + y^2 = z^2")).toContain('<span class="x-web-math" role="math" aria-label="x^2 + y^2 = z^2">')
+    const block = formula("\\frac{a}{b} + \\sqrt{c}", true)
+    expect(block).toContain('<div class="x-web-math-block" role="math" aria-label="\\frac{a}{b} + \\sqrt{c}">')
+  })
+
+  it("keeps the line breaks of a block formula in the label", () => {
+    const nodes = renderWebMarkdown("$$\na = b\nc = d\n$$").nodes
+    expect((nodes[0] as WebElement).attrs?.["aria-label"]).toBe("a = b\nc = d")
+  })
+
+  it("escapes quotes, ampersands and angle brackets in the exported text", () => {
+    const text = formula('a < b \\text{"q"} \\& c > d')
+    expect(text).toContain('aria-label="a &lt; b \\text{&quot;q&quot;} \\&amp; c &gt; d"')
+    expect(text).not.toMatch(/aria-label="[^"]*[<>][^"]*"/)
+  })
+
+  it("sets the label with setAttribute, so no text is read as markup", () => {
+    class Fake {
+      readonly attributes: Record<string, string> = {}
+      readonly children: Fake[] = []
+      appendChild(child: Fake): Fake {
+        this.children.push(child)
+        return child
+      }
+      setAttribute(name: string, value: string): void {
+        this.attributes[name] = value
+      }
+    }
+    const doc = {
+      createElement: () => new Fake(),
+      createElementNS: () => new Fake(),
+      createTextNode: () => new Fake(),
+      createDocumentFragment: () => new Fake(),
+    } as unknown as Document
+    const fragment = buildDom([renderMathNode('"><img src=x onerror=1>', false)], doc) as unknown as Fake
+    expect(fragment.children[0]?.attributes.role).toBe("math")
+    expect(fragment.children[0]?.attributes["aria-label"]).toBe('"><img src=x onerror=1>')
+  })
+
+  it("gives a bad formula no role and no label, because its error text is visible", () => {
+    for (const display of [false, true]) {
+      const node = renderMathNode("\\frac{", display)
+      expect(node.attrs).toEqual({ class: "x-web-math-error" })
+      expect(serializeNodes([node])).not.toContain("role=")
+      expect(serializeNodes([node])).not.toContain("aria-label")
+    }
+  })
+
+  it("keeps the label after a second sanitize pass", () => {
+    const once = sanitizeNodes([renderMathNode("a_b", false)])
+    expect(sanitizeNodes(once)).toEqual(once)
+    expect((once[0] as WebElement).attrs?.["aria-label"]).toBe("a_b")
+  })
+
+  it("drops role and label on a node without the flag", () => {
+    const text = serializeNodes([el("span", { class: "x", role: "math", "aria-label": "evil" }, ["a"]), el("div", { role: "math", "aria-label": "evil" }, ["b"])])
+    expect(text).toBe('<span class="x">a</span><div>b</div>')
+  })
+
+  it("keeps only role math on a flagged wrapper, and drops other roles and names", () => {
+    const text = serializeNodes([
+      { tag: "span", attrs: { class: "x-web-math", role: "button", "aria-label": "ok", "aria-live": "polite", onclick: "x" }, children: ["a"], katex: true },
+    ])
+    expect(text).toBe('<span class="x-web-math" aria-label="ok">a</span>')
+  })
+
+  it("drops role and label inside the formula sub tree", () => {
+    const text = serializeNodes([wrapper([el("span", { class: "katex", role: "math", "aria-label": "evil" }, ["a"])])])
+    expect(text).toBe('<span class="x-web-math"><span class="katex">a</span></span>')
+  })
+
+  it("drops an empty label and a label above the limit", () => {
+    expect(cleanFormulaWrapperAttributes({ role: "math", "aria-label": "" })).toEqual({ role: "math" })
+    expect(cleanFormulaWrapperAttributes({ "aria-label": "x".repeat(MAX_FORMULA_LABEL + 1) })).toEqual({})
+    expect(cleanFormulaWrapperAttributes({ "aria-label": "x".repeat(MAX_FORMULA_LABEL) })["aria-label"]).toHaveLength(MAX_FORMULA_LABEL)
+    expect(cleanFormulaWrapperAttributes(undefined)).toEqual({})
+  })
+
+  it("never reads a role or label from the text of a document", () => {
+    const text = html('<span class="x-web-math" role="math" aria-label="evil">a</span>')
+    expect(text).not.toContain('role="math"')
+    expect(text).not.toContain("evil\"")
+  })
+
+  it("puts the label on each formula of a page", () => {
+    const text = html("Inline $a$ and\n\n$$\nb\n$$\n")
+    expect(text.match(/role="math"/g)).toHaveLength(2)
+    expect(text).toContain('aria-label="a"')
+    expect(text).toContain('aria-label="b"')
+  })
+
+  it("keeps the label in an exported page", () => {
+    const rendered = renderWebMarkdown("The area is $\\pi r^2$.")
+    const plan = planExport({ title: "T", nodes: rendered.nodes, pictures: new Map(), mode: "inline", mathCss: "/*math*/" })
+    expect(plan.html).toContain('role="math" aria-label="\\pi r^2"')
+  })
+})
+
 describe("buildDom with a formula", () => {
   class FakeElement {
     readonly children: FakeElement[] = []
@@ -276,7 +383,7 @@ describe("buildDom with a formula", () => {
 describe("renderWebMarkdown with math", () => {
   it("draws an inline formula in a line", () => {
     const text = html("A line with $x^2 + y^2$ inside.")
-    expect(text.startsWith("<p>A line with <span class=\"x-web-math\"><span class=\"katex\">")).toBe(true)
+    expect(text.startsWith('<p>A line with <span class="x-web-math" role="math" aria-label="x^2 + y^2"><span class="katex">')).toBe(true)
     expect(text).toContain("msupsub")
     expect(text.endsWith(" inside.</p>")).toBe(true)
     expect(text).not.toContain("$")
@@ -284,7 +391,7 @@ describe("renderWebMarkdown with math", () => {
 
   it("draws a block formula between $$ lines", () => {
     const text = html("Before\n\n$$\n\\frac{a}{b}\n$$\n\nAfter")
-    expect(text).toContain('<div class="x-web-math-block"><span class="katex-display">')
+    expect(text).toContain('<div class="x-web-math-block" role="math" aria-label="\\frac{a}{b}"><span class="katex-display">')
     expect(text).toContain("mfrac")
     expect(text.startsWith("<p>Before</p>")).toBe(true)
     expect(text.endsWith("<p>After</p>")).toBe(true)
@@ -315,7 +422,7 @@ describe("renderWebMarkdown with math", () => {
     expect(html("| a |\n| - |\n| $x^2$ |")).toContain("msupsub")
     expect(html("- item $x^2$")).toContain("msupsub")
     const columns = html("<!-- columns 60% -->\n\nLeft $x^2$\n\n<!-- column -->\n\nRight\n\n<!-- /columns -->")
-    expect(columns).toContain('<div class="x-web-column"><p>Left <span class="x-web-math">')
+    expect(columns).toContain('<div class="x-web-column"><p>Left <span class="x-web-math" role="math" aria-label="x^2">')
     expect(columns).toContain("msupsub")
   })
 
@@ -326,7 +433,10 @@ describe("renderWebMarkdown with math", () => {
   it("makes no link and runs nothing for an href formula", () => {
     const text = html("A $\\href{javascript:window.__pwned=4}{click}$ formula.")
     expect(text).not.toContain("<a ")
-    expect(text).not.toContain("javascript:")
+    expect(text).not.toContain("href=")
+    // The label keeps the source as inert text, so only the drawn markup is checked.
+    expect(drawn(text)).not.toContain("javascript:")
+    expect(text).toContain('aria-label="\\href{javascript:window.__pwned=4}{click}"')
   })
 })
 

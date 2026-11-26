@@ -222,6 +222,10 @@ function mathFacts(page, rootSelector) {
       inline: inline ? { ...box(inline), family: getComputedStyle(inline).fontFamily, hasHtml: inline.querySelector(".katex-html") !== null, hasSuperscript: inline.querySelector(".msupsub") !== null } : null,
       block: block ? { ...box(block), hasFraction: block.querySelector(".mfrac") !== null, hasRoot: block.querySelector(".sqrt") !== null } : null,
       errors: [...article.querySelectorAll(".x-web-math-error")].map((element) => element.textContent ?? ""),
+      // Q-A 27.3: each formula wrapper has role math and its LaTeX source as the label. A bad formula has neither.
+      labels: [...article.querySelectorAll('[role="math"]')].map((element) => [element.tagName.toLowerCase(), element.className, element.getAttribute("aria-label")]),
+      wrappers: article.querySelectorAll(".x-web-math, .x-web-math-block").length,
+      errorLabels: article.querySelectorAll(".x-web-math-error[role], .x-web-math-error[aria-label]").length,
       moneyText: (article.textContent ?? "").includes("costs $5 and $10 stays text"),
       rawFormula: (article.textContent ?? "").includes("$x^2"),
       mainLoaded: loaded("KaTeX_Main"),
@@ -233,12 +237,114 @@ function mathFacts(page, rootSelector) {
   }, rootSelector)
 }
 
+// The label of a formula holds its LaTeX source as text (Q-A 27.3), so a check
+// for `javascript:` in the exported page strips each label first.
+function withoutLabels(text) {
+  return text.replace(/ aria-label="[^"]*"/g, "")
+}
+
+// The labels that BLOG_DOC must give: inline, block, and the \href formula.
+const EXPECTED_LABELS = [
+  ["span", "x-web-math", "x^2 + y^2 = z^2"],
+  ["div", "x-web-math-block", "\\frac{a}{b} + \\sqrt{c}"],
+  ["span", "x-web-math", "\\href{javascript:window.__pwned=4}{click}"],
+]
+
 const rows = []
 
 const PIC_ONE = makePng(200, 80, [220, 30, 30])
 const PIC_TWO = makePng(150, 60, [30, 180, 30])
 const PIC_INK = makePng(90, 40, [30, 30, 220])
 const PIC_REMOTE = makePng(33, 22, [200, 200, 30])
+
+// Unit 37D, Q-A 27.1 (user choice "Allow https pictures"): a remote https
+// picture loads in the editor, in the Web view, and in the exported page. An
+// http picture never goes out as http. WHY `.test`: the top-level domain
+// `.test` never resolves, so a route of the context answers each request and
+// no request reaches the internet. `hits` records each request that passes the
+// CSP of the page.
+//
+// WHY the http picture is not asserted as blocked: Chromium and WebKit upgrade
+// a plain http picture of an https page to https BEFORE the CSP check (mixed
+// content upgrade), so the page asks for `https://...` and shows the picture
+// when the host answers over https. The rule that these rows can prove is
+// that no request leaves as http. The CSP rule itself is proved with a
+// loopback address, which the browser does not upgrade: the CSP blocks it and
+// the page reports an `img-src` violation.
+const REMOTE_HOST = "remote-pictures.test"
+const REMOTE_PICTURE_URL = `https://${REMOTE_HOST}/remote.png`
+const INSECURE_PICTURE_URL = `http://${REMOTE_HOST}/insecure.png`
+const BLOCKED_SCRIPT_URL = `https://${REMOTE_HOST}/blocked.js`
+const PROBE_HTTPS_URL = `https://${REMOTE_HOST}/probe.png`
+const PROBE_HTTP_URL = "http://127.0.0.1:9/plain.png"
+
+// WHY a cache header: WebKit asks the network again for a routed address that
+// the page shows a second time (editor, then Web mode), and the route does not
+// answer that second request. A cached answer needs no second request.
+async function routeRemote(context, hits) {
+  await context.route(new RegExp(`^https?://${REMOTE_HOST.replace(/\./g, "\\.")}/`), (route) => {
+    const url = route.request().url()
+    hits.push(url)
+    if (url.endsWith(".js")) return route.fulfill({ status: 200, contentType: "text/javascript", body: "window.__remoteScript = 1" })
+    return route.fulfill({ status: 200, contentType: "image/png", headers: { "cache-control": "public, max-age=3600, immutable" }, body: PIC_REMOTE })
+  })
+}
+
+// The CSP of the page for images (Q-A 27.1): an https picture loads and raises
+// no violation, a plain http picture on a loopback address is blocked and
+// raises one for `img-src`.
+async function imageCspFacts(page) {
+  return page.evaluate(
+    async ({ httpsUrl, httpUrl }) => {
+      const violations = []
+      const listen = (event) => violations.push(`${event.violatedDirective}|${event.blockedURI}`)
+      document.addEventListener("securitypolicyviolation", listen)
+      const load = (src) =>
+        new Promise((resolve) => {
+          const image = new Image()
+          image.onload = () => resolve(image.naturalWidth)
+          image.onerror = () => resolve(0)
+          image.src = src
+        })
+      const [httpsWidth, httpWidth] = await Promise.all([load(httpsUrl), load(httpUrl)])
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      document.removeEventListener("securitypolicyviolation", listen)
+      return { httpsWidth, httpWidth, violations }
+    },
+    { httpsUrl: PROBE_HTTPS_URL, httpUrl: PROBE_HTTP_URL },
+  )
+}
+
+// True when the CSP report names the http picture and no https picture.
+function imageCspHolds(facts) {
+  return (
+    facts.httpsWidth === 33 &&
+    facts.httpWidth === 0 &&
+    facts.violations.some((entry) => entry === `img-src|${PROBE_HTTP_URL}` || entry === `img-src-elem|${PROBE_HTTP_URL}`) &&
+    !facts.violations.some((entry) => entry.includes(REMOTE_HOST))
+  )
+}
+
+// A script that the CSP must stop: one inline script and one script from a
+// remote host. Neither may run, and the page reports a violation for each.
+async function scriptFacts(page) {
+  return page.evaluate(async (blockedUrl) => {
+    const violations = []
+    const listen = (event) => violations.push(`${event.violatedDirective}|${event.blockedURI}`)
+    document.addEventListener("securitypolicyviolation", listen)
+    const inline = document.createElement("script")
+    inline.textContent = "window.__cspInline = 1"
+    document.head.append(inline)
+    const external = document.createElement("script")
+    external.src = blockedUrl
+    document.head.append(external)
+    await new Promise((resolve) => setTimeout(resolve, 800))
+    document.removeEventListener("securitypolicyviolation", listen)
+    inline.remove()
+    external.remove()
+    return { inline: window.__cspInline ?? null, remote: window.__remoteScript ?? null, violations }
+  }, BLOCKED_SCRIPT_URL)
+}
 
 const BLOG_DOC = [
   "# Blog post title",
@@ -257,7 +363,9 @@ const BLOG_DOC = [
   "",
   "[![linked](blog-figures/fig-one.png)](https://example.com/target)",
   "",
-  "![remote](https://example.com/remote.png)",
+  `![remote](${REMOTE_PICTURE_URL})`,
+  "",
+  `![insecure](${INSECURE_PICTURE_URL})`,
   "",
   "![gone](blog-figures/gone.png)",
   "",
@@ -374,8 +482,10 @@ async function main() {
     const chromiumBrowser = await chromium.launch()
     browsers.push(chromiumBrowser)
     const context = await chromiumBrowser.newContext({ viewport: { width: 1280, height: 900 }, acceptDownloads: true, ignoreHTTPSErrors: true })
-    // WHY a route: the post has a remote picture, and this check has no network.
-    await context.route("https://example.com/**", (route) => (route.request().url().endsWith(".png") ? route.fulfill({ status: 200, contentType: "image/png", body: PIC_REMOTE }) : route.fulfill({ status: 200, contentType: "text/html", body: "<p>target</p>" })))
+    // WHY routes: the post has a remote picture and a link, and this check has no network.
+    await context.route("https://example.com/**", (route) => route.fulfill({ status: 200, contentType: "text/html", body: "<p>target</p>" }))
+    const remoteHits = []
+    await routeRemote(context, remoteHits)
     const page = await context.newPage()
     const consoleErrors = []
     page.on("console", (message) => {
@@ -414,11 +524,38 @@ async function main() {
     await page.setViewportSize({ width: 1280, height: 900 })
     await sleep(300)
 
+    // A2. Unit 37D (Q-A 27.1): in the Editor mode a remote https picture loads, no picture goes out as http, the CSP blocks a plain http picture, and a script (inline or from a remote host) never runs.
+    const editorPictures = () => page.evaluate(() => [...document.querySelectorAll(".milkdown img")].map((image) => ({ alt: image.getAttribute("alt"), src: image.getAttribute("src"), naturalWidth: image.naturalWidth })))
+    const editorLoaded = await waitUntil(async () => {
+      const found = await editorPictures()
+      return found.some((picture) => picture.src === REMOTE_PICTURE_URL && picture.naturalWidth > 0) ? found : null
+    })
+    const editorFound = editorLoaded ?? (await editorPictures())
+    const editorScripts = await scriptFacts(page)
+    const editorImageCsp = await imageCspFacts(page)
+    add(
+      "Editor mode: a remote https picture loads (the CSP lists https: for images), no picture goes out as http, and an inline script and a script from a remote host never run",
+      editorLoaded !== null &&
+        editorFound.some((picture) => picture.src === REMOTE_PICTURE_URL && picture.naturalWidth === 33) &&
+        remoteHits.includes(REMOTE_PICTURE_URL) &&
+        !remoteHits.some((url) => url.startsWith("http://")) &&
+        editorScripts.inline === null &&
+        editorScripts.remote === null &&
+        !remoteHits.some((url) => url.endsWith(".js")) &&
+        editorScripts.violations.length === 2,
+      JSON.stringify({ editorFound, remoteHits, editorScripts }),
+    )
+    add(
+      "The CSP of the web app for images: an https picture loads with no violation, and a plain http picture (a loopback address, which the browser does not upgrade) is blocked with an img-src violation",
+      imageCspHolds(editorImageCsp),
+      JSON.stringify(editorImageCsp),
+    )
+
     // B. The Web mode shows the post as a web page.
     const webMode = await setMode(page, "web")
     const ready = await waitUntil(async () => {
       const facts = await webFacts(page)
-      return facts && facts.pictures.length >= 6 && facts.pictures.filter((picture) => !picture.src.includes("gone") && picture.alt !== "remote").every((picture) => picture.naturalWidth > 0) ? facts : null
+      return facts && facts.pictures.length >= 7 && facts.pictures.filter((picture) => !picture.src.includes("gone") && picture.alt !== "insecure").every((picture) => picture.naturalWidth > 0) ? facts : null
     })
     const facts = ready ?? (await webFacts(page))
     await shot(page, "web-view-light")
@@ -444,15 +581,17 @@ async function main() {
     )
     const byAlt = (alt) => facts?.pictures.find((picture) => picture.alt === alt)
     add(
-      "The pictures show through the same path rules as the editor: the files of the top-level blog-figures/ (35D root fallback for a post in a group), a name with round brackets, the width of the tag, the remote picture, a link around a picture, and the gone file keeps its path",
+      "The pictures show through the same path rules as the editor: the files of the top-level blog-figures/ (35D root fallback for a post in a group), a name with round brackets, the width of the tag, the remote https picture (it loads), the remote http picture (it keeps its address and goes out as https only), a link around a picture, and the gone file keeps its path",
       ready !== null &&
         byAlt("Figure one")?.naturalWidth === 200 &&
         byAlt("two")?.naturalWidth === 150 &&
         byAlt("two")?.shownWidth === 150 &&
         byAlt("ink")?.naturalWidth === 90 &&
-        // WHY 0: the CSP of the web app (img-src 'self' data: blob:) blocks a remote picture here, as in the editor. The exported page shows it (row F and G).
-        byAlt("remote")?.src === "https://example.com/remote.png" &&
-        byAlt("remote")?.naturalWidth === 0 &&
+        // Unit 37D (Q-A 27.1): the CSP of the web app lists https: for images, so the remote https picture loads (33 px). The http picture keeps its address, and the browser upgrades its request to https, so no request goes out as http.
+        byAlt("remote")?.src === REMOTE_PICTURE_URL &&
+        byAlt("remote")?.naturalWidth === 33 &&
+        byAlt("insecure")?.src === INSECURE_PICTURE_URL &&
+        !remoteHits.some((url) => url.startsWith("http://")) &&
         byAlt("linked")?.inLink === "https://example.com/target" &&
         byAlt("Figure one")?.src.split("?")[0] === `${webOrigin}/pictures/blog-figures/fig-one.png` &&
         byAlt("gone")?.naturalWidth === 0,
@@ -534,6 +673,11 @@ async function main() {
         (await webFacts(page))?.text.includes("shows its error"),
       JSON.stringify({ moneyText: math?.moneyText, errors: math?.errors, dangerous: math?.dangerous, events: math?.eventAttributes, pwned: math?.pwned }),
     )
+    add(
+      "Each formula in the Web mode has role math and its LaTeX source as the aria-label (inline, block, and the href formula as plain text), and the bad formula has no role and no label",
+      math !== null && JSON.stringify(math.labels) === JSON.stringify(EXPECTED_LABELS) && math.wrappers === EXPECTED_LABELS.length && math.errorLabels === 0,
+      JSON.stringify({ labels: math?.labels, wrappers: math?.wrappers, errorLabels: math?.errorLabels }),
+    )
 
     // C. Safety.
     const after = await webFacts(page)
@@ -572,6 +716,7 @@ async function main() {
     add("A line typed in Editor mode shows in the Web mode after the switch", typed === true, JSON.stringify({ typed }))
 
     const second = await chromiumBrowser.newContext({ viewport: { width: 1280, height: 900 }, ignoreHTTPSErrors: true })
+    await routeRemote(second, [])
     const pageB = await second.newPage()
     const errorsB = []
     pageB.on("console", (message) => {
@@ -641,20 +786,21 @@ async function main() {
         ? exported.text.startsWith("<!doctype html>") &&
             exported.text.includes("<style>") &&
             dataPictures === 4 &&
-            exported.text.includes('src="https://example.com/remote.png"') &&
+            exported.text.includes(`src="${REMOTE_PICTURE_URL}"`) &&
+            exported.text.includes(`src="${INSECURE_PICTURE_URL}"`) &&
             exported.text.includes('src="blog-figures/gone.png"') &&
             !/<script/i.test(exported.text) &&
             // The text of the post shows the unsafe lines as escaped text, so only a real tag (a "<" that starts a tag) can hold an attribute.
             !/<[a-z][^>]*\son[a-z]+=/i.test(exported.text) &&
-            !/javascript:/i.test(exported.text.replace(/<style>[\s\S]*?<\/style>/, ""))
+            !/javascript:/i.test(withoutLabels(exported.text.replace(/<style>[\s\S]*?<\/style>/, "")))
           : false,
-      JSON.stringify({ name: exported.name, bytes: exported.text.length, dataPictures, hasStyle: exported.text.includes("<style>"), javascriptLinks: (exported.text.match(/javascript:/gi) ?? []).length }),
+      JSON.stringify({ name: exported.name, bytes: exported.text.length, dataPictures, hasStyle: exported.text.includes("<style>"), javascriptLinks: (withoutLabels(exported.text).match(/javascript:/gi) ?? []).length }),
     )
     add("A missing picture does not stop the export: a short message names it", notice !== null && notice.includes("Export HTML: 1 picture not included: blog-figures/gone.png"), JSON.stringify({ notice: notice ? notice.match(/Export HTML:[^\n]*/)?.[0] : null }))
 
     // G. The exported page in a second browser: no app, no hub.
     const viewer = await chromiumBrowser.newContext({ viewport: { width: 1100, height: 900 }, javaScriptEnabled: true })
-    await viewer.route("https://example.com/**", (route) => route.fulfill({ status: 200, contentType: "image/png", body: PIC_REMOTE }))
+    await routeRemote(viewer, [])
     const viewPage = await viewer.newPage()
     await viewPage.goto(`file://${exported.saved}`)
     await sleep(500)
@@ -699,7 +845,10 @@ async function main() {
         !/url\(fonts\//.test(exported.text) &&
         !/\.(woff|ttf)\b/.test(exported.text.replace(/data:font\/woff2;base64,[A-Za-z0-9+/=]+/g, "")) &&
         !/<script/i.test(exported.text) &&
-        !/javascript:/i.test(exported.text.replace(/<style>[\s\S]*?<\/style>/, "")) &&
+        !/javascript:/i.test(withoutLabels(exported.text.replace(/<style>[\s\S]*?<\/style>/, ""))) &&
+        // Q-A 27.3: the label with the LaTeX source is in the exported file and in the opened page.
+        exported.text.includes('role="math" aria-label="x^2 + y^2 = z^2"') &&
+        JSON.stringify(exportedMath?.labels) === JSON.stringify(EXPECTED_LABELS) &&
         exportedMath !== null &&
         exportedMath.count >= 3 &&
         exportedMath.inline !== null &&
@@ -715,9 +864,9 @@ async function main() {
       JSON.stringify({ fontUris, bytes: exported.text.length, exportedMath }),
     )
     await viewer.close()
-    // WHY these three are allowed: a 404 for a picture that does not exist (the gone file) or for /files/status of a listener with no Files routes, the CSP block of the remote picture (the page allows only its own pictures, as the editor does), and the service worker script under the test certificate.
+    // WHY these are allowed: a 404 for a picture that does not exist (the gone file) or for /files/status of a listener with no Files routes, the CSP block of the http picture and of the two test scripts (unit 37D: the page lists https: for images, not http:, and no remote script), and the service worker script under the test certificate.
     const expectedFailed = (entry) => entry === "404 /files/status" || entry === "404 /pictures/BLOGPOST/blog-figures/gone.png" || entry === "404 /pictures/blog-figures/gone.png"
-    const noise = (text) => text.includes("status of 404") || text.includes("https://example.com/remote.png") || text.includes("An SSL certificate error occurred when fetching the script")
+    const noise = (text) => text.includes("status of 404") || text.includes(INSECURE_PICTURE_URL) || text.includes(PROBE_HTTP_URL) || text.includes(BLOCKED_SCRIPT_URL) || text.includes("inline script") || text.includes("An SSL certificate error occurred when fetching the script")
     const unexpectedFailed = [...failedA, ...failedB].filter((entry) => !expectedFailed(entry))
     add(
       "No console error and no unexpected failed request in the two Chromium pages",
@@ -729,8 +878,10 @@ async function main() {
     // 2. The iPad web app over https in WebKit, with touch.
     const webkitBrowser = await webkit.launch()
     browsers.push(webkitBrowser)
-    const ipad = await webkitBrowser.newContext({ ...devices[DEVICE], ignoreHTTPSErrors: true, acceptDownloads: true })
-    await ipad.route("https://example.com/**", (route) => route.fulfill({ status: 200, contentType: "image/png", body: PIC_REMOTE }))
+    // WHY serviceWorkers "block": the web app registers a service worker. Playwright WebKit does not route the requests of a page that a service worker controls, so a second request for the test address of the remote picture would go to the real network. The service worker does not answer a request for another origin (see shellFileFor and isImageRequest in packages/hub/src/web-app/service-worker.ts), so the block changes nothing for the rule under test.
+    const ipad = await webkitBrowser.newContext({ ...devices[DEVICE], ignoreHTTPSErrors: true, acceptDownloads: true, serviceWorkers: "block" })
+    const ipadHits = []
+    await routeRemote(ipad, ipadHits)
     const ipadPage = await ipad.newPage()
     const ipadErrors = []
     ipadPage.on("console", (message) => {
@@ -752,13 +903,37 @@ async function main() {
     const ipadFacts = await waitUntil(async () => {
       const found = await webFacts(ipadPage)
       lastIpad = found
-      return found && found.pictures.filter((picture) => !picture.src.includes("gone") && picture.alt !== "remote").length >= 4 && found.pictures.filter((picture) => !picture.src.includes("gone") && picture.alt !== "remote").every((picture) => picture.naturalWidth > 0) ? found : null
+      return found && found.pictures.filter((picture) => !picture.src.includes("gone") && picture.alt !== "insecure").length >= 5 && found.pictures.filter((picture) => !picture.src.includes("gone") && picture.alt !== "insecure").every((picture) => picture.naturalWidth > 0) ? found : null
     })
     await shot(ipadPage, "web-view-ipad")
     add(
       `WebKit, "${DEVICE}" over https: the Web mode shows the post with its pictures (the top-level blog-figures/ files), the columns, the toggle, and no script run`,
       ipadMode === "web" && ipadFacts !== null && ipadFacts.visible && ipadFacts.layouts.length === 1 && ipadFacts.layouts[0].columns.length === 2 && ipadFacts.details.length === 1 && ipadFacts.scripts === 0 && ipadFacts.pwned === null && ipadFacts.captions.includes("First figure caption"),
       JSON.stringify({ ipadMode, visible: (ipadFacts ?? lastIpad)?.visible, layouts: (ipadFacts ?? lastIpad)?.layouts.length, columns: (ipadFacts ?? lastIpad)?.layouts[0]?.columns.length, details: (ipadFacts ?? lastIpad)?.details.length, scripts: (ipadFacts ?? lastIpad)?.scripts, pwned: (ipadFacts ?? lastIpad)?.pwned, captions: (ipadFacts ?? lastIpad)?.captions, pictures: (ipadFacts ?? lastIpad)?.pictures.map((picture) => [picture.alt, picture.naturalWidth]) }),
+    )
+    // Unit 37D (Q-A 27.1): the same rule in WebKit over https, the iPad web app. The remote https picture loads, the http picture is blocked, and no script runs.
+    const ipadRemote = (ipadFacts ?? lastIpad)?.pictures.filter((picture) => picture.alt === "remote" || picture.alt === "insecure").map((picture) => [picture.alt, picture.src, picture.naturalWidth])
+    const ipadScripts = await scriptFacts(ipadPage)
+    const ipadImageCsp = await imageCspFacts(ipadPage)
+    // WHY no width for the insecure picture: WebKit upgrades the http address to https before the CSP check, so the picture may load. The rule is that no request goes out as http.
+    add(
+      `WebKit, "${DEVICE}" over https: the remote https picture loads in the Web mode, no picture goes out as http, and an inline script and a script from a remote host never run`,
+      ipadFacts !== null &&
+        ipadRemote?.length === 2 &&
+        JSON.stringify(ipadRemote[0]) === JSON.stringify(["remote", REMOTE_PICTURE_URL, 33]) &&
+        ipadRemote[1][1] === INSECURE_PICTURE_URL &&
+        ipadHits.includes(REMOTE_PICTURE_URL) &&
+        !ipadHits.some((url) => url.startsWith("http://")) &&
+        ipadScripts.inline === null &&
+        ipadScripts.remote === null &&
+        !ipadHits.some((url) => url.endsWith(".js")) &&
+        ipadScripts.violations.length >= 1,
+      JSON.stringify({ ipadRemote, ipadHits, ipadScripts }),
+    )
+    add(
+      `WebKit, "${DEVICE}" over https: the CSP of the web app lets an https picture load and blocks a plain http picture`,
+      ipadImageCsp.httpsWidth === 33 && ipadImageCsp.httpWidth === 0,
+      JSON.stringify({ ipadImageCsp }),
     )
     // Unit 37D: the math in WebKit, drawn with KaTeX.
     await ipadPage.evaluate(() => document.querySelector("#web-root .x-web-math-block")?.scrollIntoView({ block: "center", behavior: "instant" }))
@@ -779,23 +954,28 @@ async function main() {
         ipadMath.errors.length === 1 &&
         ipadMath.moneyText &&
         ipadMath.dangerous === 0 &&
-        ipadMath.pwned === null,
+        ipadMath.pwned === null &&
+        // Q-A 27.3: the same labels in WebKit.
+        JSON.stringify(ipadMath.labels) === JSON.stringify(EXPECTED_LABELS) &&
+        ipadMath.errorLabels === 0,
       JSON.stringify(ipadMath),
     )
     const ipadExport = await exportOnce(ipadPage).catch((error) => ({ name: "", text: "", saved: "", error: String(error) }))
     add(
       "WebKit iPad: the Export HTML button downloads a .html page with the pictures inside it, the KaTeX markup, and the 20 KaTeX fonts as data: addresses",
-      /\.html$/.test(ipadExport.name) && ipadExport.text.startsWith("<!doctype html>") && (ipadExport.text.match(/src="data:image\/png;base64,/g) ?? []).length === 4 && ipadExport.text.includes('class="katex"') && (ipadExport.text.match(/url\(data:font\/woff2;base64,/g) ?? []).length === 20 && !/<script/i.test(ipadExport.text),
+      /\.html$/.test(ipadExport.name) && ipadExport.text.startsWith("<!doctype html>") && (ipadExport.text.match(/src="data:image\/png;base64,/g) ?? []).length === 4 && ipadExport.text.includes('class="katex"') && ipadExport.text.includes('role="math" aria-label="x^2 + y^2 = z^2"') && (ipadExport.text.match(/url\(data:font\/woff2;base64,/g) ?? []).length === 20 && !/<script/i.test(ipadExport.text),
       JSON.stringify({ name: ipadExport.name, bytes: ipadExport.text.length, fontUris: (ipadExport.text.match(/url\(data:font\/woff2;base64,/g) ?? []).length, error: ipadExport.error ?? null }),
     )
-    // WHY the gone file and the remote picture: the post names a file that does not exist, and the page blocks a remote picture by its CSP, as the editor does.
+    // WHY the gone file, the http picture, and the test scripts: the post names a file that does not exist, and the page blocks the http picture and the two test scripts by its CSP.
     const failedAfterWeb = ipadFailed.slice(ipadFailedBeforeWeb.length)
     const otherFailed = failedAfterWeb.filter((entry) => entry !== "404 /files/status" && entry !== "404 /pictures/BLOGPOST/blog-figures/gone.png")
-    const otherErrors = ipadErrors.filter((text) => !text.includes("status of 404") && !text.includes("https://example.com/remote.png")).length
+    // WHY two more texts: WebKit words the refusal of the inline test script as "Refused to execute a script", and the blocked service worker makes the registration answer undefined (the web app code reads its scope).
+    const otherErrorTexts = ipadErrors.filter((text) => !text.includes("status of 404") && !text.includes(INSECURE_PICTURE_URL) && !text.includes(PROBE_HTTP_URL) && !text.includes(BLOCKED_SCRIPT_URL) && !text.includes("inline script") && !text.includes("Refused to execute a script") && !text.includes("evaluating 'e.scope'") && !text.includes("remote-pictures.test"))
+    const otherErrors = otherErrorTexts.length
     add(
       "No console error and no failed request in the iPad page after the switch to the Web mode, except the 404 of /files/status and of the gone picture",
       otherFailed.length === 0 && otherErrors === 0,
-      JSON.stringify({ otherErrors, otherFailed, failedBeforeWeb: ipadFailedBeforeWeb, failedAfterWeb }),
+      JSON.stringify({ otherErrors, otherErrorTexts, otherFailed, failedBeforeWeb: ipadFailedBeforeWeb, failedAfterWeb }),
     )
     await ipad.close()
   } finally {

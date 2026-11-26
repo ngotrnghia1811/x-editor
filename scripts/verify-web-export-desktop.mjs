@@ -11,6 +11,10 @@
 //   style, and the 20 KaTeX fonts as data: addresses, and it holds no script.
 // - The exported page opens alone in a headless Chromium and draws the
 //   formulas, the picture, and the columns.
+// - The content security policy of the real window (Q-A 27.1): a remote https
+//   picture loads, a plain http picture is blocked, and an inline script, a
+//   script from an https address, and a request to an https address are
+//   blocked. The page listens for `securitypolicyviolation`.
 // - A second export never overwrites a picture: a changed picture with the
 //   same name gets " 2", and the first picture stays byte for byte. An export
 //   to another page name leaves the first page and its folder untouched.
@@ -34,6 +38,7 @@ import { createHash } from "node:crypto"
 import { existsSync } from "node:fs"
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
+import https from "node:https"
 import net from "node:net"
 import os from "node:os"
 import path from "node:path"
@@ -41,6 +46,7 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import { crc32, deflateSync } from "node:zlib"
 import { _electron, chromium } from "playwright"
 import { backgroundEnv } from "./lib/desktop-launch.mjs"
+import { createTestTls } from "./lib/test-tls.mjs"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, "..")
@@ -249,6 +255,38 @@ function stubSaveDialog(electronApp, answer) {
 
 const saveDialogCalls = (electronApp) => electronApp.evaluate(() => globalThis.__xEditorSaveDialogCalls ?? [])
 
+// Unit 37D (Q-A 27.1): what the content security policy of the real window does
+// with a picture, a script, and a request. The page asks for each address and
+// listens for `securitypolicyviolation`, so the check reads the answer of the
+// real policy (`window-csp.ts`) and not a copy of its text.
+function cspFacts(page, probe) {
+  return page.evaluate(async (urls) => {
+    const violations = []
+    document.addEventListener("securitypolicyviolation", (event) => violations.push(`${event.effectiveDirective}|${event.blockedURI}`))
+    const loadImage = (url) =>
+      new Promise((resolve) => {
+        const image = new Image()
+        image.onload = () => resolve(image.naturalWidth)
+        image.onerror = () => resolve(0)
+        image.src = url
+      })
+    const httpsWidth = await loadImage(urls.httpsPicture)
+    const httpWidth = await loadImage(urls.httpPicture)
+    window.__cspInlineRan = false
+    const inline = document.createElement("script")
+    inline.textContent = "window.__cspInlineRan = true"
+    document.head.append(inline)
+    const remote = document.createElement("script")
+    remote.src = urls.script
+    document.head.append(remote)
+    await fetch(urls.request).catch(() => null)
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    inline.remove()
+    remote.remove()
+    return { httpsWidth, httpWidth, inlineRan: window.__cspInlineRan === true, violations }
+  }, probe)
+}
+
 // One click on the button Export HTML. Returns the notice of the app.
 async function clickExport(page) {
   await dismissAlert(page)
@@ -324,6 +362,10 @@ async function main() {
 
   let app = null
   let browser = null
+  let pictureServer = null
+  const serverHits = []
+  const tls = createTestTls()
+  const pngProbe = makePng(33, 33, [40, 160, 80])
   const consoleErrors = []
   try {
     const inProcessHubPort = await freePort()
@@ -347,8 +389,10 @@ async function main() {
       }),
     })
     const page = await app.firstWindow()
+    // WHY `ignoreConsole`: the policy check below makes the window refuse a picture, two scripts, and a request on purpose. Chromium prints each refusal as a console error.
+    let ignoreConsole = false
     page.on("console", (message) => {
-      if (message.type() === "error") consoleErrors.push(message.text())
+      if (message.type() === "error" && !ignoreConsole) consoleErrors.push(message.text())
     })
     page.on("pageerror", (error) => consoleErrors.push(String(error)))
     await page.waitForSelector("#editor-root .milkdown", { timeout: TIMEOUT_MS })
@@ -387,6 +431,48 @@ async function main() {
       JSON.stringify(facts),
     )
     if (OUT_DIR) await page.screenshot({ path: path.join(shotDir, "web-export-desktop-01-web-mode.png") })
+
+    // ---- The content security policy of the real window ---------------
+    // WHY a local https server: it is a real https picture that loads in the
+    // real window and needs no internet address. Its certificate is a test
+    // certificate (`lib/test-tls.mjs`), so the test session accepts the
+    // address 127.0.0.1 for this run only. The server lists every path that it
+    // gets, so a blocked script or request shows as a missing hit.
+    await app.evaluate(({ session }) => {
+      session.defaultSession.setCertificateVerifyProc((request, callback) => callback(request.hostname === "127.0.0.1" ? 0 : -3))
+    })
+    const probePort = await freePort()
+    const probeBase = `127.0.0.1:${probePort}`
+    pictureServer = https.createServer({ key: tls.keyPem, cert: tls.certPem }, (request, response) => {
+      serverHits.push(request.url ?? "")
+      response.writeHead(200, { "content-type": request.url?.endsWith(".png") ? "image/png" : "text/plain" })
+      response.end(request.url?.endsWith(".png") ? pngProbe : "blocked")
+    })
+    await new Promise((resolve) => pictureServer.listen(probePort, "127.0.0.1", resolve))
+    const probeUrls = {
+      httpsPicture: `https://${probeBase}/remote.png`,
+      httpPicture: `http://${probeBase}/plain.png`,
+      script: `https://${probeBase}/blocked.js`,
+      request: `https://${probeBase}/blocked.txt`,
+    }
+    ignoreConsole = true
+    const csp = await cspFacts(page, probeUrls)
+    await sleep(300)
+    ignoreConsole = false
+    const hasViolation = (directives, url) => csp.violations.some((entry) => directives.some((directive) => entry === `${directive}|${url}`))
+    add(
+      "Content security policy of the window (Q-A 27.1): a remote https picture loads, a plain http picture is blocked, and an inline script, a script from an https address, and a request to an https address are blocked and never reach the server",
+      csp.httpsWidth === 33 &&
+        csp.httpWidth === 0 &&
+        !hasViolation(["img-src", "img-src-elem"], probeUrls.httpsPicture) &&
+        hasViolation(["img-src", "img-src-elem"], probeUrls.httpPicture) &&
+        !csp.inlineRan &&
+        csp.violations.includes("script-src-elem|inline") &&
+        hasViolation(["script-src-elem"], probeUrls.script) &&
+        hasViolation(["connect-src"], probeUrls.request) &&
+        JSON.stringify(serverHits) === JSON.stringify(["/remote.png"]),
+      JSON.stringify({ serverHits, ...csp }),
+    )
 
     // ---- The first export ---------------------------------------------
     const pagePath = path.join(exportDir, "Export Post.html")
@@ -549,6 +635,8 @@ async function main() {
     add("No FATAL error", false, error instanceof Error ? (error.stack ?? error.message) : String(error))
   } finally {
     if (browser) await browser.close().catch(() => {})
+    if (pictureServer) await new Promise((resolve) => pictureServer.close(() => resolve(undefined)))
+    tls.remove()
     if (app) await app.close().catch(() => {})
     const realFolderAfter = existsSync(REAL_FOLDER)
     add(`Safety: the real ${REAL_FOLDER} is untouched by this run`, realFolderBefore || !realFolderAfter, `before=${realFolderBefore}, after=${realFolderAfter}`)

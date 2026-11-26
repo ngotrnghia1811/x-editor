@@ -110,6 +110,27 @@ describe("web app files and rules", () => {
     expect(policy).toContain("worker-src 'self'")
   })
 
+  // Unit 37D, Q-A 27.1 (user choice "Allow https pictures"): the page loads
+  // https pictures and nothing else new.
+  it("allows https pictures in the page policy, blocks http pictures and scripts from other hosts, and keeps the other rules", () => {
+    const policy = webAppContentSecurityPolicy(["https://a.local:17018"])
+    const rules = new Map(policy.split(";").map((part) => part.trim().split(/\s+/)).map(([name, ...sources]) => [name, sources] as const))
+    expect(rules.get("img-src")).toEqual(["'self'", "data:", "blob:", "https:"])
+    expect(rules.get("script-src")).toEqual(["'self'"])
+    expect(rules.get("default-src")).toEqual(["'self'"])
+    expect(rules.get("connect-src")).toEqual(["'self'", "wss://a.local:17018"])
+    expect(rules.get("style-src")).toEqual(["'self'", "'unsafe-inline'"])
+    expect(rules.get("font-src")).toEqual(["'self'", "data:"])
+    expect(rules.get("worker-src")).toEqual(["'self'"])
+    expect(rules.get("frame-ancestors")).toEqual(["'none'"])
+    expect(policy).not.toContain("http:")
+    expect(policy).not.toContain(" * ")
+    for (const [name, sources] of rules) {
+      if (name === "img-src") continue
+      expect(sources, name).not.toContain("https:")
+    }
+  })
+
   it("reads the names of the certificate and builds one origin for each", () => {
     const names = certificateNames("DNS:my-mac.local, IP Address:192.0.2.14, DNS:localhost, DNS:*.example")
     expect(names).toEqual({ dns: ["my-mac.local", "localhost", "*.example"], ips: ["192.0.2.14"] })
