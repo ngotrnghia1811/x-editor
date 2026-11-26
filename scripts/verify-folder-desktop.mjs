@@ -1258,6 +1258,60 @@ async function main() {
       `document menu ${JSON.stringify(documentMenu)}, group menu ${JSON.stringify(actionsOf(groupMenu))}, calls ${JSON.stringify(reveals)}`,
     )
 
+    // 9b. Unit 38B: a sort, a Custom reorder and a change of the virtual
+    // section Ungrouped live only in the synced index. They must not move,
+    // rename, write or trash a file, and Ungrouped files stay at the top.
+    {
+      await sleep(2500)
+      const filesBefore = await snapshotTree(root)
+      const trashBefore = (await hooks(app)).trashed.length
+      const ungrouped = page.locator(".x-sidebar-section.is-ungrouped")
+      const ungroupedIds = () => ungrouped.locator(".x-sidebar-item").evaluateAll((items) => items.map((item) => item.getAttribute("data-document-id")))
+      const idsBefore = await ungroupedIds()
+      // A mouse drag of the last Ungrouped row onto the top half of the first.
+      const fromBox = await ungrouped.locator(".x-sidebar-item").last().locator(".x-sidebar-item-title").boundingBox()
+      const toBox = await ungrouped.locator(".x-sidebar-item").first().boundingBox()
+      let dragged = false
+      if (fromBox && toBox) {
+        await page.mouse.move(fromBox.x + fromBox.width / 2, fromBox.y + fromBox.height / 2)
+        await page.mouse.down()
+        await page.mouse.move(toBox.x + toBox.width / 2, toBox.y + toBox.height / 4, { steps: 10 })
+        await page.mouse.up()
+        dragged = true
+      }
+      const sortLabel = await page.locator(".x-sidebar-sort-label").textContent()
+      const idsAfter = await ungroupedIds()
+      // Ungrouped one place up, a color tag on it, then the sort Name.
+      await ungrouped.locator(".x-sidebar-section-up").click({ timeout: 5000 })
+      await ungrouped.locator(".x-sidebar-section-menu").click({ timeout: 5000 })
+      await page.locator(`${MENU} .x-row-menu-item[data-action="color"]`).click({ timeout: 5000 })
+      await page.locator(`${MENU} [data-color="green"]`).click({ timeout: 5000 })
+      await page.locator(".x-sidebar-sort-button").click()
+      await page.locator(`${MENU} .x-row-menu-item[data-action="kind:name"]`).click({ timeout: 5000 })
+      const sectionKeys = await page.locator(".x-sidebar-section").evaluateAll((items) => items.map((item) => item.getAttribute("data-section-key")))
+      await sleep(3000)
+      const filesAfter = await snapshotTree(root)
+      const trashAfter = (await hooks(app)).trashed.length
+      const top = (await readdir(root, { withFileTypes: true })).filter((entry) => entry.isFile() && entry.name.endsWith(".md")).map((entry) => entry.name)
+      const sameFiles = JSON.stringify(filesBefore) === JSON.stringify(filesAfter)
+      const lastGroupAt = sectionKeys.findLastIndex((key) => key?.startsWith("group:"))
+      const movedUp = sectionKeys.indexOf("ungrouped") >= 0 && sectionKeys.indexOf("ungrouped") < lastGroupAt
+      add(
+        "Unit 38B: a Custom reorder of Ungrouped rows, a move and a color tag of Ungrouped, and the sort Name change no file in the folder and trash nothing, and Ungrouped files stay at the top",
+        dragged && idsAfter[0] === idsBefore.at(-1) && sortLabel === "Sort: Custom" && movedUp && sameFiles && trashAfter === trashBefore && top.includes("Alpha Renamed.md") && top.includes("Gamma.md"),
+        `rows ${JSON.stringify(idsBefore)} -> ${JSON.stringify(idsAfter)}, label ${JSON.stringify(sortLabel)}, sections ${JSON.stringify(sectionKeys)}, files same=${sameFiles} (${Object.keys(filesBefore).length} -> ${Object.keys(filesAfter).length}), trash ${trashBefore} -> ${trashAfter}, top files ${JSON.stringify(top)}`,
+      )
+      await page.screenshot({ path: path.join(shotDir, "folder-38b-reorder.png") })
+      // Put the look back for the later rows: Ungrouped last, no tag, the
+      // default sort.
+      await ungrouped.locator(".x-sidebar-section-down").click({ timeout: 5000 }).catch(() => {})
+      await ungrouped.locator(".x-sidebar-section-menu").click({ timeout: 5000 })
+      await page.locator(`${MENU} .x-row-menu-item[data-action="color"]`).click({ timeout: 5000 })
+      await page.locator(`${MENU} [data-color="none"]`).click({ timeout: 5000 })
+      await page.locator(".x-sidebar-sort-button").click()
+      await page.locator(`${MENU} .x-row-menu-item[data-action="kind:changed"]`).click({ timeout: 5000 })
+    }
+
     // 10. Delete, then restore from Trash.
     const deletePath = path.join(root, "Delete Me.md")
     await rowMenuClick(page, id.deleteMe, "delete")

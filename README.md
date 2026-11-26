@@ -313,18 +313,33 @@ machine and the iPad.
 
 ![The document list with a pinned document, three groups, and Ungrouped](docs/images/groups.png)
 
-- The list shows, from the top: **Pinned**, each group in its order, **Templates**, and **Ungrouped**. With no group and no template, the list shows no headers, as before.
+- The list shows **Pinned**, each group, **Templates**, and **Ungrouped**. By default, **Pinned** is on top and **Ungrouped** is last. With no group and no template, the list shows no headers, as before.
+- Each header has an icon (Unit 38B):
+  - A group has a folder icon. The icon takes the color of the group tag.
+  - **Pinned** has a pin icon, and **Ungrouped** has a tray icon. These two are virtual sections: they hold documents, but they are not folders.
+  - **Templates** has no icon.
+- The rows of a section are indented by 2.75rem, with a thin guide line under the icon of the header, as in x-pdf.
+- **Pinned** and **Ungrouped** act like a group: they fold, they take a color tag, and they move up and down among the groups. They have no rename and no delete. Nothing changes in the sync folder: **Ungrouped** files stay at the top of the folder, and a pinned document stays in the folder of its group.
 - **New group** below the list adds a group, with a field for its name.
-- On a group header: click the name to collapse or open the group. Point at the header for the buttons ✎ (rename), ↑ and ↓ (move the group), and ✕ (delete the group). On the iPad the buttons always show.
+- On a group header: click the name to collapse or open the group. Point at the header for the buttons ✎ (rename), ↑ and ↓ (move the group), and ✕ (delete the group). **Pinned** and **Ungrouped** have ↑ and ↓ only. On the iPad the buttons always show.
 - Each row of a document is one line: the title, the time, and a **...** button at the right end.
 - The row menu holds the actions of a row. Open it in one of three ways:
   - Right click on the row. The page menu of the browser does not show.
   - Press the **...** button of the row. With the keyboard, focus the button and press Enter or Space.
   - On the iPad, press and hold the row for half a second. A move of the finger or a short tap does not open it.
 - The menu of a document has: **Pin** or **Unpin**, **Mark as template** or **Unmark as template**, **Rename**, **Move to group**, **Color tag**, and **Delete**. **Move to group** shows only when a custom group exists.
-- The menu of a custom group has: **Rename**, **Move up**, **Move down**, **Color tag**, and **Delete**. **Move up** is off on the first group. **Move down** is off on the last group. **Pinned**, **Templates**, and **Ungrouped** have no menu.
+- The menu of a custom group has: **Rename**, **Move up**, **Move down**, **Color tag**, and **Delete**. The menu of **Pinned** and **Ungrouped** has **Move up**, **Move down**, and **Color tag**. **Move up** is off on the top section, and **Move down** is off on the last section that moves. **Templates** has no menu.
 - In the menu, the arrow keys move, Enter runs the item, and Escape closes the menu. The focus then goes back to the **...** button of the row. A click outside, a resize of the window, or a switch to another window also closes the menu. A scroll of the list closes it when the scroll moves the row. A scroll of the editor does not close it.
-- Drag a group header above or below another group header to reorder the groups. A line shows where the group goes. **Pinned**, **Templates**, and **Ungrouped** keep their places. The ↑ and ↓ buttons, the row menu, and the palette do the same with the keyboard and on the iPad.
+- Drag a section header above or below another section header to reorder the sections. A line shows where the section goes. This works for the groups, **Pinned**, and **Ungrouped**. **Templates** keeps its place, above **Ungrouped** when **Ungrouped** is last. The ↑ and ↓ buttons and the menu do the same with the keyboard. The palette commands **Move group up** and **Move group down** move a group among the other groups.
+- The drag works with a mouse and with a finger on the iPad. With a mouse, the drag starts after a move of 6 px. With a finger, hold the row or the header for half a second, then move. A quick swipe scrolls the list.
+- The **Sort** button above the list sorts the documents of each section. The choices are **Name**, **Date changed**, **Date created**, **Custom**, and **Reverse order**. The default is **Date changed**, newest first, as before.
+  - The sort belongs to this machine. It stays after a restart.
+  - **Reverse order** is off in **Custom**.
+  - The sort does not change the order of the sections.
+- Drag a document between two rows to put it there. A line of 4 px shows the place. The sort then changes to **Custom**, and the message "Sort: Custom" shows next to the button.
+  - The **Custom** order syncs to every machine and the iPad. Each section keeps its own order. A document that you never placed comes after the placed ones, by name.
+  - A drop between two rows of another section moves the document into that section, as **Move to group** does. A drop on a header moves it into that section too.
+  - A sort, a **Custom** order, and a move of **Pinned** or **Ungrouped** never move, rename, or delete a file. Only a move into another group moves the file to the folder of that group.
 - **Delete** on a group asks first, in a dialog that names the group and the number of its documents. For example: Delete the group "Work" and its 3 documents? **Cancel** has the focus, and Escape keeps the group.
   - **Delete group** sends every document of the group to the Trash for 30 days. This includes pinned documents, templates, and daily notes. Then the group goes.
   - A message with **Open Trash** names the group and the number of documents. **Restore** in the Trash gives back one document at a time.
@@ -343,8 +358,8 @@ machine and the iPad.
   - The open document has the same bar and a stronger tint.
   - A folded group that holds the open document has the bar on its header.
   - A group shows a ring of 6 px while you drag a document onto it.
-  - A line of 8 px shows where a dragged group lands.
-- The collapse of a group belongs to this machine. It stays after a restart.
+  - A line of 8 px shows where a dragged section lands. A line of 4 px shows where a dragged document lands.
+- The collapse of a section belongs to this machine. It stays after a restart.
 - A new document goes to **Ungrouped**.
 
 ![The palette with New from template, and a template in the Templates section](docs/images/templates.png)
@@ -995,6 +1010,9 @@ heading, `- ` for a list, `> ` for a quote, or `**text**` for bold.
 - **Crop image…** cannot crop an `.svg` or a `.gif` picture. A crop box works on a picture file that x-editor can read, up to 20 MB.
 - The bar of a pointed image can cover the caption of the image above it while the pointer stays on the lower image. Move the pointer away to see the caption.
 - A document group titled `images` gets the folder name `images 2` in the sync folder, because the folder `images` is the image folder of the app.
+- An older build of the app shows **Pinned** on top and **Ungrouped** last, with no color tag on them and no **Custom** order. It keeps the order and the tags of a newer build when it edits the list. A group that an older build makes can show below a moved **Ungrouped** on a newer build.
+- The list does not scroll by itself while you drag a row or a header. Fold a section or scroll first to reach a far place.
+- The **Sort** choice is the same for every section. **Pinned** and **Templates** follow it too.
 - Images and file links are tested on macOS with scripts. Ubuntu is not tested.
 - Log in and Log out of File storage need the desktop app. The iPad web app uploads, downloads, removes, and shows images through the hub, with the Google login of the hub machine.
 - On Ubuntu with no keyring, the Google token of File storage has no encryption. Only its file mode (600) protects it.

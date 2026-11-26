@@ -7,12 +7,15 @@ import {
   createDocumentEntry,
   deleteDocumentEntry,
   documentAliases,
+  isOrderSectionKey,
   listDocuments,
   MAX_FORMER_IDS,
+  orderField,
   removedDocumentIds,
   renameDocumentEntry,
   resolveDocumentId,
   restoreDocumentEntry,
+  setDocumentOrderKeysEntry,
   setDocumentPinnedEntry,
   snapshotDocumentEntry,
   withFormerId,
@@ -455,5 +458,50 @@ describe("link targets and former ids", () => {
     const restored = restoreDocumentEntry(documentsA, { id: "a", title: "T", titleIsExplicit: true, createdAt: 1, updatedAt: 2, pinned: false, formerIds: ["gone"] })
     Y.applyUpdate(docB, Y.encodeStateAsUpdate(docA))
     expect(resolveDocumentId(documentsB, "gone")).toBe(restored)
+  })
+})
+
+// Unit 38B: the Custom keys of the sidebar sort, one flat field for each
+// section on the document entry (Q-A 31.7).
+describe("document order keys (Unit 38B)", () => {
+  it("writes and reads the key of one section with no change of updatedAt", () => {
+    const documents = freshDocumentsMap()
+    const id = createDocumentEntry(documents, { title: "Plan" })
+    const before = documents.get(id)?.get("updatedAt")
+    expect(setDocumentOrderKeysEntry(documents, "group:g1", new Map([[id, "V"]]))).toBe(1)
+    expect(setDocumentOrderKeysEntry(documents, "group:g1", new Map([[id, "V"]]))).toBe(0)
+    expect(setDocumentOrderKeysEntry(documents, "ungrouped", new Map([[id, "M"]]))).toBe(1)
+    expect(documents.get(id)?.get("updatedAt")).toBe(before)
+    expect(listDocuments(documents)[0]?.orderKeys).toEqual({ "group:g1": "V", ungrouped: "M" })
+  })
+
+  it("refuses a bad section key, a bad order key, and an unknown id", () => {
+    const documents = freshDocumentsMap()
+    const id = createDocumentEntry(documents, { title: "Plan" })
+    expect(setDocumentOrderKeysEntry(documents, "group:../x", new Map([[id, "V"]]))).toBe(0)
+    expect(setDocumentOrderKeysEntry(documents, "ungrouped", new Map([[id, "V0"]]))).toBe(0)
+    expect(setDocumentOrderKeysEntry(documents, "ungrouped", new Map([["nobody", "V"]]))).toBe(0)
+    expect(isOrderSectionKey("pinned") && isOrderSectionKey("templates") && isOrderSectionKey("group:abc")).toBe(true)
+    expect(isOrderSectionKey("opened")).toBe(false)
+    expect(listDocuments(documents)[0]?.orderKeys).toBeUndefined()
+  })
+
+  it("reads a field from the network with a bad value as absent", () => {
+    const documents = freshDocumentsMap()
+    const id = createDocumentEntry(documents, { title: "Plan" })
+    documents.get(id)?.set(orderField("ungrouped"), 7)
+    documents.get(id)?.set(orderField("later"), "V")
+    expect(listDocuments(documents)[0]?.orderKeys).toBeUndefined()
+  })
+
+  it("keeps the keys through a delete and an undo on this machine", () => {
+    const documents = freshDocumentsMap()
+    const id = createDocumentEntry(documents, { title: "Plan" })
+    setDocumentOrderKeysEntry(documents, "ungrouped", new Map([[id, "V"]]))
+    const snapshot = snapshotDocumentEntry(documents, id)
+    deleteDocumentEntry(documents, id)
+    expect(snapshot).not.toBeNull()
+    const restored = restoreDocumentEntry(documents, snapshot as DocumentSummary)
+    expect(listDocuments(documents).find((summary) => summary.id === restored)?.orderKeys).toEqual({ ungrouped: "V" })
   })
 })

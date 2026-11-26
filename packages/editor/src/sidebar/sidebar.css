@@ -260,7 +260,9 @@
   box-shadow: inset 0 -8px 0 var(--x-accent-color, #1e6fd9);
 }
 
-.x-sidebar-section.is-group .x-sidebar-section-header[draggable="true"] {
+/* Unit 38B: the headers of the groups, Pinned, and Ungrouped move by
+   pointer events (`sidebar-drag.ts`), not by HTML drag. */
+.x-sidebar-section-header.is-movable {
   cursor: grab;
 }
 
@@ -614,6 +616,7 @@
 .x-sidebar.is-collapsed .x-sidebar-trash-button,
 .x-sidebar.is-collapsed .x-sidebar-settings-button,
 .x-sidebar.is-collapsed .x-sidebar-list,
+.x-sidebar.is-collapsed .x-sidebar-list-bar,
 .x-sidebar.is-collapsed .x-sidebar-new-group,
 .x-sidebar.is-collapsed .x-sidebar-offline {
   display: none;
@@ -673,4 +676,150 @@
 body.x-sidebar-resizing {
   cursor: col-resize;
   user-select: none;
+}
+
+/* Unit 38B (Q-A 31.7): the bar above the list with the sort button, as in
+   x-pdf. The status line says "Sort: Custom" after a drag switched the
+   sort. */
+.x-sidebar-list-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 1.6rem;
+  padding: 0.15rem 0.3rem 0.15rem 0.5rem;
+  border-bottom: 1px solid var(--x-border-color, #d0d0d0);
+  font-size: 0.75rem;
+}
+
+.x-sidebar-sort-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-width: 0;
+  height: 1.4rem;
+  padding: 0 0.4rem;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--x-chrome-muted-color, #666666);
+  font: inherit;
+  cursor: pointer;
+}
+
+.x-sidebar-sort-button:hover,
+.x-sidebar-sort-button[aria-expanded="true"] {
+  background: var(--x-chrome-hover-color, rgba(0, 0, 0, 0.06));
+}
+
+.x-sidebar-sort-icon {
+  flex: none;
+  width: 0.95rem;
+  height: 0.95rem;
+}
+
+.x-sidebar-sort-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.x-sidebar-sort-status {
+  margin-left: auto;
+  color: var(--x-accent-color, #1e6fd9);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.x-sidebar-sort-status:empty {
+  display: none;
+}
+
+/* Unit 38B (Q-A 31.5, 31.6): the icon of a section header. A group shows a
+   folder in the text color of its first tag, as in x-pdf. Pinned shows a
+   pin and Ungrouped a tray, so a virtual section looks different from a
+   folder on disk. Templates has an empty box of the same size, so the names
+   line up. */
+.x-sidebar-section-icon {
+  display: inline-flex;
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  color: var(--x-section-icon-color, currentColor);
+}
+
+.x-sidebar-section-icon svg {
+  width: 100%;
+  height: 100%;
+}
+
+/* Unit 38B (Q-A 31.5): the rows of a section start with the indent of x-pdf,
+   2.75rem with a thin guide line in its middle. WHY after the left padding:
+   the accent bar of 8 px of an open or pinned row stays on the left edge,
+   and the guide line sits under the middle of the icon of the header
+   (0.75rem padding, 0.7rem chevron, 0.3rem gap, half of the 1rem icon). */
+.x-sidebar-item-indent {
+  flex: none;
+  align-self: stretch;
+  width: 2.75rem;
+  margin: -0.3rem 0 -0.3rem calc(-0.75rem + 8px);
+  background: linear-gradient(var(--x-border-color, #d0d0d0), var(--x-border-color, #d0d0d0)) no-repeat calc(2.25rem - 8px) 0 / 1px 100%;
+}
+
+/* Unit 38B: the drag of a row by pointer events (`sidebar-drag.ts`). A line
+   of 4 px in the accent color shows where the row lands. WHY a pseudo
+   element and not a shadow: the open row and a pinned row use the shadow for
+   their bar. */
+.x-sidebar-item {
+  position: relative;
+}
+
+.x-sidebar-item.is-row-drop-before::before,
+.x-sidebar-item.is-row-drop-after::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 4px;
+  background: var(--x-accent-color, #1e6fd9);
+  pointer-events: none;
+}
+
+.x-sidebar-item.is-row-drop-before::before {
+  top: -2px;
+}
+
+.x-sidebar-item.is-row-drop-after::after {
+  bottom: -2px;
+}
+
+.x-sidebar-list.is-pointer-dragging,
+.x-sidebar-list.is-pointer-dragging * {
+  cursor: grabbing;
+}
+
+/* A hold of 0.5 s on a touch screen armed the drag. */
+.x-sidebar-item.is-drag-armed,
+.x-sidebar-section.is-drag-armed > .x-sidebar-section-header {
+  outline: 2px dashed var(--x-accent-color, #1e6fd9);
+  outline-offset: -2px;
+}
+
+.x-sidebar-drag-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 1000;
+  max-width: 16rem;
+  padding: 0.2rem 0.5rem;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 4px;
+  background: var(--x-surface-color, #ffffff);
+  color: var(--x-chrome-text-color, #1a1a1a);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+  font-size: 0.8rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
 }

@@ -5,6 +5,8 @@ import { UNTITLED } from "./derive-title"
 import type { ColorName } from "../markdown/color-logic"
 import { createFolderGroupEntry, createGroupEntry, deleteGroupEntry, GROUPS_MAP_NAME, listGroups, mergeGroupEntry, moveGroupEntry, planGroupMerges, renameGroupEntry, setGroupColorTagEntry, type GroupsMap, type GroupSummary } from "./document-groups"
 import { isColorTag, isDailyDate, isGroupId } from "./index-fields"
+import { isOrderKey } from "./order-key"
+import { moveSectionEntry, placeNewGroupEntry, readVirtualSections, SECTIONS_MAP_NAME, setVirtualColorTagEntry, type SectionsMap, type VirtualSectionKey, type VirtualSections } from "./section-order"
 
 export { isColorTag, isDailyDate, isGroupId }
 
@@ -55,6 +57,42 @@ export interface DocumentSummary {
   // lives in the synced index entry, so a tag reaches every machine and the
   // iPad. An older build reads named fields only, so it ignores this one.
   colorTag?: ColorName
+  // Unit 38B: the keys of the Custom sort, one for each section that the
+  // document had a place in (`order-key.ts`). The map key is the section key:
+  // "pinned", "templates", "ungrouped", or "group:<id>". Absent when the
+  // document has no key. An older build reads named fields only, so it ignores
+  // them, and its writes of other fields keep them.
+  orderKeys?: Readonly<Record<string, string>>
+}
+
+// Unit 38B: the field of an entry that holds the Custom key of one section.
+// WHY one flat field for each section and not one map: two machines that place
+// the document in two sections at the same time write two fields, and both
+// places stay.
+export const ORDER_FIELD_PREFIX = "order:"
+
+export function orderField(sectionKey: string): string {
+  return `${ORDER_FIELD_PREFIX}${sectionKey}`
+}
+
+// The section keys that can hold a Custom key. A field with another key reads
+// as absent.
+export function isOrderSectionKey(value: string): boolean {
+  if (value === "pinned" || value === "templates" || value === "ungrouped") return true
+  return value.startsWith("group:") && isGroupId(value.slice("group:".length))
+}
+
+function readOrderKeys(entry: DocumentEntry): { orderKeys?: Readonly<Record<string, string>> } {
+  const keys: Record<string, string> = {}
+  let found = false
+  entry.forEach((value, field) => {
+    if (!field.startsWith(ORDER_FIELD_PREFIX)) return
+    const section = field.slice(ORDER_FIELD_PREFIX.length)
+    if (!isOrderSectionKey(section) || !isOrderKey(value)) return
+    keys[section] = value
+    found = true
+  })
+  return found ? { orderKeys: keys } : {}
 }
 
 // Unit 27C: the most former ids that one entry keeps. WHY a limit: each
@@ -91,6 +129,7 @@ function readSummary(id: string, entry: DocumentEntry): DocumentSummary {
     ...(entry.get("template") === true ? { template: true } : {}),
     ...(isDailyDate(dailyDate) ? { dailyDate } : {}),
     ...(isColorTag(colorTag) ? { colorTag } : {}),
+    ...readOrderKeys(entry),
   }
 }
 
@@ -240,6 +279,24 @@ export function setDocumentGroupEntry(documents: DocumentsMap, id: string, group
   return true
 }
 
+// Unit 38B: writes the Custom keys of one section (`order-key.ts`
+// `placeKeys`), one field for each document. An id that is not in the index
+// and an invalid key change nothing. No `updatedAt` change: a move in the list
+// is not an edit. Returns the count of fields that changed. The caller runs
+// this inside one Yjs transaction.
+export function setDocumentOrderKeysEntry(documents: DocumentsMap, sectionKey: string, keys: ReadonlyMap<string, string>): number {
+  if (!isOrderSectionKey(sectionKey)) return 0
+  const field = orderField(sectionKey)
+  let changed = 0
+  keys.forEach((key, id) => {
+    const entry = documents.get(id)
+    if (!entry || !isOrderKey(key) || entry.get(field) === key) return
+    entry.set(field, key)
+    changed++
+  })
+  return changed
+}
+
 // Unit 27D: the daily note of `date` ("YYYY-MM-DD"). When two machines made
 // a note for the same day while they were apart, the index holds two
 // entries with the same date after the sync. The rule: the oldest entry
@@ -299,6 +356,11 @@ export function restoreDocumentEntry(
   if (isDailyDate(snapshot.dailyDate)) entry.set("dailyDate", snapshot.dailyDate)
   // Unit 34B: the color tag stays.
   if (isColorTag(snapshot.colorTag)) entry.set("colorTag", snapshot.colorTag)
+  // Unit 38B: the Custom places stay, so the undo of a delete puts the row back
+  // where it was.
+  for (const [section, key] of Object.entries(snapshot.orderKeys ?? {})) {
+    if (isOrderSectionKey(section) && isOrderKey(key)) entry.set(orderField(section), key)
+  }
   documents.set(id, entry)
   return id
 }
@@ -405,10 +467,15 @@ export interface DocumentIndexClient {
   readonly documents: DocumentsMap
   // Unit 27D, W2: the custom groups (`document-groups.ts`).
   readonly groups: GroupsMap
+  // Unit 38B: the color tag and the place of Pinned and Ungrouped
+  // (`section-order.ts`).
+  readonly sections: SectionsMap
   whenReady(): Promise<void>
   list(): DocumentSummary[]
   listGroups(): GroupSummary[]
-  // Calls `listener` after each change of the documents or of the groups.
+  virtualSections(): VirtualSections
+  // Calls `listener` after each change of the documents, the groups, or the
+  // sections.
   subscribe(listener: () => void): () => void
   // Calls `listener` with the ids of documents that left the index, after
   // a local delete or a delete synced from another machine.
@@ -431,6 +498,12 @@ export interface DocumentIndexClient {
   renameGroup(id: string, name: string): boolean
   deleteGroup(id: string): boolean
   moveGroup(id: string, toIndex: number): boolean
+  // Unit 38B: moves one section (a group, "pinned", or "ungrouped") to a place
+  // among the movable sections that the sidebar shows (`moveSectionEntry`).
+  moveSection(visibleKeys: readonly string[], key: string, toIndex: number): boolean
+  setSectionColorTag(key: VirtualSectionKey, color: ColorName | null): boolean
+  // Unit 38B: the Custom keys of one section (`setDocumentOrderKeysEntry`).
+  placeDocuments(sectionKey: string, keys: ReadonlyMap<string, string>): number
   findDailyNote(date: string): string | null
   deleteDocument(id: string): void
   snapshotDocument(id: string): DocumentSummary | null
@@ -475,6 +548,7 @@ export function createDocumentIndexClient(): DocumentIndexClient {
   const syncClient = createSyncClient({ room: INDEX_ROOM_NAME, unloadJournal: true })
   const documents: DocumentsMap = syncClient.doc.getMap(DOCUMENTS_MAP_NAME)
   const groups: GroupsMap = syncClient.doc.getMap(GROUPS_MAP_NAME)
+  const sections: SectionsMap = syncClient.doc.getMap(SECTIONS_MAP_NAME)
   const scheduler = createBodyChangeScheduler(documents)
   watchGroupMerges(syncClient.doc, groups, documents)
 
@@ -482,6 +556,7 @@ export function createDocumentIndexClient(): DocumentIndexClient {
     syncClient,
     documents,
     groups,
+    sections,
 
     whenReady(): Promise<void> {
       return syncClient.whenIndexedDbSynced
@@ -495,6 +570,10 @@ export function createDocumentIndexClient(): DocumentIndexClient {
       return listGroups(groups)
     },
 
+    virtualSections(): VirtualSections {
+      return readVirtualSections(sections)
+    },
+
     // `observeDeep` catches both a change to the `documents` map itself
     // (an entry added or removed) and a change inside one nested entry
     // (a rename, a derived-title update, a timestamp bump), which is
@@ -506,9 +585,11 @@ export function createDocumentIndexClient(): DocumentIndexClient {
       const handler = (): void => listener()
       documents.observeDeep(handler)
       groups.observeDeep(handler)
+      sections.observe(handler)
       return () => {
         documents.unobserveDeep(handler)
         groups.unobserveDeep(handler)
+        sections.unobserve(handler)
       }
     },
 
@@ -558,12 +639,27 @@ export function createDocumentIndexClient(): DocumentIndexClient {
       return setGroupColorTagEntry(groups, id, color)
     },
 
+    // Unit 38B: a new group shows above a moved Ungrouped section that follows
+    // the last group (`placeNewGroupEntry`).
     createGroup(name) {
-      return createGroupEntry(groups, name)
+      let id: string | null = null
+      syncClient.doc.transact(() => {
+        id = createGroupEntry(groups, name)
+        if (id !== null) placeNewGroupEntry(groups, sections, id)
+      })
+      return id
     },
 
+    // WHY the check of the ids before: a folder that joins a group that exists
+    // must not move that group (34G).
     createFolderGroup(name) {
-      return createFolderGroupEntry(groups, name)
+      let id: string | null = null
+      syncClient.doc.transact(() => {
+        const before = new Set(groups.keys())
+        id = createFolderGroupEntry(groups, name)
+        if (id !== null && !before.has(id)) placeNewGroupEntry(groups, sections, id)
+      })
+      return id
     },
 
     renameGroup(id, name) {
@@ -584,6 +680,26 @@ export function createDocumentIndexClient(): DocumentIndexClient {
         moved = moveGroupEntry(groups, id, toIndex)
       })
       return moved
+    },
+
+    moveSection(visibleKeys, key, toIndex) {
+      let moved = false
+      syncClient.doc.transact(() => {
+        moved = moveSectionEntry(groups, sections, visibleKeys, key, toIndex)
+      })
+      return moved
+    },
+
+    setSectionColorTag(key, color) {
+      return setVirtualColorTagEntry(sections, key, color)
+    },
+
+    placeDocuments(sectionKey, keys) {
+      let changed = 0
+      syncClient.doc.transact(() => {
+        changed = setDocumentOrderKeysEntry(documents, sectionKey, keys)
+      })
+      return changed
     },
 
     findDailyNote(date) {

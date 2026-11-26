@@ -17,6 +17,18 @@ The version stays 1.2.2 until the user asks for a release.
 - Tests: no new dependency. New unit tests: `toolbar-layout.test.ts` (20), `toolbar-prefs.test.ts` (13), `floating-prefs.test.ts` (16), and `toolbar-drag-logic.test.ts` (7). New script `verify-toolbar-browser.mjs` with 28 rows in Chromium (also with touch) and in WebKit with the iPad profile. Ten other scripts changed their selectors, because the heading list, the theme list, and the note are gone. `verify-versions-browser` now expects 15 themes.
 - Known limits: the view switch stays on the main toolbar and has no floating copy. The floating bar covers the middle of the page at its first place (like x-pdf), so drag it away. The comment at `sidebar.css:376` still names 3 low-contrast themes, and Master is a 4th.
 
+### Sidebar: icons, indent, virtual sections, sort, and drag
+
+- New (unit 38B, user choice "Keep both", Q-A 31.5): a group header shows a folder icon in the color of its first tag. The rows of a section are indented by 2.75rem with a thin guide line, as in x-pdf. The 8 px bar of a pinned or open row stays.
+- New (user choice "Virtual sections", Q-A 31.6): **Pinned** (pin icon) and **Ungrouped** (tray icon) fold, take a color tag, and move among the groups with a drag, ↑ and ↓, and the menu (**Move up**, **Move down**, **Color tag**). They have no rename and no delete. **Templates** stays as it is, with the indent.
+- New (user choice "Like x-pdf", Q-A 31.7): a **Sort** button above the list with **Name**, **Date changed**, **Date created**, **Custom**, and **Reverse order**. The choice belongs to each machine. **Date changed** stays the default. **Reverse order** is off in **Custom**.
+- New: a drag of a row between two rows puts it there, with a line of 4 px, and switches the sort to **Custom** with the message "Sort: Custom". The **Custom** order syncs to every machine and the iPad, one order for each section.
+- Change: the drag of rows and headers uses pointer events. A mouse starts it after 6 px, and a finger after a hold of half a second, so the drag works on the iPad. A quick swipe still scrolls the list.
+- Safety: a sort, a **Custom** order, and a change of **Pinned** or **Ungrouped** never move, rename, write, or trash a file of the sync folder. **Ungrouped** files stay at the top of the folder. Only a move into another group moves a file, as before.
+- Safety: the tag and the place of **Pinned** and **Ungrouped** live in a new map `sections` of the synced index, which older builds do not read. An older build keeps the map and the **Custom** order when it edits the list.
+- Tests: no new dependency. New unit tests: `order-key.test.ts` (11), `section-order.test.ts` (15), `list-sort.test.ts` (12), `sidebar-drop.test.ts` (10), 7 in `sidebar-sections.test.ts`, and 4 in `document-index.test.ts`. `verify-groups-browser` has 5 new rows and 2 changed rows (32 rows). `verify-folder-desktop` has 1 new row (52 rows).
+- Known limits: the list does not scroll by itself during a drag. An older build shows **Pinned** on top and **Ungrouped** last. A restore from the Trash puts a document after the placed rows of **Custom**.
+
 ### Pictures of closed documents
 
 - New (unit 35E, user choice "Send all (Unit 35E)", Q-A 28.4, 29.2): the desktop app reads the picture paths of every `.md` file of the sync folder, open or closed, and sends those pictures to the hub. Another Mac writes them to the same paths, and the iPad and a browser tab load them from the hub. Before, only the pictures of an open document went to the hub. A post that you edit in Finder, in x-pdf, or on the iPad now gets its pictures to the iPad with no open on the Mac.
