@@ -226,10 +226,11 @@
   margin-bottom: 0;
 }
 
-/* The line between two columns (Q-A 25.2 note). */
+/* The line between two columns (Q-A 25.2 note). Unit 37D (Q-A 26.4): the
+   muted text colour, as the line of the editor. */
 .x-web-page .x-web-column + .x-web-column {
   padding-left: 1.5em;
-  border-left: 1px solid var(--x-border-color, #d0d0d0);
+  border-left: 1px solid var(--x-chrome-muted-color, #666666);
 }
 
 /* Narrow: the columns stack, one under the other. The page is the container,
@@ -243,7 +244,7 @@
   .x-web-page .x-web-column + .x-web-column {
     padding-top: 1em;
     padding-left: 0;
-    border-top: 1px solid var(--x-border-color, #d0d0d0);
+    border-top: 1px solid var(--x-chrome-muted-color, #666666);
     border-left: 0;
   }
 }

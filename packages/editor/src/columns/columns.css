@@ -33,7 +33,12 @@
    print keeps it with no "background graphics" setting. The grip below is a
    later positioned child, so it draws over the line and stays the handle.
    The line takes no pointer event. The narrow rule further down hides the
-   whole gap, line included. */
+   whole gap, line included.
+   Unit 37D (Q-A 26.4, "Make it darker"): the colour is the muted text colour
+   of the theme. WHY not the border colour: it was light grey (rgb 208, 208,
+   208) in the default theme, and the user could barely see the line. Each
+   theme sets its muted text colour at 4.5:1 or better on its page, so the
+   line shows in all 14 themes (`tests/column-line-style.test.ts`). */
 #editor-root .ProseMirror .x-column-gap::before {
   content: "";
   position: absolute;
@@ -41,15 +46,17 @@
   bottom: 0;
   left: 50%;
   width: 0;
-  border-left: 1px solid var(--x-border-color, #d0d0d0);
+  border-left: 1px solid var(--x-chrome-muted-color, #666666);
   pointer-events: none;
   transition: border-left-color 0.12s;
 }
 
-/* Stronger when the pointer is on the gap or a drag runs. */
+/* Stronger when the pointer is on the gap or a drag runs: 40 percent muted
+   colour and 60 percent text colour. A theme whose muted colour is the text
+   colour (Nord) has no stronger step to show. */
 #editor-root .ProseMirror .x-column-gap:hover::before,
 #editor-root .ProseMirror .x-column-gap.x-column-gap-active::before {
-  border-left-color: color-mix(in srgb, var(--x-border-color, #d0d0d0) 55%, var(--x-text-color, #1a1a1a));
+  border-left-color: color-mix(in srgb, var(--x-chrome-muted-color, #666666) 40%, var(--x-text-color, #1a1a1a));
 }
 
 #editor-root .ProseMirror .x-column-gap-grip {
@@ -120,9 +127,11 @@
     display: none !important;
   }
 
-  /* Unit 37C: a light line between the columns on paper, whatever the theme. */
+  /* Unit 37C: a line between the columns on paper, whatever the theme.
+     Unit 37D: mid-grey (it was light grey, #cccccc), so it also shows on
+     paper. */
   #editor-root .ProseMirror .x-column-gap::before {
-    border-left-color: #cccccc !important;
+    border-left-color: #888888 !important;
   }
 
   #editor-root .ProseMirror.x-columns-narrow .x-column + .x-column {

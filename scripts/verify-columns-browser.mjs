@@ -252,8 +252,10 @@ function structureOf(page) {
 }
 
 // Unit 37C: the facts of the separation line of the first gap. The line is
-// the ::before of the gap. `themeBorder` is the colour of --x-border-color
-// as the page resolves it now.
+// the ::before of the gap. Unit 37D (Q-A 26.4): `themeMuted` is the colour of
+// --x-chrome-muted-color (the muted text colour) as the page resolves it now,
+// and `themeBorder` is --x-border-color, the colour of unit 37C. The line must
+// equal the first and differ from the second.
 function separatorLine(page) {
   return page.evaluate(() => {
     const gap = document.querySelector("#editor-root .ProseMirror .x-column-gap")
@@ -261,11 +263,16 @@ function separatorLine(page) {
     const line = getComputedStyle(gap, "::before")
     const grip = gap.querySelector(".x-column-gap-grip")
     const box = gap.getBoundingClientRect()
-    const reference = document.createElement("div")
-    reference.style.cssText = "border-left: 1px solid var(--x-border-color); position: absolute; visibility: hidden"
-    document.querySelector("#editor-root").append(reference)
-    const themeBorder = getComputedStyle(reference).borderLeftColor
-    reference.remove()
+    const colourOf = (property) => {
+      const reference = document.createElement("div")
+      reference.style.cssText = `border-left: 1px solid var(${property}); position: absolute; visibility: hidden`
+      document.querySelector("#editor-root").append(reference)
+      const colour = getComputedStyle(reference).borderLeftColor
+      reference.remove()
+      return colour
+    }
+    const themeBorder = colourOf("--x-border-color")
+    const themeMuted = colourOf("--x-chrome-muted-color")
     return {
       gapDisplay: getComputedStyle(gap).display,
       content: line.content,
@@ -273,6 +280,7 @@ function separatorLine(page) {
       style: line.borderLeftStyle,
       color: line.borderLeftColor,
       themeBorder,
+      themeMuted,
       gapWidth: Math.round(box.width),
       gapHeight: Math.round(box.height),
       lineHeight: Math.round(Number.parseFloat(line.height) || 0),
@@ -406,8 +414,8 @@ async function main() {
     const lineRest = await separatorLine(page)
     await shot(page, "columns-line-light")
     add(
-      "A thin line shows in the middle of the gap between two columns: 1 px, solid, in the border colour of the theme, over the whole height of the row, with no pointer event, and the gap handle (the grip and the resize cursor) stays",
-      lineRest !== null && lineRest.content !== "none" && lineRest.width === "1px" && lineRest.style === "solid" && lineRest.color === lineRest.themeBorder && lineRest.color !== "rgba(0, 0, 0, 0)" && lineRest.gapWidth === 16 && lineRest.gapHeight > 20 && lineRest.pointerEvents === "none" && lineRest.cursor === "col-resize" && lineRest.grip !== null && lineRest.grip.position === "absolute" && lineRest.grip.width === 2,
+      "A thin line shows in the middle of the gap between two columns: 1 px, solid, in the muted text colour of the theme (rgb 102, 102, 102 in the default theme, darker than the border colour of unit 37C), over the whole height of the row, with no pointer event, and the gap handle (the grip and the resize cursor) stays",
+      lineRest !== null && lineRest.content !== "none" && lineRest.width === "1px" && lineRest.style === "solid" && lineRest.color === lineRest.themeMuted && lineRest.color === "rgb(102, 102, 102)" && lineRest.color !== lineRest.themeBorder && lineRest.color !== "rgba(0, 0, 0, 0)" && lineRest.gapWidth === 16 && lineRest.gapHeight > 20 && lineRest.pointerEvents === "none" && lineRest.cursor === "col-resize" && lineRest.grip !== null && lineRest.grip.position === "absolute" && lineRest.grip.width === 2,
       JSON.stringify(lineRest),
     )
     const lineGapBox = await page.locator(".x-columns .x-column-gap").first().boundingBox()
@@ -417,8 +425,8 @@ async function main() {
     await page.mouse.move(5, 5)
     await sleep(350)
     add(
-      "The line gets stronger when the pointer is on the gap (its colour moves toward the text colour), and goes back to the border colour when the pointer leaves",
-      lineHover !== null && lineHover.color !== lineRest?.color && lineHover.themeBorder === lineRest?.themeBorder && (await separatorLine(page))?.color === lineRest?.color,
+      "The line gets stronger when the pointer is on the gap (its colour moves toward the text colour), and goes back to the muted text colour when the pointer leaves",
+      lineHover !== null && lineHover.color !== lineRest?.color && lineHover.themeMuted === lineRest?.themeMuted && (await separatorLine(page))?.color === lineRest?.color,
       JSON.stringify({ rest: lineRest?.color, hover: lineHover?.color }),
     )
     const lineThemes = []
@@ -426,12 +434,14 @@ async function main() {
       await page.locator('.x-toolbar-select[aria-label="Document theme"]').selectOption(theme)
       await sleep(150)
       const facts = await separatorLine(page)
-      lineThemes.push({ theme, width: facts?.width, style: facts?.style, color: facts?.color, themeBorder: facts?.themeBorder })
+      lineThemes.push({ theme, width: facts?.width, style: facts?.style, color: facts?.color, themeMuted: facts?.themeMuted })
+      // Unit 37D: the screenshot of the line in a dark theme (the light one is `columns-line-light`).
+      if (theme === "high-contrast-dark") await shot(page, "columns-line-dark")
     }
     await page.locator('.x-toolbar-select[aria-label="Document theme"]').selectOption("default")
     add(
-      "In all 14 themes the line is 1 px, solid, in the border colour of the theme, and not transparent",
-      lineThemes.length === 14 && lineThemes.every((entry) => entry.width === "1px" && entry.style === "solid" && entry.color === entry.themeBorder && entry.color !== "rgba(0, 0, 0, 0)"),
+      "In all 14 themes the line is 1 px, solid, in the muted text colour of the theme, and not transparent",
+      lineThemes.length === 14 && lineThemes.every((entry) => entry.width === "1px" && entry.style === "solid" && entry.color === entry.themeMuted && entry.color !== "rgba(0, 0, 0, 0)"),
       JSON.stringify(lineThemes.map((entry) => `${entry.theme} ${entry.color}`)),
     )
 
@@ -676,8 +686,8 @@ async function main() {
     const linePrint = await separatorLine(page)
     await page.emulateMedia({ media: "screen" })
     add(
-      "The print media shows a light line (1 px, solid, rgb 204, 204, 204) between the columns, also when the screen is narrow, and no grip",
-      linePrint !== null && linePrint.gapDisplay === "block" && linePrint.width === "1px" && linePrint.style === "solid" && linePrint.color === "rgb(204, 204, 204)" && linePrint.gapHeight > 20 && linePrint.grip?.width === 0,
+      "The print media shows a mid-grey line (1 px, solid, rgb 136, 136, 136) between the columns, also when the screen is narrow, and no grip",
+      linePrint !== null && linePrint.gapDisplay === "block" && linePrint.width === "1px" && linePrint.style === "solid" && linePrint.color === "rgb(136, 136, 136)" && linePrint.gapHeight > 20 && linePrint.grip?.width === 0,
       JSON.stringify(linePrint),
     )
     add(
