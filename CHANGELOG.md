@@ -6,6 +6,13 @@ Units 33A, 34A, 34B, 34E, 34C-1, 34C-2, 34F, 35A, 35B, 34D, 35C, 34G, 34H, 35D, 
 Unit 34E also follows Q-A 9.9 and 10.4 to 10.7. Unit 34C-1 follows Q-A 4.3, 6.3, 9.2, 9.4, 9.5, and 11.5. Unit 34C-2 follows Q-A 9.3, 9.4, 9.6, 12.5, and 12.6. Unit 35A follows Q-A 4.1, 11.7, 14.2, 14.4 to 14.6, 16.4, and 16.5. Unit 35B follows Q-A 4.1, 14.7, 17.2, and 17.5. Unit 34D follows Q-A 4.7, 9.7, 18.2, and 18.5. Unit 35C follows Q-A 18.6, 19.1, 19.5, and 19.6. Unit 34G follows Q-A 20.2. Unit 34H follows Q-A 21.1 and 22.3. Unit 35D follows Q-A 21.2 and 22.2. Unit 35E follows Q-A 28.4 and 29.2. Unit 36B follows Q-A 24.6. Unit 37A follows Q-A 24.2 and 25.3. Unit 37D follows Q-A 26.3, 26.4, 28.1, and 28.3. Unit 38C follows Q-A 31.1, 32.2, and 32.3.
 The version stays 1.2.2 until the user asks for a release.
 
+### Repair escaped math (unit 38E)
+
+- New (unit 38E, user choice "Repair command", Q-A 34.2, user note "The latex is not rendering in rich md view and html view (they should)", Q-A 33.5): the palette (`Mod+P`) has **Repair escaped math**. An older build saved a formula as escaped text, for example `\$X\$`, and such a document shows the dollar signs and the LaTeX text. The command counts those runs in all documents, open and closed. A dialog says `Found N math runs in M documents.` and lists the documents. A click on **Repair** writes them as real math. **Cancel** changes nothing. A count of zero says `No escaped math found.`
+- New: each `$ ... $` run becomes a formula in the line, with only the backslashes of the older build removed. A `$$ ... $$` alone on its line becomes a math block. Every other line stays as it is. A dollar amount such as `costs $5 and $10`, a code span, a code block, and a link text stay as they are.
+- New: the repair is one Yjs change for each document. The other Macs and the iPad get it, and the sync folder file holds `$X$` and `$$` lines. The hub saves the old text as a version first. A document with no hub answer, and a deleted document, stay as they are.
+- Limit: a `\$x\$` that you wrote on purpose becomes a formula too. A pair across two pieces of text (a `$`, an italic word, a `$`) is not repaired.
+
 ### Split view: 1 to 4 panes, each with its own document and view mode
 
 - New (unit 38C, user note "Add option to split view (1x2 or 2x2)", Q-A 31.1, user choices "Both" and "Keep all four", Q-A 32.2 and 32.3): the layout button next to the view switch has four layouts. They are **Single**, **Two panes side by side (1x2)**, **Two panes top and bottom (2x1)**, and **Four panes (2x2)**. The palette has a command for each layout, **View: Next split layout**, and **View: Go to the next pane**. The key is Mod+Shift+S.
