@@ -1,0 +1,130 @@
+/* Unit 38E: the dialog of "Repair escaped math" (`math-repair-dialog.ts`).
+   The same chrome colours and backdrop as the confirm dialog, so it matches
+   each of the 15 themes. */
+.x-math-repair-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 14vh;
+  background: rgba(0, 0, 0, 0.3);
+}
+
+.x-math-repair-backdrop[hidden] {
+  display: none;
+}
+
+.x-math-repair {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  width: min(30rem, calc(100vw - 2rem));
+  max-height: 70vh;
+  padding: 0.85rem 0.9rem 0.75rem;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 8px;
+  background: var(--x-surface-color, #ffffff);
+  color: var(--x-chrome-text-color, #1a1a1a);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.25);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  font-size: 0.85rem;
+}
+
+.x-math-repair-title {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.x-math-repair-message {
+  margin: 0;
+}
+
+.x-math-repair-help {
+  margin: 0;
+  color: var(--x-chrome-muted-color, #5a5a5a);
+}
+
+.x-math-repair-help[hidden],
+.x-math-repair-list[hidden],
+.x-math-repair-confirm[hidden],
+.x-math-repair-cancel[hidden] {
+  display: none;
+}
+
+/* The list of the documents scrolls, so many documents never push the buttons
+   out of the window. */
+.x-math-repair-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 4px;
+}
+
+.x-math-repair-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.3rem 0.55rem;
+}
+
+.x-math-repair-item + .x-math-repair-item {
+  border-top: 1px solid var(--x-border-color, #d0d0d0);
+}
+
+.x-math-repair-item-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.x-math-repair-item-count {
+  flex: none;
+  color: var(--x-chrome-muted-color, #5a5a5a);
+}
+
+.x-math-repair-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
+}
+
+.x-math-repair-cancel,
+.x-math-repair-confirm {
+  min-height: 2rem;
+  padding: 0 0.85rem;
+  border: 1px solid var(--x-border-color, #d0d0d0);
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+}
+
+/* The accent border marks the action. The action is safe: the version history
+   keeps the old text. */
+.x-math-repair-confirm {
+  border-color: var(--x-accent-color, #1e6fd9);
+}
+
+.x-math-repair-cancel:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.x-math-repair-cancel:hover:not(:disabled),
+.x-math-repair-confirm:hover {
+  background: var(--x-chrome-hover-color, rgba(0, 0, 0, 0.06));
+}
+
+.x-math-repair-cancel:focus-visible,
+.x-math-repair-confirm:focus-visible {
+  outline: 2px solid var(--x-accent-color, #1e6fd9);
+  outline-offset: 2px;
+}

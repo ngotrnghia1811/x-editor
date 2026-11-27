@@ -109,6 +109,18 @@ Press `Mod+Z` to undo and `Mod+Y` to redo.
 - Source mode shows the `$` and `$$` lines as text.
 - The iPad shows formulas with no network after its first load.
 
+### Repair a formula that shows as text
+
+An older build of x-editor saved a formula as escaped text, for example `\$X\$`. Such a document shows the dollar signs and the LaTeX text.
+
+1. Press `Mod+P` and run **Repair escaped math**. A dialog says, for example, `Found 8 math runs in 2 documents.` and lists the documents.
+2. Click **Repair**. The dialog says how many runs it repaired. Click **Close**.
+3. Open a repaired document. The formulas show drawn. Click **Export Markdown**. The file holds `$X$` and `$$` lines, with no backslash before a dollar sign.
+
+- Click **Cancel** to change nothing. If the dialog says `No escaped math found.`, no document needs the repair.
+- Every other line stays as it is. A dollar amount such as `costs $5 and $10` stays text.
+- The hub saves the old text as a version first. Restore it from the version history if you want it back.
+
 ## 4. Add links and images
 
 To add a link:

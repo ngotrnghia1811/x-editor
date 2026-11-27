@@ -800,6 +800,19 @@ A fenced code block with the language `latex` stays a code block with a
 preview, and its file keeps the fence. Only the exact language `LaTeX`, with
 those capitals, is a math block and is saved as `$$` lines.
 
+### Repair escaped math
+
+An older build of x-editor (before 2026-11-25) had no math. It saved a formula as
+escaped text, for example `\$X\$` or `\$\$ X \= (d, c) \$\$` on one line. Such a
+file shows the dollar signs and the LaTeX text, not a drawn formula.
+
+- Press `Mod+P` and run **Repair escaped math**. The dialog counts the runs in all your documents, open and closed. It says, for example, `Found 8 math runs in 2 documents.` and lists each document.
+- Click **Repair** to write them as real math. Click **Cancel** to change nothing. A count of zero says `No escaped math found.`
+- Each `$ ... $` run becomes a formula in the line. A `$$ ... $$` alone on its line becomes a math block. The backslashes of the older build are gone. The backslashes of the LaTeX stay, for example `\ldots`.
+- Every other line stays as it is. A dollar amount such as `costs $5 and $10`, a code span, a code block, and a link text stay as they are.
+- The hub saves the old text as a version first. You can restore it from the version history. The other Macs and the iPad get the repaired text, and the sync folder file holds `$X$` and `$$` lines.
+- Limit: if you wrote `\$x\$` on purpose to show a dollar text, the command makes a formula of it. The command needs the hub to answer. A document that the hub does not answer for stays as it is, and the dialog counts it as skipped.
+
 A tool with no math support shows the dollar signs and the LaTeX text as plain
 text.
 

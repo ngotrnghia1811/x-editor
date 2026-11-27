@@ -10,6 +10,7 @@ import { parseImportedMarkdown } from "../file-transfer/import-content"
 import { readExportMarkdownOfDoc } from "../file-transfer/file-transfer-controls"
 import { withoutDocumentLinks } from "../links/link-logic"
 import { extractFrontmatter, type FrontmatterExtras } from "../markdown/frontmatter"
+import { repairEscapedMath } from "../markdown/math-repair"
 import { PROSEMIRROR_FRAGMENT_NAME } from "../search/plain-text"
 import { isThemeName } from "../themes"
 import { applyBlockEdits, blockEditsUnlessSame } from "../view-mode/block-apply"
@@ -35,8 +36,17 @@ export interface FolderConverter {
   // The Yjs state of a new document from the text of a file, as an import
   // of that file makes it.
   newDocumentState(markdown: string): Uint8Array
+  // Unit 38E: the number of escaped math runs of a document, with no change
+  // (`markdown/math-repair.ts`).
+  countMath(doc: Y.Doc): number
+  // Unit 38E: writes each escaped math run of a document as math, in one
+  // transaction, and gives the number of runs. 0 changes nothing.
+  repairMath(doc: Y.Doc): number
   destroy(): Promise<void>
 }
+
+// The origin of the repair of escaped math in a `Y.Doc`.
+export const MATH_REPAIR_ORIGIN = Symbol("x-editor math repair")
 
 function sameExtras(a: FrontmatterExtras, b: FrontmatterExtras): boolean {
   return JSON.stringify(a) === JSON.stringify(b)
@@ -107,6 +117,22 @@ export async function createFolderConverter(): Promise<FolderConverter> {
       } finally {
         doc.destroy()
       }
+    },
+
+    countMath(doc) {
+      return repairEscapedMath(currentNode(doc)).count
+    },
+
+    repairMath(doc) {
+      const repair = repairEscapedMath(currentNode(doc))
+      if (repair.count === 0) return 0
+      doc.transact(() => {
+        // WHY a diff of the fragment and no new fragment: the diff keeps each
+        // block that did not change, so an edit of another machine in those
+        // blocks at the same time stays, and a block keeps its Yjs identity.
+        updateYFragment(doc, doc.getXmlFragment(PROSEMIRROR_FRAGMENT_NAME), repair.doc, { mapping: new Map(), isOMark: new Map() })
+      }, MATH_REPAIR_ORIGIN)
+      return repair.count
     },
 
     async destroy() {

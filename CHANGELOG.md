@@ -10,6 +10,13 @@ The version stays 1.2.2 until the user asks for a release.
 
 - Test (unit 38D, user choice "Fix them", Q-A 33.3): five check rows that failed once now wait for the state that they need. They are **Colored text**, **Spelling first suggestion**, the step `reopenRoom`, the WebKit tap on **Background color: Green**, and the heading menu. Only scripts changed. `verify-desktop.mjs` has the new flags `--only=` and `--skip-build`. The cause of each row is in `docs/development.md`, "Flaky rows (unit 38D)".
 
+### Repair escaped math (unit 38E)
+
+- New (unit 38E, user choice "Repair command", Q-A 34.2, user note "The latex is not rendering in rich md view and html view (they should)", Q-A 33.5): the palette (`Mod+P`) has **Repair escaped math**. An older build saved a formula as escaped text, for example `\$X\$`, and such a document shows the dollar signs and the LaTeX text. The command counts those runs in all documents, open and closed. A dialog says `Found N math runs in M documents.` and lists the documents. A click on **Repair** writes them as real math. **Cancel** changes nothing. A count of zero says `No escaped math found.`
+- New: each `$ ... $` run becomes a formula in the line, with only the backslashes of the older build removed. A `$$ ... $$` alone on its line becomes a math block. Every other line stays as it is. A dollar amount such as `costs $5 and $10`, a code span, a code block, and a link text stay as they are.
+- New: the repair is one Yjs change for each document. The other Macs and the iPad get it, and the sync folder file holds `$X$` and `$$` lines. The hub saves the old text as a version first. A document with no hub answer, and a deleted document, stay as they are.
+- Limit: a `\$x\$` that you wrote on purpose becomes a formula too. A pair across two pieces of text (a `$`, an italic word, a `$`) is not repaired.
+
 ### Split view: 1 to 4 panes, each with its own document and view mode
 
 - New (unit 38C, user note "Add option to split view (1x2 or 2x2)", Q-A 31.1, user choices "Both" and "Keep all four", Q-A 32.2 and 32.3): the layout button next to the view switch has four layouts. They are **Single**, **Two panes side by side (1x2)**, **Two panes top and bottom (2x1)**, and **Four panes (2x2)**. The palette has a command for each layout, **View: Next split layout**, and **View: Go to the next pane**. The key is Mod+Shift+S.

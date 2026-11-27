@@ -64,6 +64,7 @@ export const FEATURES: readonly FeatureEntry[] = [
   // Crepe's own. The palette reaches the same two results.
   { feature: "Math in a line: type $x^2$, or Insert inline math in the palette", reach: { command: "math:inline" } },
   { feature: "Math block: the slash item Math, or Insert a math block in the palette", reach: { command: "math:block" } },
+  { feature: "Math repair: Repair escaped math in the palette counts the escaped math of all documents, then repairs it", reach: { command: "app:repair-math" } },
   { feature: "Toolbar: Image", reach: { command: "toolbar:image" } },
   { feature: "Toolbar: Table", reach: { command: "toolbar:table" } },
   // Unit 38A (Q-A 31.2): the theme list and the theme button are not on the
