@@ -37,7 +37,7 @@ Version 1.2.2. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
   - A document list with a row menu: pin, template, rename, move to a group, color tag, choose icon, open in split view, Show in Finder (in the desktop app), and delete. Open it with a right click, with the **...** button of the row, or with a long press on the iPad.
   - An icon for every file: a page icon that takes the color tag, or an emoji that you choose in the row menu. The emoji syncs to every machine and the iPad. A closed sidebar becomes a rail of 44 px with one icon for each file.
   - The version of the app (for example `v1.2.2`) shows right of the word **Synced** in the status row. The iPad web app shows the version of the build that it runs.
-  - A format guide: the palette command **Open the format guide** makes a document that shows the Markdown text of every format next to its result. Other agents read the same file, `docs/x-editor-format-guide.md`, to write x-editor files.
+  - A format guide: the document **x-editor format guide** is in your list after the first sync, with no command. It has one line for each task, for example `To change the text color: <span style="color: yellow">yellow text</span>`. Source mode shows the markup and Editor mode shows the result. It is also the file `x-editor format guide.md` in the sync folder. Other agents read the same text in `docs/x-editor-format-guide.md` to write x-editor files. The palette command **Open the format guide** opens it.
   - A sync folder in the desktop app: each machine writes every document as a `.md` file into `~/Documents/x-editor`, with one subfolder for each custom group. Changes in Finder or in another app come back into x-editor: new files and folders, renames, moves, deletes, and edits.
   - A color tag for each document and each custom group, from the 9 colors of the text. The tag tints the row. A group tag tints the header and all its rows. The tags sync to every machine and the iPad.
   - Custom groups in the document list, like folders: create, rename, reorder with a drag of the group header, collapse, and delete a group after a confirmation. A group delete sends its documents to the Trash. Move a document with a drag, with **Move to group** in the row menu, or with `Mod+P`. The groups sync to every machine and the iPad.
@@ -378,7 +378,7 @@ machine and the iPad.
 - In the text of a template, `{{date}}` becomes the date (`2026-10-05`), `{{time}}` the time (`14:05`, 24 hours), and `{{title}}` the title of the new document. The values use the date and the time of this machine.
 - `Mod+Shift+D`, or **Open today's note** in `Mod+P`, opens the note of today. The first call of the day makes it. Each later call, on any machine, opens the same note, also after a rename.
 - A template with the title `Daily` gives the start text of a new daily note. With no such template, a daily note starts empty, with its title above the text.
-- The palette also has **New group**, **Move to group...**, **Move to group: <name>**, **Move out of group**, **Rename group: <name>**, **Delete group: <name>**, **Move group up: <name>**, **Move group down: <name>**, **Collapse all groups**, **Expand all groups**, and **Mark as template** or **Unmark as template**. For the open document it has **Choose an icon for this document**, **Remove the icon of this document**, and **Open this document in split view**. **Open the format guide** makes or opens the guide document.
+- The palette also has **New group**, **Move to group...**, **Move to group: <name>**, **Move out of group**, **Rename group: <name>**, **Delete group: <name>**, **Move group up: <name>**, **Move group down: <name>**, **Collapse all groups**, **Expand all groups**, and **Mark as template** or **Unmark as template**. For the open document it has **Choose an icon for this document**, **Remove the icon of this document**, and **Open this document in split view**. **Open the format guide** opens the guide document, or makes it again after you delete it.
 
 ## Tags
 
@@ -1064,7 +1064,7 @@ heading, `- ` for a list, `> ` for a quote, or `**text**` for bold.
 - The list does not scroll by itself while you drag a row or a header. Fold a section or scroll first to reach a far place.
 - An emoji icon needs one emoji of at most 16 bytes. A long sequence, for example a family with skin tones, is refused. An older build of the app ignores the icon and keeps it when it edits the list.
 - A document that you restore from the Trash of the hub, after a delete on another machine, loses its emoji icon. **Undo** right after a delete keeps it. The icon is part of the document list, not of the `.md` file.
-- The format guide has a fixed document id, `x-editor-format-guide`, so that its link to itself works. Two machines that make the guide at the same time while they are apart can show its text twice after they connect. Delete the extra text.
+- The app makes the format guide only while it is connected to the hub, so two offline Macs make no second copy. If you delete the guide, it does not come back. A new version of the app replaces its text only when you did not edit it. A guide that the older command made is never updated. A guide that you deleted before this change can come back once as a copy that does not sync. Delete that copy, and run **Open the format guide**.
 - The icon rail shows only while the sidebar is closed. The sidebar has no narrow overlay mode, so the rail has no narrow-window rule. The menu of a row is taller than before. In a window of 420 px high, the test saw it cover the **...** button of its row.
 - The **Sort** choice is the same for every section. **Pinned** and **Templates** follow it too.
 - Images and file links are tested on macOS with scripts. Ubuntu is not tested.
@@ -1136,7 +1136,7 @@ heading, `- ` for a list, `> ` for a quote, or `**text**` for bold.
 
 - [docs/tutorial.md](docs/tutorial.md): a step-by-step tutorial with screenshots.
 - [docs/development.md](docs/development.md): the workspace, the commands, the checks, and the machine setup.
-- [docs/x-editor-format-guide.md](docs/x-editor-format-guide.md): the Markdown forms that x-editor reads and writes, each with its text and its result.
+- [docs/x-editor-format-guide.md](docs/x-editor-format-guide.md): how to write each form in x-editor, one `To <do X>: <markup>` line for each task.
 - [docs/visual-issues.md](docs/visual-issues.md): the visual issue tool, its storage, its routes, its tests, and the review commands.
 - [docs/adr/0001-x-editor-architecture.md](docs/adr/0001-x-editor-architecture.md): the architecture decisions.
 - [CHANGELOG.md](CHANGELOG.md): the changes in each version, and the roadmap.

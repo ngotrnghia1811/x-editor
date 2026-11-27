@@ -1013,11 +1013,13 @@ Use this to find a document at a glance. Every row in the document list starts w
 7. Point at an icon to see the title. Click an icon to open the document in the active pane. A mark shows the open document. Click ☰ again to open the sidebar.
 8. Open the row menu of a document, and click **Open in split view**. In **Single** the layout changes to **1x2**, and the document opens in the right pane. In a split layout the document opens in the next pane.
 9. Look at the status row. A small grey text, for example `v1.2.2`, shows right of the word `Synced`. On the iPad it shows the version of the web app that runs. If it is old, close x-editor on the iPad and open it again.
-10. Press `Mod+Shift+P`, type `format guide`, and press Enter. The command **Open the format guide** makes the document "x-editor format guide". Each format has its Markdown text and the result under it. Run the command again to open the same document.
+10. Look at the list after the first sync. The document "x-editor format guide" is there, and the desktop app writes it as `x-editor format guide.md` at the top of the sync folder. Open it. Each line says `To <do X>:` and shows the markup. Switch to **Source** to see the tags. Switch to **Editor** to see the result.
+11. To open the guide from the palette, press `Mod+Shift+P`, type `format guide`, and press Enter. If you deleted the guide, the command makes it again.
 
 - The emoji is stored in the document list, not in the `.md` file. The sync folder does not change.
 - An older build of the app ignores the icon.
 - Other agents read `docs/x-editor-format-guide.md` to write a file that x-editor reads and writes without a change.
+- The app makes the guide only when it is connected to the hub. A guide that you delete stays deleted. A new version of the app changes the text of the guide only if you did not edit it.
 
 ## Reference
 
