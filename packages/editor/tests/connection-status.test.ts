@@ -1,6 +1,7 @@
 import type { ConnectionState } from "@x-editor/sync"
 import { describe, expect, it } from "vitest"
-import { describeConnectionStatus, focusTargetWhenRetryRepaints, formatElapsed, SHOW_ELAPSED_AFTER_MS } from "../src/collab/connection-status"
+import { describeConnectionStatus, focusTargetWhenRetryRepaints, formatElapsed, SHOW_ELAPSED_AFTER_MS, versionBadgeText, versionBadgeTitle } from "../src/collab/connection-status"
+import { APP_VERSION } from "../src/about/about"
 
 const ALL_STATES: ConnectionState[] = ["offline", "connecting", "connected", "synced", "error"]
 
@@ -81,5 +82,23 @@ describe("focusTargetWhenRetryRepaints", () => {
     expect(focusTargetWhenRetryRepaints(true, true, true)).toBeNull()
     expect(focusTargetWhenRetryRepaints(false, false, false)).toBeNull()
     expect(focusTargetWhenRetryRepaints(false, true, false)).toBeNull()
+  })
+})
+
+// Unit 38F (Q-A 34.4 a): the version text right of the state word.
+describe("versionBadgeText", () => {
+  it("writes the version with one v, whether the source has a v or not", () => {
+    expect(versionBadgeText("1.2.2")).toBe("v1.2.2")
+    expect(versionBadgeText("v1.2.2")).toBe("v1.2.2")
+  })
+
+  it("names the app in the title text", () => {
+    expect(versionBadgeTitle("1.2.2")).toBe("x-editor 1.2.2")
+    expect(versionBadgeTitle("v1.2.2")).toBe("x-editor 1.2.2")
+  })
+
+  it("shows the version of the build that runs, which the iPad web app also gets", () => {
+    expect(versionBadgeText(APP_VERSION)).toBe(`v${APP_VERSION}`)
+    expect(APP_VERSION).toMatch(/^\d+\.\d+\.\d+/)
   })
 })

@@ -432,7 +432,7 @@ async function main() {
           heldFor >= 400 &&
           heldFor <= 1500 &&
           held?.label?.startsWith("Actions for ") === true &&
-          JSON.stringify(held.items) === JSON.stringify(["Pin", "Mark as template", "Rename", "Color tag", "Delete"]) &&
+          JSON.stringify(held.items) === JSON.stringify(["Pin", "Mark as template", "Rename", "Color tag", "Choose icon", "Open in split view", "Delete"]) &&
           held.inside &&
           held.userSelect === "none" &&
           !tapOpened &&

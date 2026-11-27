@@ -247,6 +247,161 @@ async function menuCount(page) {
   return page.locator(MENU).count()
 }
 
+// Unit 38F: the icon of a row. `kind` is "emoji" for a chosen emoji and
+// "page" for the page icon that every row shows by default.
+function rowIconFacts(page, room) {
+  return page.evaluate((id) => {
+    const icon = document.querySelector(`.x-sidebar-item[data-document-id="${id}"] .x-sidebar-item-icon`)
+    if (!icon) return null
+    return {
+      kind: icon.getAttribute("data-icon"),
+      text: icon.textContent,
+      svg: icon.querySelector("svg") !== null,
+      color: getComputedStyle(icon).color,
+      hidden: icon.getAttribute("aria-hidden"),
+    }
+  }, room)
+}
+
+// Unit 38F: the icon rail of the closed sidebar and the list that it hides.
+function railFacts(page) {
+  return page.evaluate(() => {
+    const sidebar = document.querySelector(".x-sidebar")
+    const rail = document.querySelector(".x-sidebar-rail")
+    const list = document.querySelector(".x-sidebar-list")
+    return {
+      collapsed: sidebar?.classList.contains("is-collapsed") ?? false,
+      width: sidebar ? sidebar.getBoundingClientRect().width : 0,
+      railDisplay: rail ? getComputedStyle(rail).display : null,
+      overflowY: rail ? getComputedStyle(rail).overflowY : null,
+      scrollHeight: rail ? rail.scrollHeight : 0,
+      clientHeight: rail ? rail.clientHeight : 0,
+      listDisplay: list ? getComputedStyle(list).display : null,
+      rows: [...document.querySelectorAll(".x-sidebar-list .x-sidebar-item")].map((row) => row.getAttribute("data-document-id")),
+      items: [...document.querySelectorAll(".x-sidebar-rail-item")].map((item) => {
+        const icon = item.querySelector(".x-sidebar-rail-icon")
+        return {
+          id: item.getAttribute("data-document-id"),
+          title: item.getAttribute("title"),
+          label: item.getAttribute("aria-label"),
+          kind: icon?.getAttribute("data-icon") ?? null,
+          text: icon?.textContent ?? "",
+          start: item.classList.contains("is-section-start"),
+          marginTop: parseFloat(getComputedStyle(item).marginTop),
+          current: item.classList.contains("is-current"),
+          ariaCurrent: item.getAttribute("aria-current"),
+          width: item.getBoundingClientRect().width,
+        }
+      }),
+    }
+  })
+}
+
+// Unit 38F: the left edge of the icon of every section header, the left
+// edge of its name, and the chevrons that must not exist any more.
+function headerIconFacts(page) {
+  return page.evaluate(() => ({
+    chevrons: document.querySelectorAll(".x-sidebar-section-chevron").length,
+    sections: [...document.querySelectorAll(".x-sidebar-section")].map((section) => {
+      const toggle = section.querySelector(".x-sidebar-section-toggle")
+      const header = section.querySelector(".x-sidebar-section-header")
+      const icon = section.querySelector(".x-sidebar-section-icon")
+      const name = section.querySelector(".x-sidebar-section-name")
+      const box = (element) => (element ? element.getBoundingClientRect() : null)
+      return {
+        kind: [...section.classList].find((name) => name.startsWith("is-") && name !== "is-folded")?.slice(3) ?? "",
+        name: name?.textContent ?? "",
+        tag: toggle?.tagName ?? null,
+        expanded: toggle?.getAttribute("aria-expanded") ?? null,
+        icon: icon?.getAttribute("data-icon") ?? null,
+        headerLeft: box(header)?.left ?? null,
+        iconLeft: box(icon)?.left ?? null,
+        iconRight: box(icon)?.right ?? null,
+        nameLeft: box(name)?.left ?? null,
+      }
+    }),
+  }))
+}
+
+// Unit 38F: the version text next to the connection word.
+function versionFacts(page) {
+  return page.evaluate(() => {
+    const status = document.querySelector(".x-connection-status")
+    const version = status?.querySelector(".x-connection-version")
+    const toggle = status?.querySelector(".x-connection-toggle")
+    // WHY two elements: `.x-connection-label` is the live region that holds
+    // the word for a screen reader, and `.x-connection-summary` is the word
+    // that the eye sees on the button.
+    const label = status?.querySelector(".x-connection-label")
+    const word = status?.querySelector(".x-connection-summary")
+    if (!version || !toggle || !label || !word) return null
+    const v = version.getBoundingClientRect()
+    const l = word.getBoundingClientRect()
+    const t = toggle.getBoundingClientRect()
+    const probe = document.createElement("span")
+    probe.style.color = "var(--x-chrome-muted-color, #666)"
+    document.body.append(probe)
+    const muted = getComputedStyle(probe).color
+    probe.remove()
+    return {
+      text: version.textContent,
+      title: version.getAttribute("title"),
+      insideToggle: toggle.contains(version),
+      label: label.textContent,
+      versionLeft: v.left,
+      toggleRight: t.right,
+      labelRight: l.right,
+      versionCenter: v.top + v.height / 2,
+      labelCenter: l.top + l.height / 2,
+      toggleCenter: t.top + t.height / 2,
+      boxes: { version: [v.top, v.height], label: [l.top, l.height], toggle: [t.top, t.height], status: [status.getBoundingClientRect().top, status.getBoundingClientRect().height] },
+      versionSize: parseFloat(getComputedStyle(version).fontSize),
+      labelSize: parseFloat(getComputedStyle(word).fontSize),
+      versionColor: getComputedStyle(version).color,
+      labelColor: getComputedStyle(word).color,
+      word: word.textContent,
+      muted,
+      visible: v.width > 0 && v.height > 0,
+    }
+  })
+}
+
+// Unit 38F: the stored Markdown of the open document, read from the Source
+// view, and the same text of the live editor counted by feature.
+async function storedMarkdown(page) {
+  await page.getByRole("radio", { name: "Source" }).click()
+  const text = await waitUntil(async () => {
+    const value = await page.evaluate(() => {
+      const content = document.querySelector(".x-source .cm-content")
+      const view = content?.cmTile?.root?.view ?? content?.cmView?.rootView?.view ?? null
+      return view ? view.state.doc.toString() : null
+    })
+    return value && value.length > 0 ? value : null
+  }, 8000)
+  await page.getByRole("radio", { name: "Editor" }).click()
+  await page.locator("#editor-root .milkdown .ProseMirror").first().waitFor({ timeout: 5000 })
+  return text
+}
+
+function guideLiveFacts(page) {
+  return page.evaluate(() => {
+    const q = (selector) => [...document.querySelectorAll(`#editor-root .ProseMirror ${selector}`)]
+    const todo = q('span.x-background-color[data-background-color="pink"]').find((span) => span.textContent === "TODO:")
+    const size = q("span.x-font-size").find((span) => span.getAttribute("style")?.includes("font-size: 24pt"))
+    return {
+      katex: q(".katex").length,
+      columns: q(".x-columns").length,
+      toggles: q(".x-toggle").length,
+      mark: q("mark").length,
+      docLinks: q("a.x-doc-link").length,
+      todoBackground: todo ? getComputedStyle(todo).backgroundColor : null,
+      sizeFont: size ? getComputedStyle(size).fontSize : null,
+      images: q("img").length,
+      tables: q("table").length,
+    }
+  })
+}
+
 // The computed colour of a CSS variable, as the browser writes it. One probe
 // element gives the colour that a tinted row must show.
 function variableColor(page, name) {
@@ -1072,12 +1227,12 @@ async function main() {
     }, alpha)
     const documentKeys = (rightFacts?.items ?? []).map((item) => item.key)
     add(
-      'Unit 34B: a right click on a document row opens the row menu (role "menu", label "Actions for <title>") with Pin, Mark as template, Rename, Move to group, Color tag, Delete in this order, the contextmenu event is prevented, Escape closes it, and each row is one line with no old row buttons and the "..." button at its right end',
+      'Unit 34B: a right click on a document row opens the row menu (role "menu", label "Actions for <title>") with Pin, Mark as template, Rename, Move to group, Color tag, Choose icon, Open in split view, Delete in this order (Unit 38F adds Choose icon and Open in split view), the contextmenu event is prevented, Escape closes it, and each row is one line with no old row buttons and the "..." button at its right end',
       rightFacts !== null &&
         rightFacts.role === "menu" &&
         rightFacts.label === "Actions for Groups Alpha" &&
-        JSON.stringify(documentKeys) === JSON.stringify(["pin", "template", "rename", "move", "color", "delete"]) &&
-        JSON.stringify(rightFacts.items.map((item) => item.text)) === JSON.stringify(["Pin", "Mark as template", "Rename", "Move to group", "Color tag", "Delete"]) &&
+        JSON.stringify(documentKeys) === JSON.stringify(["pin", "template", "rename", "move", "color", "icon", "split", "delete"]) &&
+        JSON.stringify(rightFacts.items.map((item) => item.text)) === JSON.stringify(["Pin", "Mark as template", "Rename", "Move to group", "Color tag", "Choose icon", "Open in split view", "Delete"]) &&
         rightFacts.inside &&
         prevented === true &&
         closedByEscape &&
@@ -1129,9 +1284,18 @@ async function main() {
       return { before, after: element.scrollTop, room: element.scrollHeight - element.clientHeight }
     })
     const closedByScroll = (await waitUntil(async () => ((await menuCount(page)) === 0 ? true : null), 3000)) === true
+    // Unit 38F: the menu has two more items. In a 420 px window a menu of
+    // 8 items covers the "..." button, so Playwright scrolls the list to
+    // find the button, and that scroll closes the menu. WHY a tall window
+    // here: the button stays free, and the second click tests only what the
+    // row says. The next block uses the 420 px window again.
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await page.locator(".x-sidebar-list").evaluate((element) => element.scrollTo(0, 0))
     await menuButton.click()
     await page.locator(MENU).waitFor({ timeout: 5000 })
+    const scrollBeforeSecond = await page.locator(".x-sidebar-list").evaluate((element) => element.scrollTop)
     await menuButton.click()
+    const scrollAfterSecond = await page.locator(".x-sidebar-list").evaluate((element) => element.scrollTop)
     const closedByButton = (await menuCount(page)) === 0
     await page.setViewportSize({ width: 1280, height: 420 })
     await page.locator(".x-sidebar-list").evaluate((element) => element.scrollTo(0, element.scrollHeight))
@@ -1161,7 +1325,7 @@ async function main() {
         closedByScroll &&
         closedByButton &&
         shortWindow?.inside === true,
-      `button ${JSON.stringify(buttonFacts)}, expanded ${expandedOpen}/${expandedClosed}, focus after Space+Escape "${focusAfterSpace}", Down "${secondFocus}", End "${lastFocus}", Home "${firstFocus}", after Escape "${focusAfterEscapeMenu}", closed by outside ${closedByOutside}, list scroll ${JSON.stringify(listScroll)} closed ${closedByScroll}, button ${closedByButton}, short window ${JSON.stringify(shortWindow)}`,
+      `button ${JSON.stringify(buttonFacts)}, expanded ${expandedOpen}/${expandedClosed}, focus after Space+Escape "${focusAfterSpace}", Down "${secondFocus}", End "${lastFocus}", Home "${firstFocus}", after Escape "${focusAfterEscapeMenu}", closed by outside ${closedByOutside}, list scroll ${JSON.stringify(listScroll)} closed ${closedByScroll}, button ${closedByButton} (list scroll ${scrollBeforeSecond} to ${scrollAfterSecond}), short window ${JSON.stringify(shortWindow)}`,
     )
 
     // 16b. Unit 34B fix, the full run of verify-desktop: the menu closed 2 ms
@@ -1483,6 +1647,8 @@ async function main() {
             return {
               key: section.getAttribute("data-section-key"),
               icon: icon?.getAttribute("data-icon") ?? null,
+              expanded: section.querySelector(".x-sidebar-section-toggle")?.getAttribute("aria-expanded") ?? null,
+              chevrons: section.querySelectorAll(".x-sidebar-section-chevron").length,
               svg: icon?.querySelector("svg") !== null && icon?.querySelector("svg") !== undefined,
               color: icon ? getComputedStyle(icon).color : null,
               rows: section.querySelectorAll(".x-sidebar-item").length,
@@ -1506,19 +1672,22 @@ async function main() {
     const laterKey = (await sidebarFacts(page)).sections.find((section) => section.name === "Later")?.key
     const sectionLook = (key) => lookFacts?.sections.find((section) => section.key === key) ?? null
     const groupLooks = (lookFacts?.sections ?? []).filter((section) => section.key?.startsWith("group:"))
-    const indentWidth = (lookFacts?.rootSize ?? 16) * 2.75
+    // Unit 38F: the chevron is gone, so the rows sit 1.25rem in (the width of
+    // the header icon box plus its gap) and the icon shows the fold state.
+    const indentWidth = (lookFacts?.rootSize ?? 16) * 1.25
     await sidebarShot("sidebar-38b-light.png")
     await setTheme("solarized-dark")
     await sidebarShot("sidebar-38b-dark.png")
     await setTheme("default")
     add(
-      "Unit 38B: each group header shows a folder icon in the colour of its first tag, Pinned a pin, Ungrouped a tray, Templates no icon; the rows of each section sit 2.75rem in with a thin guide line, and the open row keeps its 8 px bar before the indent",
+      "Unit 38B and Unit 38F: each group header shows a folder icon in the colour of its first tag (an open folder when it is open, a closed folder when it is folded), Pinned a pin, Ungrouped a tray, Templates a folder; no header has a fold chevron; the rows of each section sit 1.25rem in with a thin guide line, and the open row keeps its 8 px bar before the indent",
       lookFacts !== null &&
         groupLooks.length >= 3 &&
-        groupLooks.every((section) => section.icon === "folder" && section.svg) &&
+        groupLooks.every((section) => section.icon === (section.expanded === "true" ? "folder-open" : "folder") && section.svg) &&
         sectionLook(laterKey)?.color === purpleText &&
         sectionLook("ungrouped")?.icon === "tray" &&
-        (sectionLook("templates") === null || sectionLook("templates").icon === "none") &&
+        (sectionLook("templates") === null || ["folder", "folder-open"].includes(sectionLook("templates").icon)) &&
+        lookFacts.sections.every((section) => section.chevrons === 0) &&
         lookFacts.sections.every((section) => section.indents.length === section.rows && section.indents.every((width) => Math.abs(width - indentWidth) < 0.6)) &&
         (sectionLook("ungrouped")?.guide ?? "").includes("gradient") &&
         lookFacts.barOffset === 8 &&
@@ -1731,6 +1900,299 @@ async function main() {
     await page.locator(`${MENU} .x-row-menu-item[data-action="color"]`).click()
     await page.locator(`${MENU} .x-row-menu-item[data-color="none"]`).click()
 
+    // 20. Unit 38F (Q-A 34.3, 34.4, 34.5): file icons, the emoji picker,
+    // the icon rail, the fold icon, the version text, and the format guide.
+    const f38Version = JSON.parse(await readFile(path.join(EDITOR_DIR, "package.json"), "utf-8")).version
+    // 20a. Every row shows a page icon, tinted by the colour tag of the row.
+    await rowMenuAction(page, sortC, "color")
+    await page.locator(`${MENU} .x-row-menu-item[data-color="blue"]`).click()
+    const blueText = await variableColor(page, "--x-color-text-blue")
+    const tintedIcon = await waitUntil(async () => {
+      const facts = await rowIconFacts(page, sortC)
+      return facts && facts.kind === "page" && facts.color === blueText ? facts : null
+    }, 5000)
+    const iconCounts = await page.evaluate(() => ({
+      rows: document.querySelectorAll(".x-sidebar-list .x-sidebar-item").length,
+      icons: document.querySelectorAll(".x-sidebar-list .x-sidebar-item .x-sidebar-item-icon").length,
+      pages: document.querySelectorAll(".x-sidebar-list .x-sidebar-item .x-sidebar-item-icon[data-icon='page'] svg").length,
+    }))
+    const untintedIcon = await rowIconFacts(page, alpha)
+    await sidebarShot("icons-38f-light.png")
+    add(
+      "Unit 38F: every row shows a page icon (an svg that the screen reader skips), and the page icon takes the colour of the colour tag of its row",
+      tintedIcon !== null && iconCounts.rows > 5 && iconCounts.rows === iconCounts.icons && iconCounts.pages === iconCounts.icons && tintedIcon.hidden === "true" && untintedIcon?.color !== blueText,
+      `rows ${JSON.stringify(iconCounts)}, tinted ${JSON.stringify(tintedIcon)}, want ${blueText}, untinted ${JSON.stringify(untintedIcon)}`,
+    )
+    // 20b. "Choose icon" opens a small picker. A text of two emoji is
+    // refused. One click on an emoji sets it. A second page sees it.
+    await rowMenuAction(page, sortC, "icon")
+    const picker = page.locator(".x-icon-picker")
+    await picker.waitFor({ timeout: 5000 })
+    const pickerFacts = await page.evaluate(() => {
+      const element = document.querySelector(".x-icon-picker")
+      const box = element.getBoundingClientRect()
+      return {
+        role: element.getAttribute("role"),
+        label: element.getAttribute("aria-label"),
+        emoji: element.querySelectorAll(".x-icon-picker-emoji").length,
+        groups: element.querySelectorAll(".x-icon-picker-grid").length,
+        input: element.querySelectorAll("input.x-icon-picker-input").length,
+        apply: element.querySelector("button.x-icon-picker-apply")?.textContent ?? null,
+        inside: box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight,
+      }
+    })
+    await page.locator(".x-icon-picker-input").fill("ab")
+    await page.keyboard.press("Enter")
+    const refused = await page.evaluate(() => ({
+      open: document.querySelector(".x-icon-picker") !== null,
+      hint: document.querySelector(".x-icon-picker-hint")?.textContent ?? null,
+      invalid: document.querySelector(".x-icon-picker-input")?.getAttribute("aria-invalid") ?? null,
+    }))
+    const pickedBefore = await rowIconFacts(page, sortC)
+    await page.locator('.x-icon-picker-emoji[data-icon="\u{1F4DD}"]').click()
+    const memoOnA = await waitUntil(async () => {
+      const facts = await rowIconFacts(page, sortC)
+      return facts?.kind === "emoji" && facts.text === "\u{1F4DD}" ? facts : null
+    }, 5000)
+    const memoOnB = await waitUntil(async () => {
+      const facts = await rowIconFacts(pageB, sortC)
+      return facts?.kind === "emoji" && facts.text === "\u{1F4DD}" ? facts : null
+    }, 8000)
+    const pickerGone = await page.locator(".x-icon-picker").count()
+    const focusAfterPick = await focusDescription(page)
+    // Any emoji can be typed. A fox is not in the grid.
+    await rowMenuAction(page, sortC, "icon")
+    await page.locator(".x-icon-picker").waitFor({ timeout: 5000 })
+    await page.locator(".x-icon-picker-input").fill("\u{1F98A}")
+    await page.keyboard.press("Enter")
+    const foxOnA = await waitUntil(async () => ((await rowIconFacts(page, sortC))?.text === "\u{1F98A}" ? true : null), 5000)
+    const foxOnB = await waitUntil(async () => ((await rowIconFacts(pageB, sortC))?.text === "\u{1F98A}" ? true : null), 8000)
+    await sidebarShot("icons-emoji-38f-light.png")
+    await setTheme("solarized-dark")
+    await sidebarShot("icons-emoji-38f-dark.png")
+    await setTheme("default")
+    await openRowMenu(page, sortC)
+    const menuWithIcon = await menuFacts(page)
+    await page.keyboard.press("Escape")
+    await page.locator(MENU).waitFor({ state: "detached", timeout: 5000 }).catch(() => {})
+    add(
+      'Unit 38F: "Choose icon" opens a dialog inside the window with 4 groups of 48 emoji, a text field, and a "Use" button; two letters show "Type or paste one emoji." and keep it open; a click on an emoji sets it, closes the picker, returns the focus to the "..." button, and the second page shows it; a typed emoji that is not in the grid works too; the row menu then lists "Remove icon"',
+      pickerFacts.role === "dialog" &&
+        pickerFacts.label === "Choose icon for Sort C" &&
+        pickerFacts.emoji === 48 &&
+        pickerFacts.groups === 4 &&
+        pickerFacts.input === 1 &&
+        pickerFacts.apply === "Use" &&
+        pickerFacts.inside &&
+        refused.open &&
+        refused.hint === "Type or paste one emoji." &&
+        refused.invalid === "true" &&
+        pickedBefore?.kind === "page" &&
+        memoOnA !== null &&
+        memoOnB !== null &&
+        pickerGone === 0 &&
+        focusAfterPick.includes("x-sidebar-item-menu") &&
+        foxOnA !== null &&
+        foxOnB !== null &&
+        menuWithIcon !== null &&
+        JSON.stringify(menuWithIcon.items.map((item) => item.key)) === JSON.stringify(["pin", "template", "rename", "move", "color", "icon", "removeIcon", "split", "delete"]),
+      `picker ${JSON.stringify(pickerFacts)}, refused ${JSON.stringify(refused)}, before ${JSON.stringify(pickedBefore)}, A ${JSON.stringify(memoOnA)}, B ${JSON.stringify(memoOnB)}, picker count ${pickerGone}, focus ${focusAfterPick}, fox A ${foxOnA} B ${foxOnB}, menu ${JSON.stringify(menuWithIcon?.items.map((item) => item.key))}`,
+    )
+    // 20c. The icon rail. With the sidebar closed, a 44 px strip shows one
+    // icon for each file in the order of the sidebar.
+    await page.locator(".x-sidebar-collapse-button").click()
+    const railClosed = await waitUntil(async () => {
+      const facts = await railFacts(page)
+      return facts.collapsed && facts.items.length > 0 && Math.abs(facts.width - 44) < 0.6 ? facts : null
+    }, 5000)
+    const openRoom = await roomOf(page)
+    const foxItem = railClosed?.items.find((item) => item.id === sortC) ?? null
+    const betaItem = railClosed?.items.find((item) => item.id === beta) ?? null
+    await sidebarShot("rail-38f-light.png")
+    const railLight = path.join(outDir, "rail-38f-light.png")
+    await setTheme("solarized-dark")
+    await sidebarShot("rail-38f-dark.png")
+    await setTheme("default")
+    await page.locator(`.x-sidebar-rail-item[data-document-id="${beta}"]`).click()
+    await page.waitForFunction((want) => new URL(location.href).searchParams.get("room") === want, beta, { timeout: TIMEOUT_MS })
+    const railAfterClick = await waitUntil(async () => {
+      const facts = await railFacts(page)
+      return facts.items.filter((item) => item.current).map((item) => item.id).join() === beta ? facts : null
+    }, 5000)
+    const viewportBefore = page.viewportSize()
+    await page.setViewportSize({ width: 1280, height: 300 })
+    const railScroll = await waitUntil(async () => {
+      const facts = await railFacts(page)
+      return facts.scrollHeight > facts.clientHeight ? facts : null
+    }, 5000)
+    await page.setViewportSize(viewportBefore ?? { width: 1280, height: 900 })
+    await page.emulateMedia({ media: "print" })
+    const printDisplay = await page.evaluate(() => getComputedStyle(document.querySelector("#sidebar-root")).display)
+    await page.emulateMedia({ media: null })
+    await page.locator(".x-sidebar-collapse-button").click()
+    const railOpen = await waitUntil(async () => {
+      const facts = await railFacts(page)
+      return !facts.collapsed && facts.width > 100 && facts.items.length === 0 ? facts : null
+    }, 5000)
+    add(
+      "Unit 38F: a closed sidebar is a 44 px rail that shows one button for each file in the order of the sidebar (the folded ones too), with the title as title and aria-label, the emoji or the page icon, a gap before each section, and a mark on the open file; a click opens the file and moves the mark; the rail scrolls in a short window; print hides it; an open sidebar has no rail buttons",
+      railClosed !== null &&
+        railClosed.railDisplay === "flex" &&
+        railClosed.overflowY === "auto" &&
+        railClosed.listDisplay === "none" &&
+        JSON.stringify(railClosed.items.map((item) => item.id)) === JSON.stringify(railClosed.rows) &&
+        railClosed.items.every((item) => item.title && item.title === item.label && item.width >= 30) &&
+        railClosed.items.some((item) => item.start && item.marginTop > 0) &&
+        railClosed.items.filter((item) => item.current).map((item) => item.id).join() === openRoom &&
+        railClosed.items.find((item) => item.current)?.ariaCurrent === "true" &&
+        foxItem?.kind === "emoji" &&
+        foxItem.text === "\u{1F98A}" &&
+        betaItem?.kind === "page" &&
+        betaItem.title === "Groups Beta" &&
+        railAfterClick !== null &&
+        railScroll !== null &&
+        printDisplay === "none" &&
+        railOpen !== null,
+      `closed ${JSON.stringify(railClosed && { ...railClosed, items: railClosed.items.length, rows: railClosed.rows.length })}, same order ${railClosed ? JSON.stringify(railClosed.items.map((item) => item.id)) === JSON.stringify(railClosed.rows) : null}, fox ${JSON.stringify(foxItem)}, beta ${JSON.stringify(betaItem)}, current ${JSON.stringify(railClosed?.items.filter((item) => item.current).map((item) => item.id))} (open ${openRoom}), after click ${JSON.stringify(railAfterClick?.items.filter((item) => item.current).map((item) => item.id))}, scroll ${railScroll?.scrollHeight}/${railScroll?.clientHeight}, print ${printDisplay}, open again ${JSON.stringify(railOpen && { width: railOpen.width, items: railOpen.items.length })}, picture ${railLight}`,
+    )
+    // 20d. "Remove icon" goes back to the page icon on both pages.
+    await rowMenuAction(page, sortC, "removeIcon")
+    const pageAgainA = await waitUntil(async () => ((await rowIconFacts(page, sortC))?.kind === "page" ? true : null), 5000)
+    const pageAgainB = await waitUntil(async () => ((await rowIconFacts(pageB, sortC))?.kind === "page" ? true : null), 8000)
+    await rowMenuAction(page, sortC, "color")
+    await page.locator(`${MENU} .x-row-menu-item[data-color="none"]`).click()
+    add(
+      'Unit 38F: "Remove icon" goes back to the page icon on both pages',
+      pageAgainA !== null && pageAgainB !== null,
+      `A ${pageAgainA}, B ${pageAgainB}`,
+    )
+    // 20e. A group folds by a click on its icon or its name. No chevron,
+    // and the icons of a group, Pinned, and Ungrouped start at the same x.
+    const workHeader = headerOf("Work")
+    const workBefore = sectionByName(await sidebarFacts(page), "Work")
+    if (workBefore?.expanded === "false") await workHeader.locator(".x-sidebar-section-toggle").click()
+    const workOpen = await waitUntil(async () => {
+      const facts = await headerIconFacts(page)
+      const work = facts.sections.find((section) => section.name === "Work")
+      return work?.expanded === "true" && work.icon === "folder-open" ? facts : null
+    }, 5000)
+    await workHeader.locator(".x-sidebar-section-icon").click()
+    const workFolded = await waitUntil(async () => {
+      const facts = await headerIconFacts(page)
+      const work = facts.sections.find((section) => section.name === "Work")
+      return work?.expanded === "false" && work.icon === "folder" ? facts : null
+    }, 5000)
+    const listHiddenWhenFolded = (sectionByName(await sidebarFacts(page), "Work")?.listHidden ?? false) === true
+    await sidebarShot("folders-38f-light.png")
+    await setTheme("solarized-dark")
+    await sidebarShot("folders-38f-dark.png")
+    await setTheme("default")
+    await headerOf("Work").locator(".x-sidebar-section-name").click()
+    const workUnfolded = await waitUntil(async () => {
+      const facts = await headerIconFacts(page)
+      const work = facts.sections.find((section) => section.name === "Work")
+      return work?.expanded === "true" && work.icon === "folder-open" ? facts : null
+    }, 5000)
+    await rowMenuAction(page, sortC, "pin")
+    const aligned = await waitUntil(async () => {
+      const facts = await headerIconFacts(page)
+      return facts.sections.some((section) => section.kind === "pinned") ? facts : null
+    }, 5000)
+    await sidebarShot("folders-38f-pinned-light.png")
+    const lefts = aligned ? aligned.sections.map((section) => ({ kind: section.kind, left: section.iconLeft, indent: (section.iconLeft ?? 0) - (section.headerLeft ?? 0), gap: (section.nameLeft ?? 0) - (section.iconRight ?? 0), icon: section.icon, tag: section.tag })) : []
+    const sameLeft = lefts.length > 2 && lefts.every((entry) => entry.left !== null && Math.abs(entry.left - lefts[0].left) < 0.6)
+    await rowMenuAction(page, sortC, "pin")
+    await waitUntil(async () => ((await headerIconFacts(page)).sections.some((section) => section.kind === "pinned") ? null : true), 5000)
+    add(
+      "Unit 38F: a group shows a closed folder icon when folded and an open folder icon when open, a click on the icon or on the name folds it, the header is a button with aria-expanded, no chevron element exists, the icons of every header (group, Pinned, Ungrouped) start at the same x, no more than 16 px from the header edge, with a gap of 0 to 8 px to the name",
+      workOpen !== null &&
+        workOpen.chevrons === 0 &&
+        workFolded !== null &&
+        listHiddenWhenFolded &&
+        workUnfolded !== null &&
+        aligned !== null &&
+        aligned.chevrons === 0 &&
+        sameLeft &&
+        lefts.every((entry) => entry.tag === "BUTTON" && entry.indent >= 0 && entry.indent <= 16 && entry.gap >= 0 && entry.gap <= 8),
+      `open ${JSON.stringify(workOpen?.sections.find((section) => section.name === "Work"))}, folded ${JSON.stringify(workFolded?.sections.find((section) => section.name === "Work"))}, list hidden ${listHiddenWhenFolded}, chevrons ${aligned?.chevrons}, lefts ${JSON.stringify(lefts)}`,
+    )
+    // 20f. The version text sits right of the word "Synced", outside the
+    // button that opens the settings, small and grey.
+    const versionA = await versionFacts(page)
+    await page.locator(".x-word-count-bar").screenshot({ path: path.join(outDir, "version-38f-light.png") })
+    await setTheme("solarized-dark")
+    await page.locator(".x-word-count-bar").screenshot({ path: path.join(outDir, "version-38f-dark.png") })
+    await setTheme("default")
+    add(
+      'Unit 38F: the status row shows "v<version>" right of the word "Synced", outside the connection button, smaller than that word, in the muted colour, with the title "x-editor <version>"',
+      versionA !== null &&
+        versionA.text === `v${f38Version}` &&
+        versionA.title === `x-editor ${f38Version}` &&
+        versionA.insideToggle === false &&
+        versionA.label === "Synced" &&
+        versionA.visible &&
+        versionA.versionLeft >= versionA.toggleRight - 0.5 &&
+        versionA.versionLeft >= versionA.labelRight &&
+        Math.abs(versionA.versionCenter - versionA.labelCenter) <= 6 &&
+        versionA.versionSize < versionA.labelSize &&
+        versionA.versionColor === versionA.muted,
+      JSON.stringify(versionA),
+    )
+    // 20g. The palette command "Open the format guide" makes one document
+    // with the text of docs/x-editor-format-guide.md, in Ungrouped. It
+    // reaches the second page, shows each example live, and a second run
+    // opens the same document.
+    const runCommand = async (target, label) => {
+      await target.keyboard.press(`${MOD}+p`)
+      await target.locator(".x-palette-backdrop:not([hidden])").waitFor({ timeout: 5000 })
+      await target.locator(".x-palette-input").fill(`>${label}`)
+      const option = target.locator(".x-palette-option", { has: target.locator(".x-palette-option-label", { hasText: new RegExp(`^${label}$`) }) }).first()
+      await option.click()
+    }
+    const guideFile = await readFile(path.join(REPO_ROOT, "docs/x-editor-format-guide.md"), "utf-8")
+    await runCommand(page, "Open the format guide")
+    await page.waitForFunction(() => new URL(location.href).searchParams.get("room") === "x-editor-format-guide", undefined, { timeout: TIMEOUT_MS })
+    await page.locator("#editor-root .milkdown .ProseMirror").first().waitFor({ timeout: TIMEOUT_MS })
+    await sleep(1500)
+    const guideTitle = await page.locator(".x-title-input").inputValue()
+    const guideStored = await storedMarkdown(page)
+    const guideLive = await waitUntil(async () => {
+      const facts = await guideLiveFacts(page)
+      return facts.katex >= 2 && facts.columns === 2 && facts.toggles === 2 ? facts : null
+    }, 10000)
+    await page.screenshot({ path: path.join(outDir, "guide-38f-light.png") })
+    const guideSection = await waitUntil(async () => (sectionByName(await sidebarFacts(page), "Ungrouped")?.rows.includes("x-editor-format-guide") ? true : null), 5000)
+    const guideOnB = await waitUntil(async () => {
+      const row = pageB.locator('.x-sidebar-item[data-document-id="x-editor-format-guide"] .x-sidebar-item-title')
+      return (await row.count()) === 1 && (await row.textContent()) === "x-editor format guide" ? true : null
+    }, 10000)
+    await setTheme("solarized-dark")
+    await page.screenshot({ path: path.join(outDir, "guide-38f-dark.png") })
+    await setTheme("default")
+    await openRoomFromSidebar(page, beta)
+    await runCommand(page, "Open the format guide")
+    await page.waitForFunction(() => new URL(location.href).searchParams.get("room") === "x-editor-format-guide", undefined, { timeout: TIMEOUT_MS })
+    const guideRows = await page.locator('.x-sidebar-item[data-document-id="x-editor-format-guide"]').count()
+    const guideTitleRows = await page.locator(".x-sidebar-item-title", { hasText: /^x-editor format guide$/ }).count()
+    add(
+      'Unit 38F: the palette command "Open the format guide" makes the document "x-editor format guide" in Ungrouped with the exact text of docs/x-editor-format-guide.md (read from the Source view), the second page lists it, the live examples render (KaTeX, 2 column layouts, 2 toggles, a highlight, a document link, a pink TODO marker, a 24 pt span), and a second run opens the same document and makes no copy',
+      guideTitle === "x-editor format guide" &&
+        guideStored === guideFile &&
+        guideLive !== null &&
+        guideLive.mark === 1 &&
+        guideLive.docLinks === 1 &&
+        guideLive.todoBackground !== null &&
+        guideLive.todoBackground !== "rgba(0, 0, 0, 0)" &&
+        guideLive.sizeFont === "32px" &&
+        guideLive.images >= 2 &&
+        guideLive.tables >= 1 &&
+        guideSection !== null &&
+        guideOnB !== null &&
+        guideRows === 1 &&
+        guideTitleRows === 1,
+      `title "${guideTitle}", stored equals file ${guideStored === guideFile} (${guideStored?.length} of ${guideFile.length} bytes), live ${JSON.stringify(guideLive)}, Ungrouped ${guideSection}, page B ${guideOnB}, rows after the second run ${guideRows}/${guideTitleRows}`,
+    )
+
     add("No console error in the two Chromium pages", consoleErrors.length === 0, consoleErrors.length === 0 ? "none" : JSON.stringify(consoleErrors))
     await contextA.close()
     await contextB.close()
@@ -1768,6 +2230,19 @@ async function main() {
       `WebKit, "${DEVICE}" over https: the groups of the hub show, the group actions show with no hover, and a tap on the "..." button, a tap on "Move to group", and a tap on a group moves the document`,
       ipadGroups !== null && actionOpacity === "1" && ipadMoved === true,
       `groups ${JSON.stringify(ipadGroups)}, Rename opacity ${actionOpacity}, moved ${ipadMoved}`,
+    )
+    // Unit 38F: the iPad web app shows the version of the build that it runs.
+    const ipadVersion = await versionFacts(ipadPage)
+    add(
+      `Unit 38F, WebKit "${DEVICE}": the status row shows "v<version>" right of "Synced", outside the connection button, so an old build of the iPad web app is easy to see`,
+      ipadVersion !== null &&
+        ipadVersion.text === `v${f38Version}` &&
+        ipadVersion.insideToggle === false &&
+        ipadVersion.label === "Synced" &&
+        ipadVersion.visible &&
+        ipadVersion.versionLeft >= ipadVersion.toggleRight - 0.5 &&
+        Math.abs(ipadVersion.versionCenter - ipadVersion.labelCenter) <= 6,
+      JSON.stringify(ipadVersion),
     )
     await openPaletteAndRun(ipadPage, "Open today's note", { tap: true, pick: "Open today's note" })
     const ipadDaily = await waitUntil(async () => ((await roomOf(ipadPage)) === dailyRoom ? dailyRoom : null))
