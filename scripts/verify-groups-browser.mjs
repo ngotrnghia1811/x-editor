@@ -30,11 +30,11 @@
 // `verify-ipad-browser.mjs`. Playwright WebKit on macOS trusts the system
 // trust store only, and the test CA stays out of it.
 //
-// Usage: node scripts/verify-groups-browser.mjs [--skip-build] [--out <dir>]
+// Usage: node scripts/verify-groups-browser.mjs [--skip-build] [--guide-only] [--out <dir>]
 // Prints one line per check and a RESULT line. Exit code 1 on a failure.
 import { spawn, spawnSync } from "node:child_process"
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import net from "node:net"
 import os from "node:os"
@@ -42,6 +42,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { chromium, devices, webkit } from "playwright"
 import { createTestTls } from "./lib/test-tls.mjs"
+import { editRoom } from "./lib/remote-documents.mjs"
 import { setDocumentTheme } from "./lib/toolbar-controls.mjs"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -56,6 +57,34 @@ const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frida
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const hubRequire = createRequire(path.join(HUB_DIR, "package.json"))
+
+// Unit 38H (Q-A 36.2, 36.3): the guide that the app makes by itself.
+// The renderer seeds no guide under automation (`navigator.webdriver`), so
+// every other row of this script sees the documents that it made. The rows of
+// unit 38H turn the seed on with this localStorage key
+// (`GUIDE_SEED_SWITCH_KEY` of `packages/editor/src/guide/guide-seed-logic.ts`).
+const GUIDE_SEED_KEY = "x-editor.guide-seed"
+const GUIDE_ID = "x-editor-format-guide"
+const GUIDE_TITLE = "x-editor format guide"
+const OLD_VERSION_HASH = "0000000000old01"
+
+// A copy of `hashText` of `guide-seed-logic.ts`. The rows write the hash of a
+// text into the index from Node, as an older build would have. The unit test
+// `tests/guide-seed-logic.test.ts` pins the same vectors, and `main` checks
+// them again below.
+function hashText(text) {
+  let h1 = 0xdeadbeef
+  let h2 = 0x41c6ce57
+  for (let index = 0; index < text.length; index++) {
+    const code = text.charCodeAt(index)
+    h1 = Math.imul(h1 ^ code, 2654435761)
+    h2 = Math.imul(h2 ^ code, 1597334677)
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909)
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909)
+  const high = (h2 >>> 0) & 0x1fffff
+  return `${high.toString(16).padStart(6, "0")}${(h1 >>> 0).toString(16).padStart(8, "0")}`
+}
 
 // The same local date rules as `packages/editor/src/documents/daily-note.ts`.
 const two = (value) => String(value).padStart(2, "0")
@@ -387,7 +416,7 @@ function guideLiveFacts(page) {
   return page.evaluate(() => {
     const q = (selector) => [...document.querySelectorAll(`#editor-root .ProseMirror ${selector}`)]
     const todo = q('span.x-background-color[data-background-color="pink"]').find((span) => span.textContent === "TODO:")
-    const size = q("span.x-font-size").find((span) => span.getAttribute("style")?.includes("font-size: 24pt"))
+    const size = q("span.x-font-size").find((span) => span.getAttribute("style")?.includes("font-size: 8pt"))
     return {
       katex: q(".katex").length,
       columns: q(".x-columns").length,
@@ -531,6 +560,7 @@ async function main() {
   let hub = null
   let preview = null
   const browsers = []
+  const extraHubs = []
   try {
     const hubPort = await freePort()
     const webPort = await freePort()
@@ -546,6 +576,13 @@ async function main() {
 
     const chromiumBrowser = await chromium.launch()
     browsers.push(chromiumBrowser)
+    // Unit 38H: a short loop for the guide rows only. The full run stays the check.
+    if (process.argv.includes("--guide-only")) {
+      await runGuideRows({ add, browser: chromiumBrowser, appOrigin, startHub, work, outDir, extraHubs })
+      const guidePassed = rows.filter((row) => row.passed).length
+      console.log(`RESULT: ${guidePassed} passed, ${rows.length - guidePassed} failed`)
+      return guidePassed === rows.length ? 0 : 1
+    }
     const contextA = await chromiumBrowser.newContext({ viewport: { width: 1280, height: 900 } })
     const contextB = await chromiumBrowser.newContext({ viewport: { width: 1280, height: 900 } })
     const page = await contextA.newPage()
@@ -2138,60 +2175,8 @@ async function main() {
         versionA.versionColor === versionA.muted,
       JSON.stringify(versionA),
     )
-    // 20g. The palette command "Open the format guide" makes one document
-    // with the text of docs/x-editor-format-guide.md, in Ungrouped. It
-    // reaches the second page, shows each example live, and a second run
-    // opens the same document.
-    const runCommand = async (target, label) => {
-      await target.keyboard.press(`${MOD}+p`)
-      await target.locator(".x-palette-backdrop:not([hidden])").waitFor({ timeout: 5000 })
-      await target.locator(".x-palette-input").fill(`>${label}`)
-      const option = target.locator(".x-palette-option", { has: target.locator(".x-palette-option-label", { hasText: new RegExp(`^${label}$`) }) }).first()
-      await option.click()
-    }
-    const guideFile = await readFile(path.join(REPO_ROOT, "docs/x-editor-format-guide.md"), "utf-8")
-    await runCommand(page, "Open the format guide")
-    await page.waitForFunction(() => new URL(location.href).searchParams.get("room") === "x-editor-format-guide", undefined, { timeout: TIMEOUT_MS })
-    await page.locator("#editor-root .milkdown .ProseMirror").first().waitFor({ timeout: TIMEOUT_MS })
-    await sleep(1500)
-    const guideTitle = await page.locator(".x-title-input").inputValue()
-    const guideStored = await storedMarkdown(page)
-    const guideLive = await waitUntil(async () => {
-      const facts = await guideLiveFacts(page)
-      return facts.katex >= 2 && facts.columns === 2 && facts.toggles === 2 ? facts : null
-    }, 10000)
-    await page.screenshot({ path: path.join(outDir, "guide-38f-light.png") })
-    const guideSection = await waitUntil(async () => (sectionByName(await sidebarFacts(page), "Ungrouped")?.rows.includes("x-editor-format-guide") ? true : null), 5000)
-    const guideOnB = await waitUntil(async () => {
-      const row = pageB.locator('.x-sidebar-item[data-document-id="x-editor-format-guide"] .x-sidebar-item-title')
-      return (await row.count()) === 1 && (await row.textContent()) === "x-editor format guide" ? true : null
-    }, 10000)
-    await setTheme("solarized-dark")
-    await page.screenshot({ path: path.join(outDir, "guide-38f-dark.png") })
-    await setTheme("default")
-    await openRoomFromSidebar(page, beta)
-    await runCommand(page, "Open the format guide")
-    await page.waitForFunction(() => new URL(location.href).searchParams.get("room") === "x-editor-format-guide", undefined, { timeout: TIMEOUT_MS })
-    const guideRows = await page.locator('.x-sidebar-item[data-document-id="x-editor-format-guide"]').count()
-    const guideTitleRows = await page.locator(".x-sidebar-item-title", { hasText: /^x-editor format guide$/ }).count()
-    add(
-      'Unit 38F: the palette command "Open the format guide" makes the document "x-editor format guide" in Ungrouped with the exact text of docs/x-editor-format-guide.md (read from the Source view), the second page lists it, the live examples render (KaTeX, 2 column layouts, 2 toggles, a highlight, a document link, a pink TODO marker, a 24 pt span), and a second run opens the same document and makes no copy',
-      guideTitle === "x-editor format guide" &&
-        guideStored === guideFile &&
-        guideLive !== null &&
-        guideLive.mark === 1 &&
-        guideLive.docLinks === 1 &&
-        guideLive.todoBackground !== null &&
-        guideLive.todoBackground !== "rgba(0, 0, 0, 0)" &&
-        guideLive.sizeFont === "32px" &&
-        guideLive.images >= 2 &&
-        guideLive.tables >= 1 &&
-        guideSection !== null &&
-        guideOnB !== null &&
-        guideRows === 1 &&
-        guideTitleRows === 1,
-      `title "${guideTitle}", stored equals file ${guideStored === guideFile} (${guideStored?.length} of ${guideFile.length} bytes), live ${JSON.stringify(guideLive)}, Ungrouped ${guideSection}, page B ${guideOnB}, rows after the second run ${guideRows}/${guideTitleRows}`,
-    )
+    // 20g. Unit 38H: the guide that the app makes by itself, on fresh hubs.
+    await runGuideRows({ add, browser: chromiumBrowser, appOrigin, startHub, work, outDir, extraHubs })
 
     add("No console error in the two Chromium pages", consoleErrors.length === 0, consoleErrors.length === 0 ? "none" : JSON.stringify(consoleErrors))
     await contextA.close()
@@ -2351,6 +2336,7 @@ async function main() {
     for (const browser of browsers) await browser.close().catch(() => {})
     await stop(preview)
     await hub?.close().catch(() => {})
+    for (const extra of extraHubs) await extra.close().catch(() => {})
     tls.remove()
     await rm(work, { recursive: true, force: true })
   }
@@ -2358,6 +2344,363 @@ async function main() {
   const failed = rows.length - passed
   console.log(`RESULT: ${passed} passed, ${failed} failed`)
   return failed === 0 ? 0 : 1
+}
+
+// Unit 38H (Q-A 35.3, 36.2, 36.3): the rows of the format guide that the app
+// makes by itself. Each group of rows runs on its own fresh test hub and its
+// own Chromium contexts, with the seed switched on (`GUIDE_SEED_KEY`), so the
+// documents of the other rows of this script stay as they were.
+async function runGuideRows({ add, browser, appOrigin, startHub, work, outDir, extraHubs }) {
+  const guideFile = await readFile(path.join(REPO_ROOT, "docs/x-editor-format-guide.md"), "utf-8")
+  const bundledHash = hashText(guideFile)
+  const errors = []
+  const guideRows = (page, id = GUIDE_ID) => page.locator(`.x-sidebar-item[data-document-id="${id}"]`)
+  const titleRows = (page) => page.locator(".x-sidebar-item-title", { hasText: new RegExp(`^${GUIDE_TITLE}$`) })
+
+  const openContext = async (name) => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+    await context.addInitScript((key) => {
+      try {
+        localStorage.setItem(key, "on")
+      } catch {
+        // A page with no storage seeds nothing.
+      }
+    }, GUIDE_SEED_KEY)
+    const page = await context.newPage()
+    page.on("console", (message) => {
+      if (message.type() === "error") errors.push(`${name}: ${message.text()}`)
+    })
+    page.on("pageerror", (error) => errors.push(`${name}: ${String(error)}`))
+    return { context, page }
+  }
+  const startGuideHub = async (name) => {
+    const port = await freePort()
+    const hub = await startHub({ host: "127.0.0.1", port, dataDir: path.join(work, name), drive: null, allowedOrigins: [] })
+    extraHubs.push(hub)
+    return `ws://127.0.0.1:${port}`
+  }
+  const waitSynced = (page) =>
+    page
+      .waitForFunction(() => document.querySelector(".x-connection-label")?.textContent === "Synced", null, { timeout: TIMEOUT_MS })
+      .then(
+        () => true,
+        () => false,
+      )
+  const connected = async (page, hubUrl) => {
+    await page.goto(`${appOrigin}/`)
+    await page.locator("#editor-root .milkdown").first().waitFor({ timeout: TIMEOUT_MS })
+    return connectPage(page, hubUrl)
+  }
+  const reload = async (page) => {
+    await page.reload()
+    await page.locator("#editor-root .milkdown").first().waitFor({ timeout: TIMEOUT_MS })
+    return waitSynced(page)
+  }
+  // What the hub holds in the index: the guide map, and the entries.
+  const readIndex = async (hubUrl) => {
+    let state = null
+    await editRoom(hubUrl, "__index", (doc) => {
+      const documents = doc.getMap("documents")
+      state = {
+        guide: doc.getMap("guide").toJSON(),
+        entries: [...documents.entries()].map(([id, entry]) => ({ id, title: entry.get("title"), formerIds: entry.get("formerIds") ?? null })),
+      }
+    })
+    return state
+  }
+  const setFlags = (hubUrl, values) =>
+    editRoom(hubUrl, "__index", (doc) => {
+      const guide = doc.getMap("guide")
+      for (const [key, value] of Object.entries(values)) guide.set(key, value)
+    })
+  const guideEntries = (state) => state.entries.filter((entry) => entry.title === GUIDE_TITLE)
+  const runCommand = async (target, label) => {
+    await target.keyboard.press(`${MOD}+p`)
+    await target.locator(".x-palette-backdrop:not([hidden])").waitFor({ timeout: 5000 })
+    await target.locator(".x-palette-input").fill(`>${label}`)
+    const option = target.locator(".x-palette-option", { has: target.locator(".x-palette-option-label", { hasText: new RegExp(`^${label}$`) }) }).first()
+    await option.click()
+  }
+  const openRow = async (page, id) => {
+    await openRoomFromSidebar(page, id)
+    await sleep(1500)
+  }
+  const guideSource = async (page, id) => {
+    await openRow(page, id)
+    return storedMarkdown(page)
+  }
+  // The text of Export Markdown of the open document. The index keeps the
+  // hash of this text, not the hash of the stored text, because the export
+  // writes a document link as plain text (Unit 27C).
+  const exportOf = async (page) => {
+    const download = page.waitForEvent("download", { timeout: TIMEOUT_MS })
+    await page.locator('.x-toolbar button[aria-label^="Export Markdown"]').click()
+    const file = await download
+    return readFile(await file.path(), "utf-8")
+  }
+
+  add(
+    "Unit 38H: the copy of the hash in this script gives the vectors that the unit test pins",
+    hashText("abc") === "11f9f91ac18c8d" && hashText("x-editor format guide") === "0166256e6273f1" && /^[0-9a-f]{14}$/.test(bundledHash),
+    `abc ${hashText("abc")}, title ${hashText("x-editor format guide")}, guide file ${bundledHash}`,
+  )
+
+  // Group 1: a fresh hub and a fresh client.
+  const hubUrl = await startGuideHub("hub-guide")
+  const first = await openContext("G1")
+  const g1 = first.page
+  const syncedG1 = await connected(g1, hubUrl)
+  const rowShown = await waitUntil(async () => ((await guideRows(g1).count()) === 1 ? true : null), 20000)
+  const sectionKey = rowShown ? await guideRows(g1).evaluate((row) => row.closest(".x-sidebar-section")?.getAttribute("data-section-key") ?? "none") : null
+  await g1.screenshot({ path: path.join(outDir, "guide-38h-sidebar.png"), clip: { x: 0, y: 0, width: 380, height: 640 } })
+  await openRow(g1, GUIDE_ID)
+  const guideTitle = await g1.locator(".x-title-input").inputValue()
+  // WHY a scroll: the preview of a block of math draws when the block is in view.
+  await g1.locator("#editor-root .milkdown-code-block").last().scrollIntoViewIfNeeded()
+  const guideLive = await waitUntil(async () => {
+    const facts = await guideLiveFacts(g1)
+    return facts.katex >= 2 && facts.columns === 2 && facts.toggles === 2 ? facts : null
+  }, 10000)
+  const guideLiveNow = guideLive ?? (await guideLiveFacts(g1))
+  // WHY the scroll back: the screenshots show the top of the guide.
+  await g1.locator("#editor-root .ProseMirror h1").first().scrollIntoViewIfNeeded()
+  await sleep(300)
+  await g1.screenshot({ path: path.join(outDir, "guide-38h-editor.png") })
+  const sourceRadio = g1.getByRole("radio", { name: "Source" })
+  await sourceRadio.click()
+  await g1.locator(".x-source .cm-content").waitFor({ timeout: 8000 })
+  await g1.evaluate(() => {
+    const scroller = document.querySelector(".x-source .cm-scroller")
+    if (scroller) scroller.scrollTop = 0
+  })
+  await sleep(500)
+  await g1.screenshot({ path: path.join(outDir, "guide-38h-source.png") })
+  await g1.getByRole("radio", { name: "Editor" }).click()
+  await g1.locator("#editor-root .milkdown .ProseMirror").first().waitFor({ timeout: 5000 })
+  const stored1 = await storedMarkdown(g1)
+  await writeFile(path.join(outDir, "guide-38h-source-text.md"), stored1 ?? "")
+  const seedExportHash = hashText(await exportOf(g1))
+  const index1 = await readIndex(hubUrl)
+  add(
+    'Unit 38H: a fresh client on a fresh hub gets the document "x-editor format guide" in the sidebar with no command, with the exact text of docs/x-editor-format-guide.md (Source view), the live forms render, and the index holds the flag, the text hash and the export hash',
+    syncedG1 &&
+      rowShown !== null &&
+      sectionKey !== null &&
+      !String(sectionKey).startsWith("group:") &&
+      guideTitle === GUIDE_TITLE &&
+      stored1 === guideFile &&
+      guideLive !== null &&
+      guideLive.mark === 1 &&
+      guideLive.docLinks === 1 &&
+      guideLive.todoBackground !== null &&
+      guideLive.todoBackground !== "rgba(0, 0, 0, 0)" &&
+      guideLive.sizeFont !== null &&
+      Math.abs(parseFloat(guideLive.sizeFont) - (8 * 4) / 3) < 0.05 &&
+      guideLive.images >= 3 &&
+      guideLive.tables >= 1 &&
+      index1.guide.seeded === true &&
+      index1.guide.textHash === bundledHash &&
+      index1.guide.exportHash === seedExportHash &&
+      guideEntries(index1).length === 1,
+    `synced ${syncedG1}, row ${rowShown}, section ${sectionKey}, title "${guideTitle}", stored equals file ${stored1 === guideFile} (${stored1?.length} of ${guideFile.length} bytes), live ${JSON.stringify(guideLiveNow)}, index ${JSON.stringify(index1.guide)}, entries ${guideEntries(index1).length}`,
+  )
+
+  // Group 2: a second client of the same hub gets no second guide.
+  const second = await openContext("G2")
+  const g2 = second.page
+  const syncedG2 = await connected(g2, hubUrl)
+  const rowOnG2 = await waitUntil(async () => ((await titleRows(g2).count()) === 1 ? true : null), 20000)
+  // WHY a wait: a second seed would show up in this time.
+  await sleep(4000)
+  const countsG = [await titleRows(g1).count(), await titleRows(g2).count()]
+  const stored2 = await guideSource(g2, GUIDE_ID)
+  const index2 = await readIndex(hubUrl)
+  add(
+    "Unit 38H: a second client of the same hub finds the guide of the first one, seeds no second guide (one row on each page, one entry in the index), and reads the same text with nothing doubled",
+    syncedG2 &&
+      rowOnG2 !== null &&
+      countsG[0] === 1 &&
+      countsG[1] === 1 &&
+      stored2 === guideFile &&
+      guideEntries(index2).length === 1 &&
+      index2.guide.textHash === bundledHash,
+    `synced ${syncedG2}, rows on the two pages ${JSON.stringify(countsG)}, stored equals file ${stored2 === guideFile} (${stored2?.length} bytes), entries ${guideEntries(index2).length}`,
+  )
+
+  // Group 3: two clients that meet an empty index at the same moment.
+  // WHY a gate: the page runs `seed` when its index is "synced". The gate
+  // holds the answers of the hub to both pages until both pages asked, so
+  // both pages see an empty index, and both seed. The fixed Yjs client id of
+  // the seed must make the two copies one text.
+  const raceUrl = await startGuideHub("hub-race")
+  const race = [await openContext("R1"), await openContext("R2")]
+  let release = () => {}
+  const released = new Promise((resolve) => {
+    release = resolve
+  })
+  const gateTimer = setTimeout(() => release(), 15000)
+  let asked = 0
+  const sentBytes = [0, 0]
+  const bytesOf = (message) => (typeof message === "string" ? message.length : message.length)
+  for (const [index, { page }] of race.entries()) {
+    await page.routeWebSocket(
+      (url) => url.pathname.endsWith("/__index"),
+      (ws) => {
+        const server = ws.connectToServer()
+        asked += 1
+        if (asked >= 2) release()
+        const queue = []
+        let open = false
+        server.onMessage((message) => (open ? ws.send(message) : queue.push(message)))
+        ws.onMessage((message) => server.send(message))
+        ws.onClose(() => server.close())
+        server.onClose(() => ws.close())
+        void released.then(() => {
+          open = true
+          for (const message of queue) ws.send(message)
+          queue.length = 0
+        })
+      },
+    )
+    await page.routeWebSocket(
+      (url) => url.pathname.endsWith(`/${GUIDE_ID}`),
+      (ws) => {
+        const server = ws.connectToServer()
+        ws.onMessage((message) => {
+          sentBytes[index] = Math.max(sentBytes[index], bytesOf(message))
+          server.send(message)
+        })
+        server.onMessage((message) => ws.send(message))
+        ws.onClose(() => server.close())
+        server.onClose(() => ws.close())
+      },
+    )
+  }
+  const raceSynced = await Promise.all(race.map(({ page }) => connected(page, raceUrl)))
+  clearTimeout(gateTimer)
+  const raceRows = await waitUntil(async () => {
+    const counts = await Promise.all(race.map(({ page }) => titleRows(page).count()))
+    return counts[0] === 1 && counts[1] === 1 ? counts : null
+  }, 20000)
+  await sleep(4000)
+  const raceCounts = await Promise.all(race.map(({ page }) => titleRows(page).count()))
+  const raceTexts = []
+  for (const { page } of race) raceTexts.push(await guideSource(page, GUIDE_ID))
+  const raceIndex = await readIndex(raceUrl)
+  add(
+    "Unit 38H: two clients that meet an empty index at the same moment both seed the guide (each sent its own copy to the room), and the sync still gives one row on each page, one entry in the index, and one text with nothing doubled",
+    raceSynced.every(Boolean) &&
+      asked >= 2 &&
+      sentBytes[0] > 2000 &&
+      sentBytes[1] > 2000 &&
+      raceRows !== null &&
+      raceCounts[0] === 1 &&
+      raceCounts[1] === 1 &&
+      raceTexts[0] === guideFile &&
+      raceTexts[1] === guideFile &&
+      guideEntries(raceIndex).length === 1,
+    `index sockets held ${asked}, largest message to the guide room per page ${JSON.stringify(sentBytes)}, rows ${JSON.stringify(raceCounts)}, texts equal the file ${raceTexts[0] === guideFile}/${raceTexts[1] === guideFile} (${raceTexts[0]?.length}/${raceTexts[1]?.length} of ${guideFile.length} bytes), entries ${guideEntries(raceIndex).length}`,
+  )
+  for (const { context } of race) await context.close()
+
+  // Group 4: a guide that the user deleted does not come back.
+  await openRow(g1, GUIDE_ID)
+  await runCommand(g1, "Delete this document")
+  const goneOnG1 = await waitUntil(async () => ((await guideRows(g1).count()) === 0 ? true : null), 10000)
+  const goneOnG2 = await waitUntil(async () => ((await guideRows(g2).count()) === 0 ? true : null), 10000)
+  await reload(g1)
+  await reload(g2)
+  const third = await openContext("G3")
+  const g3 = third.page
+  await connected(g3, hubUrl)
+  // WHY a wait: a seed after the reload or the new client would show up in this time.
+  await sleep(5000)
+  const afterDelete = [await guideRows(g1).count(), await guideRows(g2).count(), await guideRows(g3).count()]
+  const index3 = await readIndex(hubUrl)
+  add(
+    "Unit 38H: a guide that the user deleted does not come back, on the page that deleted it after a reload, on the second page, or on a new client (the flag stays in the synced index, the entry is gone)",
+    goneOnG1 !== null &&
+      goneOnG2 !== null &&
+      afterDelete.every((count) => count === 0) &&
+      index3.guide.seeded === true &&
+      guideEntries(index3).length === 0,
+    `gone ${goneOnG1}/${goneOnG2}, rows after the reload and the new client ${JSON.stringify(afterDelete)}, index ${JSON.stringify(index3.guide)}, entries ${guideEntries(index3).length}`,
+  )
+
+  // The command still works: it makes the guide again, with a new id that
+  // keeps the old id, so the link of the guide to itself still resolves.
+  await runCommand(g1, "Open the format guide")
+  await g1.waitForFunction((title) => document.querySelector(".x-title-input")?.value === title, GUIDE_TITLE, { timeout: TIMEOUT_MS })
+  await g1.locator("#editor-root .milkdown .ProseMirror").first().waitFor({ timeout: TIMEOUT_MS })
+  await sleep(1500)
+  const guideId = await roomOf(g1)
+  const againStored = await storedMarkdown(g1)
+  await runCommand(g1, "Open the format guide")
+  await sleep(1000)
+  const againRows = await titleRows(g1).count()
+  const againRoom = await roomOf(g1)
+  const index4 = await readIndex(hubUrl)
+  const again = guideEntries(index4)
+  add(
+    'Unit 38H: the palette command "Open the format guide" still works after a delete: it makes the guide with a new id that lists the old id as a former id, with the exact text, and a second run opens the same document and makes no copy',
+    guideId !== null &&
+      guideId !== GUIDE_ID &&
+      againStored === guideFile &&
+      againRows === 1 &&
+      againRoom === guideId &&
+      again.length === 1 &&
+      Array.isArray(again[0].formerIds) &&
+      again[0].formerIds.includes(GUIDE_ID),
+    `room ${guideId}, stored equals file ${againStored === guideFile}, rows after the second run ${againRows}, same room ${againRoom === guideId}, entry ${JSON.stringify(again)}`,
+  )
+
+  // Group 5: a guide that the user edited is not replaced by a new bundled
+  // text. The index is set to a smaller version of the text, as an older build
+  // of the app would have left it.
+  const introLine = g1.locator("#editor-root .ProseMirror p", { hasText: "This file shows how to write each form" }).first()
+  const introBox = await introLine.boundingBox()
+  if (introBox) await g1.mouse.click(introBox.x + introBox.width - 3, introBox.y + introBox.height - 4)
+  await g1.keyboard.press("End")
+  await g1.keyboard.type(" USER EDIT")
+  await sleep(2000)
+  const edited = await storedMarkdown(g1)
+  const editedExportHash = hashText(await exportOf(g1))
+  const flagsBeforeEdit = (await readIndex(hubUrl)).guide
+  await setFlags(hubUrl, { textHash: OLD_VERSION_HASH })
+  await reload(g1)
+  const versionRecorded = await waitUntil(async () => ((await readIndex(hubUrl)).guide.textHash === bundledHash ? true : null), 20000)
+  await sleep(1000)
+  const afterEdit = await storedMarkdown(g1)
+  const flagsAfterEdit = (await readIndex(hubUrl)).guide
+  add(
+    "Unit 38H: a guide that the user edited keeps the edit when the bundled text has a new version, and the index records the new version once (the export hash stays the one of the last seed)",
+    edited !== null &&
+      edited.includes("USER EDIT") &&
+      edited !== guideFile &&
+      versionRecorded !== null &&
+      afterEdit === edited &&
+      flagsAfterEdit.exportHash === flagsBeforeEdit.exportHash,
+    `edited has the mark ${edited?.includes("USER EDIT")}, the text after the new version equals the edit ${afterEdit === edited}, version recorded ${versionRecorded}, export hash before ${flagsBeforeEdit.exportHash} after ${flagsAfterEdit.exportHash}`,
+  )
+
+  // Group 6: a guide that the user did not edit takes the new text, with the
+  // document closed. The text of the edit stands for "the text of the last
+  // seed": the index holds its export hash.
+  await setFlags(hubUrl, { textHash: OLD_VERSION_HASH, exportHash: editedExportHash })
+  await g1.getByRole("button", { name: "New document", exact: true }).click()
+  await g1.waitForFunction((previous) => new URL(location.href).searchParams.get("room") !== previous, guideId, { timeout: TIMEOUT_MS })
+  await reload(g1)
+  const replaced = await waitUntil(async () => ((await readIndex(hubUrl)).guide.exportHash === seedExportHash ? true : null), 20000)
+  const afterReplace = await guideSource(g1, guideId)
+  const flagsAfterReplace = (await readIndex(hubUrl)).guide
+  add(
+    "Unit 38H: a guide that the user did not edit (its export is the export of the last seed) takes the new bundled text with the document closed, the text is the bundled text again, and the index records the new version and the new export hash",
+    replaced !== null && afterReplace === guideFile && flagsAfterReplace.textHash === bundledHash && flagsAfterReplace.exportHash === seedExportHash,
+    `replaced ${replaced}, text equals the file ${afterReplace === guideFile} (${afterReplace?.length} of ${guideFile.length} bytes), flags ${JSON.stringify(flagsAfterReplace)}`,
+  )
+
+  add("Unit 38H: no console error in the guide pages", errors.length === 0, errors.length === 0 ? "none" : JSON.stringify(errors.slice(0, 5)))
+  for (const entry of [first, second, third]) await entry.context.close()
 }
 
 async function runPaletteCommand(page, text) {

@@ -31,7 +31,12 @@
 // - The script fails a row when ~/Documents/x-editor exists after the run
 //   and did not exist before it.
 //
-// Usage: node scripts/verify-folder-desktop.mjs [--skip-build] [--two-macs-only] [--pictures-only] [--out <dir>]
+// Unit 38H (Q-A 36.2, 36.3): the app makes the document "x-editor format
+// guide" by itself, and the folder writer puts it at the top of the sync
+// folder. A page that a test drives seeds nothing unless its key
+// `x-editor.guide-seed` says `on`, so the other rows keep their counts.
+//
+// Usage: node scripts/verify-folder-desktop.mjs [--skip-build] [--two-macs-only] [--pictures-only] [--guide-only] [--out <dir>]
 // Prints one line per check and a RESULT line. Exit code 1 on a failure.
 import { spawn, spawnSync } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
@@ -64,6 +69,8 @@ const skipBuild = args.includes("--skip-build")
 const twoMacsOnly = args.includes("--two-macs-only")
 // Unit 35D: runs only the picture rows, for a short check of that part.
 const picturesOnly = args.includes("--pictures-only")
+// Unit 38H: runs only the guide rows, for a short check of that part.
+const guideOnly = args.includes("--guide-only")
 const outIndex = args.indexOf("--out")
 const OUT_DIR = outIndex >= 0 && args[outIndex + 1] ? path.resolve(args[outIndex + 1]) : null
 
@@ -721,6 +728,132 @@ async function twoMacRows(add, { electronPath, work, shotDir }) {
 }
 
 // ---------------------------------------------------------------------------
+// Unit 38H: the guide document that the app makes by itself
+// ---------------------------------------------------------------------------
+
+const GUIDE_SEED_KEY = "x-editor.guide-seed"
+const GUIDE_FILE_NAME = "x-editor format guide.md"
+const GUIDE_ROW = '.x-sidebar-item[data-document-id="x-editor-format-guide"]'
+
+// A fresh app with an empty sync folder. The app makes the document "x-editor
+// format guide" when its index is synced and holds no guide. The folder
+// writer then puts `x-editor format guide.md` at the top of the folder. A
+// second start of the app makes no second guide and writes no new text.
+async function guideFileRows(add, { electronPath, work, shotDir }) {
+  const base = path.join(work, "guide-mac")
+  const root = path.join(base, "x-editor")
+  const profile = path.join(base, "profile")
+  assertSafeTestFolder(root)
+  await mkdir(profile, { recursive: true })
+  const guideFile = path.join(root, GUIDE_FILE_NAME)
+  const bundled = await readFile(path.join(REPO_ROOT, "docs/x-editor-format-guide.md"), "utf-8")
+  // WHY the plain text: Export Markdown writes a document link as its text
+  // (unit 27C), and the folder writer writes the export.
+  const expected = bundled.replace("[x-editor format guide](x-editor://doc/x-editor-format-guide)", "x-editor format guide")
+  const consoleErrors = []
+  const hubPort = await freePort()
+  const hubUrl = `ws://127.0.0.1:${hubPort}`
+  let hub = null
+  let app = null
+  const launch = async (label) => {
+    app = await _electron.launch({
+      executablePath: electronPath,
+      args: [".", `--user-data-dir=${profile}`, ...testKeyStoreArgs(), ...readExtraElectronArgs()],
+      cwd: DESKTOP_DIR,
+      env: backgroundEnv({
+        ...process.env,
+        X_EDITOR_DRIVE: "0",
+        X_EDITOR_TEST_SAFE_STORAGE: "1",
+        X_EDITOR_TEST_CONTEXT_MENU: "1",
+        X_EDITOR_HUB_PORT: String(await freePort()),
+        X_EDITOR_HUB_DATA_DIR: path.join(base, "in-process-hub"),
+        X_EDITOR_WEBAPP_PORT: String(await freePort()),
+        X_EDITOR_WEBAPP_TLS_DIR: path.join(base, "ipad-tls"),
+        X_EDITOR_TEST_FOLDER_DIR: root,
+      }),
+    })
+    const page = await app.firstWindow()
+    page.on("console", (message) => {
+      if (message.type() === "error") consoleErrors.push(`${label}: ${message.text()}`)
+    })
+    page.on("pageerror", (error) => consoleErrors.push(`${label}: ${String(error)}`))
+    await page.waitForSelector("#editor-root .milkdown", { timeout: TIMEOUT_MS })
+    return page
+  }
+  // The page connects to the test hub, as the user does in Settings.
+  const connect = async (page) => {
+    await page.locator(".x-app-alert-dismiss").click({ timeout: 1500 }).catch(() => {})
+    await page.locator(".x-connection-toggle").click()
+    await page.locator(".x-connection-input").fill(hubUrl)
+    await page.getByRole("button", { name: "Connect", exact: true }).click()
+    const synced = await page
+      .waitForFunction(() => document.querySelector(".x-connection-label")?.textContent === "Synced", null, { timeout: TIMEOUT_MS })
+      .then(
+        () => true,
+        () => false,
+      )
+    await closeSettings(page)
+    return synced
+  }
+  const guideFiles = async () => (existsSync(root) ? (await readdir(root)).filter((name) => name.startsWith("x-editor format guide")).sort() : [])
+  const syncLabel = (page) => page.locator(".x-connection-label").first().textContent({ timeout: 2000 }).catch(() => null)
+  try {
+    hub = spawn(process.execPath, HUB_ARGS, {
+      cwd: HUB_DIR,
+      env: { ...process.env, X_EDITOR_HUB_PORT: String(hubPort), X_EDITOR_HUB_DATA_DIR: path.join(base, "hub-data"), X_EDITOR_DRIVE: "0" },
+      stdio: ["ignore", "pipe", "pipe"],
+    })
+    await waitForOutput(hub, "x-editor hub is running", 10000)
+    // 1. A fresh app. The key goes in before the app connects, because the
+    //    app looks for a guide when its index is synced.
+    let page = await launch("first start")
+    await page.evaluate((key) => localStorage.setItem(key, "on"), GUIDE_SEED_KEY)
+    const syncedFirst = await connect(page)
+    const rowShown = await waitUntil(async () => ((await page.locator(GUIDE_ROW).count()) === 1 ? true : null), 40000)
+    const written = await waitUntil(async () => {
+      const text = await readText(guideFile)
+      return text !== null && text.length > 0 ? text : null
+    }, 40000)
+    await sleep(3000)
+    const writtenText = await readText(guideFile)
+    const firstFiles = await guideFiles()
+    await page.screenshot({ path: path.join(shotDir, "guide-38h-folder-app.png") })
+    add(
+      'Unit 38H: a fresh app with an empty sync folder makes the document "x-editor format guide" by itself (one row in the sidebar, no command), and the folder holds the file "x-editor format guide.md" with the bundled text',
+      syncedFirst && rowShown !== null && written !== null && writtenText === expected && firstFiles.length === 1 && firstFiles[0] === GUIDE_FILE_NAME,
+      `synced ${syncedFirst}, row ${rowShown}, label ${JSON.stringify(await syncLabel(page))}, files ${JSON.stringify(firstFiles)}, text equals the bundled text ${writtenText === expected} (${writtenText?.length ?? "none"} of ${expected.length} characters), top of the folder ${JSON.stringify(await topNames(root))}`,
+    )
+    const mtimeBefore = (await stat(guideFile)).mtimeMs
+
+    // 2. A second start with the same profile and folder: no second guide,
+    //    and the file stays as it is.
+    await app.close().catch(() => {})
+    app = null
+    page = await launch("second start")
+    const syncedSecond = (await syncLabel(page)) === "Synced" || (await connect(page))
+    await page.waitForFunction(() => document.querySelectorAll(".x-sidebar-item").length > 0, null, { timeout: TIMEOUT_MS }).catch(() => {})
+    // WHY the wait: a second seed and its file need a few seconds.
+    await sleep(8000)
+    const rowsAgain = await page.locator(GUIDE_ROW).count()
+    const titleRows = await page.locator(".x-sidebar-item .x-sidebar-item-title", { hasText: /^x-editor format guide$/ }).count()
+    const secondFiles = await guideFiles()
+    const secondText = await readText(guideFile)
+    const mtimeAfter = (await stat(guideFile)).mtimeMs
+    add(
+      "Unit 38H: a second start of the app makes no second guide (one row, one file) and leaves the file as it is",
+      syncedSecond && rowsAgain === 1 && titleRows === 1 && secondFiles.length === 1 && secondText === expected && mtimeAfter === mtimeBefore,
+      `synced ${syncedSecond}, rows by id ${rowsAgain}, rows by title ${titleRows}, files ${JSON.stringify(secondFiles)}, text equals ${secondText === expected}, mtime before ${mtimeBefore} after ${mtimeAfter}`,
+    )
+    add("Unit 38H: no console error in the guide app", consoleErrors.length === 0, JSON.stringify(consoleErrors.slice(0, 5)))
+  } catch (error) {
+    add("Unit 38H: the guide rows have no FATAL error", false, error instanceof Error ? (error.stack ?? error.message) : String(error))
+  } finally {
+    if (app) await app.close().catch(() => {})
+    await stopChild(hub)
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Unit 35D: pictures after a move
 // ---------------------------------------------------------------------------
 
@@ -1041,6 +1174,10 @@ async function main() {
     }
     if (picturesOnly) {
       await pictureMoveRows(add, { electronPath, work, shotDir })
+      return
+    }
+    if (guideOnly) {
+      await guideFileRows(add, { electronPath, work, shotDir })
       return
     }
     const hubPort = await freePort()
@@ -1771,6 +1908,7 @@ async function main() {
     app = null
     await twoMacRows(add, { electronPath, work, shotDir })
     await pictureMoveRows(add, { electronPath, work, shotDir })
+    await guideFileRows(add, { electronPath, work, shotDir })
   } catch (error) {
     add("No FATAL error", false, error instanceof Error ? (error.stack ?? error.message) : String(error))
   } finally {
