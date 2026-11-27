@@ -732,6 +732,36 @@ async function main() {
     )
     await sleep(4300)
 
+    // 4b. A report sent from the Web view mode is saved with viewMode "Web".
+    // WHY: unit 37A added the Web mode, and the hub refused every report
+    // from it with 'The report field "viewMode" is not valid.' (Q-A 35.1).
+    const modeOf = () => page.evaluate(() => document.querySelector("#document-row")?.getAttribute("data-view-mode") ?? null)
+    const setModeTo = async (label, mode) => {
+      const box = await page.getByRole("radio", { name: label, exact: true }).boundingBox()
+      if (!box) return null
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+        if (await poll(async () => (await modeOf()) === mode, 1500)) break
+      }
+      await sleep(400)
+      return modeOf()
+    }
+    const webMode = await setModeTo("Web", "web")
+    const beforeWeb = reportIds(realDataDir)
+    const commentWeb = "This report comes from the Web view."
+    const flowWeb = webMode === "web" ? await sendReport(page, { comment: commentWeb, area, shot: null, outDir }) : { opened: false }
+    const addedWeb = await poll(() => newReportIds(realDataDir, beforeWeb).length === 1, 10000)
+    const [idWeb] = newReportIds(realDataDir, beforeWeb)
+    const entryWeb = idWeb ? readReport(realDataDir, idWeb) : null
+    record(
+      'In the Web view mode, Send issue saves the report with viewMode "Web" and shows the toast',
+      webMode === "web" && flowWeb.opened && flowWeb.toastText === SENT_MESSAGE && addedWeb && entryWeb?.report.viewMode === "Web" && entryWeb?.report.comment === commentWeb,
+      `mode=${webMode}, opened=${flowWeb.opened}, toast="${flowWeb.toastText ?? ""}", folder=${idWeb}, viewMode=${entryWeb?.report.viewMode}`,
+    )
+    const backMode = await setModeTo("Editor", "editor")
+    if (backMode !== "editor") throw new Error(`the view mode did not return to Editor: ${backMode}`)
+    await sleep(4300)
+
     // 5. The picture leaves the tool out, holds the page, and a broken image
     //    does not stop the capture (report 2).
     // WHY a vivid colour: the stored PNG must show no pixel of it, because the

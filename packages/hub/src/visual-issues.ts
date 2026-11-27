@@ -23,7 +23,9 @@ export const VISUAL_ISSUE_VERSION = 1
 export const VISUAL_ISSUE_BODY_LIMIT = 6 * 1024 * 1024
 export const VISUAL_ISSUE_NOTE_BODY_LIMIT = 64 * 1024
 
-export const VISUAL_ISSUE_VIEW_MODES = ["Editor", "Source", "Side by side"] as const
+// Keep this list equal to VIEW_MODE_LABELS in packages/editor/src/view-mode/view-mode-logic.ts.
+// The hub test tests/visual-issues.test.ts checks it.
+export const VISUAL_ISSUE_VIEW_MODES = ["Editor", "Source", "Side by side", "Web"] as const
 export type VisualIssueViewMode = (typeof VISUAL_ISSUE_VIEW_MODES)[number]
 
 export type VisualIssueStatus = "Open" | "Resolved"

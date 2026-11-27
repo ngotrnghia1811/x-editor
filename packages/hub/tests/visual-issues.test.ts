@@ -11,6 +11,7 @@ import {
   reportOrder,
   VISUAL_ISSUE_COMMENT_LIMIT,
   VISUAL_ISSUE_PICTURE_LIMIT,
+  VISUAL_ISSUE_VIEW_MODES,
   type VisualIssueReport,
 } from "../src/visual-issues"
 
@@ -135,6 +136,25 @@ describe("hub visual issues", () => {
     expect((await readdir(folder)).sort()).toEqual(["picture.png", "report.json"])
     expect(JSON.parse(await readFile(path.join(folder, "report.json"), "utf-8"))).toEqual(report)
     expect((await readFile(path.join(folder, "picture.png"))).equals(Buffer.from(PNG_1X1, "base64"))).toBe(true)
+  })
+
+  it.each(["Editor", "Source", "Side by side", "Web"])("accepts the view mode %s", async (viewMode) => {
+    await start()
+    const report = await create({ viewMode })
+    expect(report.viewMode).toBe(viewMode)
+  })
+
+  // WHY: unit 37A added the "Web" view mode and the hub refused every report
+  // sent from it. The hub list must hold every label of the editor switch.
+  it("accepts every view mode label of the editor", async () => {
+    const source = await readFile(
+      path.join(__dirname, "../../editor/src/view-mode/view-mode-logic.ts"),
+      "utf-8",
+    )
+    const block = /VIEW_MODE_LABELS[^{]*\{([^}]*)\}/.exec(source)?.[1] ?? ""
+    const labels = [...block.matchAll(/:\s*"([^"]+)"/g)].map((match) => match[1])
+    expect(labels.length).toBeGreaterThan(0)
+    expect([...VISUAL_ISSUE_VIEW_MODES].sort()).toEqual([...labels].sort())
   })
 
   it("accepts a send with no document and no view mode", async () => {
