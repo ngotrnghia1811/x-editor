@@ -373,6 +373,38 @@ const MATH_MD = [
 // The paragraphs of MATH_MD that hold dollar text and no math.
 const DOLLAR_LINES = ["Price: costs $5 and $10 today.", "Dollars: $HOME and $PATH and US$5 to US$10, $20,000 and $30,000.", "Escaped: $x$ stays text."]
 
+// Unit 38E (Q-A 34.2): the files that an older build wrote. It saved math as
+// escaped text, so the file holds `\$X\$` and `\$\$ ... \$\$` on one line.
+// The lines are the ones of the user's posts (the folder BLOGPOST).
+const REPAIR_LOOP_MD = [
+  "# O-Loop",
+  "",
+  'An <span style="color: green">**X-loop**</span> \\$X\\$ holds an ordered list of \\$n\\$ runs.',
+  "",
+  "* \\$r\\_{i}\\$ is run \\$i\\$, one attempt",
+  "",
+  "\\$\\$ X \\= (d, c, (r\\_{1}, \\ldots, r\\_{n})) \\$\\$",
+  "",
+  "\\$\\$ c\\_{\\mathrm{co}} \\= (P, K, \\ell, \\gamma, \\tau) \\$\\$",
+  "",
+  // WHY the code span comes first: a money amount before a code span with a
+  // dollar would pair with that dollar by the Pandoc rule (a known limit of 37C).
+  "The code span `$x$` stays. Price: costs $5 and $10 today.",
+  "",
+].join("\n")
+const REPAIR_COMP_MD = [
+  "# O-Comp",
+  "",
+  "\\$\\$ d = (x, z, y) \\$\\$",
+  "",
+  "\\$\\$ \\kappa \\= (\\delta, \\xi), \\qquad \\delta \\in \\lbrace \\mathrm{seek}, \\mathrm{supply} \\rbrace, \\qquad \\xi \\in \\lbrace \\mathrm{fact}, \\mathrm{judgment}, \\mathrm{action} \\rbrace \\$\\$",
+  "",
+].join("\n")
+// Dollar amounts and a code span with a pair: no run.
+const REPAIR_PLAIN_MD = ["# Plain", "", "Price: costs $5 and $10 today.", "", "A code span `$x$ and $y$` stays code.", ""].join("\n")
+// A document that the user deletes before the command runs: its run is not counted.
+const REPAIR_DELETED_MD = ["# Deleted", "", "\\$\\$ a + b \\$\\$", ""].join("\n")
+
 async function main() {
   const add = (check, passed, evidence) => {
     rows.push({ check, passed })
@@ -394,6 +426,8 @@ async function main() {
   const work = await mkdtemp(path.join(os.tmpdir(), "x-editor-verify-text-math-"))
   const tls = createTestTls({ names: ["localhost", "127.0.0.1"] })
   let hub = null
+  // Unit 38E: a second hub, so the rows of the repair command scan only their own documents.
+  let repairHub = null
   let preview = null
   const browsers = []
   try {
@@ -904,6 +938,177 @@ async function main() {
     add("No console error in the Chromium page", consoleErrors.length === 0, JSON.stringify(consoleErrors))
     await context.close()
 
+    // ---- Part 3: the palette command "Repair escaped math" (Unit 38E, Q-A 34.2) ----
+    // WHY a second hub and a new context: the command scans ALL documents, so
+    // the rows need an index with only their own documents.
+    const repairHubPort = await freePort()
+    repairHub = await startHub({ host: "127.0.0.1", port: repairHubPort, dataDir: path.join(work, "hub-data-repair"), drive: null, allowedOrigins: [] })
+    const repairHubUrl = `ws://127.0.0.1:${repairHubPort}`
+    const repairContext = await chromiumBrowser.newContext({ viewport: { width: 1280, height: 900 } })
+    const repairPage = await repairContext.newPage()
+    const repairErrors = []
+    repairPage.on("console", (message) => {
+      if (message.type() === "error") repairErrors.push(message.text())
+    })
+    repairPage.on("pageerror", (error) => repairErrors.push(String(error)))
+    await repairPage.goto(`${appOrigin}/`)
+    await editor(repairPage).waitFor({ timeout: TIMEOUT_MS })
+    const repairSynced = await connectPage(repairPage, repairHubUrl)
+    // A document that the user deletes first: its run must not count.
+    await importDocument(repairPage, "Repair Deleted.md", REPAIR_DELETED_MD)
+    await runPalette(repairPage, "Delete this document")
+    await repairPage.locator(".x-undo-toast-dismiss").click({ timeout: TIMEOUT_MS })
+    const loopRoom = await importDocument(repairPage, "Repair Loop.md", REPAIR_LOOP_MD)
+    await importDocument(repairPage, "Repair Plain.md", REPAIR_PLAIN_MD)
+    // The last import stays open: this one takes the live path, and the Loop document takes the closed path.
+    await importDocument(repairPage, "Repair Comp.md", REPAIR_COMP_MD)
+    const compBefore = await exportMarkdown(repairPage)
+
+    const repairFacts = () =>
+      repairPage.evaluate(() => {
+        const backdrop = document.querySelector(".x-math-repair-backdrop")
+        const dialog = document.querySelector(".x-math-repair")
+        const shown = (element) => element !== null && !element.hidden && getComputedStyle(element).display !== "none"
+        const confirm = dialog?.querySelector(".x-math-repair-confirm") ?? null
+        const cancel = dialog?.querySelector(".x-math-repair-cancel") ?? null
+        return {
+          open: backdrop !== null && !backdrop.hidden,
+          state: dialog?.getAttribute("data-state") ?? null,
+          role: dialog?.getAttribute("role") ?? null,
+          modal: dialog?.getAttribute("aria-modal") ?? null,
+          message: dialog?.querySelector(".x-math-repair-message")?.textContent ?? "",
+          help: dialog?.querySelector(".x-math-repair-help")?.textContent ?? "",
+          items: [...(dialog?.querySelectorAll(".x-math-repair-item") ?? [])].map((item) => [item.querySelector(".x-math-repair-item-title")?.textContent ?? "", item.querySelector(".x-math-repair-item-count")?.textContent ?? ""]),
+          repairButton: shown(confirm) ? (confirm.textContent ?? "") : null,
+          cancelButton: shown(cancel) ? (cancel.textContent ?? "") : null,
+          focused: document.activeElement?.className ?? null,
+        }
+      })
+    const waitRepairState = (state) =>
+      waitUntil(async () => {
+        const facts = await repairFacts()
+        return facts.open && facts.state === state ? facts : null
+      })
+
+    // The count: all documents, open and closed, and not the deleted one.
+    const firstRun = await runPalette(repairPage, "Repair escaped math")
+    const found = await waitRepairState("found")
+    await repairPage.screenshot({ path: path.join(outDir, "repair-count.png") })
+    add(
+      'The palette row "Repair escaped math" opens a dialog that says "Found 8 math runs in 2 documents." with O-Loop (6 runs, closed) and O-Comp (2 runs, open), not the deleted document and not the plain one, with the buttons Cancel and Repair and the focus on Cancel',
+      repairSynced &&
+        firstRun.ran &&
+        found !== null &&
+        found.message === "Found 8 math runs in 2 documents." &&
+        found.items.length === 2 &&
+        found.items.some(([title, count]) => title.includes("Repair Loop") && count === "6 runs") &&
+        found.items.some(([title, count]) => title.includes("Repair Comp") && count === "2 runs") &&
+        found.role === "dialog" &&
+        found.modal === "true" &&
+        found.repairButton === "Repair" &&
+        found.cancelButton === "Cancel" &&
+        found.focused === "x-math-repair-cancel",
+      JSON.stringify(found),
+    )
+    // The scan and the Cancel change nothing.
+    await repairPage.keyboard.press("Escape")
+    const afterEscape = await repairFacts()
+    const compAfterCancel = await exportMarkdown(repairPage)
+    add(
+      "Escape closes the dialog and changes nothing: the Markdown of the open document is the same, and still holds the escaped text \\$\\$ d = (x, z, y) \\$\\$",
+      !afterEscape.open && compAfterCancel === compBefore && compBefore.includes("\\$\\$ d = (x, z, y) \\$\\$") && !compBefore.includes("\n$$\n"),
+      JSON.stringify({ open: afterEscape.open, same: compAfterCancel === compBefore, lines: compBefore.split("\n").filter((line) => line.includes("$")) }),
+    )
+
+    // The repair.
+    await runPalette(repairPage, "Repair escaped math")
+    await waitRepairState("found")
+    await repairPage.locator(".x-math-repair-confirm").click()
+    const done = await waitRepairState("done")
+    add('A click on Repair repairs the runs and says "Repaired 8 math runs in 2 documents." with a Close button', done !== null && done.message === "Repaired 8 math runs in 2 documents." && done.cancelButton === "Close" && done.repairButton === null, JSON.stringify(done))
+    await repairPage.locator(".x-math-repair-cancel").click()
+
+    // The open document: both blocks render with KaTeX, and the Markdown holds real math.
+    const compState = await waitUntil(async () => {
+      const state = await mathState(repairPage)
+      return state.blocks.length === 2 && state.blocks.every((block) => block.katex >= 1) ? state : null
+    })
+    const compAfter = await exportMarkdown(repairPage)
+    add(
+      "The open document O-Comp shows two math blocks drawn with KaTeX, and its Markdown holds the lines $$, d = (x, z, y), $$ and the kappa block with the real LaTeX, and no escaped dollar",
+      compState !== null &&
+        compAfter.includes("\n$$\nd = (x, z, y)\n$$\n") &&
+        compAfter.includes("\n$$\n\\kappa = (\\delta, \\xi), \\qquad \\delta \\in \\lbrace \\mathrm{seek}, \\mathrm{supply} \\rbrace, \\qquad \\xi \\in \\lbrace \\mathrm{fact}, \\mathrm{judgment}, \\mathrm{action} \\rbrace\n$$\n") &&
+        !compAfter.includes("\\$"),
+      JSON.stringify({ blocks: compState?.blocks.length ?? 0, lines: compAfter.split("\n").filter((line) => line.includes("$") || line.includes("kappa")).map((line) => line.slice(0, 60)) }),
+    )
+
+    // The closed document: the Editor view.
+    await repairPage.goto(`${appOrigin}/?room=${loopRoom}`)
+    await editor(repairPage).waitFor({ timeout: TIMEOUT_MS })
+    const loopState = await waitUntil(async () => {
+      const state = await mathState(repairPage)
+      return state.inline.length === 4 && state.blocks.length === 2 && state.blocks.every((block) => block.katex >= 1) && state.inline.every((entry) => entry.katex === 1) ? state : null
+    })
+    await repairPage.screenshot({ path: path.join(outDir, "repair-editor.png") })
+    const loopExport = await exportMarkdown(repairPage)
+    add(
+      "The closed document O-Loop shows 4 math in lines (X, n, r_{i}, i) and 2 math blocks, all drawn with KaTeX",
+      loopState !== null && JSON.stringify(loopState.inline.map((entry) => entry.value)) === JSON.stringify(["X", "n", "r_{i}", "i"]),
+      JSON.stringify({ inline: loopState?.inline.map((entry) => entry.value), blocks: loopState?.blocks.length ?? 0 }),
+    )
+    add(
+      "The Markdown of O-Loop holds $X$, $n$, $r_{i}$, $i$, and the blocks $$, X = (d, c, (r_{1}, \\ldots, r_{n})), $$ and $$, c_{\\mathrm{co}} = (P, K, \\ell, \\gamma, \\tau), $$, with no escaped dollar. The span line, the heading, the dollar amounts, and the code span stay byte for byte",
+      loopExport.includes('# O-Loop\n\nAn <span style="color: green">**X-loop**</span> $X$ holds an ordered list of $n$ runs.\n') &&
+        /^[*-] \$r_\{i\}\$ is run \$i\$, one attempt$/m.test(loopExport) &&
+        loopExport.includes("\n$$\nX = (d, c, (r_{1}, \\ldots, r_{n}))\n$$\n") &&
+        loopExport.includes("\n$$\nc_{\\mathrm{co}} = (P, K, \\ell, \\gamma, \\tau)\n$$\n") &&
+        loopExport.includes("The code span `$x$` stays. Price: costs $5 and $10 today.\n") &&
+        !loopExport.includes("\\$"),
+      JSON.stringify(loopExport.split("\n").filter((line) => line.includes("$") || line.startsWith("#"))),
+    )
+
+    // The Web view of the closed document.
+    await runPalette(repairPage, "View: Web")
+    const webFacts = await waitUntil(async () => {
+      const facts = await repairPage.evaluate(() => {
+        const page = document.querySelector("#web-root .x-web-page")
+        if (!page) return null
+        return {
+          inline: page.querySelectorAll(".x-web-math .katex").length,
+          blocks: page.querySelectorAll(".x-web-math-block .katex-display").length,
+          raw: (page.textContent ?? "").includes("$X$") || (page.textContent ?? "").includes("\\$"),
+          money: (page.textContent ?? "").includes("costs $5 and $10 today"),
+        }
+      })
+      return facts && facts.inline === 4 && facts.blocks === 2 ? facts : null
+    })
+    await repairPage.screenshot({ path: path.join(outDir, "repair-web-view.png") })
+    add("The Web view of O-Loop draws the 4 math in lines and the 2 math blocks with KaTeX, shows no raw $X$ or backslash dollar, and keeps the dollar amounts as text", webFacts !== null && !webFacts.raw && webFacts.money, JSON.stringify(webFacts))
+    await runPalette(repairPage, "View: Editor")
+
+    // A second client of the closed document gets the repair through the hub.
+    const repairSecond = await chromiumBrowser.newContext({ viewport: { width: 1280, height: 900 } })
+    const repairOther = await repairSecond.newPage()
+    await repairOther.goto(`${appOrigin}/?room=${loopRoom}`)
+    await editor(repairOther).waitFor({ timeout: TIMEOUT_MS })
+    const repairOtherSynced = await connectPage(repairOther, repairHubUrl)
+    const otherLoop = await waitUntil(async () => {
+      const state = await mathState(repairOther)
+      return state.inline.length === 4 && state.blocks.length === 2 && state.blocks.every((block) => block.katex >= 1) ? state : null
+    })
+    add("A second client of O-Loop sees the 4 math in lines and the 2 math blocks, drawn with KaTeX", repairOtherSynced && otherLoop !== null, `synced ${repairOtherSynced}, inline ${otherLoop?.inline.length ?? 0}, blocks ${otherLoop?.blocks.length ?? 0}`)
+    await repairSecond.close()
+
+    // A second run finds nothing.
+    await runPalette(repairPage, "Repair escaped math")
+    const none = await waitRepairState("none")
+    await repairPage.screenshot({ path: path.join(outDir, "repair-none.png") })
+    add('A second run of the command says "No escaped math found." and offers a Close button only', none !== null && none.message === "No escaped math found." && none.repairButton === null && none.cancelButton === "Close", JSON.stringify(none))
+    await repairPage.keyboard.press("Escape")
+    add("No console error in the page of the repair rows", repairErrors.length === 0, JSON.stringify(repairErrors))
+    await repairContext.close()
+
     // 2. The iPad web app over https in WebKit, with touch.
     const webkitBrowser = await webkit.launch()
     browsers.push(webkitBrowser)
@@ -1023,6 +1228,7 @@ async function main() {
     for (const browser of browsers) await browser.close().catch(() => {})
     await stop(preview)
     await hub?.close().catch(() => {})
+    await repairHub?.close().catch(() => {})
     tls.remove()
     await rm(work, { recursive: true, force: true })
   }
