@@ -56,7 +56,43 @@ export function inlineMathAllowed(consumed: readonly MicromarkCode[], next: Micr
 // closing run that breaks the rules above means no math, so the scan goes
 // on after the opening run.
 export function mathDollarPositions(value: string): number[] {
+  const pairs = findMathPairs(value)
   const positions = new Set<number>()
+  for (const pair of pairs) {
+    for (let offset = 0; offset < pair.size; offset += 1) {
+      positions.add(pair.open + offset)
+      positions.add(pair.close + offset)
+    }
+  }
+  // `\$` still ends a math that an earlier bare `$` opened, and it ends it
+  // under looser rules than a bare `$` of this text. So when one pair is
+  // found, each `$` of the text gets its backslash and none stays an opener.
+  // The same holds for `$$` at the start of a line: the base writer gives
+  // its first `$` a backslash, and the rest would read as an opener.
+  if (positions.size > 0 || /(^|\n)\$\$/.test(value)) {
+    for (let at = 0; at < value.length; at += 1) {
+      if (value[at] === "$") positions.add(at)
+    }
+  }
+  return [...positions].sort((a, b) => a - b)
+}
+
+// One math that the scan found: `open` and `close` are the positions of the
+// first `$` of the opening and the closing run, and `size` is the length of
+// both runs. Unit 38E reads the same pairs to repair escaped math.
+export interface MathPair {
+  readonly open: number
+  readonly close: number
+  readonly size: number
+}
+
+// The pairs of a text that `remark-math` reads as math, with the rules of
+// Pandoc for a single `$`. The scan follows the tokenizer of `remark-math`:
+// from a run of `$`, the next run of the same size closes it, a run of
+// another size is plain text, and a closing run that breaks the rules above
+// means no math, so the scan goes on after the opening run.
+export function findMathPairs(value: string): MathPair[] {
+  const pairs: MathPair[] = []
   let index = 0
   while (index < value.length) {
     if (value[index] !== "$") {
@@ -84,26 +120,13 @@ export function mathDollarPositions(value: string): number[] {
     const content = close < 0 ? "" : value.slice(openEnd, close)
     const makesMath = close >= 0 && (size > 1 || (content.length > 0 && !isSpaceChar(content[0]) && !isSpaceChar(content[content.length - 1]) && !isDigitChar(value[close + 1])))
     if (makesMath) {
-      for (let offset = 0; offset < size; offset += 1) {
-        positions.add(index + offset)
-        positions.add(close + offset)
-      }
+      pairs.push({ open: index, close, size })
       index = close + size
     } else {
       index = openEnd
     }
   }
-  // `\$` still ends a math that an earlier bare `$` opened, and it ends it
-  // under looser rules than a bare `$` of this text. So when one pair is
-  // found, each `$` of the text gets its backslash and none stays an opener.
-  // The same holds for `$$` at the start of a line: the base writer gives
-  // its first `$` a backslash, and the rest would read as an opener.
-  if (positions.size > 0 || /(^|\n)\$\$/.test(value)) {
-    for (let at = 0; at < value.length; at += 1) {
-      if (value[at] === "$") positions.add(at)
-    }
-  }
-  return [...positions].sort((a, b) => a - b)
+  return pairs
 }
 
 // The pieces of a text between the `$` that need a backslash. The writer

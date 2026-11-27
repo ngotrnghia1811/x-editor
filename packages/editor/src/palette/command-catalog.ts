@@ -106,6 +106,8 @@ export const APP_COMMANDS = {
   // Unit 35A (Q-A 16.4): all images of this machine show or hide. The label
   // of now is "Show images: On" or "Show images: Off".
   "app:toggle-images": { label: "Show images on or off" },
+  // Unit 38E (Q-A 34.2): counts the escaped math of all documents, then repairs it.
+  "app:repair-math": { label: "Repair escaped math" },
 } as const satisfies Record<string, CommandSpec>
 
 export type AppCommandId = keyof typeof APP_COMMANDS

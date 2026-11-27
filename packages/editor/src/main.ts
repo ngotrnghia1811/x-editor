@@ -44,6 +44,7 @@ import "./files/files.css"
 import "./links/links.css"
 import "./tags/tags.css"
 import "./workspace/confirm-dialog.css"
+import "./markdown/math-repair-dialog.css"
 import "./folding/folding.css"
 import "./columns/columns.css"
 import "./page-setup/page-setup.css"
@@ -172,7 +173,9 @@ import { nextDocumentIdAfter } from "./workspace/start-document"
 import { resolveStartRoom } from "./workspace/start-wait"
 import { listTrashOnHub, restoreTrashOnHub, type TrashListItem } from "./workspace/hub-trash"
 import { listVersionsOnHub, readVersionOnHub, saveVersionOnHub, type VersionContent } from "./workspace/hub-versions"
-import { captureRoomState, SEED_HUB_WAIT_MS, seedRoomState, sendRoomState } from "./workspace/room-state"
+import { captureRoomState, SEED_HUB_WAIT_MS, seedRoomState, sendRoomState, waitForSyncedOrClosed } from "./workspace/room-state"
+import { createMathRepairDialog } from "./markdown/math-repair-dialog"
+import { repairEscapedMathDocuments, scanEscapedMath } from "./markdown/math-repair-flow"
 import { createUnsentRoomList, nudgeUpdatedAt, UNSENT_ROOM_RETRY_MS } from "./workspace/unsent-rooms"
 import { openDocumentSession, type DocumentSession } from "./workspace/document-session"
 import { createSwitchQueue } from "./workspace/switch-queue"
@@ -1453,6 +1456,122 @@ async function main(): Promise<void> {
   const confirmDialog = createConfirmDialog()
   document.body.appendChild(confirmDialog.element)
 
+  // Unit 38E (Q-A 34.2): the palette command "Repair escaped math". An older
+  // build saved math as plain text, so the file held `\$X\$`. The command
+  // counts those runs in ALL documents, then writes them as real math after
+  // a click on Repair (`markdown/math-repair.ts`, `math-repair-flow.ts`).
+  const mathRepairDialog = createMathRepairDialog()
+  document.body.appendChild(mathRepairDialog.element)
+
+  // Counts the runs of one document (`write` false), or repairs them (`write`
+  // true). Gives the number of runs, or null for a document that is skipped.
+  // - The live document of an open pane is used as it is.
+  // - A closed document opens in a short sync client, as `mergeFolderEdit`
+  //   does. A repair then reaches the hub, the other machines, and the iPad.
+  // - WHY "refused" skips the document: the hub closes a deleted room for
+  //   good. A write here would only fill the local copy of a deleted room.
+  // - WHY the hub saves a version first (as `restoreVersion` does): the user
+  //   decided (Q-A 34.2) that the version history keeps the old text. A
+  //   document with no hub answer, or with no saved version, stays as it is.
+  async function withRoomDoc(room: string, converter: FolderConverter, write: boolean): Promise<number | null> {
+    const result: { count: number | null } = { count: null }
+    const work = async (doc: Y.Doc, synced: boolean): Promise<number | null> => {
+      const count = converter.countMath(doc)
+      if (!write || count === 0) return count
+      if (!synced) return null
+      const saved = await saveVersionOnHub(documentIndex.syncClient.getHubUrl(), room)
+      if (!saved.ok) {
+        console.error(`[x-editor] repair escaped math: the hub saved no version of "${room}", so the document stays as it is. ${saved.message}`)
+        return null
+      }
+      return converter.repairMath(doc)
+    }
+    // WHY in the switch queue: no document opens or closes during the work.
+    await switchQueue.run(async () => {
+      const live = sessionOfRoom(room)
+      if (live) {
+        result.count = await work(live.doc, live.isSynced())
+        return
+      }
+      await replication.yieldRoom(room)
+      const client = createSyncClient({ room })
+      try {
+        await client.whenIndexedDbSynced
+        if (client.getHubUrl() === null) {
+          result.count = await work(client.doc, false)
+          return
+        }
+        const outcome = await waitForSyncedOrClosed(client.connectionState, FOLDER_HUB_WAIT_MS)
+        if (outcome === "refused") return
+        result.count = await work(client.doc, outcome === "synced")
+      } finally {
+        await client.destroy().catch((error: unknown) => {
+          console.error(`[x-editor] repair escaped math: the sync client of "${room}" did not close: ${describeError(error)}`)
+        })
+      }
+    })
+    // The offline copy, the search text, and the sync folder file follow
+    // the repaired text of a closed document.
+    if (write && result.count !== null && result.count > 0 && !openRooms.has(room)) replication.enqueue(room)
+    return result.count
+  }
+
+  // Never rejects: a failure shows in the alert.
+  async function runMathRepair(): Promise<void> {
+    if (mathRepairDialog.isOpen()) return
+    let cancelled = false
+    mathRepairDialog.showScanning(() => {
+      cancelled = true
+    })
+    try {
+      const converter = await folderConverter()
+      const steps = {
+        // A local-only room (the Opened section) is a file outside the app. The command never edits it.
+        listDocuments: () => documentIndex.list().filter((summary) => !isLocalOnlyRoom(summary.id)).map((summary) => ({ id: summary.id, title: summary.title })),
+        countDocument: (id: string) => withRoomDoc(id, converter, false),
+        repairDocument: (id: string) => withRoomDoc(id, converter, true),
+      }
+      const onError = (id: string, error: unknown): void => {
+        console.error(`[x-editor] repair escaped math: the document "${id}" was skipped: ${describeError(error)}`)
+      }
+      const scan = await scanEscapedMath(steps, {
+        isCancelled: () => cancelled,
+        // WHY the guard: a scan that the user cancelled must not write into a window that a new run opened.
+        onProgress: (done, total) => {
+          if (!cancelled) mathRepairDialog.updateProgress(done, total)
+        },
+        onError,
+      })
+      // WHY both: a click on Cancel during the last document ends the loop with `scan.cancelled` false.
+      if (scan.cancelled || cancelled) return
+      if (scan.runs === 0) {
+        mathRepairDialog.showNone(scan)
+        return
+      }
+      mathRepairDialog.showFound(scan, {
+        onRepair: () => {
+          void (async () => {
+            mathRepairDialog.showRepairing(scan.documents.length)
+            try {
+              const result = await repairEscapedMathDocuments(steps, scan, {
+                onProgress: (done, total) => mathRepairDialog.updateProgress(done, total),
+                onError,
+              })
+              mathRepairDialog.showDone(result)
+            } catch (error) {
+              mathRepairDialog.close()
+              appAlert.show(`Repair escaped math failed: ${describeError(error)}`)
+            }
+          })()
+        },
+        onCancel: () => undefined,
+      })
+    } catch (error) {
+      mathRepairDialog.close()
+      appAlert.show(`Repair escaped math failed: ${describeError(error)}`)
+    }
+  }
+
   // Never rejects: a failure shows in the alert.
   async function runGroupDelete(group: { id: string; name: string }, from: { index: number; opener: HTMLElement } | null): Promise<void> {
     groupDeleteRunning = true
@@ -2170,6 +2289,8 @@ async function main(): Promise<void> {
       "app:export-pdf": () => void activePane()?.print.run(),
       // Unit 37A (Q-A 25.3): the web page of the document as a .html file.
       "app:export-html": () => void activePane()?.webView.exportHtml(),
+      // Unit 38E (Q-A 34.2): count the escaped math of all documents, then repair it.
+      "app:repair-math": () => void runMathRepair(),
       // Unit 35A (Q-A 16.4): "Show images" for the whole page.
       "app:toggle-images": {
         label: getImageVisibility().showAll() ? "Show images: On" : "Show images: Off",
