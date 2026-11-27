@@ -6,6 +6,10 @@ Units 33A, 34A, 34B, 34E, 34C-1, 34C-2, 34F, 35A, 35B, 34D, 35C, 34G, 34H, 35D, 
 Unit 34E also follows Q-A 9.9 and 10.4 to 10.7. Unit 34C-1 follows Q-A 4.3, 6.3, 9.2, 9.4, 9.5, and 11.5. Unit 34C-2 follows Q-A 9.3, 9.4, 9.6, 12.5, and 12.6. Unit 35A follows Q-A 4.1, 11.7, 14.2, 14.4 to 14.6, 16.4, and 16.5. Unit 35B follows Q-A 4.1, 14.7, 17.2, and 17.5. Unit 34D follows Q-A 4.7, 9.7, 18.2, and 18.5. Unit 35C follows Q-A 18.6, 19.1, 19.5, and 19.6. Unit 34G follows Q-A 20.2. Unit 34H follows Q-A 21.1 and 22.3. Unit 35D follows Q-A 21.2 and 22.2. Unit 35E follows Q-A 28.4 and 29.2. Unit 36B follows Q-A 24.6. Unit 37A follows Q-A 24.2 and 25.3. Unit 37D follows Q-A 26.3, 26.4, 28.1, and 28.3. Unit 38C follows Q-A 31.1, 32.2, and 32.3. Unit 38F follows Q-A 33.4, 34.3, 34.4, 34.5, and 34.6.
 The version stays 1.2.2 until the user asks for a release.
 
+### Visual issues from the Web view
+
+- Fix (unit 38G, Q-A 35.1): a visual issue sent from the **Web** view mode is saved. Before, the hub refused it with "The report field "viewMode" is not valid.", because its list of view modes had no "Web". A hub test now keeps the hub list equal to the view mode labels of the editor.
+
 ### Flaky check rows
 
 - Test (unit 38D, user choice "Fix them", Q-A 33.3): five check rows that failed once now wait for the state that they need. They are **Colored text**, **Spelling first suggestion**, the step `reopenRoom`, the WebKit tap on **Background color: Green**, and the heading menu. Only scripts changed. `verify-desktop.mjs` has the new flags `--only=` and `--skip-build`. The cause of each row is in `docs/development.md`, "Flaky rows (unit 38D)".

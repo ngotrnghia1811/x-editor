@@ -47,7 +47,7 @@ The hub stores each report in its data folder. The folder `visual-issues/<id>/` 
 | `comment` | The text of the owner, from 1 to 5000 characters. |
 | `screen` | The x-editor screen: `editor`, `settings`, `files`, `trash`, `versions`, or `palette`. |
 | `document` | The title of the open document, or `null`. |
-| `viewMode` | `Editor`, `Source`, or `Side by side`, or `null`. |
+| `viewMode` | `Editor`, `Source`, `Side by side`, or `Web`, or `null`. The hub test `packages/hub/tests/visual-issues.test.ts` keeps this list equal to the view mode labels. |
 | `window` | `{ width, height }` of the window in CSS pixels. |
 | `theme` | `light` or `dark`. |
 | `createdAt` | The time of the send, as an ISO string. |
@@ -108,7 +108,7 @@ The hub serves these routes on port 17017 and on the TLS port 17018 of the iPad 
 - Hub routes: `packages/hub/tests/visual-issues.test.ts` (24 tests). It covers create, list, the filter, one report, the picture, resolve, the second resolve (409), a foreign `Origin` (403), a picture over 4 MB (413), bad comments (400), the temp folder and the rename, and a data folder that is a temp folder.
 - Editor rules: `packages/editor/tests/visual-issue-logic.test.ts` (23 tests) and `packages/editor/tests/hub-visual-issues.test.ts` (11 tests).
 - Desktop bridge: `packages/desktop/tests/hub-visual-issues.test.ts` (7 tests, against a real hub) and `packages/desktop/tests/ipc-channel-names.test.ts`.
-- Browser: `scripts/verify-visual-issues-browser.mjs` (32 rows, in Chromium and in WebKit with the "iPad Pro 11" profile).
+- Browser: `scripts/verify-visual-issues-browser.mjs` (33 rows, in Chromium and in WebKit with the "iPad Pro 11" profile).
   - It starts a test hub with a temp data folder. It refuses to run when the folder is missing, is not empty, is outside the temp folder, or is a real data folder.
   - It proves that the picture leaves the tool out. With the exclude filter removed, the row `The picture leaves the tool out` fails.
 - iPad web app: one row of `scripts/verify-ipad-browser.mjs` checks the button and the routes on the TLS listener.
