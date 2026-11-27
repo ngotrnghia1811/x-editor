@@ -163,29 +163,61 @@ async function runPalette(page, label) {
   return { ran: true, rows }
 }
 
+// Unit 38D: a selection that a script sets is only a request. After a tap or
+// a click, the browser or ProseMirror can still write its own caret to the
+// page (the late selection of a touch tap, or the caret that ProseMirror
+// restores after an update). The fixed sleeps of 150 and 200 ms that this
+// file used before did not wait for that, and the row "WebKit iPad with
+// touch: a tap on Background color: Green" failed in one run, because the
+// caret was not in the wanted block when the menu opened. Inference: no log
+// of that run exists, and one full run of unit 38D under 16 busy loops passed.
+// `holdSelection` sets the selection with `place`, then waits until `held`
+// reads true for 300 ms in a row. When `held` reads false, it sets the
+// selection again. It gives up after 5 s and returns false, so that the
+// row of the caller fails with its own evidence. It returns false at once
+// when `place` finds no target.
+async function holdSelection(page, place, held, { timeoutMs = 5000, stableMs = 300 } = {}) {
+  if (!(await place())) return false
+  const started = Date.now()
+  let stableSince = null
+  while (Date.now() - started < timeoutMs) {
+    if (await held()) stableSince ??= Date.now()
+    else {
+      stableSince = null
+      await place()
+    }
+    if (stableSince !== null && Date.now() - stableSince >= stableMs) return true
+    await sleep(50)
+  }
+  return false
+}
+
 // Selects the first occurrence of `word` in the document with a DOM range,
 // the same selection that a double click on the word makes. ProseMirror
 // reads it on `selectionchange`.
 async function selectWord(page, word) {
   await editor(page).focus()
-  const found = await page.evaluate((needle) => {
-    const root = document.querySelector("#editor-root .ProseMirror")
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      const at = node.textContent.indexOf(needle)
-      if (at < 0) continue
-      const range = document.createRange()
-      range.setStart(node, at)
-      range.setEnd(node, at + needle.length)
-      const selection = window.getSelection()
-      selection.removeAllRanges()
-      selection.addRange(range)
-      return true
-    }
-    return false
-  }, word)
-  await sleep(150)
-  return found
+  const place = () =>
+    page.evaluate((needle) => {
+      const root = document.querySelector("#editor-root .ProseMirror")
+      if (!root.contains(document.activeElement)) root.focus()
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const at = node.textContent.indexOf(needle)
+        if (at < 0) continue
+        const range = document.createRange()
+        range.setStart(node, at)
+        range.setEnd(node, at + needle.length)
+        const selection = window.getSelection()
+        selection.removeAllRanges()
+        selection.addRange(range)
+        return true
+      }
+      return false
+    }, word)
+  const held = () =>
+    page.evaluate((needle) => window.getSelection()?.toString() === needle && (document.querySelector("#editor-root .ProseMirror")?.contains(document.activeElement) ?? false), word)
+  return holdSelection(page, place, held)
 }
 
 const selectedText = (page) => page.evaluate(() => window.getSelection()?.toString() ?? "")
@@ -267,23 +299,36 @@ const PLAIN_TEXT = `(element) => {
   return copy.textContent
 }`
 
+// Unit 38D: the caret counts as held when the selection is collapsed inside
+// the block, and the editor has the focus. The exact offset is not tested,
+// because ProseMirror can write the same place as another DOM position.
 async function caretAtEnd(page, text) {
   await editor(page).focus()
-  const found = await page.evaluate(({ needle, source }) => {
-    const plainText = eval(source)
-    const root = document.querySelector("#editor-root .ProseMirror")
-    const target = [...root.querySelectorAll("p, h1, h2, h3, .x-toggle-title")].find((element) => plainText(element) === needle)
-    if (!target) return false
-    const range = document.createRange()
-    range.selectNodeContents(target)
-    range.collapse(false)
-    const selection = window.getSelection()
-    selection.removeAllRanges()
-    selection.addRange(range)
-    return true
-  }, { needle: text, source: PLAIN_TEXT })
-  await sleep(200)
-  return found
+  const place = () =>
+    page.evaluate(({ needle, source }) => {
+      const plainText = eval(source)
+      const root = document.querySelector("#editor-root .ProseMirror")
+      if (!root.contains(document.activeElement)) root.focus()
+      const target = [...root.querySelectorAll("p, h1, h2, h3, .x-toggle-title")].find((element) => plainText(element) === needle)
+      if (!target) return false
+      const range = document.createRange()
+      range.selectNodeContents(target)
+      range.collapse(false)
+      const selection = window.getSelection()
+      selection.removeAllRanges()
+      selection.addRange(range)
+      return true
+    }, { needle: text, source: PLAIN_TEXT })
+  const held = () =>
+    page.evaluate(({ needle, source }) => {
+      const plainText = eval(source)
+      const root = document.querySelector("#editor-root .ProseMirror")
+      const selection = window.getSelection()
+      if (!selection || selection.rangeCount === 0 || !selection.isCollapsed || !root.contains(document.activeElement)) return false
+      const target = [...root.querySelectorAll("p, h1, h2, h3, .x-toggle-title")].find((element) => plainText(element) === needle)
+      return target?.contains(selection.anchorNode) ?? false
+    }, { needle: text, source: PLAIN_TEXT })
+  return holdSelection(page, place, held)
 }
 
 // The background spans of the block with this exact text.
@@ -1469,22 +1514,32 @@ async function main() {
     // Unit 32A on the iPad: a tap with no selection colours a block and a
     // toggle.
     await importDocument(ipadPage, "Blocks iPad.md", BLOCKS_MD)
+    // Unit 38D: the caret is held in the block before the tap on the button
+    // (`caretAtEnd` waits for it), and each result is read when it shows, not
+    // after a fixed sleep. The pass rule of the row is the same.
     await editor(ipadPage).tap()
-    await caretAtEnd(ipadPage, "Block paragraph with some words.")
+    const ipadParagraphCaret = await caretAtEnd(ipadPage, "Block paragraph with some words.")
     await ipadPage.locator('.x-toolbar-button[data-toolbar-id="color"]').tap()
     await ipadPage.locator(".x-color-menu:not([hidden])").waitFor({ timeout: 5000 })
     const ipadHint = await ipadPage.locator(".x-color-menu-hint").textContent()
     await ipadPage.locator(".x-color-menu-item[data-kind='background'][data-name='green']").tap()
-    await sleep(250)
-    const ipadBlock = await blockFacts(ipadPage, "Block paragraph with some words.")
-    await caretAtEnd(ipadPage, "Closed box")
+    const ipadBlock =
+      (await waitUntil(async () => {
+        const facts = await blockFacts(ipadPage, "Block paragraph with some words.")
+        return facts && facts.spans > 0 ? facts : null
+      }, 3000)) ?? (await blockFacts(ipadPage, "Block paragraph with some words."))
+    const ipadBoxCaret = await caretAtEnd(ipadPage, "Closed box")
     await pickFromMenu(ipadPage, "background", "blue", { tap: true })
-    const ipadBox = await toggleBox(ipadPage, "Closed box")
+    const ipadBox =
+      (await waitUntil(async () => {
+        const box = await toggleBox(ipadPage, "Closed box")
+        return box?.color === "blue" ? box : null
+      }, 3000)) ?? (await toggleBox(ipadPage, "Closed box"))
     await ipadPage.screenshot({ path: path.join(outDir, "colors-block-ipad.png") })
     add(
       "WebKit iPad with touch: a tap on \"Background color: Green\" with the caret in a paragraph colours the whole paragraph (the hint says \"Colors the whole block\"), and the same tap with the caret in a toggle title colours the whole toggle in one box",
-      ipadHint === "Colors the whole block" && ipadBlock?.spans === 1 && ipadBlock.covers && ipadBlock.color === "green" && ipadBox?.color === "blue" && ipadBox.inside && ipadBox.state === "closed",
-      JSON.stringify({ ipadHint, ipadBlock, ipadBox }),
+      ipadParagraphCaret && ipadBoxCaret && ipadHint === "Colors the whole block" && ipadBlock?.spans === 1 && ipadBlock.covers && ipadBlock.color === "green" && ipadBox?.color === "blue" && ipadBox.inside && ipadBox.state === "closed",
+      JSON.stringify({ ipadParagraphCaret, ipadBoxCaret, ipadHint, ipadBlock, ipadBox }),
     )
     const filesStatus = ipadFailed.filter((entry) => entry === "404 /files/status").length
     const otherFailed = ipadFailed.filter((entry) => entry !== "404 /files/status")

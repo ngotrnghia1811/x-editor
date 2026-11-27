@@ -286,6 +286,33 @@ async function finger(cdp, from, to, { holdMs = 0, steps = 10 } = {}) {
 
 const center = (box) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 })
 
+// Unit 38D: waits until `check` (it runs in the page, with `arg`) returns
+// true 300 ms in a row, for at most 5 s. It never throws. A `check` that
+// returns something else than true gives the facts of the page, and the last
+// facts go into the evidence of the row.
+// WHY: ProseMirror reads the selection of the page on `selectionchange` and
+// a key reads the state of ProseMirror. A key that follows a pick or another
+// key too early acts on the old selection. One run of the heading menu row
+// pressed Enter in an H2 and the button still read H2, with the caret in an
+// H2 (log of unit 38C, `toolbar.log`). Observation: the new heading holds
+// more text after the caret ("Menu heading a link."), because the key
+// `Mod+End` stops at the end of a visual line. Inference: Enter came before
+// ProseMirror read the caret that End set, so Enter split the heading into
+// two H2 and the caret stayed in an H2. No run of unit 38D showed it.
+async function holdState(page, check, arg, { timeoutMs = 5000, stableMs = 300 } = {}) {
+  const started = Date.now()
+  let stableSince = null
+  let last = null
+  while (Date.now() - started < timeoutMs) {
+    last = await page.evaluate(check, arg)
+    if (last === true) stableSince ??= Date.now()
+    else stableSince = null
+    if (stableSince !== null && Date.now() - stableSince >= stableMs) return { ok: true, waitedMs: Date.now() - started }
+    await sleep(50)
+  }
+  return { ok: false, waitedMs: Date.now() - started, last }
+}
+
 // The caret goes to the end of the document, a new paragraph starts, the
 // text is typed, and the new line is selected.
 async function typeLineAndSelect(page, text) {
@@ -517,7 +544,21 @@ async function main() {
     }))
     await shot(page, "heading-menu-1412x1097.png", { clip: { x: 0, y: 0, width: 760, height: 360 } })
     await menu.locator('.x-choice-menu-item[data-value="2"]').click()
-    await sleep(300)
+    // Unit 38D: wait for the state that End and Enter need (the heading is
+    // made, the menu is closed, the focus is in the editor, and the caret is
+    // in the heading), not for 300 ms.
+    const picked = await holdState(page, () => {
+      const block = [...document.querySelectorAll("#editor-root .ProseMirror h2")].find((element) => element.textContent.startsWith("Menu heading"))
+      const facts = {
+        h2: document.querySelectorAll("#editor-root .ProseMirror h2").length,
+        text: document.querySelector('.x-toolbar > .x-toolbar-button[data-toolbar-id="heading"]')?.textContent?.trim(),
+        menuOpen: document.querySelectorAll(".x-choice-menu:not([hidden])").length,
+        focusInEditor: document.activeElement?.closest(".ProseMirror") !== null,
+        caretInHeading: block ? block.contains(window.getSelection()?.anchorNode ?? null) : null,
+        h2Texts: [...document.querySelectorAll("#editor-root .ProseMirror h2")].map((element) => element.textContent),
+      }
+      return facts.h2 === 2 && facts.text === "H2" && facts.menuOpen === 0 && facts.focusInEditor && facts.caretInHeading === true ? true : facts
+    })
     const afterPick = await page.evaluate(() => ({
       h2: document.querySelectorAll("#editor-root .ProseMirror h2").length,
       text: document.querySelector('.x-toolbar > .x-toolbar-button[data-toolbar-id="heading"]')?.textContent?.trim(),
@@ -526,8 +567,18 @@ async function main() {
       focusInEditor: document.activeElement?.closest(".ProseMirror") !== null,
     }))
     await page.keyboard.press("End")
+    // The caret is at the end when all the text of the heading is before it.
+    const atEnd = await holdState(page, () => {
+      const block = [...document.querySelectorAll("#editor-root .ProseMirror h2")].find((element) => element.textContent.startsWith("Menu heading"))
+      const selection = window.getSelection()
+      if (!block || !selection || selection.rangeCount === 0 || !selection.isCollapsed || !block.contains(selection.anchorNode)) return { inHeading: false }
+      const before = document.createRange()
+      before.selectNodeContents(block)
+      before.setEnd(selection.anchorNode, selection.anchorOffset)
+      return before.toString().length === block.textContent.length ? true : { inHeading: true, textBeforeCaret: before.toString() }
+    })
     await page.keyboard.press("Enter")
-    await sleep(200)
+    const entered = await holdState(page, () => document.querySelector('.x-toolbar > .x-toolbar-button[data-toolbar-id="heading"]')?.textContent?.trim() === "\u00B6" || document.querySelector('.x-toolbar > .x-toolbar-button[data-toolbar-id="heading"]')?.textContent?.trim())
     const afterEnter = await headingButtonText(page)
     const caretTag = await page.evaluate(() => (window.getSelection()?.anchorNode?.parentElement ?? null)?.closest("h1,h2,h3,h4,h5,h6,p")?.tagName ?? null)
     add(
@@ -541,8 +592,10 @@ async function main() {
         afterPick.label === "Text style, Heading 2" &&
         afterPick.menuOpen === 0 &&
         afterPick.focusInEditor &&
+        picked.ok &&
+        atEnd.ok &&
         afterEnter === "\u00B6",
-      `menu ${JSON.stringify(menuFacts)}, after pick ${JSON.stringify(afterPick)}, after Enter ${afterEnter} (caret in ${caretTag})`,
+      `menu ${JSON.stringify(menuFacts)}, after pick ${JSON.stringify(afterPick)}, state after the pick ${JSON.stringify(picked)}, caret at the end after End ${JSON.stringify(atEnd)}, button after Enter ${JSON.stringify(entered)}, after Enter ${afterEnter} (caret in ${caretTag})`,
     )
 
     // 8. Every level, and the palette command of the same list.

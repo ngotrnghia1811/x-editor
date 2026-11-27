@@ -2457,9 +2457,19 @@ function watchAppLife(electronApp, name) {
 // error goes on. The log prints after a FATAL only.
 // Unit 34C-2: once in 2 runs the click waited 30 s because the row was "not
 // visible". The step now waits 5 s for a visible row. If the row stays
-// hidden, the app life log gets one line with the page state at that moment,
-// and the step fails as before. The step does not unfold or retry.
+// hidden, the app life log gets one line with the page state at that moment.
+// Unit 38D: the cause of the hidden row is not proved, and no log with the
+// evidence line of unit 34C-2 exists. The step now does what a user does
+// when a row is not on the screen, at most 3 times: it opens a sidebar that
+// is collapsed, and it unfolds the group section that holds the row. It
+// clicks the row only when the row is visible. Then it waits until the page
+// shows the wanted room, and clicks the row again when the room did not
+// change (the list builds its rows again on each change of the index, so a
+// click can hit a row that left the page). A row that stays hidden, or a
+// room that does not open, fails the step with the evidence.
 const REOPEN_ROW_VISIBLE_MS = 5000
+const REOPEN_TRIES = 3
+const REOPEN_ROOM_MS = 5000
 
 async function hiddenRowEvidence(page, room) {
   return page
@@ -2488,18 +2498,59 @@ async function hiddenRowEvidence(page, room) {
     .catch((error) => `no page state: ${String(error).split("\n")[0]}`)
 }
 
+// Unit 38D: the clicks of a user that bring a hidden row back. It returns
+// the list of what it did, and an empty list when nothing hides the row.
+async function revealRow(page, room) {
+  return page
+    .evaluate((id) => {
+      const did = []
+      if (document.body.classList.contains("x-focus-mode")) {
+        document.querySelector(".x-focus-mode-exit")?.click()
+        did.push("left focus mode")
+      }
+      const sidebar = document.querySelector(".x-sidebar") ?? document.querySelector("#sidebar-root")
+      if (sidebar?.classList.contains("is-collapsed")) {
+        sidebar.querySelector(".x-sidebar-collapse-button")?.click()
+        did.push("opened the collapsed sidebar")
+      }
+      const row = document.querySelector(`.x-sidebar-item[data-document-id="${id}"]`)
+      const section = row?.closest(".x-sidebar-section.is-folded")
+      if (section) {
+        section.querySelector(".x-sidebar-section-toggle")?.click()
+        did.push(`unfolded the section ${section.getAttribute("data-section-key") ?? "?"}`)
+      }
+      return did
+    }, room)
+    .catch((error) => [`no page state: ${String(error).split("\n")[0]}`])
+}
+
 async function reopenRoom(page, room) {
   if (!room || (await currentRoom(page)) === room) return
   try {
     const title = page.locator(`.x-sidebar-item[data-document-id="${room}"] .x-sidebar-item-title`)
-    try {
-      await title.waitFor({ state: "visible", timeout: REOPEN_ROW_VISIBLE_MS })
-    } catch (error) {
-      noteAppLife(`reopenRoom(${room}): the row is not visible after ${REOPEN_ROW_VISIBLE_MS} ms: ${await hiddenRowEvidence(page, room)}`)
-      throw error
+    for (let attempt = 1; ; attempt += 1) {
+      const visible = await title.waitFor({ state: "visible", timeout: REOPEN_ROW_VISIBLE_MS }).then(
+        () => true,
+        () => false,
+      )
+      if (!visible) {
+        noteAppLife(`reopenRoom(${room}): the row is not visible after ${REOPEN_ROW_VISIBLE_MS} ms (try ${attempt} of ${REOPEN_TRIES}): ${await hiddenRowEvidence(page, room)}`)
+        const did = await revealRow(page, room)
+        noteAppLife(`reopenRoom(${room}): clicks to show the row: ${did.length > 0 ? did.join(", ") : "none needed"}`)
+        if (attempt >= REOPEN_TRIES) throw new Error(`reopenRoom: the row of room ${room} stayed hidden after ${REOPEN_TRIES} tries`)
+        continue
+      }
+      await title.click({ timeout: REOPEN_ROW_VISIBLE_MS }).catch((error) => noteAppLife(`reopenRoom(${room}): click ${attempt} failed: ${String(error).split("\n")[0]}`))
+      const opened = await page
+        .waitForFunction((want) => new URL(location.href).searchParams.get("room") === want, room, { timeout: REOPEN_ROOM_MS })
+        .then(
+          () => true,
+          () => false,
+        )
+      if (opened) break
+      noteAppLife(`reopenRoom(${room}): the page still shows room ${await currentRoom(page)} after click ${attempt} of ${REOPEN_TRIES}`)
+      if (attempt >= REOPEN_TRIES) throw new Error(`reopenRoom: the page did not open room ${room} after ${REOPEN_TRIES} clicks`)
     }
-    await title.click()
-    await page.waitForFunction((want) => new URL(location.href).searchParams.get("room") === want, room, { timeout: SYNC_TIMEOUT_MS }).catch(() => {})
     await page.locator("#editor-root .milkdown").first().waitFor({ timeout: WINDOW_READY_TIMEOUT_MS })
   } catch (error) {
     noteAppLife(`reopenRoom(${room}) failed, page url ${page.url()}, page closed ${page.isClosed()}: ${String(error).split("\n")[0]}`)
@@ -3477,42 +3528,66 @@ async function setPageSetupBeforeRestart(page) {
 // later than the old fixed wait of 150 ms, and the key `Mod+Shift+H` then saw
 // a caret and coloured the whole block (the flaky row "Colored text:
 // last colour"). The row of the Spelling check waits the same way.
+// Unit 38D: the selection set once was lost for the whole 5 s in 2 runs
+// (logs of units 34C-2 and 34A: the selection stayed a caret, "colorone").
+// Inference: right after the typing of a new document, ProseMirror or a
+// plugin writes its own caret to the page once more, after the script set
+// the range, and nothing set the range again. The wait now sets the range
+// again each time that the selection is not the word or the focus is not in
+// the editor, and counts the sets in `placed`. The pass rule stays: the word
+// stays the selection for 300 ms within 5 s.
 async function selectWordInEditor(page, word) {
   await page.locator("#editor-root .ProseMirror").first().focus()
-  const found = await page.evaluate((needle) => {
-    const root = document.querySelector("#editor-root .ProseMirror")
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      const at = node.textContent.indexOf(needle)
-      if (at < 0) continue
-      const range = document.createRange()
-      range.setStart(node, at)
-      range.setEnd(node, at + needle.length)
-      window.getSelection().removeAllRanges()
-      window.getSelection().addRange(range)
-      return true
-    }
-    return false
-  }, word)
+  const place = () =>
+    page.evaluate((needle) => {
+      const root = document.querySelector("#editor-root .ProseMirror")
+      if (!root.contains(document.activeElement)) root.focus()
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const at = node.textContent.indexOf(needle)
+        if (at < 0) continue
+        const range = document.createRange()
+        range.setStart(node, at)
+        range.setEnd(node, at + needle.length)
+        window.getSelection().removeAllRanges()
+        window.getSelection().addRange(range)
+        return true
+      }
+      return false
+    }, word)
+  const state = () =>
+    page.evaluate(() => ({
+      selected: window.getSelection()?.toString() ?? null,
+      focused: document.querySelector("#editor-root .ProseMirror")?.contains(document.activeElement) ?? false,
+    }))
+  let found = await place()
+  let placed = 1
   const started = Date.now()
   let stableSince = null
   let selected = null
   while (Date.now() - started < 5000) {
-    selected = await page.evaluate(() => window.getSelection()?.toString() ?? null)
-    if (selected === word) stableSince ??= Date.now()
-    else stableSince = null
-    if (stableSince !== null && Date.now() - stableSince >= 300) return { ok: true, word, found, selected }
+    const now = await state()
+    selected = now.selected
+    if (selected === word && now.focused) stableSince ??= Date.now()
+    else {
+      stableSince = null
+      found = await place()
+      placed += 1
+    }
+    if (stableSince !== null && Date.now() - stableSince >= 300) return { ok: true, word, found, selected, placed }
     await new Promise((resolve) => setTimeout(resolve, 50))
   }
-  return { ok: false, word, found, selected, focus: await describeActiveElement(page).catch(() => null), note: `the selection did not stay "${word}" for 300 ms within 5 s` }
+  return { ok: false, word, found, selected, placed, focus: await describeActiveElement(page).catch(() => null), note: `the selection did not stay "${word}" for 300 ms within 5 s` }
 }
 
 async function runColorChecks(rows, page) {
   const startRoom = await currentRoom(page)
   await newTitledDocument(page, "Verify Colors", "colorone colortwo colorthree end")
   const selectionFailures = []
+  const selectionSets = []
   const select = async (word) => {
     const result = await selectWordInEditor(page, word)
+    selectionSets.push(`${word}:${result.placed}`)
     if (!result.ok) selectionFailures.push(result)
     return result
   }
@@ -3551,7 +3626,7 @@ async function runColorChecks(rows, page) {
       spans[2]?.text === "colorthree" &&
       spans[2]?.name === "yellow" &&
       exported.includes(want),
-    `selection failures=${JSON.stringify(selectionFailures)}, selection after the pick=${JSON.stringify(selectionAfter)}, spans=${JSON.stringify(spans)}, export=${JSON.stringify(exported.slice(-220))}`,
+    `selection failures=${JSON.stringify(selectionFailures)}, selection sets (word:times)=${selectionSets.join(" ")}, selection after the pick=${JSON.stringify(selectionAfter)}, spans=${JSON.stringify(spans)}, export=${JSON.stringify(exported.slice(-220))}`,
   )
 
   // Unit 32A (user choice "No selection means whole block"): with a caret
@@ -6026,6 +6101,25 @@ function lastContextMenu(electronApp) {
   })
 }
 
+// Unit 38D: wait until the selection of the page is exactly `text` and stays
+// so for `stableMs`, for at most `timeoutMs`. It returns the facts and never
+// throws, so that the caller decides what a missing selection means.
+const SPELLING_SELECT_TRIES = 3
+
+async function waitForSelectionText(page, text, timeoutMs, stableMs = 300) {
+  const started = Date.now()
+  let stableSince = null
+  let selected = null
+  while (Date.now() - started < timeoutMs) {
+    selected = await page.evaluate(() => window.getSelection()?.toString() ?? null)
+    if (selected === text) stableSince ??= Date.now()
+    else stableSince = null
+    if (stableSince !== null && Date.now() - stableSince >= stableMs) return { ok: true, selected, waitedMs: Date.now() - started }
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+  return { ok: false, selected, waitedMs: Date.now() - started }
+}
+
 async function rightClickWord(page, electronApp, locator, word) {
   await electronApp.evaluate(() => {
     globalThis.__xEditorLastContextMenu = null
@@ -6128,22 +6222,36 @@ async function runSpellcheckChecks(rows, page, electronApp) {
   let selectedAfter = null
   let first = null
   // Unit 34A: when the word is still there after 3 seconds, the evidence
-  // shows the paragraph, the selection, and the focus at that time. There is
-  // no retry, so the next failure shows the real case.
+  // shows the paragraph, the selection, and the focus at that time.
   let lateFacts = ""
-  if (menu?.word === "wrongg" && menu.suggestions > 0) {
+  // Unit 38D: one run (log of unit 38C) kept the caret at the end of the
+  // paragraph, 3 s after a right-click that gave the right menu. The page
+  // never selected the word, so `replaceMisspelling` had nothing to replace.
+  // Inference: the page restored its own caret after the right-click.
+  // A user who sees no selected word right-clicks the word again. So the
+  // step now does the same, at most 3 times, and each try waits until the
+  // selection is the word for 300 ms. The step then clicks the first
+  // suggestion of the LAST menu. The pass rule is unchanged: the word is
+  // replaced. The evidence lists every try, so a right-click that never
+  // selects the word still fails the row.
+  const selectTries = []
+  let clickable = menu?.word === "wrongg" && menu.suggestions > 0
+  if (clickable) {
     first = menu.labels[0]
     const started = Date.now()
-    let stableSince = null
-    while (Date.now() - started < 3000) {
-      const selected = await page.evaluate(() => window.getSelection()?.toString() ?? null)
-      if (selected === "wrongg") stableSince ??= Date.now()
-      else stableSince = null
-      if (stableSince !== null && Date.now() - stableSince >= 300) break
-      await new Promise((resolve) => setTimeout(resolve, 50))
+    for (let attempt = 1; attempt <= SPELLING_SELECT_TRIES; attempt += 1) {
+      const waited = await waitForSelectionText(page, "wrongg", attempt === 1 ? 3000 : 1500)
+      selectTries.push(`try ${attempt}: selection ${JSON.stringify(waited.selected)} after ${waited.waitedMs} ms, ok=${waited.ok}`)
+      if (waited.ok || attempt === SPELLING_SELECT_TRIES) break
+      const again = await rightClickWord(page, electronApp, paragraph, "wrongg")
+      clickable = again?.word === "wrongg" && again.suggestions > 0
+      selectTries.push(`right-click ${attempt + 1}: menu word ${JSON.stringify(again?.word ?? null)}, ${again?.suggestions ?? 0} suggestions`)
+      if (clickable) first = again.labels[0]
     }
     settleMs = Date.now() - started
     selectedBefore = await page.evaluate(() => window.getSelection()?.toString() ?? null)
+  }
+  if (clickable) {
     await electronApp.evaluate(() => globalThis.__xEditorLastContextMenu.template[0].click())
     replaced = await waitForAsync(async () => {
       const text = (await paragraph.textContent()) ?? ""
@@ -6171,7 +6279,7 @@ async function runSpellcheckChecks(rows, page, electronApp) {
     rows,
     "Spelling: a click on the first suggestion replaces the word in the document",
     replaced,
-    `paragraph ${JSON.stringify(await paragraph.textContent())}, selection before the click ${JSON.stringify(selectedBefore)} after ${settleMs} ms of wait, selection after the click ${JSON.stringify(selectedAfter)}${lateFacts}`,
+    `paragraph ${JSON.stringify(await paragraph.textContent())}, selection before the click ${JSON.stringify(selectedBefore)} after ${settleMs} ms of wait, selection after the click ${JSON.stringify(selectedAfter)}, selection tries ${JSON.stringify(selectTries)}${lateFacts}`,
   )
 
   const codeLine = page.locator("#editor-root .ProseMirror .cm-content").first()
@@ -6216,8 +6324,19 @@ async function main() {
   print(`Platform: ${process.platform} ${process.arch}`)
   print("")
 
-  runBuildStep("editor bundle", "pnpm", ["--filter", "@x-editor/editor", "build"], REPO_ROOT)
-  runBuildStep("desktop main/preload", "pnpm", ["--filter", "@x-editor/desktop", "build"], REPO_ROOT)
+  // Unit 38D: two flags for a fast loop on one flaky row. `--only a,b` runs
+  // the check functions with these names (`runColorChecks`) and `runChecks`.
+  // `--skip-build` skips the two builds. A run with `--only` skips the
+  // restart rows at the end, so it is a probe and not a full check.
+  const onlyFlag = process.argv.find((arg) => arg.startsWith("--only="))
+  const onlySteps = onlyFlag ? new Set(onlyFlag.slice("--only=".length).split(",").filter(Boolean)) : null
+  const step = (fn, ...args) => (onlySteps === null || onlySteps.has(fn.name) ? fn(...args) : undefined)
+  if (onlySteps !== null) print(`Only these steps run (plus runChecks, no restart rows): ${[...onlySteps].join(", ")}`)
+
+  if (!process.argv.includes("--skip-build")) {
+    runBuildStep("editor bundle", "pnpm", ["--filter", "@x-editor/editor", "build"], REPO_ROOT)
+    runBuildStep("desktop main/preload", "pnpm", ["--filter", "@x-editor/desktop", "build"], REPO_ROOT)
+  }
 
   const desktopRequire = createRequire(path.join(DESKTOP_DIR, "package.json"))
   const electronExecutablePath = desktopRequire("electron")
@@ -6337,102 +6456,106 @@ async function main() {
     page.on("pageerror", (error) => consoleErrors.push(String(error)))
 
     await runChecks(rows, page, consoleErrors)
-    await runToolbarOneRowCheck(rows, page, electronApp)
-    await runFindReplaceCheck(rows, page)
-    await runWordCountCheck(rows, page)
-    await runOutlineCheck(rows, page)
-    await runHeadingStyleCheck(rows, page)
-    await runHeadingSpacingCheck(rows, page)
-    await runHubConnectCheck(rows, page, hub.hubUrl)
-    await runArrowKeyInHubFieldCheck(rows, page)
-    await runOriginProbeCheck(rows, page)
-    await runDesktopDeleteCheck(rows, page, hub)
+    await step(runToolbarOneRowCheck, rows, page, electronApp)
+    await step(runFindReplaceCheck, rows, page)
+    await step(runWordCountCheck, rows, page)
+    await step(runOutlineCheck, rows, page)
+    await step(runHeadingStyleCheck, rows, page)
+    await step(runHeadingSpacingCheck, rows, page)
+    await step(runHubConnectCheck, rows, page, hub.hubUrl)
+    await step(runArrowKeyInHubFieldCheck, rows, page)
+    await step(runOriginProbeCheck, rows, page)
+    await step(runDesktopDeleteCheck, rows, page, hub)
     // Unit 24B, S2: needs the test hub, so it runs while the window is
     // still connected to it.
-    await runTrashCheck(rows, page, hub)
+    await step(runTrashCheck, rows, page, hub)
     // Unit 27B: the version history needs the test hub too.
-    await runVersionHistoryChecks(rows, page, hub)
+    await step(runVersionHistoryChecks, rows, page, hub)
     // Unit 27C: the document links need the test hub for the trash restore.
-    await runDocumentLinkChecks(rows, page, hub)
+    await step(runDocumentLinkChecks, rows, page, hub)
     // Unit 27D: the groups, the templates, and the daily note.
-    await runGroupsChecks(rows, page)
+    await step(runGroupsChecks, rows, page)
     // Unit 28A: the quote delete bug, the "<br />" export, and the tags.
-    await runQuoteDeleteChecks(rows, page)
-    await runEmptyLineAndTagChecks(rows, page)
+    await step(runQuoteDeleteChecks, rows, page)
+    await step(runEmptyLineAndTagChecks, rows, page)
     // Unit 24C, S1 and O1: need the test hub too.
-    await runOfflineCopyChecks(rows, page, hub)
+    await step(runOfflineCopyChecks, rows, page, hub)
     // Unit 25A: stops the test hub and starts it again.
-    await runOfflineDeleteCheck(rows, page, hub)
-    await runCommandPaletteCheck(rows, page)
-    await runInlineLinkCheck(rows, page)
-    await runInlineRenameCheck(rows, page)
-    await runTitleFieldCheck(rows, page, electronApp)
-    await runRenameFocusLossCheck(rows, page, electronApp)
-    await runViewModeChecks(rows, page, hub)
+    await step(runOfflineDeleteCheck, rows, page, hub)
+    await step(runCommandPaletteCheck, rows, page)
+    await step(runInlineLinkCheck, rows, page)
+    await step(runInlineRenameCheck, rows, page)
+    await step(runTitleFieldCheck, rows, page, electronApp)
+    await step(runRenameFocusLossCheck, rows, page, electronApp)
+    await step(runViewModeChecks, rows, page, hub)
     // Unit 28C: the folds, the toggle block, the indent guides, and Page
     // setup. The toggle and the fold rows read the test hub.
-    await runBlocksChecks(rows, page, hub)
+    await step(runBlocksChecks, rows, page, hub)
     // Unit 30D: colored text and colored background.
-    await runColorChecks(rows, page)
-    await runConnectionPopoverCheck(rows, page)
-    await runSettingsGearCheck(rows, page)
-    await runSettingsKeyCheck(rows, page)
-    await runSettingsMenuCheck(rows, page, electronApp)
-    await runSettingsAboutCheck(rows, page, hub.hubUrl)
+    await step(runColorChecks, rows, page)
+    await step(runConnectionPopoverCheck, rows, page)
+    await step(runSettingsGearCheck, rows, page)
+    await step(runSettingsKeyCheck, rows, page)
+    await step(runSettingsMenuCheck, rows, page, electronApp)
+    await step(runSettingsAboutCheck, rows, page, hub.hubUrl)
     // Unit 32C: the search box of Settings.
-    await runSettingsSearchCheck(rows, page)
-    await runPastePlainTextCheck(rows, page, electronApp)
+    await step(runSettingsSearchCheck, rows, page)
+    await step(runPastePlainTextCheck, rows, page, electronApp)
     // Unit 28D: open a Markdown file, Export as PDF, and the spellchecker.
     const openFileContext = { electronExecutablePath, userDataDir: electronUserDataDir, extraElectronArgs, filesDir }
-    await runOpenFileAtStartCheck(rows, openFileContext)
-    await runOpenFileChecks(rows, page, electronApp, openFileContext)
-    await runPdfExportChecks(rows, page, electronApp, openFileContext)
-    await runSpellcheckChecks(rows, page, electronApp)
-    await runSidebarRowMenuCheck(rows, page, electronApp)
-    await runImageRefusalCheck(rows, page, electronApp)
+    await step(runOpenFileAtStartCheck, rows, openFileContext)
+    await step(runOpenFileChecks, rows, page, electronApp, openFileContext)
+    await step(runPdfExportChecks, rows, page, electronApp, openFileContext)
+    await step(runSpellcheckChecks, rows, page, electronApp)
+    await step(runSidebarRowMenuCheck, rows, page, electronApp)
+    await step(runImageRefusalCheck, rows, page, electronApp)
     // Unit 26B: needs the test hub, for the sync of the Files rows.
-    await runFilesChecks(rows, page, electronApp, { fakeDrive, filesDir, downloadsDir, userDataDir: electronUserDataDir, hub })
-    await runQuickOpenCheck(rows, page)
-    await runOneListPaletteChecks(rows, page)
-    await runPaletteRankingCheck(rows, page)
-    await runRetryNowCheck(rows, page, hub)
-    await runDiscoveryCheck(rows, page)
-    const inProcessHubUrl = await runHubToggleOnCheck(rows, page, inProcessHubPort)
-    await runInProcessHubOriginCheck(rows, inProcessHubUrl)
-    await runHubToggleOffCheck(rows, page, inProcessHubPort)
+    await step(runFilesChecks, rows, page, electronApp, { fakeDrive, filesDir, downloadsDir, userDataDir: electronUserDataDir, hub })
+    await step(runQuickOpenCheck, rows, page)
+    await step(runOneListPaletteChecks, rows, page)
+    await step(runPaletteRankingCheck, rows, page)
+    await step(runRetryNowCheck, rows, page, hub)
+    await step(runDiscoveryCheck, rows, page)
+    const inProcessHubUrl = await step(runHubToggleOnCheck, rows, page, inProcessHubPort)
+    await step(runInProcessHubOriginCheck, rows, inProcessHubUrl)
+    await step(runHubToggleOffCheck, rows, page, inProcessHubPort)
     // Unit 26C-1: after the Files checks, so the app is logged in to the fake
     // Drive, and after the toggle checks, so the hub is off.
-    await runIpadWebAppChecks(rows, page, { webAppPort, webAppTlsDir, hubPort: inProcessHubPort, fakeDrive })
-    await runThemeSwitchCheck(rows, page)
-    await runEveryThemeAppliesCheck(rows, page, consoleErrors)
-    await runChromeThemeCheck(rows, page)
-    await runThemePickerCheck(rows, page)
-    await runLineNumbersCheck(rows, page)
-    await runCodeBlockNumbersCheck(rows, page)
-    await runCodeCopyButtonCheck(rows, page, electronApp)
-    await runLineNumberPlacementChecks(rows, page)
-    await runSidebarResizeCheck(rows, page)
-    await runFocusModeCheck(rows, page)
-    await runPinCheck(rows, page)
+    await step(runIpadWebAppChecks, rows, page, { webAppPort, webAppTlsDir, hubPort: inProcessHubPort, fakeDrive })
+    await step(runThemeSwitchCheck, rows, page)
+    await step(runEveryThemeAppliesCheck, rows, page, consoleErrors)
+    await step(runChromeThemeCheck, rows, page)
+    await step(runThemePickerCheck, rows, page)
+    await step(runLineNumbersCheck, rows, page)
+    await step(runCodeBlockNumbersCheck, rows, page)
+    await step(runCodeCopyButtonCheck, rows, page, electronApp)
+    await step(runLineNumberPlacementChecks, rows, page)
+    await step(runSidebarResizeCheck, rows, page)
+    await step(runFocusModeCheck, rows, page)
+    await step(runPinCheck, rows, page)
     // Unit 24B: after the toggle check stopped the in-process hub, so no
     // hub keeps a copy of the typed text.
-    await runTextReloadCheck(rows, page)
-    await runPinnedStartCheck(rows, page)
-    await runBlockHandleCheck(rows, page)
-    // Unit 28B: the view mode before the restarts below.
-    const viewModeBefore = await setViewModeBeforeRestart(page)
-    // Unit 28C: Page setup before the restarts below.
-    const pageSetupBefore = await setPageSetupBeforeRestart(page)
-    // Unit 31A: the last colour before the restarts below.
-    const lastColorBefore = await readLastColorBeforeRestart(page)
-    // Unit 24A, D1: last, because it quits the app and starts it again.
-    const aboutBefore = fakeDrive.state.requests.filter((request) => request.path === "/drive/v3/about").length
-    electronApp = await runWindowBoundsCheck(rows, electronApp, launchApp, electronUserDataDir)
-    // Unit 26B-fix, F2: the app that the window size check started again.
-    await runLoginAfterRestartCheck(rows, { fakeDrive, userDataDir: electronUserDataDir, aboutBefore })
-    await runViewModeAfterRestartCheck(rows, electronApp, viewModeBefore)
-    await runPageSetupAfterRestartCheck(rows, electronApp, pageSetupBefore)
-    await runLastColorAfterRestartCheck(rows, electronApp, lastColorBefore)
+    await step(runTextReloadCheck, rows, page)
+    await step(runPinnedStartCheck, rows, page)
+    await step(runBlockHandleCheck, rows, page)
+    // Unit 38D: a run with `--only` stops here. The rows below restart the
+    // app and need all steps before them.
+    if (onlySteps === null) {
+      // Unit 28B: the view mode before the restarts below.
+      const viewModeBefore = await setViewModeBeforeRestart(page)
+      // Unit 28C: Page setup before the restarts below.
+      const pageSetupBefore = await setPageSetupBeforeRestart(page)
+      // Unit 31A: the last colour before the restarts below.
+      const lastColorBefore = await readLastColorBeforeRestart(page)
+      // Unit 24A, D1: last, because it quits the app and starts it again.
+      const aboutBefore = fakeDrive.state.requests.filter((request) => request.path === "/drive/v3/about").length
+      electronApp = await runWindowBoundsCheck(rows, electronApp, launchApp, electronUserDataDir)
+      // Unit 26B-fix, F2: the app that the window size check started again.
+      await runLoginAfterRestartCheck(rows, { fakeDrive, userDataDir: electronUserDataDir, aboutBefore })
+      await runViewModeAfterRestartCheck(rows, electronApp, viewModeBefore)
+      await runPageSetupAfterRestartCheck(rows, electronApp, pageSetupBefore)
+      await runLastColorAfterRestartCheck(rows, electronApp, lastColorBefore)
+    }
 
     print(formatTable(rows))
     print("")
