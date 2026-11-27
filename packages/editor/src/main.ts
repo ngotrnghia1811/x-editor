@@ -55,7 +55,7 @@ import "./images/images.css"
 
 import { clearLocalRoomData, createSyncClient, isLocalOnlyRoom, replicateRoom, waitForConnectionState } from "@x-editor/sync"
 import type * as Y from "yjs"
-import { encodeStateAsUpdate } from "yjs"
+import { Doc, encodeStateAsUpdate } from "yjs"
 import { APP_VERSION } from "./about/about"
 import { getRoomParamFromUrl, isReservedRoomName, urlWithRoom } from "./collab/room"
 import { isDiagnosticsRequested } from "./diagnostics/diagnostics-flag"
@@ -110,6 +110,8 @@ import type { PaletteItem } from "./palette/palette-commands"
 import { buildCommands, familyCommand, APP_COMMANDS } from "./palette/command-catalog"
 import { FORMAT_GUIDE_MARKDOWN } from "./guide/format-guide"
 import { FORMAT_GUIDE_ID, FORMAT_GUIDE_TITLE, findFormatGuide } from "./guide/format-guide-logic"
+import { GUIDE_SEED_SWITCH_KEY, decideGuideSeed, decideGuideUpdate, guideClientId, guideSeedAllowed, hashText, ownsClaim, type GuideSeedSwitch } from "./guide/guide-seed-logic"
+import { GUIDE_MAP_NAME, adoptGuide, claimGuideUpdate, readGuideState, recordGuideText, seedGuideEntry, type GuideMap } from "./documents/guide-state"
 import { COMMANDS_ONLY_PREFIX, formatShortcut, isMacPlatform, matchesShortcut, unifiedPaletteRows, type DocumentRows } from "./palette/palette-logic"
 import { searchDocuments, toSearchText, type SearchText } from "./search/document-search"
 import { extractPlainTextWithLinks } from "./search/plain-text"
@@ -1977,22 +1979,198 @@ async function main(): Promise<void> {
     pane.session?.focusEditor()
   }
 
-  // Unit 38F (Q-A 34.5): "Open the format guide". The first run makes the
+  // Unit 38H (Q-A 36.2, 36.3): the format guide makes itself. When the index
+  // is synced with the hub and holds no guide and no flag, the app makes the
   // document "x-editor format guide" in Ungrouped from the bundled file. It
-  // has a fixed id (`format-guide-logic.ts`), so every later run, on any
-  // machine, opens the same document and never makes a second one. The text
-  // syncs and lands in the sync folder as a .md like any document.
+  // shows in the sidebar on every machine and lands in the sync folder as a
+  // .md. The rules are in `guide/guide-seed-logic.ts`, and the flag is in
+  // the `guide` map of the index (`documents/guide-state.ts`).
+  // - WHY the flag: a delete of the guide leaves no entry, and the flag keeps
+  //   the guide from coming back.
+  // - WHY "synced" only: an offline machine cannot see the guide of another
+  //   machine, so it would make a second one.
+  // - WHY a fixed Yjs client id: two machines that seed at the same moment
+  //   write the same structs, so the text does not double.
+  const guideMap: GuideMap = documentIndex.syncClient.doc.getMap(GUIDE_MAP_NAME)
+  const GUIDE_TEXT_HASH = hashText(FORMAT_GUIDE_MARKDOWN)
+  // How long a machine waits for the claims of the other machines (one hub
+  // round trip on a LAN) before it updates the text.
+  const GUIDE_CLAIM_SETTLE_MS = 1500
+  let guideKeeperRun: Promise<void> | null = null
+  let guideKeeperAgain = false
+
+  function guideSwitch(): GuideSeedSwitch {
+    let override: string | null = null
+    try {
+      override = localStorage.getItem(GUIDE_SEED_SWITCH_KEY)
+    } catch {
+      override = null
+    }
+    return { automated: navigator.webdriver === true, override }
+  }
+
+  // The Yjs state and the export hash of the bundled text. The client id
+  // comes from the hash of the text, so the same version gives the same bytes.
+  async function buildGuideState(): Promise<{ update: Uint8Array; exportHash: string }> {
+    const converter = await folderConverter()
+    const doc = new Doc()
+    doc.clientID = guideClientId(GUIDE_TEXT_HASH)
+    try {
+      converter.applyMarkdown(doc, FORMAT_GUIDE_MARKDOWN)
+      return { update: encodeStateAsUpdate(doc), exportHash: hashText(converter.markdownOf(doc)) }
+    } finally {
+      doc.destroy()
+    }
+  }
+
+  // Makes the room and then the entry with the flags (one transaction). The
+  // room comes first, so no row shows before its text exists locally.
+  // `fresh` gives the guide a new id and keeps the fixed id as a former id, so
+  // the link of the guide to itself still resolves. WHY: after a delete the
+  // hub closes the old room for good (ADR 0001, Decision 9).
+  async function createGuideDocument(fresh: boolean): Promise<string> {
+    const built = await buildGuideState()
+    const id = fresh ? crypto.randomUUID() : FORMAT_GUIDE_ID
+    await seedRoomWithResend(id, built.update)
+    // WHY the second look: the await above can take a while, and another
+    // machine can make the guide in that time.
+    const found = findFormatGuide(documentIndex.list())
+    if (found !== null) {
+      adoptGuide(documentIndex.syncClient.doc, guideMap)
+      return found
+    }
+    seedGuideEntry(documentIndex.syncClient.doc, documentIndex.documents, guideMap, {
+      id,
+      title: FORMAT_GUIDE_TITLE,
+      textHash: GUIDE_TEXT_HASH,
+      exportHash: built.exportHash,
+      ...(fresh ? { formerId: FORMAT_GUIDE_ID } : {}),
+    })
+    return id
+  }
+
+  type GuideTextOutcome = { kind: "failed" } | { kind: "left" } | { kind: "current" } | { kind: "replaced"; exportHash: string }
+
+  // Reads the text of the guide and replaces it with the bundled text when
+  // the user did not edit it (`decideGuideUpdate`). An open pane uses its live
+  // document. A closed guide opens in a short sync client, as `withRoomDoc`
+  // does. The hub saves the old text as a version first.
+  async function updateGuideText(room: string): Promise<GuideTextOutcome> {
+    const box: { outcome: GuideTextOutcome } = { outcome: { kind: "failed" } }
+    const work = async (doc: Y.Doc, synced: boolean): Promise<void> => {
+      if (!synced) return
+      const converter = await folderConverter()
+      const state = readGuideState(guideMap)
+      const decision = decideGuideUpdate({
+        bundledHash: GUIDE_TEXT_HASH,
+        textHash: state.textHash,
+        exportHash: state.exportHash,
+        currentExportHash: hashText(converter.markdownOf(doc)),
+      })
+      if (decision !== "replace") {
+        box.outcome = decision === "leave" ? { kind: "left" } : { kind: "current" }
+        return
+      }
+      const saved = await saveVersionOnHub(documentIndex.syncClient.getHubUrl(), room)
+      if (!saved.ok) {
+        console.error(`[x-editor] format guide: the hub saved no version of "${room}", so the text stays. ${saved.message}`)
+        return
+      }
+      // One diff of the fragment: the blocks that did not change keep their
+      // Yjs identity, and an open pane shows the change like a remote edit.
+      converter.applyMarkdown(doc, FORMAT_GUIDE_MARKDOWN)
+      box.outcome = { kind: "replaced", exportHash: hashText(converter.markdownOf(doc)) }
+    }
+    // WHY in the switch queue: no document opens or closes during the work.
+    await switchQueue.run(async () => {
+      const live = sessionOfRoom(room)
+      if (live) {
+        await work(live.doc, live.isSynced())
+        return
+      }
+      await replication.yieldRoom(room)
+      const client = createSyncClient({ room })
+      try {
+        await client.whenIndexedDbSynced
+        if (client.getHubUrl() === null) return
+        const answer = await waitForSyncedOrClosed(client.connectionState, FOLDER_HUB_WAIT_MS)
+        if (answer === "synced") await work(client.doc, true)
+      } finally {
+        await client.destroy().catch((error: unknown) => {
+          console.error(`[x-editor] format guide: the sync client of "${room}" did not close: ${describeError(error)}`)
+        })
+      }
+    })
+    if (box.outcome.kind === "replaced" && !openRooms.has(room)) replication.enqueue(room)
+    return box.outcome
+  }
+
+  // A new version of the bundled text. The machine with the claim does the
+  // work, so two machines do not write the same diff twice.
+  async function updateFormatGuide(room: string): Promise<void> {
+    if (readGuideState(guideMap).textHash === GUIDE_TEXT_HASH) return
+    const token = crypto.randomUUID()
+    claimGuideUpdate(documentIndex.syncClient.doc, guideMap, GUIDE_TEXT_HASH, token)
+    await new Promise<void>((resolve) => setTimeout(resolve, GUIDE_CLAIM_SETTLE_MS))
+    const after = readGuideState(guideMap)
+    if (after.textHash === GUIDE_TEXT_HASH || !ownsClaim(after.claimToken, token) || indexConnection.getState() !== "synced") return
+    const outcome = await updateGuideText(room)
+    if (outcome.kind === "replaced") recordGuideText(documentIndex.syncClient.doc, guideMap, GUIDE_TEXT_HASH, outcome.exportHash)
+    else if (outcome.kind === "left") recordGuideText(documentIndex.syncClient.doc, guideMap, GUIDE_TEXT_HASH, null)
+  }
+
+  async function keepFormatGuide(): Promise<void> {
+    await documentIndex.whenReady()
+    if (!guideSeedAllowed(guideSwitch())) return
+    const state = readGuideState(guideMap)
+    const found = findFormatGuide(documentIndex.list())
+    const synced = indexConnection.getState() === "synced"
+    const decision = decideGuideSeed({ synced, found: found !== null, seeded: state.seeded })
+    if (decision === "seed") await createGuideDocument(false)
+    else if (decision === "adopt") adoptGuide(documentIndex.syncClient.doc, guideMap)
+    else if (decision === "none" && found !== null && synced) await updateFormatGuide(found)
+  }
+
+  // One run at a time. A trigger during a run asks for one more run after it.
+  function runFormatGuideKeeper(): void {
+    if (guideKeeperRun !== null) {
+      guideKeeperAgain = true
+      return
+    }
+    guideKeeperRun = keepFormatGuide()
+      .catch((error: unknown) => {
+        console.error(`[x-editor] format guide: ${describeError(error)}`)
+      })
+      .finally(() => {
+        guideKeeperRun = null
+        if (guideKeeperAgain) {
+          guideKeeperAgain = false
+          runFormatGuideKeeper()
+        }
+      })
+  }
+
+  function startFormatGuideKeeper(): void {
+    indexConnection.subscribe((state) => {
+      if (state === "synced") runFormatGuideKeeper()
+    })
+    if (indexConnection.getState() === "synced") runFormatGuideKeeper()
+  }
+
+  // Unit 38F (Q-A 34.5): "Open the format guide". It opens the guide that the
+  // list holds. Else it makes the guide, also offline (Unit 38H). The same
+  // text then syncs and lands in the sync folder as a .md like any document.
   async function openFormatGuide(): Promise<void> {
+    if (guideKeeperRun !== null) await guideKeeperRun
     const existing = findFormatGuide(documentIndex.list())
     if (existing !== null) {
       await openAndFocus(existing)
       return
     }
     filesWorkspace.close()
-    const id = documentIndex.createDocument(FORMAT_GUIDE_TITLE, { id: FORMAT_GUIDE_ID })
-    const { theme, body, frontmatterExtras } = parseImportedMarkdown(FORMAT_GUIDE_MARKDOWN)
-    await openDocument(id, true, { markdown: body, theme, frontmatterExtras })
-    currentSession?.focusEditor()
+    // A flag with no guide means that the user deleted it: the old id is dead.
+    const id = await createGuideDocument(readGuideState(guideMap).seeded)
+    await openAndFocus(id)
   }
 
   // Moves the focus to the next or the previous pane that shows.
@@ -2740,6 +2918,9 @@ async function main(): Promise<void> {
   // its first press. This only keeps a reload or a copied link pointed at
   // the same document `resolveInitialRoom` just picked.
   history.replaceState(null, "", urlWithRoom(activePane()?.room ?? initialRoom))
+
+  // Unit 38H: the guide document makes itself once the index is synced.
+  startFormatGuideKeeper()
 
   if (isDiagnosticsRequested()) {
     // Round 18, part 2.7: a dynamic `import()`, because only a diagnostics
