@@ -12,6 +12,7 @@ import {
   isNarrow,
   nextActivePane,
   nextLayout,
+  openInSplitTarget,
   paneCount,
   panesOfRoom,
   parseSplitState,
@@ -274,5 +275,32 @@ describe("rooms in panes", () => {
   it("finds the panes of one room, so the same document can show twice", () => {
     expect(panesOfRoom(["a", "b", "a", null], "a")).toEqual([0, 2])
     expect(panesOfRoom(["a", null], "z")).toEqual([])
+  })
+})
+
+// Unit 38F (Q-A 34.4 c): "Open in split view" in the row menu.
+describe("openInSplitTarget", () => {
+  it("switches Single to 1x2 and opens the file in the right pane", () => {
+    expect(openInSplitTarget("single", 0)).toEqual({ layout: "1x2", pane: 1 })
+  })
+
+  it("opens the file in the pane after the active one in a split layout, and keeps the layout", () => {
+    expect(openInSplitTarget("1x2", 0)).toEqual({ layout: "1x2", pane: 1 })
+    expect(openInSplitTarget("1x2", 1)).toEqual({ layout: "1x2", pane: 0 })
+    expect(openInSplitTarget("2x1", 0)).toEqual({ layout: "2x1", pane: 1 })
+    expect(openInSplitTarget("2x2", 1)).toEqual({ layout: "2x2", pane: 2 })
+    expect(openInSplitTarget("2x2", 3)).toEqual({ layout: "2x2", pane: 0 })
+  })
+
+  it("picks a pane that shows when a narrow window folds 2x2 to two panes", () => {
+    const shown = visiblePanes("2x2", displayLayout("2x2", NARROW_WIDTH_PX - 1), 1)
+    expect(shown.length).toBe(2)
+    const target = openInSplitTarget("2x2", 1, shown)
+    expect(shown).toContain(target.pane)
+    expect(target.pane).not.toBe(1)
+  })
+
+  it("starts at pane 0 when the active index is out of range", () => {
+    expect(openInSplitTarget("1x2", 9)).toEqual({ layout: "1x2", pane: 1 })
   })
 })

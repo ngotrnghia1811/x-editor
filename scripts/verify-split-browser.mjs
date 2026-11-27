@@ -263,6 +263,26 @@ async function openRoom(page, room) {
   await sleep(600)
 }
 
+// The row menu of one document row (Unit 38F). `tap` uses the touch screen.
+async function openDocumentMenu(page, room, { tap = false } = {}) {
+  const button = page.locator(`.x-sidebar-item[data-document-id="${room}"] .x-sidebar-item-menu`).first()
+  if (tap) await button.tap()
+  else await button.click()
+  await page.locator(".x-row-menu").waitFor({ timeout: 5000 })
+}
+
+async function rowMenuLabels(page, room) {
+  await openDocumentMenu(page, room)
+  return page.evaluate(() => [...document.querySelectorAll(".x-row-menu-item")].map((item) => item.textContent?.trim() ?? ""))
+}
+
+async function rowMenuAction(page, room, action, { tap = false } = {}) {
+  await openDocumentMenu(page, room, { tap })
+  const item = page.locator(`.x-row-menu-item[data-action="${action}"]`)
+  if (tap) await item.tap()
+  else await item.click()
+}
+
 async function connectPage(page, hubUrl) {
   await page.locator(".x-connection-toggle").click()
   await page.locator(".x-connection-input").fill(hubUrl)
@@ -423,6 +443,68 @@ async function main() {
         passed: JSON.stringify(labels) === JSON.stringify(["Single pane|true", "Two panes side by side (1x2)|false", "Two panes top and bottom (2x1)|false", "Four panes (2x2)|false"]),
         evidence: JSON.stringify(labels),
       }
+    })
+
+    // 2b. Unit 38F: the row menu item "Open in split view".
+    await row('Unit 38F: the row menu item "Open in split view" is in the menu before Delete, and from Single it switches to 1x2 and opens the document in the right pane, which becomes the active pane', async () => {
+      const labels = await rowMenuLabels(page, beta)
+      await page.keyboard.press("Escape")
+      await sleep(200)
+      await rowMenuAction(page, beta, "split")
+      const panes = await waitUntil(async () => {
+        const facts = await paneFacts(page)
+        return facts.filter((pane) => pane.shown).length === 2 && facts[1]?.title === "Split Beta" && facts[1].editors === 1 ? facts : null
+      }, 12000)
+      const facts = await pageFacts(page)
+      const room = await roomOf(page)
+      await shot(page, "open-in-split-from-single.png")
+      return {
+        passed:
+          labels.includes("Open in split view") &&
+          labels.indexOf("Open in split view") === labels.indexOf("Delete") - 1 &&
+          panes !== null &&
+          facts.layout === "1x2" &&
+          panes[0].title === "Split Delta" &&
+          panes[1].active &&
+          !panes[0].active &&
+          room === beta,
+        evidence: JSON.stringify({ labels, layout: facts.layout, titles: panes?.map((pane) => pane.title), active: panes?.map((pane) => pane.active), room, beta }),
+      }
+    })
+    await row('Unit 38F: in a split layout "Open in split view" opens the document in the next pane after the active one, and the next use goes to the other pane', async () => {
+      // Active pane is 1 (Beta). The next pane after it is 0.
+      await rowMenuAction(page, gamma, "split")
+      const first = await waitUntil(async () => {
+        const facts = await paneFacts(page)
+        return facts[0]?.title === "Split Gamma" && facts[0].editors === 1 ? facts : null
+      }, 12000)
+      const afterFirst = first?.map((pane) => ({ title: pane.title, active: pane.active }))
+      await rowMenuAction(page, delta, "split")
+      const second = await waitUntil(async () => {
+        const facts = await paneFacts(page)
+        return facts[1]?.title === "Split Delta" && facts[1].editors === 1 ? facts : null
+      }, 12000)
+      const facts = await pageFacts(page)
+      return {
+        passed:
+          first !== null &&
+          first[0].active &&
+          first[1].title === "Split Beta" &&
+          second !== null &&
+          second[1].active &&
+          second[0].title === "Split Gamma" &&
+          facts.layout === "1x2" &&
+          facts.prose === 2,
+        evidence: JSON.stringify({ afterFirst, afterSecond: second?.map((pane) => ({ title: pane.title, active: pane.active })), layout: facts.layout, prose: facts.prose }),
+      }
+    })
+    await row("Unit 38F: after the two Open in split view rows the layout goes back to Single with Split Delta open", async () => {
+      await chooseLayout(page, "Single pane")
+      await openRoom(page, delta)
+      // WHY paneFacts and not waitForPanes: the one pane of Single has display: contents, so it has no box.
+      const panes = await paneFacts(page)
+      const facts = await pageFacts(page)
+      return { passed: panes.length === 1 && facts.layout === "single" && panes[0].title === "Split Delta" && panes[0].text.includes("Delta paragraph."), evidence: JSON.stringify({ layout: facts.layout, titles: panes.map((pane) => pane.title) }) }
     })
 
     // 3. 1x2.
@@ -939,6 +1021,17 @@ async function main() {
       const [left, right] = panes ?? []
       const passed = panes !== null && !facts.folded && facts.layout === "1x2" && same(left.y, right.y) && left.x < right.x
       return { passed, evidence: JSON.stringify({ innerWidth: await ipadPage.evaluate(() => window.innerWidth), layout: facts.layout, folded: facts.folded, left: left && { x: left.x, y: left.y }, right: right && { x: right.x, y: right.y } }) }
+    })
+    await row(`Unit 38F: WebKit, "${DEVICE}" in landscape: a tap on "..." and on "Open in split view" opens the document in the pane after the active one`, async () => {
+      const ok = await activate(ipadPage, 0, { tap: true })
+      // Split Gamma is deleted by an earlier row, so this row uses Split Delta.
+      await rowMenuAction(ipadPage, delta, "split", { tap: true })
+      const panes = await waitUntil(async () => {
+        const facts = await paneFacts(ipadPage)
+        return facts[1]?.title === "Split Delta" && facts[1].editors === 1 ? facts : null
+      }, 12000)
+      await shot(ipadPage, "ipad-open-in-split.png")
+      return { passed: ok && panes !== null && panes[1].active && panes[0].title !== "Split Delta", evidence: JSON.stringify({ ok, titles: panes?.map((pane) => pane.title), active: panes?.map((pane) => pane.active) }) }
     })
     // The same rule as `verify-links-browser.mjs`: this listener has no
     // Files routes, so /files/status answers 404, and WebKit logs one

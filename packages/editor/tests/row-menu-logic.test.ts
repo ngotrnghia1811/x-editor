@@ -22,10 +22,20 @@ import {
 // Unit 34B: the rules of the row menu, with no DOM.
 
 describe("the items of the menu of a document row", () => {
-  it("lists Pin, Template, Rename, Move to group, Color tag, Delete in this order", () => {
+  it("lists Pin, Template, Rename, Move to group, Color tag, Choose icon, Open in split view, Delete in this order", () => {
     const items = documentMenuItems({ pinned: false, template: false, hasGroups: true })
-    expect(items.map((item) => item.action)).toEqual(["pin", "template", "rename", "move", "color", "delete"])
-    expect(items.map((item) => item.label)).toEqual(["Pin", "Mark as template", "Rename", "Move to group", "Color tag", "Delete"])
+    expect(items.map((item) => item.action)).toEqual(["pin", "template", "rename", "move", "color", "icon", "split", "delete"])
+    expect(items.map((item) => item.label)).toEqual(["Pin", "Mark as template", "Rename", "Move to group", "Color tag", "Choose icon", "Open in split view", "Delete"])
+  })
+
+  // Unit 38F (Q-A 34.3): "Remove icon" goes back to the page icon, so it only
+  // shows when the document has its own emoji.
+  it("shows Remove icon right after Choose icon only when the document has an icon", () => {
+    const without = documentMenuItems({ pinned: false, template: false, hasGroups: false })
+    expect(without.map((item) => item.action)).not.toContain("removeIcon")
+    const withIcon = documentMenuItems({ pinned: false, template: false, hasGroups: false, hasIcon: true })
+    expect(withIcon.map((item) => item.action)).toEqual(["pin", "template", "rename", "color", "icon", "removeIcon", "split", "delete"])
+    expect(withIcon.find((item) => item.action === "removeIcon")?.label).toBe("Remove icon")
   })
 
   it("names the state now: Unpin for a pinned document, Unmark as template for a template", () => {
@@ -35,7 +45,7 @@ describe("the items of the menu of a document row", () => {
 
   it("leaves out Move to group while no custom group exists", () => {
     const items = documentMenuItems({ pinned: false, template: false, hasGroups: false })
-    expect(items.map((item) => item.action)).toEqual(["pin", "template", "rename", "color", "delete"])
+    expect(items.map((item) => item.action)).toEqual(["pin", "template", "rename", "color", "icon", "split", "delete"])
   })
 
   it("marks Color tag as the item that opens the colors, and Delete as a danger item", () => {
@@ -72,7 +82,7 @@ describe("the items of the menu of a group header", () => {
 describe("the Show in Finder item (Unit 34C-1)", () => {
   it("puts Show in Finder before Delete in the menu of a document in the desktop app", () => {
     const items = documentMenuItems({ pinned: false, template: false, hasGroups: true, revealLabel: "Show in Finder" })
-    expect(items.map((item) => item.action)).toEqual(["pin", "template", "rename", "move", "color", "reveal", "delete"])
+    expect(items.map((item) => item.action)).toEqual(["pin", "template", "rename", "move", "color", "icon", "split", "reveal", "delete"])
     expect(items.find((item) => item.action === "reveal")?.label).toBe("Show in Finder")
   })
 

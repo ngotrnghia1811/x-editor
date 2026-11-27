@@ -108,6 +108,8 @@ import { createOutlinePanel } from "./outline/outline-panel"
 import { createCommandPalette } from "./palette/command-palette"
 import type { PaletteItem } from "./palette/palette-commands"
 import { buildCommands, familyCommand, APP_COMMANDS } from "./palette/command-catalog"
+import { FORMAT_GUIDE_MARKDOWN } from "./guide/format-guide"
+import { FORMAT_GUIDE_ID, FORMAT_GUIDE_TITLE, findFormatGuide } from "./guide/format-guide-logic"
 import { COMMANDS_ONLY_PREFIX, formatShortcut, isMacPlatform, matchesShortcut, unifiedPaletteRows, type DocumentRows } from "./palette/palette-logic"
 import { searchDocuments, toSearchText, type SearchText } from "./search/document-search"
 import { extractPlainTextWithLinks } from "./search/plain-text"
@@ -191,6 +193,7 @@ import {
   isNarrow,
   nextActivePane,
   nextLayout,
+  openInSplitTarget,
   paneCount,
   panesOfRoom,
   resizePanes,
@@ -1652,6 +1655,8 @@ async function main(): Promise<void> {
     // Unit 27D, W2: the picker of the places, with the focus back on the
     // "..." button of the row when it closes (Unit 34B).
     onMoveDocument: (id) => openMovePicker(id, () => sidebar.focusRowAction(id, "menu")),
+    // Unit 38F (Q-A 34.4 c): "Open in split view" of the row menu.
+    onOpenInSplit: (id) => void openInSplitView(id),
     // Unit 28A: the delete of a group asks first.
     onDeleteGroup: (group, opener) => confirmGroupDelete(group.id, { index: group.index, opener }),
     // Unit 34C-1: Show in Finder, in the desktop app only.
@@ -1952,6 +1957,42 @@ async function main(): Promise<void> {
       appAlert.show(`The layout did not change. ${describeError(error)}`)
       console.error(`[x-editor] failed to change the layout: ${describeError(error)}`)
     }
+  }
+
+  // Unit 38F (Q-A 34.4 c): "Open in split view" of a sidebar row. In Single,
+  // the layout becomes 1x2 and the file opens in the right pane. In a split
+  // layout, the file opens in the next pane after the active one
+  // (`openInSplitTarget`). The target pane becomes the active pane, so the
+  // user can type at once. A pane that already shows the file only takes the
+  // focus: a second open would build the same editor again.
+  async function openInSplitView(id: string): Promise<void> {
+    filesWorkspace.close()
+    const shown = displayLayout(splitLayout, window.innerWidth)
+    const target = openInSplitTarget(splitLayout, activeIndex, visiblePanes(splitLayout, shown, activeIndex))
+    await setLayout(target.layout)
+    const pane = panes[target.pane]
+    if (!pane) return
+    if (pane.room !== id) await openDocument(id, true, undefined, pane)
+    activatePane(pane)
+    pane.session?.focusEditor()
+  }
+
+  // Unit 38F (Q-A 34.5): "Open the format guide". The first run makes the
+  // document "x-editor format guide" in Ungrouped from the bundled file. It
+  // has a fixed id (`format-guide-logic.ts`), so every later run, on any
+  // machine, opens the same document and never makes a second one. The text
+  // syncs and lands in the sync folder as a .md like any document.
+  async function openFormatGuide(): Promise<void> {
+    const existing = findFormatGuide(documentIndex.list())
+    if (existing !== null) {
+      await openAndFocus(existing)
+      return
+    }
+    filesWorkspace.close()
+    const id = documentIndex.createDocument(FORMAT_GUIDE_TITLE, { id: FORMAT_GUIDE_ID })
+    const { theme, body, frontmatterExtras } = parseImportedMarkdown(FORMAT_GUIDE_MARKDOWN)
+    await openDocument(id, true, { markdown: body, theme, frontmatterExtras })
+    currentSession?.focusEditor()
   }
 
   // Moves the focus to the next or the previous pane that shows.
@@ -2291,6 +2332,11 @@ async function main(): Promise<void> {
       "app:export-html": () => void activePane()?.webView.exportHtml(),
       // Unit 38E (Q-A 34.2): count the escaped math of all documents, then repair it.
       "app:repair-math": () => void runMathRepair(),
+      // Unit 38F: the icon, the split item, and the format guide.
+      "app:choose-icon": openRoom && openSummary ? () => sidebar.chooseIcon(openRoom) : null,
+      "app:remove-icon": openRoom && openSummary && openSummary.icon !== undefined ? () => documentIndex.setDocumentIcon(openRoom, null) : null,
+      "app:open-in-split": openRoom ? () => void openInSplitView(openRoom) : null,
+      "app:open-format-guide": () => void openFormatGuide(),
       // Unit 35A (Q-A 16.4): "Show images" for the whole page.
       "app:toggle-images": {
         label: getImageVisibility().showAll() ? "Show images: On" : "Show images: Off",

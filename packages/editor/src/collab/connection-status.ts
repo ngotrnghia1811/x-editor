@@ -5,6 +5,16 @@ import type { ConnectionState } from "@x-editor/sync"
 // no clock, so `tests/connection-status.test.ts` checks every string and
 // every threshold under plain Node.
 
+// Unit 38F (Q-A 34.4 a): the small text right of the state word, for example
+// "v1.2.2", and its tooltip. A version with a leading "v" keeps it once.
+export function versionBadgeText(version: string): string {
+  return `v${version.replace(/^v/i, "")}`
+}
+
+export function versionBadgeTitle(version: string): string {
+  return `x-editor ${version.replace(/^v/i, "")}`
+}
+
 // After this long in `connecting`, the panel adds the time it has waited
 // and a plainer explanation. A LAN hub normally answers within a second or
 // two, so 10 seconds with no answer means the hub is away, not slow.

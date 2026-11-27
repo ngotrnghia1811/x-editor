@@ -225,10 +225,20 @@ describe("sidebarLayout with virtual sections (Unit 38B)", () => {
     ])
   })
 
-  it("gives a folder icon to a group, a pin to Pinned, a tray to Ungrouped, and none to Templates", () => {
-    expect(sectionIcon("group")).toBe("folder")
-    expect(sectionIcon("pinned")).toBe("pin")
-    expect(sectionIcon("ungrouped")).toBe("tray")
-    expect(sectionIcon("templates")).toBeNull()
+  // Unit 38F (Q-A 34.4 b): the icon is the fold sign, so no chevron is left. A
+  // folded group shows a closed folder and an open group shows an open folder.
+  it("shows a closed folder for a folded group or Templates and an open folder for an open one", () => {
+    expect(sectionIcon("group", true)).toBe("folder")
+    expect(sectionIcon("group", false)).toBe("folder-open")
+    expect(sectionIcon("templates", true)).toBe("folder")
+    expect(sectionIcon("templates", false)).toBe("folder-open")
+  })
+
+  it("keeps the pin and the tray in both fold states, and gives every header an icon", () => {
+    for (const folded of [true, false]) {
+      expect(sectionIcon("pinned", folded)).toBe("pin")
+      expect(sectionIcon("ungrouped", folded)).toBe("tray")
+      for (const kind of ["group", "templates", "pinned", "ungrouped"] as const) expect(sectionIcon(kind, folded)).not.toBeNull()
+    }
   })
 })

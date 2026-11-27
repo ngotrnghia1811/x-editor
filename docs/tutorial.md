@@ -150,7 +150,8 @@ through the Files table.
 Each document in the list is one row. The row has a **...** button at its
 right end. The button opens the row menu. The row menu holds the actions of the
 row: **Pin**, **Mark as template**, **Rename**, **Move to group**, **Color tag**,
-and **Delete**. Step 6, step 11, step 22, and step 23 use it.
+**Choose icon**, **Open in split view**, and **Delete**. Step 6, step 11, step 22,
+step 23, step 37, and step 38 use it.
 
 To open the row menu:
 
@@ -548,7 +549,7 @@ group at most.
 2. Type `Recipes`, and press Enter.
 3. Open the row menu of a document, and click **Move to group**. Type `Rec`, and press Enter. The document moves into **Recipes**.
 4. Drag another document onto the header **Recipes**. It moves there too.
-5. Click the name **Recipes** in its header. The group collapses. Click it again to open it.
+5. Click the folder icon or the name **Recipes** in its header. The group collapses, and the icon changes to a closed folder. Click it again to open the group and see an open folder.
 6. Drag the header **Recipes** above another group header. A line shows where the group goes. Release the mouse button, and the group moves there.
 7. Point at the header. Click ✎ to rename the group, ↑ or ↓ to move it, or ✕ to delete it. The **...** button at the right end of the header opens the group menu with the same actions and **Color tag**.
 8. After ✕, or after **Delete** in the group menu, a dialog names the group and the number of its documents. For example: Delete the group "Recipes" and its 3 documents? Press Escape or click **Cancel** to keep the group. Click **Delete group** to delete it.
@@ -559,7 +560,7 @@ group at most.
 
 - A deleted group sends its documents to the Trash for 30 days. This includes pinned documents, templates, and daily notes.
 - An empty group has a dialog that says the group is empty. Only the group goes.
-- **Pinned** (pin icon) and **Ungrouped** (tray icon) fold, take a color tag, and move like a group, with no rename and no delete. **Templates** keeps its place and has no menu.
+- **Pinned** (pin icon) and **Ungrouped** (tray icon) fold, take a color tag, and move like a group, with no rename and no delete. **Templates** keeps its place and has no menu. It shows the same closed or open folder icon as a group. No header has a fold arrow.
 - The palette command **Delete group: <name>** opens the same dialog.
 - A pinned document shows in **Pinned** only. **Unpin** in the row menu puts it back in its group.
 - The open document has a tinted row and a bar of 8 px on its left edge. A folded group that holds the open document shows the same bar on its header.
@@ -999,6 +1000,25 @@ Use this to read or write in two to four documents at once. Each pane has its ow
 - **Export Markdown**, **Export as PDF**, **Export HTML**, Find and replace, the outline, and the status row act on the active pane.
 - Move or hide the layout button in **Settings**, **Toolbar**.
 
+## 38. Give a file an icon, use the icon rail, and read the format guide
+
+Use this to find a document at a glance. Every row in the document list starts with an icon.
+
+1. Look at the rows. Each row shows a page icon. If the row has a color tag, the icon has that color.
+2. Open the row menu of a document, and click **Choose icon**. A small picker opens with groups of emoji.
+3. Click an emoji. The picker closes, and the row shows the emoji. The icon syncs to every machine and the iPad.
+4. To use an emoji that is not in the picker, open **Choose icon** again, paste one emoji into the field **Any emoji**, and press Enter. Two emoji or text show the hint "Type or paste one emoji."
+5. To go back to the page icon, open the row menu and click **Remove icon**.
+6. Click the ☰ button at the top of the sidebar. The sidebar closes to a strip of 44 px with one icon for each document, in the order of the list. A small gap marks a new section.
+7. Point at an icon to see the title. Click an icon to open the document in the active pane. A mark shows the open document. Click ☰ again to open the sidebar.
+8. Open the row menu of a document, and click **Open in split view**. In **Single** the layout changes to **1x2**, and the document opens in the right pane. In a split layout the document opens in the next pane.
+9. Look at the status row. A small grey text, for example `v1.2.2`, shows right of the word `Synced`. On the iPad it shows the version of the web app that runs. If it is old, close x-editor on the iPad and open it again.
+10. Press `Mod+Shift+P`, type `format guide`, and press Enter. The command **Open the format guide** makes the document "x-editor format guide". Each format has its Markdown text and the result under it. Run the command again to open the same document.
+
+- The emoji is stored in the document list, not in the `.md` file. The sync folder does not change.
+- An older build of the app ignores the icon.
+- Other agents read `docs/x-editor-format-guide.md` to write a file that x-editor reads and writes without a change.
+
 ## Reference
 
 ### Title field
@@ -1087,7 +1107,7 @@ A theme that another machine chooses while the picker is open moves the
 ### Status row
 
 - `Saving…` shows while you type. `Saved on this machine` shows when no edit came for 600 ms. The label covers the local copy only.
-- The connection status shows the state of the hub connection: `Offline`, `Connecting`, `Connected`, `Synced`, or `Error`.
+- The connection status shows the state of the hub connection: `Offline`, `Connecting`, `Connected`, `Synced`, or `Error`. A small grey text right of it shows the version of the app, for example `v1.2.2`.
 - Click the status, or press Enter or Space on it, to open Settings at **Hub connection**. The section holds the explanation of the state, **Retry now**, the count of other machines, the hub address field, **Connect**, **Disconnect**, and **Show diagnostics**.
 - After 10 seconds with no answer from the hub, the section shows how long it waited.
 

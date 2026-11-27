@@ -1,7 +1,8 @@
 import type { ConnectionState, SyncClient } from "@x-editor/sync"
 import { hasDiagnosticsFlag, withDiagnosticsFlag } from "../diagnostics/diagnostics-flag"
 import { describeError } from "../workspace/describe-error"
-import { describeConnectionStatus, focusTargetWhenRetryRepaints } from "./connection-status"
+import { APP_VERSION } from "../about/about"
+import { describeConnectionStatus, focusTargetWhenRetryRepaints, versionBadgeText, versionBadgeTitle } from "./connection-status"
 import { describeDiscoveredHub, resolveManualFieldValue } from "./discovered-hubs"
 import { getHostDiscoveryBridge, type DiscoveredHub } from "./host-discovery-bridge"
 import { getHostHubBridge, type HubToggleAddress, type HubToggleState } from "./host-hub-bridge"
@@ -447,7 +448,15 @@ export function createConnectionPanel(client: SyncClient, options: ConnectionPan
   if (webAppPage) settingsRoot.append(webAppNote)
   if (hubBridge) settingsRoot.append(hubToggleWrap)
   settingsRoot.append(diagnosticsLink)
-  root.append(toggleButton, stateElement)
+  // Unit 38F (Q-A 34.4 a): the version of this build, right of the state word.
+  // WHY a span beside the button and not inside it: the text of the button is
+  // the state word, and the Settings checks and the state word tests read it.
+  const versionElement = document.createElement("span")
+  versionElement.className = "x-connection-version"
+  versionElement.textContent = versionBadgeText(APP_VERSION)
+  versionElement.title = versionBadgeTitle(APP_VERSION)
+
+  root.append(toggleButton, versionElement, stateElement)
 
   toggleButton.addEventListener("click", () => options.openSettings?.())
 

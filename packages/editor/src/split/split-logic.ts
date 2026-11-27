@@ -236,6 +236,21 @@ export function nextActivePane(shown: readonly number[], active: number, step: -
   return shown[(at + step + shown.length) % shown.length] as number
 }
 
+// Unit 38F (Q-A 34.4 c): the layout and the pane for "Open in split view" of a
+// sidebar row. In Single, the layout becomes 1x2 and the file opens in the
+// right pane (pane 1). In a split layout, the file opens in the next pane
+// after the active one, and the layout stays. `visible` lists the panes that
+// show (`visiblePanes`). WHY: in a narrow window a 2x2 grid folds to two
+// panes, and the file must open in a pane that the user can see. Without
+// `visible`, every pane of the layout counts.
+export function openInSplitTarget(layout: SplitLayout, active: number, visible?: readonly number[]): { layout: SplitLayout; pane: number } {
+  if (layout === "single") return { layout: "1x2", pane: 1 }
+  const count = paneCount(layout)
+  const from = active >= 0 && active < count ? active : 0
+  const shown = visible !== undefined && visible.length > 0 ? visible : Array.from({ length: count }, (_, index) => index)
+  return { layout, pane: nextActivePane(shown, from, 1) }
+}
+
 // The CSS grid tracks of one axis for a fraction of the first track. A
 // gutter of `gutterPx` pixels lies between them. WHY `minmax(0, Nfr)`: the
 // text of a pane must not widen its track.

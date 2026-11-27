@@ -35,6 +35,14 @@ export const FEATURES: readonly FeatureEntry[] = [
   { feature: "Row menu (right click, the ... button, or a long press): Pin and Unpin", reach: { command: "app:toggle-pin" } },
   { feature: "Row menu: Rename", reach: { command: "app:rename-document" } },
   { feature: "Row menu: Delete, with Undo", reach: { command: "app:delete-document" } },
+  // Unit 38F: the icon of a row, the split item, the icon rail, the version
+  // text, and the format guide.
+  { feature: "Row menu: Choose icon", reach: { command: "app:choose-icon" } },
+  { feature: "Row menu: Remove icon", reach: { command: "app:remove-icon" } },
+  { feature: "Row menu: Open in split view", reach: { command: "app:open-in-split" } },
+  { feature: "Sidebar: the icon rail of the closed sidebar opens a document", reach: { documents: true } },
+  { feature: "Status row: the version text next to the connection word", reach: { command: "app:about" } },
+  { feature: "Format guide: the document with every Markdown form and its result", reach: { command: "app:open-format-guide" } },
   { feature: "Sidebar: the outline jumps to a heading", reach: { command: "outline:go" } },
   { feature: "Sidebar: collapse or expand the outline", reach: { command: "app:toggle-outline" } },
   {

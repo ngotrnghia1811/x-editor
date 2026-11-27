@@ -8,7 +8,17 @@ import { COLOR_LABELS, COLOR_NAMES, type ColorName } from "../markdown/color-log
 // a right click, the "..." button, and a long press on a touch screen.
 
 // The ids of the items. The view runs the action of an id.
-export type DocumentMenuAction = "pin" | "template" | "rename" | "move" | "color" | "reveal" | "delete"
+export type DocumentMenuAction =
+  | "pin"
+  | "template"
+  | "rename"
+  | "move"
+  | "color"
+  | "icon"
+  | "removeIcon"
+  | "split"
+  | "reveal"
+  | "delete"
 export type GroupMenuAction = "rename" | "up" | "down" | "color" | "reveal" | "delete"
 
 export interface MenuItemSpec<Action extends string = string> {
@@ -34,11 +44,16 @@ export interface DocumentMenuFacts {
   // Unit 34C-1: the label of "Show in Finder", or null when the page has no
   // linked folder (a browser tab, the iPad web app).
   revealLabel?: string | null
+  // Unit 38F: true when the document has its own emoji icon. "Remove icon"
+  // shows then, and not before.
+  hasIcon?: boolean
 }
 
 // The items of a document row, in this order: Pin, Template, Rename, Move to
-// group, Color tag, Show in Finder (desktop only), Delete. The labels name the state now, like the label
-// of the palette commands (`app:toggle-pin`, `app:toggle-template`).
+// group, Color tag, Choose icon, Remove icon (only with an icon), Open in
+// split view, Show in Finder (desktop only), Delete. The labels name the state
+// now, like the label of the palette commands (`app:toggle-pin`,
+// `app:toggle-template`).
 export function documentMenuItems(facts: DocumentMenuFacts): MenuItemSpec<DocumentMenuAction>[] {
   const items: MenuItemSpec<DocumentMenuAction>[] = [
     { action: "pin", label: facts.pinned ? "Unpin" : "Pin" },
@@ -47,6 +62,9 @@ export function documentMenuItems(facts: DocumentMenuFacts): MenuItemSpec<Docume
   ]
   if (facts.hasGroups) items.push({ action: "move", label: "Move to group" })
   items.push({ action: "color", label: "Color tag", opensColors: true })
+  items.push({ action: "icon", label: "Choose icon" })
+  if (facts.hasIcon) items.push({ action: "removeIcon", label: "Remove icon" })
+  items.push({ action: "split", label: "Open in split view" })
   if (facts.revealLabel) items.push({ action: "reveal", label: facts.revealLabel })
   items.push({ action: "delete", label: "Delete", danger: true })
   return items

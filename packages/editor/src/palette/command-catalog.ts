@@ -108,6 +108,15 @@ export const APP_COMMANDS = {
   "app:toggle-images": { label: "Show images on or off" },
   // Unit 38E (Q-A 34.2): counts the escaped math of all documents, then repairs it.
   "app:repair-math": { label: "Repair escaped math" },
+  // Unit 38F (Q-A 34.3): the icon of a document. "Choose" opens the small
+  // picker. "Remove" shows only while the document has an icon of its own.
+  "app:choose-icon": { label: "Choose an icon for this document" },
+  "app:remove-icon": { label: "Remove the icon of this document" },
+  // Unit 38F (Q-A 34.4 c): the open document opens again in the next pane.
+  "app:open-in-split": { label: "Open this document in split view" },
+  // Unit 38F (Q-A 34.5): makes the document "x-editor format guide" from the
+  // file `docs/x-editor-format-guide.md`, or opens the one that exists.
+  "app:open-format-guide": { label: "Open the format guide" },
 } as const satisfies Record<string, CommandSpec>
 
 export type AppCommandId = keyof typeof APP_COMMANDS

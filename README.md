@@ -34,7 +34,10 @@ Version 1.2.2. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
   - Focus mode.
   - Paste as plain text, and a Copy button on each code block.
 - Documents
-  - A document list with a row menu: pin, template, rename, move to a group, color tag, Show in Finder (in the desktop app), and delete. Open it with a right click, with the **...** button of the row, or with a long press on the iPad.
+  - A document list with a row menu: pin, template, rename, move to a group, color tag, choose icon, open in split view, Show in Finder (in the desktop app), and delete. Open it with a right click, with the **...** button of the row, or with a long press on the iPad.
+  - An icon for every file: a page icon that takes the color tag, or an emoji that you choose in the row menu. The emoji syncs to every machine and the iPad. A closed sidebar becomes a rail of 44 px with one icon for each file.
+  - The version of the app (for example `v1.2.2`) shows right of the word **Synced** in the status row. The iPad web app shows the version of the build that it runs.
+  - A format guide: the palette command **Open the format guide** makes a document that shows the Markdown text of every format next to its result. Other agents read the same file, `docs/x-editor-format-guide.md`, to write x-editor files.
   - A sync folder in the desktop app: each machine writes every document as a `.md` file into `~/Documents/x-editor`, with one subfolder for each custom group. Changes in Finder or in another app come back into x-editor: new files and folders, renames, moves, deletes, and edits.
   - A color tag for each document and each custom group, from the 9 colors of the text. The tag tints the row. A group tag tints the header and all its rows. The tags sync to every machine and the iPad.
   - Custom groups in the document list, like folders: create, rename, reorder with a drag of the group header, collapse, and delete a group after a confirmation. A group delete sends its documents to the Trash. Move a document with a drag, with **Move to group** in the row menu, or with `Mod+P`. The groups sync to every machine and the iPad.
@@ -315,20 +318,25 @@ machine and the iPad.
 ![The document list with a pinned document, three groups, and Ungrouped](docs/images/groups.png)
 
 - The list shows **Pinned**, each group, **Templates**, and **Ungrouped**. By default, **Pinned** is on top and **Ungrouped** is last. With no group and no template, the list shows no headers, as before.
-- Each header has an icon (Unit 38B):
-  - A group has a folder icon. The icon takes the color of the group tag.
+- Each header has an icon and no fold arrow (Units 38B and 38F):
+  - A group has a closed folder icon when it is folded and an open folder icon when it is open. The icon takes the color of the group tag.
   - **Pinned** has a pin icon, and **Ungrouped** has a tray icon. These two are virtual sections: they hold documents, but they are not folders.
-  - **Templates** has no icon.
-- The rows of a section are indented by 2.75rem, with a thin guide line under the icon of the header, as in x-pdf.
+  - **Templates** has the same closed and open folder icon as a group.
+  - A click on the icon or on the name folds or opens the section. The icons of all headers start at the same place, with no empty space before them.
+- The rows of a section are indented by 1.25rem, with a thin guide line under the icon of the header, as in x-pdf.
+- Each row starts with an icon. The default is a page icon in the color of the color tag of the row, or of its group. **Choose icon** in the row menu sets an emoji instead. **Remove icon** gives back the page icon.
 - **Pinned** and **Ungrouped** act like a group: they fold, they take a color tag, and they move up and down among the groups. They have no rename and no delete. Nothing changes in the sync folder: **Ungrouped** files stay at the top of the folder, and a pinned document stays in the folder of its group.
 - **New group** below the list adds a group, with a field for its name.
-- On a group header: click the name to collapse or open the group. Point at the header for the buttons ✎ (rename), ↑ and ↓ (move the group), and ✕ (delete the group). **Pinned** and **Ungrouped** have ↑ and ↓ only. On the iPad the buttons always show.
+- On a group header: click the icon or the name to collapse or open the group. Point at the header for the buttons ✎ (rename), ↑ and ↓ (move the group), and ✕ (delete the group). **Pinned** and **Ungrouped** have ↑ and ↓ only. On the iPad the buttons always show.
 - Each row of a document is one line: the title, the time, and a **...** button at the right end.
 - The row menu holds the actions of a row. Open it in one of three ways:
   - Right click on the row. The page menu of the browser does not show.
   - Press the **...** button of the row. With the keyboard, focus the button and press Enter or Space.
   - On the iPad, press and hold the row for half a second. A move of the finger or a short tap does not open it.
-- The menu of a document has: **Pin** or **Unpin**, **Mark as template** or **Unmark as template**, **Rename**, **Move to group**, **Color tag**, and **Delete**. **Move to group** shows only when a custom group exists.
+- The menu of a document has: **Pin** or **Unpin**, **Mark as template** or **Unmark as template**, **Rename**, **Move to group**, **Color tag**, **Choose icon**, **Remove icon**, **Open in split view**, and **Delete**. **Move to group** shows only when a custom group exists. **Remove icon** shows only when the document has an emoji. **Show in Finder** comes before **Delete** in the desktop app.
+- **Choose icon** opens a small picker with 4 groups of emoji and a field for any other emoji. Type or paste one emoji and press Enter. A click on an emoji sets it at once, and the picker closes. Two emoji or text show the hint "Type or paste one emoji." The emoji is part of the document list, not of the `.md` file, so the sync folder does not change.
+- **Open in split view** opens the document in a second pane. In **Single** it switches to **1x2** and shows the document on the right. In a split layout it opens the document in the next pane after the active pane. See "Split view".
+- The icon rail: the ☰ button at the top of the sidebar, or **Collapse or expand the sidebar** in the palette, closes the sidebar and leaves a strip of 44 px with one icon for each document, in the order of the list. A small gap marks a new section. Point at an icon to see the title. A click opens the document in the active pane. The open document has a mark. The strip scrolls when the documents do not fit. It never prints.
 - The menu of a custom group has: **Rename**, **Move up**, **Move down**, **Color tag**, and **Delete**. The menu of **Pinned** and **Ungrouped** has **Move up**, **Move down**, and **Color tag**. **Move up** is off on the top section, and **Move down** is off on the last section that moves. **Templates** has no menu.
 - In the menu, the arrow keys move, Enter runs the item, and Escape closes the menu. The focus then goes back to the **...** button of the row. A click outside, a resize of the window, or a switch to another window also closes the menu. A scroll of the list closes it when the scroll moves the row. A scroll of the editor does not close it.
 - Drag a section header above or below another section header to reorder the sections. A line shows where the section goes. This works for the groups, **Pinned**, and **Ungrouped**. **Templates** keeps its place, above **Ungrouped** when **Ungrouped** is last. The ↑ and ↓ buttons and the menu do the same with the keyboard. The palette commands **Move group up** and **Move group down** move a group among the other groups.
@@ -370,7 +378,7 @@ machine and the iPad.
 - In the text of a template, `{{date}}` becomes the date (`2026-10-05`), `{{time}}` the time (`14:05`, 24 hours), and `{{title}}` the title of the new document. The values use the date and the time of this machine.
 - `Mod+Shift+D`, or **Open today's note** in `Mod+P`, opens the note of today. The first call of the day makes it. Each later call, on any machine, opens the same note, also after a rename.
 - A template with the title `Daily` gives the start text of a new daily note. With no such template, a daily note starts empty, with its title above the text.
-- The palette also has **New group**, **Move to group...**, **Move to group: <name>**, **Move out of group**, **Rename group: <name>**, **Delete group: <name>**, **Move group up: <name>**, **Move group down: <name>**, **Collapse all groups**, **Expand all groups**, and **Mark as template** or **Unmark as template**.
+- The palette also has **New group**, **Move to group...**, **Move to group: <name>**, **Move out of group**, **Rename group: <name>**, **Delete group: <name>**, **Move group up: <name>**, **Move group down: <name>**, **Collapse all groups**, **Expand all groups**, and **Mark as template** or **Unmark as template**. For the open document it has **Choose an icon for this document**, **Remove the icon of this document**, and **Open this document in split view**. **Open the format guide** makes or opens the guide document.
 
 ## Tags
 
@@ -418,6 +426,7 @@ switch at the right end of the toolbar. You can move or hide it in Settings, **T
 - **Single** shows one pane, as before. **1x2** puts two panes side by side. **2x1** puts one pane above the other. **2x2** shows four panes in a grid.
 - Pick a layout with the layout button or with the palette (`Mod+P`): **View: Single pane**, **View: Two panes side by side (1x2)**, **View: Two panes top and bottom (2x1)**, and **View: Four panes (2x2)**. `Mod+Shift+S` moves to the next layout. **View: Go to the next pane** moves the focus to the next pane.
 - A new pane is empty. It shows a **Pick a document** button that opens the `Mod+P` list. A pane with no document holds no editor.
+- **Open in split view** in the row menu of a document (or the palette command **Open this document in split view**) opens it in a second pane. In **Single** the layout changes to **1x2** and the document shows on the right. In a split layout the document opens in the next pane after the active pane, and that pane becomes active.
 - A click or the focus in a pane makes it the active pane. A thin accent line marks it. The sidebar opens a document into the active pane.
 - The toolbar, the floating toolbar, the palette commands, **Export Markdown**, **Export as PDF**, **Export HTML**, Find and replace, the outline, the status row, the window title, and the selection in the sidebar all follow the active pane.
 - Drag the line between two panes to change the sizes. Each pane keeps at least 20 percent of the width or of the height. You can also focus a line and press the arrow keys.
@@ -1053,6 +1062,10 @@ heading, `- ` for a list, `> ` for a quote, or `**text**` for bold.
 - A document group titled `images` gets the folder name `images 2` in the sync folder, because the folder `images` is the image folder of the app.
 - An older build of the app shows **Pinned** on top and **Ungrouped** last, with no color tag on them and no **Custom** order. It keeps the order and the tags of a newer build when it edits the list. A group that an older build makes can show below a moved **Ungrouped** on a newer build.
 - The list does not scroll by itself while you drag a row or a header. Fold a section or scroll first to reach a far place.
+- An emoji icon needs one emoji of at most 16 bytes. A long sequence, for example a family with skin tones, is refused. An older build of the app ignores the icon and keeps it when it edits the list.
+- A document that you restore from the Trash of the hub, after a delete on another machine, loses its emoji icon. **Undo** right after a delete keeps it. The icon is part of the document list, not of the `.md` file.
+- The format guide has a fixed document id, `x-editor-format-guide`, so that its link to itself works. Two machines that make the guide at the same time while they are apart can show its text twice after they connect. Delete the extra text.
+- The icon rail shows only while the sidebar is closed. The sidebar has no narrow overlay mode, so the rail has no narrow-window rule. The menu of a row is taller than before. In a window of 420 px high, the test saw it cover the **...** button of its row.
 - The **Sort** choice is the same for every section. **Pinned** and **Templates** follow it too.
 - Images and file links are tested on macOS with scripts. Ubuntu is not tested.
 - Log in and Log out of File storage need the desktop app. The iPad web app uploads, downloads, removes, and shows images through the hub, with the Google login of the hub machine.
@@ -1123,6 +1136,7 @@ heading, `- ` for a list, `> ` for a quote, or `**text**` for bold.
 
 - [docs/tutorial.md](docs/tutorial.md): a step-by-step tutorial with screenshots.
 - [docs/development.md](docs/development.md): the workspace, the commands, the checks, and the machine setup.
+- [docs/x-editor-format-guide.md](docs/x-editor-format-guide.md): the Markdown forms that x-editor reads and writes, each with its text and its result.
 - [docs/visual-issues.md](docs/visual-issues.md): the visual issue tool, its storage, its routes, its tests, and the review commands.
 - [docs/adr/0001-x-editor-architecture.md](docs/adr/0001-x-editor-architecture.md): the architecture decisions.
 - [CHANGELOG.md](CHANGELOG.md): the changes in each version, and the roadmap.
