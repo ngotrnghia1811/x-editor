@@ -25,7 +25,8 @@ import { DEFAULT_SORT, sortRows, type SortChoice } from "./list-sort"
 // - The sort button orders the rows inside each section (`list-sort.ts`). The
 //   default sort is the order above.
 // - Each header has an icon: a folder for a group, a pin for Pinned, a tray
-//   for Ungrouped. Templates has none. With headers, the rows are indented.
+//   for Ungrouped. Unit 38F: Templates has a folder too, so no header has an
+//   empty icon box. With headers, the rows are indented.
 
 export type SectionKind = "pinned" | "group" | "templates" | "ungrouped"
 
@@ -33,13 +34,16 @@ export type SectionKind = "pinned" | "group" | "templates" | "ungrouped"
 // section: the user asked for "an different icon to indicate virtual
 // sections" (Q-A 31.6), so a section with no folder on disk does not look
 // like a folder.
-export type SectionIcon = "folder" | "pin" | "tray"
+// Unit 38F (Q-A 34.4 b): no fold chevron. The icon shows the state. A group and
+// Templates show a closed folder when they fold and an open folder when they
+// show their rows. Pinned and Ungrouped keep one icon, because a pin and a tray
+// have no open form.
+export type SectionIcon = "folder" | "folder-open" | "pin" | "tray"
 
-export function sectionIcon(kind: SectionKind): SectionIcon | null {
-  if (kind === "group") return "folder"
+export function sectionIcon(kind: SectionKind, folded: boolean): SectionIcon {
   if (kind === "pinned") return "pin"
   if (kind === "ungrouped") return "tray"
-  return null
+  return folded ? "folder" : "folder-open"
 }
 
 export interface SidebarSection {

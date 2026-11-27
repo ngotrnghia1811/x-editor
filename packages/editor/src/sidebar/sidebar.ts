@@ -6,6 +6,8 @@ import { createInlineEditSession, inlineEditBlurAction, inlineEditKeyAction, res
 import type { ColorName } from "../markdown/color-logic"
 import { applySortAction, parseSortChoice, serializeSortChoice, SORT_CUSTOM_MESSAGE, SORT_STORAGE_KEY, sortButtonLabel, sortMenuItems, type SortChoice, type SortMenuAction } from "./list-sort"
 import { createOpenedSection, OPENED_DRAG_TYPE, type OpenedSection, type OpenedSidebarOptions } from "./opened-section"
+import { createIconPicker } from "./icon-picker"
+import { railItems } from "./item-icon-logic"
 import { anchorOfContextMenu, bindLongPress, buttonRect, createRowMenu } from "./row-menu"
 import {
   documentMenuItems,
@@ -20,7 +22,7 @@ import {
 } from "./row-menu-logic"
 import { bindPointerDrag, type DragSource } from "./sidebar-drag"
 import { rowDropAim, type DropSection, type PointerOver, type RowDropAim } from "./sidebar-drop"
-import { sectionIconElement, sortIconElement } from "./sidebar-icons"
+import { rowIconElement, sectionIconElement, sortIconElement } from "./sidebar-icons"
 import {
   COLLAPSED_SECTIONS_STORAGE_KEY,
   dropPlaceAt,
@@ -137,6 +139,10 @@ export interface SidebarOptions {
   // opens the picker of the places, and puts the focus back on the "..."
   // button of the row when it closes.
   onMoveDocument: (id: string) => void
+  // Unit 38F (Q-A 34.4 c): the "Open in split view" item of the menu of a row.
+  // `main.ts` picks the layout and the pane (`openInSplitTarget`) and opens
+  // the file there.
+  onOpenInSplit: (id: string) => void
   // Unit 28A: the delete button of a group header, and Unit 34B: the Delete
   // item of the group menu. `main.ts` asks first
   // (`workspace/confirm-dialog.ts`), then sends the documents of the group
@@ -176,6 +182,9 @@ export interface Sidebar {
   expandAllGroups(): void
   // Unit 27D: moves a document, with the rules of `moveEffects`.
   moveDocument(id: string, target: MoveTarget): boolean
+  // Unit 38F: opens the icon picker of one document. The palette command
+  // "Choose an icon for this document" calls this.
+  chooseIcon(id: string): void
   // Unit 28A: after a group delete from the header, the focus goes to the
   // group that took the place `index`, or to "New group".
   focusAfterGroupDelete(index: number): void
@@ -308,7 +317,15 @@ export function createSidebar(options: SidebarOptions): Sidebar {
   sortStatus.setAttribute("role", "status")
   listBar.append(sortButton, sortStatus)
 
-  root.append(header, paletteRow, filesRow, listBar, list, newGroupButton)
+  // Unit 38F (Q-A 34.4 d): the icon rail. A strip of one icon for each file
+  // that shows when the sidebar is closed. CSS hides it when the sidebar is
+  // open. `renderRail` fills it after every render.
+  const rail = document.createElement("div")
+  rail.className = "x-sidebar-rail"
+  rail.setAttribute("role", "group")
+  rail.setAttribute("aria-label", "Documents")
+
+  root.append(header, rail, paletteRow, filesRow, listBar, list, newGroupButton)
 
   let currentId: string | null = null
   // Round 20, C1 item 1: the row that shows the inline rename field now.
@@ -318,6 +335,8 @@ export function createSidebar(options: SidebarOptions): Sidebar {
   const collapsedSections = readCollapsedSections()
   // Unit 34B: the one menu of the sidebar (`row-menu.ts`).
   const rowMenu = createRowMenu()
+  // Unit 38F: the emoji picker of "Choose icon" (`icon-picker.ts`).
+  const iconPicker = createIconPicker()
   // Unit 38B: the sort of this machine, and the layout of the last render.
   // The moves of the sections and the drops read the layout, so they count
   // the sections and the rows that show.
@@ -352,6 +371,8 @@ export function createSidebar(options: SidebarOptions): Sidebar {
   function applyCollapsed(collapsed: boolean): void {
     root.classList.toggle("is-collapsed", collapsed)
     collapseButton.setAttribute("aria-expanded", String(!collapsed))
+    // Unit 38F: the rail has buttons only while the sidebar is closed.
+    renderRail()
   }
 
   let collapsed = readCollapsed()
@@ -556,6 +577,14 @@ export function createSidebar(options: SidebarOptions): Sidebar {
       // Unit 27D: the picker of the places (`main.ts`), which works with a
       // finger on the iPad.
       options.onMoveDocument(id)
+    } else if (action === "icon") {
+      openIconPicker(summary)
+    } else if (action === "removeIcon") {
+      // Unit 38F (Q-A 34.3): the row goes back to the page icon.
+      documentIndex.setDocumentIcon(id, null)
+      focusMenuButton(target)
+    } else if (action === "split") {
+      options.onOpenInSplit(id)
     } else if (action === "reveal") {
       options.reveal?.run({ kind: "document", id })
     } else if (action === "delete") {
@@ -564,6 +593,30 @@ export function createSidebar(options: SidebarOptions): Sidebar {
       // the item gives a click with no click count.
       onDelete(id, { byKeyboard })
     }
+  }
+
+  // Unit 38F (Q-A 34.3): "Choose icon". The picker opens under the "..."
+  // button of the row, or under the row when a render took the button away.
+  // A pick goes to the synced index. The focus goes back to the "..." button
+  // after each close.
+  function openIconPicker(summary: DocumentSummary): void {
+    const id = summary.id
+    const target: MenuTarget = { kind: "document", id }
+    const anchorElement = menuButtonOf(target) ?? rowElement(id) ?? root
+    // WHY the fallback: the palette command "Choose an icon" can run when the
+    // row is folded away or the sidebar is collapsed. The "..." button has
+    // no box then, so the picker opens at the sidebar instead.
+    const own = buttonRect(anchorElement)
+    const anchor = own.right - own.left > 0 && own.bottom - own.top > 0 ? own : buttonRect(root)
+    iconPicker.open({
+      label: `Choose icon for ${summary.title}`,
+      anchor,
+      current: summary.icon ?? null,
+      onPick: (icon) => {
+        documentIndex.setDocumentIcon(id, icon)
+      },
+      onClose: () => focusMenuButton(target),
+    })
   }
 
   function openDocumentMenu(id: string, anchor: Rect, opener: HTMLElement | null): void {
@@ -579,6 +632,7 @@ export function createSidebar(options: SidebarOptions): Sidebar {
         template: summary.template === true,
         hasGroups: documentIndex.listGroups().length > 0,
         revealLabel: options.reveal?.label ?? null,
+        hasIcon: summary.icon !== undefined,
       }),
       currentColor: summary.colorTag ?? null,
       anchor,
@@ -778,6 +832,13 @@ export function createSidebar(options: SidebarOptions): Sidebar {
       item.append(space)
     }
 
+    // Unit 38F (Q-A 34.3): every row shows an icon, the emoji of the entry or
+    // the page icon in the color of the tint. A click on it opens the file
+    // like the title does. The title button stays the one stop for the
+    // keyboard, so the icon is not a button.
+    const rowIcon = rowIconElement(summary.icon ?? null, tintOf(summary.colorTag, groupTint))
+    rowIcon.addEventListener("click", () => onOpen(summary.id))
+
     const titleButton = document.createElement("button")
     titleButton.type = "button"
     titleButton.className = "x-sidebar-item-title"
@@ -807,7 +868,7 @@ export function createSidebar(options: SidebarOptions): Sidebar {
       onLongPress: (point) => openDocumentMenu(summary.id, pointRect(point.x, point.y), moreButton),
     })
 
-    item.append(titleButton, time, moreButton)
+    item.append(rowIcon, titleButton, time, moreButton)
     return item
   }
 
@@ -1058,7 +1119,8 @@ export function createSidebar(options: SidebarOptions): Sidebar {
   }
 
   // Unit 38B: every section folds, and starts with its icon (Q-A 31.5,
-  // 31.6). A group shows a folder in the color of its tag. Pinned shows a
+  // 31.6). A group shows a folder in the color of its tag, closed when it is
+  // folded and open when it is open (Unit 38F). Pinned shows a
   // pin and Ungrouped a tray, so a virtual section looks different from a
   // folder on disk. The sections that move (`place` is set) get the up and
   // down buttons and a drag on the header.
@@ -1077,14 +1139,14 @@ export function createSidebar(options: SidebarOptions): Sidebar {
     toggle.setAttribute("aria-expanded", String(!isCollapsed))
     toggle.setAttribute("aria-controls", listId)
     toggle.setAttribute("aria-label", `${section.name}, ${section.rows.length} ${section.rows.length === 1 ? "document" : "documents"}`)
-    const chevron = document.createElement("span")
-    chevron.className = "x-sidebar-section-chevron"
-    chevron.setAttribute("aria-hidden", "true")
-    chevron.textContent = isCollapsed ? "\u25b8" : "\u25be"
     const name = document.createElement("span")
     name.className = "x-sidebar-section-name"
     name.textContent = section.name
-    toggle.append(chevron, sectionIconElement(sectionIcon(section.kind), section.colorTag ?? null), name, count)
+    // Unit 38F (Q-A 34.4 b): no chevron. The folder icon is the fold sign: a
+    // closed folder when the section is folded, an open folder when it is
+    // open. WHY no empty indent: the icon is the first thing of the header,
+    // so it lines up with the icon of the row and the page icons under it.
+    toggle.append(sectionIconElement(sectionIcon(section.kind, isCollapsed), section.colorTag ?? null), name, count)
     toggle.addEventListener("click", () => {
       if (renamingId !== null) return
       setSectionCollapsed(section.key, !isCollapsed)
@@ -1199,6 +1261,7 @@ export function createSidebar(options: SidebarOptions): Sidebar {
       ul.append(...layout.sections.flatMap((section) => section.rows.map((row) => renderRow(row, groupNames, null, section.key, false))))
       list.classList.remove("has-sections")
       list.replaceChildren(ul)
+      renderRail()
       syncMenuAfterRender()
       return
     }
@@ -1226,7 +1289,37 @@ export function createSidebar(options: SidebarOptions): Sidebar {
       return element
     })
     list.replaceChildren(...elements)
+    renderRail()
     syncMenuAfterRender()
+  }
+
+  // Unit 38F (Q-A 34.4 d): the icon rail of the closed sidebar. One button
+  // for each file, in the order of the sidebar (`railItems`). The title
+  // attribute shows the title on hover, and the accessible name says it for a
+  // screen reader. A click opens the file in the active pane, like a click on
+  // the row. The open file is marked.
+  function renderRail(): void {
+    // WHY no buttons while the sidebar is open: the list shows the files, and
+    // the rail would only double the DOM.
+    const items = lastLayout && root.classList.contains("is-collapsed") ? railItems(lastLayout) : []
+    rail.replaceChildren(
+      ...items.map((item) => {
+        const button = document.createElement("button")
+        button.type = "button"
+        button.className = "x-sidebar-rail-item"
+        button.dataset["documentId"] = item.id
+        button.title = item.title
+        button.setAttribute("aria-label", item.title)
+        if (item.sectionStart) button.classList.add("is-section-start")
+        if (item.id === currentId) {
+          button.classList.add("is-current")
+          button.setAttribute("aria-current", "true")
+        }
+        button.append(rowIconElement(item.icon, item.tint, "x-sidebar-rail-icon"))
+        button.addEventListener("click", () => onOpen(item.id))
+        return button
+      }),
+    )
   }
 
   // Unit 34B: a render builds every row again. The open menu gets the new
@@ -1339,6 +1432,11 @@ export function createSidebar(options: SidebarOptions): Sidebar {
     expandAllGroups: () => setAllGroupsCollapsed(false),
     moveDocument,
 
+    chooseIcon(id: string): void {
+      const summary = documentIndex.snapshotDocument(id)
+      if (summary) openIconPicker(summary)
+    },
+
     focusAfterGroupDelete(index: number): void {
       render()
       const groups = documentIndex.listGroups()
@@ -1349,6 +1447,7 @@ export function createSidebar(options: SidebarOptions): Sidebar {
 
     destroy(): void {
       rowMenu.close("outside")
+      iconPicker.close("outside")
       openedSection?.destroy()
       unbindPointerDrag()
       if (statusTimer !== null) window.clearTimeout(statusTimer)

@@ -4,9 +4,23 @@
    section, where `.x-connection-settings` holds the hub controls. */
 .x-connection-status {
   position: relative;
+  display: flex;
   flex: none;
+  align-items: center;
   align-self: center;
+  gap: 0.4rem;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+}
+
+/* Unit 38F (Q-A 34.4 a): the version of this build, right of the state word,
+   in small grey text. WHY outside the button: the button text is the state
+   word only, and the Settings checks read it. On the iPad it is the version
+   of the web app that runs, so an old build shows. */
+.x-connection-version {
+  flex: none;
+  color: var(--x-chrome-muted-color, #666666);
+  font-size: 0.7rem;
+  white-space: nowrap;
 }
 
 .x-connection-toggle {

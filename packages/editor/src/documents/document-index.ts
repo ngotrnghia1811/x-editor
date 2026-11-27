@@ -4,11 +4,11 @@ import { INDEX_ROOM_NAME } from "../collab/room"
 import { UNTITLED } from "./derive-title"
 import type { ColorName } from "../markdown/color-logic"
 import { createFolderGroupEntry, createGroupEntry, deleteGroupEntry, GROUPS_MAP_NAME, listGroups, mergeGroupEntry, moveGroupEntry, planGroupMerges, renameGroupEntry, setGroupColorTagEntry, type GroupsMap, type GroupSummary } from "./document-groups"
-import { isColorTag, isDailyDate, isGroupId } from "./index-fields"
+import { isColorTag, isDailyDate, isDocumentIcon, isGroupId } from "./index-fields"
 import { isOrderKey } from "./order-key"
 import { moveSectionEntry, placeNewGroupEntry, readVirtualSections, SECTIONS_MAP_NAME, setVirtualColorTagEntry, type SectionsMap, type VirtualSectionKey, type VirtualSections } from "./section-order"
 
-export { isColorTag, isDailyDate, isGroupId }
+export { isColorTag, isDailyDate, isDocumentIcon, isGroupId }
 
 // Section 2.2 of the brief: the document index is its own Yjs document, in
 // the reserved `__index` room, holding one `documents` map keyed by
@@ -57,6 +57,11 @@ export interface DocumentSummary {
   // lives in the synced index entry, so a tag reaches every machine and the
   // iPad. An older build reads named fields only, so it ignores this one.
   colorTag?: ColorName
+  // Unit 38F: the icon of the row, one emoji (`isDocumentIcon`). Absent for a
+  // row that shows the page icon. The field lives in the synced index entry,
+  // never in the .md file, so an icon reaches every machine and the iPad. An
+  // older build reads named fields only, so it ignores this one.
+  icon?: string
   // Unit 38B: the keys of the Custom sort, one for each section that the
   // document had a place in (`order-key.ts`). The map key is the section key:
   // "pinned", "templates", "ungrouped", or "group:<id>". Absent when the
@@ -115,6 +120,7 @@ function readSummary(id: string, entry: DocumentEntry): DocumentSummary {
   const groupId = entry.get("groupId")
   const dailyDate = entry.get("dailyDate")
   const colorTag = entry.get("colorTag")
+  const icon = entry.get("icon")
   return {
     id,
     title: typeof title === "string" && title.length > 0 ? title : UNTITLED,
@@ -129,6 +135,7 @@ function readSummary(id: string, entry: DocumentEntry): DocumentSummary {
     ...(entry.get("template") === true ? { template: true } : {}),
     ...(isDailyDate(dailyDate) ? { dailyDate } : {}),
     ...(isColorTag(colorTag) ? { colorTag } : {}),
+    ...(isDocumentIcon(icon) ? { icon } : {}),
     ...readOrderKeys(entry),
   }
 }
@@ -260,6 +267,26 @@ export function setDocumentColorTagEntry(documents: DocumentsMap, id: string, co
   return true
 }
 
+// Unit 38F: sets or clears the icon of one document. The same rules as the
+// color tag: no `updatedAt` change, a delete for "no icon" (the row goes back
+// to the page icon), and `false` when nothing changed. A value that is not one
+// emoji (`isDocumentIcon`) changes nothing. WHY a per-field `set`: an older
+// build that renames the same document writes its own fields only, so the icon
+// stays.
+export function setDocumentIconEntry(documents: DocumentsMap, id: string, icon: string | null): boolean {
+  const entry = documents.get(id)
+  if (!entry) return false
+  const now = entry.get("icon")
+  if (icon === null) {
+    if (now === undefined) return false
+    entry.delete("icon")
+    return true
+  }
+  if (!isDocumentIcon(icon) || now === icon) return false
+  entry.set("icon", icon)
+  return true
+}
+
 // Unit 27D: puts one document into a custom group, or into no group with
 // `groupId` null. The group keeps no list of its documents. Each entry
 // names its group, so a document is in one group at most, and two machines
@@ -356,6 +383,8 @@ export function restoreDocumentEntry(
   if (isDailyDate(snapshot.dailyDate)) entry.set("dailyDate", snapshot.dailyDate)
   // Unit 34B: the color tag stays.
   if (isColorTag(snapshot.colorTag)) entry.set("colorTag", snapshot.colorTag)
+  // Unit 38F: the icon stays.
+  if (isDocumentIcon(snapshot.icon)) entry.set("icon", snapshot.icon)
   // Unit 38B: the Custom places stay, so the undo of a delete puts the row back
   // where it was.
   for (const [section, key] of Object.entries(snapshot.orderKeys ?? {})) {
@@ -495,6 +524,8 @@ export interface DocumentIndexClient {
   // no tag.
   setDocumentColorTag(id: string, color: ColorName | null): boolean
   setGroupColorTag(id: string, color: ColorName | null): boolean
+  // Unit 38F: the emoji icon of a document, or null for the page icon.
+  setDocumentIcon(id: string, icon: string | null): boolean
   createGroup(name: string): string | null
   // Unit 34G: the group of a new folder of the sync folder. It joins a group
   // with the same name, else makes the group of the folder id.
@@ -639,6 +670,9 @@ export function createDocumentIndexClient(): DocumentIndexClient {
       return setDocumentColorTagEntry(documents, id, color)
     },
 
+    setDocumentIcon(id, icon) {
+      return setDocumentIconEntry(documents, id, icon)
+    },
     setGroupColorTag(id, color) {
       return setGroupColorTagEntry(groups, id, color)
     },
