@@ -308,6 +308,19 @@ export class FolderLinkService {
     return planned === undefined ? null : parentOf(planned)
   }
 
+  // Unit 38J (Q-A 38.2): the full path of the .md file of a document, for the
+  // status line. Null when no folder is linked or the document has no place
+  // yet. The real place of the file counts first, as in `documentFolder`, so
+  // a name with a number ("Notes 2.md") shows as it is on the disk. A document
+  // that is not written yet shows the planned place.
+  documentPath(id: string): string | null {
+    if (this.data.root === null) return null
+    const record = this.documents.get(id)
+    const relative = record !== undefined && record.removed !== true ? record.path : this.plan?.documents.get(id)
+    if (relative === undefined || !isSafeRelativePath(relative)) return null
+    return this.absolute(relative)
+  }
+
   // Unit 35C: sends the status to the page again. The picture sync calls it
   // when its list of kept files changes.
   refreshStatus(): void {

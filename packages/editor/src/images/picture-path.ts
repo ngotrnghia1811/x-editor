@@ -165,11 +165,18 @@ export function pickPictureKey(keys: readonly string[], exists: (key: string) =>
 const BAD_NAME_CHARACTERS = /[/\\:*?"<>|\u0000-\u001f\u007f]/g
 const MAX_NAME_LENGTH = 120
 
-export function groupFolderNameOf(name: string): string {
+// Unit 38J: the same rule for a file name, with its own fallback (`cleanName`
+// of `folder-plan.ts`). The status line builds the relative path of a document
+// with it.
+export function cleanFileNameOf(name: string, fallback: string): string {
   let clean = name.normalize("NFC").replace(BAD_NAME_CHARACTERS, "-").trim()
   clean = clean.replace(/^\.+/, "-")
-  if (clean === "") return "Group"
+  if (clean === "") return fallback
   const characters = Array.from(clean)
   if (characters.length > MAX_NAME_LENGTH) clean = characters.slice(0, MAX_NAME_LENGTH).join("").trimEnd()
-  return clean === "" ? "Group" : clean
+  return clean === "" ? fallback : clean
+}
+
+export function groupFolderNameOf(name: string): string {
+  return cleanFileNameOf(name, "Group")
 }

@@ -325,7 +325,11 @@ function block(node: Md, context: Context): WebNode[] {
     case TOGGLE_MDAST_TYPE: {
       const attrs: Record<string, string> = { class: "x-web-toggle" }
       if (typeof node.color === "string" && node.color !== "") attrs["data-background-color"] = node.color
-      return [el("details", attrs, [el("summary", null, [String(node.title ?? "")]), ...blocks(node.children ?? [], context)])]
+      // Unit 38J: a title with a heading level is a heading inside the summary.
+      const level = typeof node.level === "number" && Number.isInteger(node.level) && node.level >= 1 && node.level <= 6 ? node.level : 0
+      const title = String(node.title ?? "")
+      const summary = level > 0 ? el("summary", null, [el(`h${level}`, { id: uniqueSlug(context, title) }, [title])]) : el("summary", null, [title])
+      return [el("details", attrs, [summary, ...blocks(node.children ?? [], context)])]
     }
     case COLUMNS_MDAST_TYPE:
       return [columnsNode(node, context)]

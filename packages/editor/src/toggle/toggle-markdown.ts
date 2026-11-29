@@ -27,6 +27,16 @@
 // is one of the 9 names of `markdown/color-logic.ts`, in the one form that
 // `parseColorOpenTag` reads for a span. A `<details>` with any other
 // attribute or style loads as a toggle with no colour, as before.
+//
+// Unit 38J: a title with a heading level 1 to 6 holds one heading in the
+// summary, so GitHub and Typora show the title as a heading:
+//
+//   <details>
+//   <summary><h2>Results</h2></summary>
+//
+// The level is read only for this one strict form: `<h1>` to `<h6>` with no
+// attribute, the plain text of the title, and the matching end tag. A
+// `<summary>` with any other HTML loads as a plain title, as before.
 
 import { COLOR_CSS_PROPERTY, isColorName, type ColorName } from "../markdown/color-logic"
 
@@ -40,6 +50,8 @@ export interface MdNode {
   title?: string
   // Unit 32A: one of the 9 names, or absent.
   color?: string
+  // Unit 38J: the heading level 1 to 6 of the title, or absent.
+  level?: number
 }
 
 const OPEN = /^<details(?:\s[^>]*)?>\s*<summary(?:\s[^>]*)?>([\s\S]*?)<\/summary>\s*$/i
@@ -82,23 +94,44 @@ export function escapeSummary(text: string): string {
   return text.replace(/\s+/g, " ").trim().replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
 }
 
+// Unit 38J: the one heading form of a summary: `<h2>Results</h2>`.
+const SUMMARY_HEADING = /^<h([1-6])>([^<]*)<\/h\1>$/i
+
+// The level and the text of a summary that holds exactly one heading, or
+// null. WHY strict: a heading with an attribute, or a tag inside it, may
+// carry markup that a plain title cannot hold, so such a summary stays a
+// plain title with its tags removed, as before.
+export function summaryHeading(html: string): { level: number; text: string } | null {
+  const match = SUMMARY_HEADING.exec(html.trim())
+  if (!match) return null
+  return { level: Number(match[1]), text: summaryText(match[2] ?? "") }
+}
+
 // The `<details>` start tag of a toggle block.
 export function detailsOpenTag(color?: string | null): string {
   return color && isColorName(color) ? `<details style="${COLOR_CSS_PROPERTY.background}: ${color}">` : "<details>"
 }
 
-// The first lines of a toggle block in the Markdown.
-export function toggleOpening(title: string, color?: string | null): string {
-  return `${detailsOpenTag(color)}\n<summary>${escapeSummary(title)}</summary>`
+// The level 1 to 6 of `level`, or 0 for anything else.
+function validLevel(level: number | null | undefined): number {
+  return typeof level === "number" && Number.isInteger(level) && level >= 1 && level <= 6 ? level : 0
+}
+
+// The first lines of a toggle block in the Markdown. A level 0 title keeps
+// the bytes that earlier versions wrote.
+export function toggleOpening(title: string, color?: string | null, level?: number | null): string {
+  const text = escapeSummary(title)
+  const heading = validLevel(level)
+  return `${detailsOpenTag(color)}\n<summary>${heading > 0 ? `<h${heading}>${text}</h${heading}>` : text}</summary>`
 }
 
 export const TOGGLE_CLOSING = "</details>"
 
 // The whole Markdown of one toggle block, from its title and the Markdown
 // of its body (empty for an empty body).
-export function toggleMarkdown(title: string, body: string, color?: string | null): string {
+export function toggleMarkdown(title: string, body: string, color?: string | null, level?: number | null): string {
   const inner = body.replace(/^\n+|\n+$/g, "")
-  const opening = toggleOpening(title, color)
+  const opening = toggleOpening(title, color, level)
   return inner.length > 0 ? `${opening}\n\n${inner}\n\n${TOGGLE_CLOSING}` : `${opening}\n\n${TOGGLE_CLOSING}`
 }
 
@@ -116,16 +149,27 @@ export function htmlOf(node: MdNode): string | null {
   return null
 }
 
-type Mark = { kind: "open"; title: string; color: ColorName | null } | { kind: "whole"; title: string; color: ColorName | null } | { kind: "close" } | null
+interface Title {
+  title: string
+  color: ColorName | null
+  level: number
+}
+
+type Mark = ({ kind: "open" } & Title) | ({ kind: "whole" } & Title) | { kind: "close" } | null
+
+function titleOf(inner: string, trimmed: string): Title {
+  const heading = summaryHeading(inner)
+  return { title: heading ? heading.text : summaryText(inner), color: detailsColor(trimmed), level: heading ? heading.level : 0 }
+}
 
 function markOf(node: MdNode): Mark {
   const html = htmlOf(node)
   if (html === null) return null
   const trimmed = html.trim()
   const whole = OPEN_AND_CLOSE.exec(trimmed)
-  if (whole) return { kind: "whole", title: summaryText(whole[1] ?? ""), color: detailsColor(trimmed) }
+  if (whole) return { kind: "whole", ...titleOf(whole[1] ?? "", trimmed) }
   const open = OPEN.exec(trimmed)
-  if (open) return { kind: "open", title: summaryText(open[1] ?? ""), color: detailsColor(trimmed) }
+  if (open) return { kind: "open", ...titleOf(open[1] ?? "", trimmed) }
   if (CLOSE.test(trimmed)) return { kind: "close" }
   return null
 }
@@ -145,8 +189,11 @@ function closingIndex(children: readonly MdNode[], start: number): number {
   return -1
 }
 
-function toggleNode(title: string, color: ColorName | null, children: MdNode[]): MdNode {
-  return color ? { type: TOGGLE_MDAST_TYPE, title, color, children } : { type: TOGGLE_MDAST_TYPE, title, children }
+function toggleNode(mark: Title, children: MdNode[]): MdNode {
+  const node: MdNode = { type: TOGGLE_MDAST_TYPE, title: mark.title, children }
+  if (mark.color) node.color = mark.color
+  if (mark.level > 0) node.level = mark.level
+  return node
 }
 
 function wrapChildren(children: readonly MdNode[]): MdNode[] {
@@ -155,13 +202,13 @@ function wrapChildren(children: readonly MdNode[]): MdNode[] {
     const child = children[index] as MdNode
     const mark = markOf(child)
     if (mark?.kind === "whole") {
-      result.push(toggleNode(mark.title, mark.color, []))
+      result.push(toggleNode(mark, []))
       continue
     }
     if (mark?.kind === "open") {
       const end = closingIndex(children, index)
       if (end >= 0) {
-        result.push(toggleNode(mark.title, mark.color, wrapChildren(children.slice(index + 1, end))))
+        result.push(toggleNode(mark, wrapChildren(children.slice(index + 1, end))))
         index = end
         continue
       }
@@ -197,5 +244,5 @@ export function toggleHandler(node: unknown, _parent: unknown, state: unknown, i
   const toggle = node as MdNode
   const children = toggle.children ?? []
   const body = children.length > 0 ? (state as FlowState).containerFlow(toggle, info) : ""
-  return toggleMarkdown(toggle.title ?? "", body, toggle.color)
+  return toggleMarkdown(toggle.title ?? "", body, toggle.color, toggle.level)
 }

@@ -13,6 +13,7 @@ import {
   IPC_OPENED_LIST_CHANGED,
   IPC_OPENED_NOTE_EXPORT,
   IPC_OPENED_REMOVE,
+  IPC_OPENED_PATH,
   IPC_OPENED_REVEAL,
   IPC_OPENED_REVEAL_BACKUPS,
   IPC_OPENED_TAKE_CHANGES,
@@ -118,6 +119,13 @@ export function startOpenedLink(getWindow: () => BrowserWindow | null, syncRoot:
     } catch (error) {
       return { ok: false, message: error instanceof Error ? error.message : String(error) }
     }
+  })
+  // Unit 38J (Q-A 38.2): the status line shows the real path of an opened
+  // file. The list of the page still holds no path. The answer is the path of
+  // an entry of this list, or null.
+  handleTrusted(IPC_OPENED_PATH, getWindow, REFUSED, (_event, id: unknown): string | null => {
+    if (!isRecordId(id)) throw new Error("Refused an Opened id that is not valid.")
+    return service.pathOf(id)
   })
   // Unit 34D: the backup folder of the original files. The path is a folder
   // of x-editor in the user data, not a file of the user.

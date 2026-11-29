@@ -29,7 +29,7 @@ export const toggleBlockSchema = $nodeSchema(TOGGLE_BLOCK_NAME, (ctx) => ({
     runner: (state, node, type) => {
       const toggle = node as unknown as MdNode
       state.openNode(type, { color: toggle.color ?? null })
-      state.openNode(toggleTitleSchema.type(ctx))
+      state.openNode(toggleTitleSchema.type(ctx), { level: toggle.level ?? 0 })
       if (toggle.title) state.addText(toggle.title)
       state.closeNode()
       const children = (toggle.children ?? []) as unknown as Parameters<typeof state.next>[0]
@@ -41,7 +41,13 @@ export const toggleBlockSchema = $nodeSchema(TOGGLE_BLOCK_NAME, (ctx) => ({
   toMarkdown: {
     match: (node) => node.type.name === TOGGLE_BLOCK_NAME,
     runner: (state, node) => {
-      state.openNode(TOGGLE_MDAST_TYPE, undefined, { title: node.firstChild?.textContent ?? "", color: node.attrs["color"] ?? undefined })
+      const titleLevel = node.firstChild?.attrs["level"]
+      state.openNode(TOGGLE_MDAST_TYPE, undefined, {
+        title: node.firstChild?.textContent ?? "",
+        color: node.attrs["color"] ?? undefined,
+        // Unit 38J: absent for a plain title, so the node has the same shape as before.
+        level: Number(titleLevel ?? 0) > 0 ? titleLevel : undefined,
+      })
       node.forEach((child, _offset, index) => {
         if (index > 0) state.next(child)
       })

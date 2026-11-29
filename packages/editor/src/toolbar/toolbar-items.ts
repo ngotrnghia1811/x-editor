@@ -29,6 +29,8 @@ import { redo as yRedo, undo as yUndo, yUndoPluginKey } from "y-prosemirror"
 import { toggleHighlightCommand, highlightSchema } from "../markdown/highlight-mark"
 import { sizeAtSelection } from "../markdown/size-commands"
 import { toggleTaskListCommand } from "../markdown/task-list"
+import { ownUndoStep } from "../collab/undo-boundary"
+import { setToggleTitleLevel, toggleTitleLevelOf } from "../toggle/toggle-commands"
 import type { ChoiceMenuSpec } from "./choice-menu"
 import { headingButtonText } from "./heading-label"
 import { isThemeName, THEME_LABELS, THEME_NAMES, type ThemeState } from "../themes"
@@ -243,6 +245,9 @@ function nodeButton(options: {
 
 function getHeadingValue(context: ToolbarContext): string {
   const view = context.ctx.get(editorViewCtx)
+  // Unit 38J: in a toggle title the button shows the level of the title.
+  const titleLevel = toggleTitleLevelOf(view.state)
+  if (titleLevel !== null) return String(titleLevel)
   const headingType = headingSchema.type(context.ctx)
   const found = findParentNode((node) => node.type === headingType)(view.state.selection)
   if (!found) return "0"
@@ -331,6 +336,12 @@ function allToolbarItems(): ToolbarItem[] {
       options: HEADING_OPTIONS,
       getValue: getHeadingValue,
       setValue: (context, value) => {
+        // Unit 38J (Q-A 38.4): in a toggle title the choice sets the level of
+        // the title, and "Paragraph" makes it a plain title. The command
+        // returns false outside a title, so a heading or a paragraph block
+        // goes the way it went before.
+        const view = context.ctx.get(editorViewCtx)
+        if (ownUndoStep(setToggleTitleLevel(Number(value)))(view.state, view.dispatch, view)) return
         callIn(context.ctx, wrapInHeadingCommand, Number(value))
       },
       // Unit 38A (Q-A 31.3): one square button that shows the level.

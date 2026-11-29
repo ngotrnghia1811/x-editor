@@ -57,6 +57,9 @@ export interface HostFolderBridge {
   onChangesReady: (callback: () => void) => () => void
   takeChanges: () => Promise<unknown>
   changeDone: (token: string, outcome: ChangeOutcome) => Promise<unknown>
+  // Unit 38J: the absolute path of the .md file of a document, for the status
+  // line. Optional so that a test double or an older desktop build still works.
+  documentPath?: (id: string) => Promise<unknown>
 }
 
 // Unit 34C-2: one change of the folder. The shape must match `FolderChange`

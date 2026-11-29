@@ -1,9 +1,13 @@
 import { editorViewCtx } from "@milkdown/kit/core"
 import type { Ctx } from "@milkdown/kit/ctx"
+import type { StatusPathSource } from "./status-path-source"
+import { createStatusPathView } from "./status-path-view"
 import { countWords } from "./word-count-logic"
 
 export interface WordCountBarOptions {
   ctx: Ctx
+  // Unit 38J: the path of the document, after the count. No source, no path.
+  statusPath?: StatusPathSource
 }
 
 export interface WordCountBar {
@@ -58,6 +62,11 @@ export function createWordCountBar(options: WordCountBarOptions): WordCountBar {
   countText.className = "x-word-count-text"
   root.appendChild(countText)
 
+  // Unit 38J (Q-A 38.2): the path of the document follows the count. The area
+  // is in the bar even with no path, so the items at the right keep their place.
+  const pathView = createStatusPathView(options.statusPath)
+  root.appendChild(pathView.element)
+
   let debounceTimer: ReturnType<typeof setTimeout> | undefined
 
   function render(): void {
@@ -87,6 +96,7 @@ export function createWordCountBar(options: WordCountBarOptions): WordCountBar {
 
     destroy(): void {
       window.clearTimeout(debounceTimer)
+      pathView.destroy()
     },
   }
 }

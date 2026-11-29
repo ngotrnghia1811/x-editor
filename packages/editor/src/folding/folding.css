@@ -179,6 +179,28 @@ html.x-guides-grid #editor-root .ProseMirror :is(.milkdown-list-item-block, .x-t
   transform: translateX(2px) rotate(-90deg);
 }
 
+/* Unit 38J (Q-A 38.4): a title with a heading level looks like that heading:
+   the size of `h1` to `h6` in `style.css` (2, 1.5, 1.17, 1, 0.83, and 0.67
+   times the text) and the bold weight. The block keeps its 4 px of space,
+   not the margin of a heading, so a fold stays compact. The arrow keeps its
+   gap to the text: `--x-marker-gap` is in `em` of the title, so it is
+   divided by the scale of the title. */
+#editor-root .ProseMirror .x-toggle > .x-toggle-title[data-heading-level] {
+  font-size: calc(1em * var(--x-title-scale, 1));
+  font-weight: 700;
+}
+
+#editor-root .ProseMirror .x-toggle > .x-toggle-title[data-heading-level="1"] { --x-title-scale: 2; }
+#editor-root .ProseMirror .x-toggle > .x-toggle-title[data-heading-level="2"] { --x-title-scale: 1.5; }
+#editor-root .ProseMirror .x-toggle > .x-toggle-title[data-heading-level="3"] { --x-title-scale: 1.17; }
+#editor-root .ProseMirror .x-toggle > .x-toggle-title[data-heading-level="4"] { --x-title-scale: 1; }
+#editor-root .ProseMirror .x-toggle > .x-toggle-title[data-heading-level="5"] { --x-title-scale: 0.83; }
+#editor-root .ProseMirror .x-toggle > .x-toggle-title[data-heading-level="6"] { --x-title-scale: 0.67; }
+
+#editor-root .ProseMirror :where(.x-toggle > .x-toggle-title[data-heading-level])::before {
+  left: calc(-21px - var(--x-marker-gap) / var(--x-title-scale, 1) + 1.1px);
+}
+
 /* An empty title shows a hint, the same colour as the hint of Crepe. */
 #editor-root .ProseMirror .x-toggle > .x-toggle-title:empty::after,
 #editor-root .ProseMirror .x-toggle > .x-toggle-title:has(> br:only-child)::after {

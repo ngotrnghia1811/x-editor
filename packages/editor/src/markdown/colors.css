@@ -40,6 +40,47 @@
   --x-color-bg-purple: rgb(150 100 200 / var(--x-color-tint));
   --x-color-bg-pink: rgb(220 80 150 / var(--x-color-tint));
   --x-color-bg-red: rgb(230 70 60 / var(--x-color-tint));
+
+  /* Unit 38J: the tint of a sidebar row or group header. It is the same nine
+     colours with `--x-row-tint-boost` times the alpha of the page tint, so a
+     tag shows about twice as strong in the list (Q-A 38.3). The page tint
+     above stays as it was. A theme that cannot keep 4.5:1 text at the full
+     boost sets a lower value below. `tests/sidebar-tint-css.test.ts`
+     measures every pair. */
+  --x-row-tint-boost: 2;
+  --x-color-row-gray: rgb(140 140 135 / calc(var(--x-color-tint) * var(--x-row-tint-boost)));
+  --x-color-row-brown: rgb(160 110 80 / calc(var(--x-color-tint) * var(--x-row-tint-boost)));
+  --x-color-row-orange: rgb(235 130 30 / calc(var(--x-color-tint) * var(--x-row-tint-boost)));
+  --x-color-row-yellow: rgb(240 190 20 / calc(var(--x-color-tint) * var(--x-row-tint-boost)));
+  --x-color-row-green: rgb(70 160 100 / calc(var(--x-color-tint) * var(--x-row-tint-boost)));
+  --x-color-row-blue: rgb(50 140 210 / calc(var(--x-color-tint) * var(--x-row-tint-boost)));
+  --x-color-row-purple: rgb(150 100 200 / calc(var(--x-color-tint) * var(--x-row-tint-boost)));
+  --x-color-row-pink: rgb(220 80 150 / calc(var(--x-color-tint) * var(--x-row-tint-boost)));
+  --x-color-row-red: rgb(230 70 60 / calc(var(--x-color-tint) * var(--x-row-tint-boost)));
+}
+
+/* Unit 38J: the dark themes with a page tint of 0.3 cannot keep 4.5:1 text
+   on a row tint twice as strong. Orange and yellow lift the dark surface too
+   far. Each theme gets the largest boost that holds 4.5:1 for all nine
+   colours: Nord and Gruvbox dark 1.1, High contrast dark and Master 1.7. */
+[data-x-theme="high-contrast-dark"],
+html[data-x-colors="high-contrast-dark"] {
+  --x-row-tint-boost: 1.7;
+}
+
+[data-x-theme="nord"],
+html[data-x-colors="nord"] {
+  --x-row-tint-boost: 1.1;
+}
+
+[data-x-theme="gruvbox-dark"],
+html[data-x-colors="gruvbox-dark"] {
+  --x-row-tint-boost: 1.1;
+}
+
+[data-x-theme="master"],
+html[data-x-colors="master"] {
+  --x-row-tint-boost: 1.7;
 }
 
 /* A browser with no `light-dark()` gets the light shades. */

@@ -801,12 +801,14 @@ export function createSidebar(options: SidebarOptions): Sidebar {
   }
 
   // Unit 34B: the tint of a row or a header. A custom property carries the
-  // color, so the style sheet needs one rule for the nine colors.
+  // color, so the style sheet needs one rule for the nine colors. Unit 38J:
+  // the row colors `--x-color-row-<name>` are about twice as strong as the
+  // page tints `--x-color-bg-<name>` (`markdown/colors.css`).
   function applyTint(element: HTMLElement, color: ColorName | null, source: "own" | "group"): void {
     if (color === null) return
     element.dataset["tint"] = color
     element.dataset["tintSource"] = source
-    element.style.setProperty("--x-row-tint", `var(--x-color-bg-${color})`)
+    element.style.setProperty("--x-row-tint", `var(--x-color-row-${color})`)
   }
 
   // Unit 38B: `sectionKey` names the section of the row, for the drop. With

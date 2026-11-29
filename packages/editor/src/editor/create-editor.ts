@@ -137,6 +137,17 @@ export function createEditor(options: CreateEditorOptions): Crepe {
               insertToggleBlock(ctx)
             },
           })
+          // Unit 38J (Q-A 38.4): a toggle with a heading as its title.
+          for (const level of [1, 2, 3]) {
+            builder.getGroup("advanced").addItem(`toggleHeading${level}`, {
+              label: `Toggle heading ${level}`,
+              icon: TOGGLE_MENU_ICON,
+              onRun: (ctx) => {
+                ctx.get(commandsCtx).call(clearTextInCurrentBlockCommand.key)
+                insertToggleBlock(ctx, level)
+              },
+            })
+          }
           // Unit 36A (Q-A 24.3): "2 columns", "3 columns", "4 columns".
           for (const count of [2, 3, 4]) {
             builder.getGroup("advanced").addItem(`columns${count}`, {

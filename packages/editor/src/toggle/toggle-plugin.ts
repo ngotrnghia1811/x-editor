@@ -8,7 +8,7 @@ import { NEST_BLOCK_SHORTCUT, UNNEST_BLOCK_SHORTCUT } from "../editor/shortcuts"
 import { ownUndoStep } from "../collab/undo-boundary"
 import { linkPickerKey } from "../links/document-links-plugin"
 import { exitToggleBody, indentBlocks, outdentBlocks, outdentEmptyLine } from "./nest-commands"
-import { insertToggle, toggleTitleBackspace, toggleTitleEnter, toggleTitleShiftEnter, typedToggle } from "./toggle-commands"
+import { insertToggle, setToggleTitleLevel, toggleTitleBackspace, toggleTitleEnter, toggleTitleShiftEnter, typedToggle } from "./toggle-commands"
 import { toggleDropPlugin } from "./toggle-drop"
 import { toggleSchemaPlugins } from "./toggle-schema"
 
@@ -28,7 +28,26 @@ const unlessPicker = (command: Command): Command => (state, dispatch) => (linkPi
 // keymap, so a second entry with the same key replaces the first. Unit 30C:
 // `ownUndoStep` gives each move an undo step of its own
 // (`collab/undo-boundary.ts`).
+//
+// Unit 38J: Mod-Alt-0 to Mod-Alt-6 are the keys of Milkdown for a paragraph
+// and the 6 headings. In a toggle title they set the heading level of the
+// title (`setToggleTitleLevel`). Everywhere else the command returns false,
+// so the keys of Milkdown run as before. Mod is Cmd on a Mac and Ctrl on
+// Ubuntu.
+const titleLevelKeymap = (level: number) => ({
+  shortcuts: `Mod-Alt-${level}`,
+  priority: 60,
+  command: () => ownUndoStep(setToggleTitleLevel(level)),
+})
+
 export const toggleKeymap = $useKeymap("xEditorToggleKeymap", {
+  ToggleTitleParagraph: titleLevelKeymap(0),
+  ToggleTitleHeading1: titleLevelKeymap(1),
+  ToggleTitleHeading2: titleLevelKeymap(2),
+  ToggleTitleHeading3: titleLevelKeymap(3),
+  ToggleTitleHeading4: titleLevelKeymap(4),
+  ToggleTitleHeading5: titleLevelKeymap(5),
+  ToggleTitleHeading6: titleLevelKeymap(6),
   ToggleEnter: {
     shortcuts: "Enter",
     priority: 60,
@@ -67,10 +86,11 @@ export const TOGGLE_INPUT_PATTERN = /^>>\s$/
 
 export const toggleInputRule = $inputRule(() => new InputRule(TOGGLE_INPUT_PATTERN, (state, _match, start, end) => typedToggle(state, start, end)))
 
-// The slash menu item and the palette command call this.
-export function insertToggleBlock(ctx: Ctx): boolean {
+// The slash menu items and the palette command call this. Unit 38J: a
+// `level` of 1 to 3 makes the slash items "Toggle heading 1" to 3.
+export function insertToggleBlock(ctx: Ctx, level = 0): boolean {
   const view = ctx.get(editorViewCtx)
-  const done = insertToggle(view.state, (tr) => view.dispatch(tr))
+  const done = insertToggle(view.state, (tr) => view.dispatch(tr), level)
   if (done) view.focus()
   return done
 }

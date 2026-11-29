@@ -25,6 +25,7 @@ import "./sidebar/sidebar.css"
 import "./file-transfer/file-transfer.css"
 import "./find-replace/find-replace.css"
 import "./word-count/word-count.css"
+import { createStatusPathSource, groupNameOfDocument, type StatusPathSource } from "./word-count/status-path-source"
 import "./outline/outline.css"
 import "./palette/command-palette.css"
 import "./editor/inline-form.css"
@@ -415,6 +416,38 @@ async function main(): Promise<void> {
     } catch (error) {
       appAlert.show(`The folder did not open. ${describeError(error)}`)
     }
+  }
+  // Unit 38J (Q-A 38.2): the status line of a pane shows the path of its
+  // document. The desktop app asks the main process (the sync folder file, or
+  // the real path of an Opened file). The web app and the iPad build the
+  // relative path from the title and the group.
+  function statusPathSourceFor(room: string): StatusPathSource {
+    const openedId = openedBridge ? openedIdOfRoom(room) : null
+    const bridgeDocumentPath = folderBridge?.documentPath
+    const bridgeOpenedPath = openedBridge?.path
+    const canReveal = openedId !== null ? openedBridge !== undefined : folderBridge !== undefined
+    return createStatusPathSource({
+      room,
+      openedId,
+      ...(bridgeDocumentPath && folderBridge ? { hostDocumentPath: (id: string) => bridgeDocumentPath.call(folderBridge, id) } : {}),
+      ...(bridgeOpenedPath && openedBridge ? { hostOpenedPath: (id: string) => bridgeOpenedPath.call(openedBridge, id) } : {}),
+      indexTitle: (id) => documentIndex.snapshotDocument(id)?.title ?? null,
+      indexGroupName: (id) => groupNameOfDocument(documentIndex.snapshotDocument(id)?.groupId, documentIndex.listGroups()),
+      subscribeChanges: (listener) => {
+        const stops = [documentIndex.subscribe(listener), openedState?.subscribe(listener), folderBridge?.onStatus(listener)]
+        return () => {
+          for (const stop of stops) stop?.()
+        }
+      },
+      ...(canReveal
+        ? {
+            reveal: {
+              label: revealLabelFor(isMacPlatform(navigator.platform) ? "darwin" : "linux"),
+              run: () => void (openedId !== null ? revealOpenedRow(openedId) : revealInFolder({ kind: "document", id: room })),
+            },
+          }
+        : {}),
+    })
   }
   // The documents that a replication job read while no editor was open to
   // convert them. They go back to the queue after the next mount.
@@ -870,6 +903,7 @@ async function main(): Promise<void> {
         mirroredClients: [filesIndex.syncClient],
         documentLinks: documentLinkHost,
         splitLayout: pane.layoutButton.element,
+        statusPath: statusPathSourceFor(id),
         // WHY a pool: two panes of one room share one client and one `Y.Doc`,
         // so their edits are the same text, not two texts to merge.
         acquireClient: (room) => roomPool.acquire(room),

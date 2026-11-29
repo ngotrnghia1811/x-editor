@@ -8,13 +8,20 @@ import { TOGGLE_BLOCK_NAME, TOGGLE_TITLE_NAME } from "../folding/fold-logic"
 
 type Dispatch = ((tr: Transaction) => void) | undefined
 
-// A toggle with `title` and an empty paragraph as its body.
-export function newToggle(state: EditorState, title: string): ProseNode | null {
+// Unit 38J: the heading level 0 to 6 of `level`. Any other value is 0.
+function clampLevel(level: number): number {
+  return Number.isInteger(level) && level >= 1 && level <= 6 ? level : 0
+}
+
+// A toggle with `title` and an empty paragraph as its body. A `level` of
+// 1 to 6 gives the title that heading level (Unit 38J).
+export function newToggle(state: EditorState, title: string, level = 0): ProseNode | null {
   const toggle = state.schema.nodes[TOGGLE_BLOCK_NAME]
   const titleType = state.schema.nodes[TOGGLE_TITLE_NAME]
   const paragraph = state.schema.nodes["paragraph"]
   if (!toggle || !titleType || !paragraph) return null
-  return toggle.create(null, [titleType.create(null, title.length > 0 ? state.schema.text(title) : null), paragraph.create()])
+  const attrs = clampLevel(level) > 0 ? { level: clampLevel(level) } : null
+  return toggle.create(null, [titleType.create(attrs, title.length > 0 ? state.schema.text(title) : null), paragraph.create()])
 }
 
 // "Insert toggle block": an empty paragraph at the caret becomes a new
@@ -22,9 +29,10 @@ export function newToggle(state: EditorState, title: string): ProseNode | null {
 // the same parent. The caret goes into the new title. Unit 29A: the new
 // toggle starts closed, because the fold store of this machine holds no
 // open key for it (`folding/fold-logic.ts`). Unit 30B: Cmd+Enter or a
-// click on the arrow opens it.
-export function insertToggle(state: EditorState, dispatch: Dispatch): boolean {
-  const node = newToggle(state, "")
+// click on the arrow opens it. Unit 38J: the slash items "Toggle heading 1"
+// to "Toggle heading 3" give the new title a heading level.
+export function insertToggle(state: EditorState, dispatch: Dispatch, level = 0): boolean {
+  const node = newToggle(state, "", level)
   if (!node) return false
   const { $from } = state.selection
   // The deepest parent that takes a toggle, and the place in it.
@@ -76,6 +84,36 @@ function titleContext(state: EditorState, range = false): { toggle: ProseNode; p
   const toggle = $from.node($from.depth - 1)
   if (toggle.type.name !== TOGGLE_BLOCK_NAME) return null
   return { toggle, pos: $from.before($from.depth - 1) }
+}
+
+// Unit 38J: the heading level 0 to 6 of the toggle title that holds the
+// selection, or null when the selection is not in a toggle title. The
+// toolbar shows it on the text style button.
+export function toggleTitleLevelOf(state: EditorState): number | null {
+  const context = titleContext(state, true)
+  if (!context) return null
+  return clampLevel(Number(context.toggle.firstChild?.attrs["level"] ?? 0))
+}
+
+// Unit 38J (user choice "Heading inside summary", 2026-11-29): set the
+// heading level of the toggle title that holds the selection. 0 makes it a
+// plain title, 1 to 6 make it a heading. WHY a command of its own: the
+// text style button and the keys Mod-Alt-0 to Mod-Alt-6 call the heading
+// commands of Milkdown first, and those turn a block into a heading. The
+// title cannot become a heading block, because it is not a block of the
+// body (`toggle-spec.ts`). The command returns false outside a title, so
+// the other blocks keep the commands of Milkdown.
+export function setToggleTitleLevel(level: number): (state: EditorState, dispatch?: Dispatch) => boolean {
+  return (state, dispatch) => {
+    const context = titleContext(state, true)
+    const title = context?.toggle.firstChild
+    if (!context || !title) return false
+    const next = clampLevel(level)
+    if (clampLevel(Number(title.attrs["level"] ?? 0)) === next) return true
+    if (!dispatch) return true
+    dispatch(state.tr.setNodeMarkup(context.pos + 1, undefined, { ...title.attrs, level: next }))
+    return true
+  }
 }
 
 // Unit 32A (user choice "Go to existing first line", 2026-10-15): Enter in
@@ -145,7 +183,11 @@ export function toggleTitleBackspace(state: EditorState, dispatch: Dispatch): bo
   const title = context.toggle.firstChild as ProseNode
   const blocks: ProseNode[] = []
   const paragraph = state.schema.nodes["paragraph"]
-  if (title.content.size > 0 && paragraph) blocks.push(paragraph.create(null, title.content))
+  // Unit 38J: a heading title keeps its level as a heading block.
+  const level = clampLevel(Number(title.attrs["level"] ?? 0))
+  const heading = state.schema.nodes["heading"]
+  if (title.content.size > 0 && level > 0 && heading) blocks.push(heading.create({ level }, title.content))
+  else if (title.content.size > 0 && paragraph) blocks.push(paragraph.create(null, title.content))
   context.toggle.forEach((child, _offset, index) => {
     if (index > 0) blocks.push(child)
   })

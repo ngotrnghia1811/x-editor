@@ -75,6 +75,8 @@ export const IPC_FOLDER_FLUSH_DONE = "folder:flush-done"
 export const IPC_FOLDER_CHANGES_READY = "folder:changes-ready"
 export const IPC_FOLDER_TAKE_CHANGES = "folder:take-changes"
 export const IPC_FOLDER_CHANGE_DONE = "folder:change-done"
+// Unit 38J: the full path of the .md file of a document, for the status line.
+export const IPC_FOLDER_DOCUMENT_PATH = "folder:document-path"
 // Unit 35A: dropped images, links to dropped files, and the View menu item
 // "Show images". See `../main/images/images-electron.ts`.
 export const IPC_IMAGES_IMPORT = "images:import"
@@ -105,6 +107,8 @@ export const IPC_OPENED_WRITE = "opened:write"
 export const IPC_OPENED_REMOVE = "opened:remove"
 export const IPC_OPENED_CONVERT = "opened:convert"
 export const IPC_OPENED_REVEAL = "opened:reveal"
+// Unit 38J: the real path of an opened file, for the status line only.
+export const IPC_OPENED_PATH = "opened:path"
 export const IPC_OPENED_CHANGES_READY = "opened:changes-ready"
 export const IPC_OPENED_TAKE_CHANGES = "opened:take-changes"
 export const IPC_OPENED_CHANGE_DONE = "opened:change-done"

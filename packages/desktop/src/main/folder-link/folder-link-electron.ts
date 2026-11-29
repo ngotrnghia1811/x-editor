@@ -10,6 +10,7 @@ import {
   IPC_FOLDER_TAKE_CHANGES,
   IPC_FOLDER_FLUSH_REQUEST,
   IPC_FOLDER_GET_STATUS,
+  IPC_FOLDER_DOCUMENT_PATH,
   IPC_FOLDER_REVEAL,
   IPC_FOLDER_SET_LAYOUT,
   IPC_FOLDER_STATUS_CHANGED,
@@ -187,6 +188,14 @@ export function startFolderLink(getWindow: () => BrowserWindow | null): FolderLi
     const answer = await service.reveal(read)
     if (answer.ok) await showItem(answer)
     return answer
+  })
+
+  // Unit 38J: the status line shows the full path of the file of a document.
+  // The page sends an id. The answer is a path of this document or null.
+  handleTrusted(IPC_FOLDER_DOCUMENT_PATH, getWindow, REFUSED, async (_event, id: unknown): Promise<string | null> => {
+    if (!isDocumentId(id)) throw new Error("Refused a document id that is not valid.")
+    await ready
+    return service.documentPath(id)
   })
 
   // Unit 34C-2: the Finder direction. The watch scans the folder, and the

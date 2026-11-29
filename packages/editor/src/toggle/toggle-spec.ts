@@ -13,8 +13,50 @@ export const TOGGLE_TITLE_SPEC: NodeSpec = {
   // the start of the title, must not join the title with another block.
   // `toggle-commands.ts` gives the Backspace its own rule.
   isolating: true,
-  parseDOM: [{ tag: "div[data-type='toggle-title']" }, { tag: "summary" }],
-  toDOM: () => ["div", { "data-type": "toggle-title", class: "x-toggle-title" }, 0],
+  // Unit 38J: the heading level of the title. 0 is a plain title, as before.
+  // 1 to 6 is a title that looks like that heading and that the Markdown
+  // holds as `<summary><h2>Title</h2></summary>` (`toggle-markdown.ts`).
+  attrs: { level: { default: 0, validate: "number" } },
+  parseDOM: [
+    {
+      tag: "div[data-type='toggle-title']",
+      getAttrs: (dom: HTMLElement) => ({ level: headingLevelOf(dom.getAttribute(TITLE_LEVEL_ATTRIBUTE)) }),
+    },
+    {
+      tag: "summary",
+      // A `<summary>` that holds one heading, from a web page or from
+      // another editor, keeps the level and reads the text of the heading.
+      getAttrs: (dom: HTMLElement) => ({ level: headingLevelOfElement(onlyChildElement(dom)) }),
+      contentElement: (dom: HTMLElement) => {
+        const only = onlyChildElement(dom)
+        return only && headingLevelOfElement(only) > 0 ? only : dom
+      },
+    },
+  ],
+  toDOM: (node) => {
+    const level = headingLevelOf(String(node.attrs["level"]))
+    return level > 0
+      ? ["div", { "data-type": "toggle-title", class: "x-toggle-title x-toggle-title-heading", [TITLE_LEVEL_ATTRIBUTE]: String(level) }, 0]
+      : ["div", { "data-type": "toggle-title", class: "x-toggle-title" }, 0]
+  },
+}
+
+// The data attribute that holds the level in the editor DOM.
+export const TITLE_LEVEL_ATTRIBUTE = "data-heading-level"
+
+// The level 1 to 6 of `text`, or 0 for anything else.
+export function headingLevelOf(text: string | null): number {
+  const level = Number(text)
+  return Number.isInteger(level) && level >= 1 && level <= 6 ? level : 0
+}
+
+function onlyChildElement(dom: HTMLElement): HTMLElement | null {
+  return dom.children.length === 1 ? (dom.children[0] as HTMLElement) : null
+}
+
+function headingLevelOfElement(element: HTMLElement | null): number {
+  const match = /^h([1-6])$/i.exec(element?.tagName ?? "")
+  return match ? Number(match[1]) : 0
 }
 
 const COLOR_ATTRIBUTE = COLOR_DATA_ATTRIBUTES.background

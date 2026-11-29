@@ -19,6 +19,15 @@ export interface OutlineEntry {
 export function extractOutline(doc: PMNode): OutlineEntry[] {
   const entries: OutlineEntry[] = []
   doc.descendants((node, pos) => {
+    // Unit 38J: a toggle title with a heading level is a heading of the
+    // outline. The title holds text only, so the walk stops here as for a
+    // heading. The toggle block itself stays open for the walk, so a toggle
+    // inside a toggle body counts too.
+    if (node.type.name === "toggle_title") {
+      const level = node.attrs["level"]
+      if (typeof level === "number" && level >= 1 && level <= 6) entries.push({ level, text: node.textContent, pos })
+      return false
+    }
     if (node.type.name !== "heading") return true
     const rawLevel = node.attrs["level"]
     const level = typeof rawLevel === "number" ? rawLevel : 1

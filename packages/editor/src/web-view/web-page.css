@@ -232,6 +232,13 @@
   margin-bottom: 0.5em;
 }
 
+/* Unit 38J: a title with a heading level. The heading stays on the line of
+   the arrow, with the size of its level and no margin of its own. */
+.x-web-page .x-web-toggle > summary > :is(h1, h2, h3, h4, h5, h6) {
+  display: inline;
+  margin: 0;
+}
+
 .x-web-page .x-web-columns {
   display: grid;
   gap: 1.5em;

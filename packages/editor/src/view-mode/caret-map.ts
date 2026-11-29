@@ -227,7 +227,9 @@ function snapInTableRow(body: string, lineStart: number, line: string, at: numbe
 function snapInToggleLine(body: string, lineStart: number, line: string): number | null {
   if (/^[ \t]*<details\b[^>]*>[ \t]*$/.test(line)) {
     const after = body.slice(lineStart + line.length)
-    const summary = /<summary(?:\s[^>]*)?>/.exec(after)
+    // Unit 38J: a title with a heading level starts with `<h2>` inside the
+    // summary, so the offset goes behind that tag, into the text of the title.
+    const summary = /<summary(?:\s[^>]*)?>(?:<h[1-6]>)?/.exec(after)
     // The title is on the next lines. A toggle with no summary keeps the offset.
     if (summary && summary.index < 40) return lineStart + line.length + summary.index + summary[0].length
     return null

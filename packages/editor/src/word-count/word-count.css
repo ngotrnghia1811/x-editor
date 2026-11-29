@@ -13,9 +13,70 @@
   font-size: 0.75rem;
 }
 
+/* Unit 38J: the count keeps its own width. The path area takes the rest, so the
+   save indicator and the connection row stay at the right end. */
 .x-word-count-text {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
+}
+
+/* Unit 38J (Q-A 38.2): the path of the document after the count. The head
+   (everything before the last slash) shrinks with "..." and the tail (the file
+   name) stays, so a long path keeps its start and its file name. */
+.x-status-path-area {
+  display: flex;
+  flex: 1 1 0;
+  align-items: baseline;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.x-status-path-sep {
+  flex: none;
+}
+
+.x-status-path {
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.x-status-path:hover {
+  text-decoration: underline dotted;
+}
+
+.x-status-path:focus-visible {
+  outline: 2px solid var(--x-accent-color, currentColor);
+  outline-offset: 1px;
+}
+
+.x-status-path-head {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.x-status-path-tail {
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.x-status-path-note {
+  flex: none;
+  white-space: nowrap;
 }
 
 .x-save-indicator {

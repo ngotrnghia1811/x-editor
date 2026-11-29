@@ -67,6 +67,7 @@ const IPC_FOLDER_FLUSH_DONE = "folder:flush-done"
 const IPC_FOLDER_CHANGES_READY = "folder:changes-ready"
 const IPC_FOLDER_TAKE_CHANGES = "folder:take-changes"
 const IPC_FOLDER_CHANGE_DONE = "folder:change-done"
+const IPC_FOLDER_DOCUMENT_PATH = "folder:document-path"
 const IPC_IMAGES_IMPORT = "images:import"
 const IPC_IMAGES_USE_HUB = "images:use-hub"
 const IPC_IMAGES_SYNC_NOW = "images:sync-now"
@@ -89,6 +90,7 @@ const IPC_OPENED_WRITE = "opened:write"
 const IPC_OPENED_REMOVE = "opened:remove"
 const IPC_OPENED_CONVERT = "opened:convert"
 const IPC_OPENED_REVEAL = "opened:reveal"
+const IPC_OPENED_PATH = "opened:path"
 const IPC_OPENED_CHANGES_READY = "opened:changes-ready"
 const IPC_OPENED_TAKE_CHANGES = "opened:take-changes"
 const IPC_OPENED_CHANGE_DONE = "opened:change-done"
@@ -252,6 +254,8 @@ contextBridge.exposeInMainWorld("xEditorHostFolder", {
   trash: (ids: string[]): Promise<unknown> => ipcRenderer.invoke(IPC_FOLDER_TRASH, ids),
   choose: (): Promise<unknown> => ipcRenderer.invoke(IPC_FOLDER_CHOOSE),
   reveal: (target: unknown): Promise<unknown> => ipcRenderer.invoke(IPC_FOLDER_REVEAL, target),
+  // Unit 38J: the full path of the file of a document, for the status line.
+  documentPath: (id: string): Promise<unknown> => ipcRenderer.invoke(IPC_FOLDER_DOCUMENT_PATH, id),
   onFlushRequest: (callback: () => void): (() => void) => {
     const listener = (): void => callback()
     ipcRenderer.on(IPC_FOLDER_FLUSH_REQUEST, listener)
@@ -292,6 +296,9 @@ contextBridge.exposeInMainWorld("xEditorHostOpened", {
   remove: (id: string): Promise<unknown> => ipcRenderer.invoke(IPC_OPENED_REMOVE, id),
   convert: (openedId: string, documentId: string, text: string): Promise<unknown> => ipcRenderer.invoke(IPC_OPENED_CONVERT, openedId, documentId, text),
   reveal: (id: string): Promise<unknown> => ipcRenderer.invoke(IPC_OPENED_REVEAL, id),
+  // Unit 38J: the real path of an opened file, for the status line. The list
+  // still holds no path.
+  path: (id: string): Promise<unknown> => ipcRenderer.invoke(IPC_OPENED_PATH, id),
   onChangesReady: (callback: () => void): (() => void) => {
     const listener = (): void => callback()
     ipcRenderer.on(IPC_OPENED_CHANGES_READY, listener)

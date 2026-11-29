@@ -60,6 +60,7 @@ import { sizeCommandName, sizeMenuEntries } from "../markdown/size-logic"
 import { applyLastColorCommand, rememberPickedColor, setColorCommand } from "../markdown/color-commands"
 import { COLOR_LABELS, COLOR_NAMES, type ColorKind, type ColorName } from "../markdown/color-logic"
 import { buildToolbarItems, type ToolbarContext } from "../toolbar/toolbar-items"
+import type { StatusPathSource } from "../word-count/status-path-source"
 import { createWordCountBar } from "../word-count/word-count-bar"
 import { createSourceSession } from "../view-mode/source-session"
 import { isEmptyDocument } from "./empty-document"
@@ -135,6 +136,9 @@ export interface DocumentSessionOptions {
   // one for each pane. The toolbar of the session shows it before the view
   // switch. A page with no split view leaves it out.
   splitLayout?: HTMLElement
+  // Unit 38J: where the status line gets the path of this document. A page
+  // with no source shows no path.
+  statusPath?: StatusPathSource
   // Unit 38C: a lease on the sync client of this room. Two panes can open
   // the same document. The room pool (`workspace/room-pool.ts`) gives both
   // the same client, so the document has one Y.Doc, one WebSocket, and one
@@ -496,7 +500,7 @@ async function buildSession(
   // the toolbar button row" (section 2.2), and neither panel is a
   // formatting command, so neither belongs inside `.x-toolbar`'s own
   // `role="toolbar"` roving-tabindex group.
-  const wordCountBar = createWordCountBar({ ctx: crepe.editor.ctx })
+  const wordCountBar = createWordCountBar({ ctx: crepe.editor.ctx, ...(options.statusPath ? { statusPath: options.statusPath } : {}) })
   toolbarRoot.appendChild(wordCountBar.element)
 
   // Round 19, E4: the local save indicator sits at the right end of the

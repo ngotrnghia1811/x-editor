@@ -85,6 +85,15 @@ The body of the blue toggle.
 
 </details>
 
+To write a toggle with a heading:
+
+<details>
+<summary><h2>Toggle heading</h2></summary>
+
+The body of the heading toggle.
+
+</details>
+
 ## Columns
 
 To write two columns side by side:

@@ -58,6 +58,9 @@ export interface HostOpenedBridge {
   // x-editor in the user data), and Show in Finder for it.
   backupFolder: () => Promise<unknown>
   revealBackupFolder: () => Promise<unknown>
+  // Unit 38J: the real path of an Opened file or of a linked file, for the
+  // status line and its copy action. Optional so that a test double still works.
+  path?: (id: string) => Promise<unknown>
 }
 
 declare global {
