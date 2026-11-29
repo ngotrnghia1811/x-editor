@@ -1395,6 +1395,92 @@ async function main() {
       `document menu ${JSON.stringify(documentMenu)}, group menu ${JSON.stringify(actionsOf(groupMenu))}, calls ${JSON.stringify(reveals)}`,
     )
 
+    // 9a. Unit 38J: the status line shows the full path of the open file in
+    // the sync folder, after the word count. A click copies it, a right click
+    // offers Show in Finder, and the path follows a rename of the file.
+    // WHY the main process stub: the click copies the path. The stub keeps
+    // the text from the clipboard of the user and records it instead.
+    {
+      const previousRoom = await roomOf(page)
+      const movedPath = path.join(root, "Work Renamed", "Moving.md")
+      const renamedPath = path.join(root, "Work Renamed", "Moving Path.md")
+      await app.evaluate(({ clipboard }) => {
+        globalThis.__xStatusCopied = []
+        globalThis.__xStatusOriginalWrite = clipboard.writeText
+        clipboard.writeText = (text) => {
+          globalThis.__xStatusCopied.push(text)
+          return Promise.resolve()
+        }
+      })
+      try {
+        await openDocument(page, id.moving)
+        const statusTitle = () => page.evaluate(() => document.querySelector(".x-word-count-bar .x-status-path")?.getAttribute("title") ?? null)
+        const first = await waitUntil(async () => ((await statusTitle()) === movedPath ? movedPath : null), 10000)
+        const pathFacts = await page.evaluate(() => {
+          const bar = document.querySelector(".x-word-count-bar")
+          const button = bar?.querySelector(".x-status-path") ?? null
+          const count = bar?.querySelector(".x-word-count-text")?.getBoundingClientRect() ?? null
+          const rect = button?.getBoundingClientRect() ?? null
+          return {
+            label: button?.getAttribute("aria-label") ?? null,
+            tail: bar?.querySelector(".x-status-path-tail")?.textContent ?? null,
+            afterCount: count !== null && rect !== null ? rect.left >= count.right - 1 : false,
+          }
+        })
+        await page.locator(".x-word-count-bar .x-status-path").click()
+        const noteShown = await page
+          .waitForFunction(() => document.querySelector(".x-word-count-bar .x-status-path-note")?.textContent === "Path copied", null, { timeout: 5000 })
+          .then(
+            () => true,
+            () => false,
+          )
+        const copied = await app.evaluate(() => globalThis.__xStatusCopied ?? [])
+        await page.screenshot({ path: path.join(shotDir, "status-path-desktop-folder.png") })
+        await page.locator(".x-word-count-bar .x-status-path").click({ button: "right" })
+        const menuLabel = await page.locator(`${MENU} .x-row-menu-item[data-action="reveal"]`).first().textContent({ timeout: 5000 }).catch(() => null)
+        await page.locator(`${MENU} .x-row-menu-item[data-action="reveal"]`).first().click({ timeout: 5000 }).catch(() => {})
+        const pathReveals = await waitUntil(async () => {
+          const list = (await hooks(app)).reveals
+          return list.some((entry) => entry.kind === "file" && entry.path === movedPath) ? list : null
+        }, 8000)
+        // The rename moves the file, and the status line follows.
+        await rowMenuClick(page, id.moving, "rename")
+        await page.locator(".x-sidebar-rename-input").waitFor({ timeout: 5000 })
+        await page.keyboard.type("Moving Path")
+        await page.keyboard.press("Enter")
+        const followed = await waitUntil(async () => ((await statusTitle()) === renamedPath ? renamedPath : null), 15000)
+        const afterRename = await statusTitle()
+        const renamedExists = existsSync(renamedPath)
+        // The name goes back, because the group delete row below expects Moving.md.
+        await rowMenuClick(page, id.moving, "rename")
+        await page.locator(".x-sidebar-rename-input").waitFor({ timeout: 5000 })
+        await page.keyboard.type("Moving")
+        await page.keyboard.press("Enter")
+        const namedBack = await waitUntil(async () => (existsSync(movedPath) && !existsSync(renamedPath) ? true : null), 15000)
+        add(
+          "Unit 38J status path: the status line of a synced document shows the full path of its file in the sync folder, a click copies it, a right click offers Show in Finder, and a rename moves the path",
+          first !== null &&
+            pathFacts.label === `File path: ${movedPath}. Press to copy.` &&
+            pathFacts.tail === "/Moving.md" &&
+            pathFacts.afterCount &&
+            noteShown &&
+            JSON.stringify(copied) === JSON.stringify([movedPath]) &&
+            (menuLabel ?? "").includes(label) &&
+            pathReveals !== null &&
+            followed !== null &&
+            renamedExists &&
+            namedBack !== null,
+          `first title ${JSON.stringify(first)}, facts ${JSON.stringify(pathFacts)}, note shown=${noteShown}, copied ${JSON.stringify(copied)}, menu label ${JSON.stringify(menuLabel)}, reveals ${JSON.stringify(pathReveals)}, after the rename ${JSON.stringify(afterRename)}, renamed file exists=${renamedExists}, name back=${namedBack !== null}`,
+        )
+      } finally {
+        await app.evaluate(({ clipboard }) => {
+          if (globalThis.__xStatusOriginalWrite) clipboard.writeText = globalThis.__xStatusOriginalWrite
+        })
+        await page.keyboard.press("Escape").catch(() => {})
+        await openDocument(page, previousRoom).catch(() => {})
+      }
+    }
+
     // 9b. Unit 38B: a sort, a Custom reorder and a change of the virtual
     // section Ungrouped live only in the synced index. They must not move,
     // rename, write or trash a file, and Ungrouped files stay at the top.

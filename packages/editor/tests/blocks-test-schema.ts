@@ -121,7 +121,7 @@ export const blocksSchema = new Schema({
         runner: (state: P, node: MdRaw, type: never) => {
           const toggle = node as unknown as MdNode
           state.openNode(type, { color: toggle.color ?? null })
-          state.openNode(blocksSchema.nodes["toggle_title"] as never)
+          state.openNode(blocksSchema.nodes["toggle_title"] as never, { level: toggle.level ?? 0 })
           if (toggle.title) state.addText(toggle.title)
           state.closeNode()
           if ((toggle.children ?? []).length > 0) state.next(toggle.children as never)
@@ -132,7 +132,12 @@ export const blocksSchema = new Schema({
       toMarkdown: {
         match: pm("toggle_block"),
         runner: (state: S, node: PMNode) => {
-          state.openNode(TOGGLE_MDAST_TYPE, undefined, { title: node.firstChild?.textContent ?? "", color: node.attrs["color"] ?? undefined })
+          const titleLevel = node.firstChild?.attrs["level"]
+          state.openNode(TOGGLE_MDAST_TYPE, undefined, {
+            title: node.firstChild?.textContent ?? "",
+            color: node.attrs["color"] ?? undefined,
+            level: Number(titleLevel ?? 0) > 0 ? titleLevel : undefined,
+          })
           node.forEach((child, _offset, index) => {
             if (index > 0) state.next(child)
           })
@@ -235,6 +240,9 @@ export const toggle = (title: string, ...body: PMNode[]): PMNode =>
 // Unit 32A: a toggle with a background colour.
 export const coloredToggle = (color: string, title: string, ...body: PMNode[]): PMNode =>
   nodes["toggle_block"]!.create({ color }, [nodes["toggle_title"]!.create(null, title ? blocksSchema.text(title) : null), ...(body.length > 0 ? body : [p()])])
+// Unit 38J: a toggle whose title has a heading level.
+export const headingToggle = (level: number, title: string, ...body: PMNode[]): PMNode =>
+  nodes["toggle_block"]!.create(null, [nodes["toggle_title"]!.create({ level }, title ? blocksSchema.text(title) : null), ...(body.length > 0 ? body : [p()])])
 // Unit 36A: one column with a width in percent (null for an equal share),
 // and a row of columns.
 export const column = (width: number | null, ...blocks: PMNode[]): PMNode => nodes["column_block"]!.create({ width }, blocks.length > 0 ? blocks : [p()])
@@ -261,8 +269,11 @@ export function startOf(node: PMNode, text: string): number {
 export function shape(node: PMNode): string {
   const parts: string[] = []
   node.forEach((child) => {
-    if (child.isTextblock) parts.push(`${child.type.name === "toggle_title" ? "title" : child.type.name === "heading" ? `h${child.attrs["level"]}` : "p"}:${child.textContent}`)
-    else if (child.type.name === "column_block") {
+    if (child.isTextblock) {
+      // Unit 38J: a heading title shows its level, as `title2:Text`.
+      const titleLevel = child.type.name === "toggle_title" && child.attrs["level"] > 0 ? String(child.attrs["level"]) : ""
+      parts.push(`${child.type.name === "toggle_title" ? `title${titleLevel}` : child.type.name === "heading" ? `h${child.attrs["level"]}` : "p"}:${child.textContent}`)
+    } else if (child.type.name === "column_block") {
       const width = child.attrs["width"]
       parts.push(`col${typeof width === "number" ? `${width}` : ""}[${shape(child)}]`)
     } else parts.push(`${child.type.name === "toggle_block" ? "toggle" : child.type.name === "columns_block" ? "cols" : child.type.name}[${shape(child)}]`)

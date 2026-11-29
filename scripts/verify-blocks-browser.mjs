@@ -756,6 +756,151 @@ async function main() {
       `new ${JSON.stringify(typedNew)}, after Enter ${JSON.stringify(typedEntered)}, toggles before ${beforeBackspace}, after ${JSON.stringify(afterBackspace)}`,
     )
 
+    // 9a2. Unit 38J (user choice "Heading inside summary", Q-A 38.4): a fold
+    // title can be a heading. The slash item "Toggle heading 2", the keys
+    // Cmd+Alt+0 to 6, and the square ¶ button set the level. The title looks
+    // like that heading. The Markdown holds <summary><h2>..</h2></summary>,
+    // the Source view and a second client keep the level, and the Outline
+    // lists the title.
+    const headingRoom = await newDocument(page, "Fold heading check")
+    await page.keyboard.type("/toggle heading 2")
+    await sleep(400)
+    const headingSlashItems = await page.evaluate(() => [...document.querySelectorAll(".milkdown-slash-menu li")].map((item) => item.textContent?.trim()))
+    await page.keyboard.press("Enter")
+    await sleep(300)
+    await page.keyboard.type("Results")
+    await sleep(250)
+    await page.keyboard.press(`${MOD}+Enter`)
+    await sleep(200)
+    await page.keyboard.press("ArrowDown")
+    await sleep(250)
+    await page.keyboard.type("Body line")
+    await sleep(400)
+    const titleLook = () =>
+      page.evaluate(() => {
+        const title = document.querySelector("#editor-root .x-toggle > .x-toggle-title")
+        const root = document.querySelector("#editor-root .ProseMirror")
+        if (!title || !root) return null
+        const size = Number.parseFloat(getComputedStyle(title).fontSize)
+        const base = Number.parseFloat(getComputedStyle(root).fontSize)
+        const anchor = window.getSelection()?.anchorNode ?? null
+        const element = anchor ? (anchor.nodeType === Node.ELEMENT_NODE ? anchor : anchor.parentElement) : null
+        return {
+          text: title.textContent,
+          level: title.getAttribute("data-heading-level"),
+          ratio: Math.round((size / base) * 100) / 100,
+          weight: Number(getComputedStyle(title).fontWeight),
+          caretInTitle: element?.closest(".x-toggle-title") !== null && element?.closest(".x-toggle-title") !== undefined,
+          button: document.querySelector('.x-toolbar > .x-toolbar-button[data-toolbar-id="heading"]')?.textContent?.trim() ?? null,
+        }
+      })
+    const headingButton = page.locator('.x-toolbar > .x-toolbar-button[data-toolbar-id="heading"]')
+    const fromSlash = await titleLook()
+    await page.locator("#editor-root .x-toggle > .x-toggle-title").click()
+    await sleep(250)
+    const keyFacts = []
+    for (const level of [3, 1, 0, 2]) {
+      await page.keyboard.press(`${MOD}+Alt+${level}`)
+      await sleep(250)
+      keyFacts.push({ key: level, ...(await titleLook()) })
+    }
+    await headingButton.click()
+    await page.locator(".x-choice-menu:not([hidden])").waitFor({ timeout: 5000 })
+    await page.locator('.x-choice-menu:not([hidden]) .x-choice-menu-item[data-value="3"]').click()
+    await sleep(300)
+    const byButton = await titleLook()
+    await headingButton.click()
+    await page.locator(".x-choice-menu:not([hidden])").waitFor({ timeout: 5000 })
+    await page.locator('.x-choice-menu:not([hidden]) .x-choice-menu-item[data-value="0"]').click()
+    await sleep(300)
+    const byButtonPlain = await titleLook()
+    await page.keyboard.press(`${MOD}+Alt+2`)
+    await sleep(300)
+    const heading2 = await titleLook()
+    const headingExport = await captureExport(page)
+    add(
+      "A fold title can be a heading. The slash item Toggle heading 2 makes a fold with an H2 title (about 1.5 times the text size, bold, caret in the title). Cmd+Alt+3, 1, 0, 2 set the level and 0 makes it plain. The square button shows H3 for it, and its menu sets Heading 3 and Paragraph. The Markdown holds <summary><h2>..</h2></summary>",
+      headingSlashItems.includes("Toggle heading 2") &&
+        fromSlash?.level === "2" &&
+        fromSlash.text === "Results" &&
+        Math.abs((fromSlash.ratio ?? 0) - 1.5) < 0.06 &&
+        (fromSlash.weight ?? 0) >= 600 &&
+        keyFacts.map((entry) => entry.level).join(",") === "3,1,,2" &&
+        Math.abs((keyFacts[1]?.ratio ?? 0) - 2) < 0.06 &&
+        keyFacts[2]?.ratio === 1 &&
+        keyFacts.every((entry) => entry.caretInTitle) &&
+        keyFacts[0]?.button === "H3" &&
+        keyFacts[2]?.button === "\u00B6" &&
+        byButton?.level === "3" &&
+        byButton.button === "H3" &&
+        byButtonPlain?.level === null &&
+        byButtonPlain.button === "\u00B6" &&
+        heading2?.level === "2" &&
+        headingExport === "<details>\n<summary><h2>Results</h2></summary>\n\nBody line\n\n</details>\n",
+      `slash ${JSON.stringify(headingSlashItems)}, from the slash item ${JSON.stringify(fromSlash)}, keys ${JSON.stringify(keyFacts)}, menu Heading 3 ${JSON.stringify(byButton)}, menu Paragraph ${JSON.stringify(byButtonPlain)}, back to H2 ${JSON.stringify(heading2)}, export ${JSON.stringify(headingExport)}`,
+    )
+
+    // 9a3. The Source view shows the same Markdown, an edit there keeps the
+    // level, the Outline lists the title and a click on it goes to the title,
+    // and a second client shows and follows the level.
+    await page.getByRole("radio", { name: "Source" }).click()
+    const headingSource = await waitUntil(async () => {
+      const text = await sourceText(page)
+      return text?.includes("<details>") ? text : null
+    }, 8000)
+    await page.locator(".x-source .cm-line", { hasText: "Results" }).first().click()
+    await page.keyboard.press("End")
+    await sleep(100)
+    // The caret sits behind </summary>: move it before the closing tags.
+    for (let index = 0; index < "</h2></summary>".length; index += 1) await page.keyboard.press("ArrowLeft")
+    await page.keyboard.type(" more")
+    await sleep(1500)
+    await page.screenshot({ path: path.join(outDir, "blocks-fold-heading-source-chromium.png") })
+    const sourceNote = (await page.locator(".x-source-status").textContent().catch(() => "")) ?? ""
+    await page.getByRole("radio", { name: "Editor" }).click()
+    await sleep(400)
+    const afterHeadingSource = await titleLook()
+    const outlineTexts = await page.locator(".x-outline-item-button").allTextContents()
+    await page.locator(".x-outline-item-button", { hasText: "Results more" }).first().click()
+    await sleep(300)
+    const afterOutline = await titleLook()
+    await openRoom(pageB, headingRoom)
+    const secondClient = await waitUntil(
+      () =>
+        pageB.evaluate(() => {
+          const title = document.querySelector("#editor-root .x-toggle > .x-toggle-title")
+          // The text can hold the name label of the cursor of the other client.
+          return title && title.textContent.endsWith("Results more") ? title.getAttribute("data-heading-level") : null
+        }),
+      10000,
+    )
+    const secondClientLook = await pageB.evaluate(() => {
+      const title = document.querySelector("#editor-root .x-toggle > .x-toggle-title")
+      return { text: title?.textContent ?? null, level: title?.getAttribute("data-heading-level") ?? null, room: new URL(location.href).searchParams.get("room") }
+    })
+    await page.keyboard.press(`${MOD}+Alt+1`)
+    const secondClientChange = await waitUntil(
+      () =>
+        pageB.evaluate(() => {
+          const title = document.querySelector("#editor-root .x-toggle > .x-toggle-title")
+          return title?.getAttribute("data-heading-level") === "1" ? "1" : null
+        }),
+      10000,
+    )
+    add(
+      "The Source view of a fold with a heading title shows <summary><h2>..</h2></summary>. A source edit keeps the level (no note), the Outline lists the title and a click on it puts the caret in the title, and a second client shows the level and follows a change of it",
+      headingSource === headingExport &&
+        sourceNote === "" &&
+        afterHeadingSource?.text === "Results more" &&
+        afterHeadingSource.level === "2" &&
+        outlineTexts.some((text) => text.includes("Results more")) &&
+        afterOutline?.caretInTitle === true &&
+        secondClient === "2" &&
+        secondClientChange === "1",
+      `source ${JSON.stringify(headingSource)}, note ${JSON.stringify(sourceNote)}, after the source edit ${JSON.stringify(afterHeadingSource)}, outline ${JSON.stringify(outlineTexts)}, after a click in the Outline ${JSON.stringify(afterOutline)}, second client ${JSON.stringify(secondClient)} (${JSON.stringify(secondClientLook)}), after a change ${JSON.stringify(secondClientChange)}`,
+    )
+    await page.screenshot({ path: path.join(outDir, "blocks-fold-heading-chromium.png") })
+
     // 9b. Unit 30B: Cmd+Enter (Ctrl+Enter on Ubuntu), like Notion, and the
     // keys of a table and a code block, which keep their own Mod-Enter.
     await importDocument(page, "Keys.md", KEYS_MD)

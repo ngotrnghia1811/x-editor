@@ -163,7 +163,7 @@ export const colorSchema = new Schema({
         runner: (state: P, node: MdRaw, type: never) => {
           const toggle = node as unknown as MdNode
           state.openNode(type, { color: toggle.color ?? null })
-          state.openNode(colorSchema.nodes["toggle_title"] as never)
+          state.openNode(colorSchema.nodes["toggle_title"] as never, { level: toggle.level ?? 0 })
           if (toggle.title) state.addText(toggle.title)
           state.closeNode()
           if ((toggle.children ?? []).length > 0) state.next(toggle.children as never)
@@ -174,7 +174,12 @@ export const colorSchema = new Schema({
       toMarkdown: {
         match: pm("toggle_block"),
         runner: (state: S, node: PMNode) => {
-          state.openNode(TOGGLE_MDAST_TYPE, undefined, { title: node.firstChild?.textContent ?? "", color: node.attrs["color"] ?? undefined })
+          const titleLevel = node.firstChild?.attrs["level"]
+          state.openNode(TOGGLE_MDAST_TYPE, undefined, {
+            title: node.firstChild?.textContent ?? "",
+            color: node.attrs["color"] ?? undefined,
+            level: Number(titleLevel ?? 0) > 0 ? titleLevel : undefined,
+          })
           node.forEach((child, _offset, index) => {
             if (index > 0) state.next(child)
           })

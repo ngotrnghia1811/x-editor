@@ -2,8 +2,8 @@ import { chainCommands } from "@milkdown/kit/prose/commands"
 import type { Node as PMNode } from "@milkdown/kit/prose/model"
 import { EditorState, TextSelection, type Transaction } from "@milkdown/kit/prose/state"
 import { describe, expect, it } from "vitest"
-import { insertToggle, toggleTitleBackspace, toggleTitleEnter, toggleTitleShiftEnter } from "../src/toggle/toggle-commands"
-import { blocksSchema, code, docOf, h, li, p, shape, startOf, toggle, ul } from "./blocks-test-schema"
+import { insertToggle, newToggle, setToggleTitleLevel, toggleTitleBackspace, toggleTitleEnter, toggleTitleLevelOf, toggleTitleShiftEnter } from "../src/toggle/toggle-commands"
+import { blocksSchema, code, coloredToggle, docOf, h, headingToggle, li, p, shape, startOf, toggle, ul } from "./blocks-test-schema"
 
 // Unit 28C: the editing rules of the toggle block (`toggle/toggle-commands.ts`).
 
@@ -256,5 +256,96 @@ describe("Backspace at the start of the title", () => {
   it("does nothing with the caret after the start of the title", () => {
     const doc = docOf(toggle("Title", p("body")))
     expect(run(doc, startOf(doc, "Title") + 1, toggleTitleBackspace).ran).toBe(false)
+  })
+
+  it("keeps the level of a heading title as a heading above the body (Unit 38J)", () => {
+    const doc = docOf(headingToggle(3, "Keep me", p("body")))
+    expect(shape(run(doc, startOf(doc, "Keep me"), toggleTitleBackspace).state.doc)).toBe("h3:Keep me p:body")
+  })
+})
+
+// Unit 38J (Q-A 38.4 "Heading inside summary"): the heading level of a
+// toggle title.
+describe("the heading level of a toggle title", () => {
+  it("reads the level of the title that holds the caret, and null elsewhere", () => {
+    const doc = docOf(p("para"), headingToggle(2, "Two", p("body")), toggle("Plain", p("more")))
+    const at = (text: string, offset = 0): EditorState => EditorState.create({ doc, selection: TextSelection.create(doc, startOf(doc, text) + offset) })
+    expect(toggleTitleLevelOf(at("Two", 1))).toBe(2)
+    expect(toggleTitleLevelOf(at("Plain"))).toBe(0)
+    expect(toggleTitleLevelOf(at("para"))).toBeNull()
+    expect(toggleTitleLevelOf(at("body"))).toBeNull()
+  })
+
+  it("sets a level 1 to 6, and 0 for a plain title, and keeps the text and the caret", () => {
+    const doc = docOf(toggle("Title", p("body")))
+    for (let level = 1; level <= 6; level += 1) {
+      const result = run(doc, startOf(doc, "Title") + 2, setToggleTitleLevel(level))
+      expect(result.ran, `level ${level}`).toBe(true)
+      expect(shape(result.state.doc), `level ${level}`).toBe(`toggle[title${level}:Title p:body]`)
+      expect(result.state.selection.from, `level ${level}`).toBe(startOf(doc, "Title") + 2)
+    }
+    const heading = docOf(headingToggle(2, "Title", p("body")))
+    expect(shape(run(heading, startOf(heading, "Title"), setToggleTitleLevel(0)).state.doc)).toBe("toggle[title:Title p:body]")
+    expect(shape(run(heading, startOf(heading, "Title"), setToggleTitleLevel(5)).state.doc)).toBe("toggle[title5:Title p:body]")
+  })
+
+  it("keeps the color of the toggle block and the body", () => {
+    const doc = docOf(coloredToggle("red", "Title", p("body")))
+    const result = run(doc, startOf(doc, "Title"), setToggleTitleLevel(2))
+    expect(result.state.doc.firstChild?.attrs["color"]).toBe("red")
+    expect(shape(result.state.doc)).toBe("toggle[title2:Title p:body]")
+  })
+
+  it("makes no change for the level that the title has, and answers true", () => {
+    const doc = docOf(headingToggle(2, "Title", p("body")))
+    const same = run(doc, startOf(doc, "Title"), setToggleTitleLevel(2))
+    expect(same.ran).toBe(true)
+    expect(same.tr).toBeNull()
+    const plain = docOf(toggle("Title", p("body")))
+    expect(run(plain, startOf(plain, "Title"), setToggleTitleLevel(0)).tr).toBeNull()
+  })
+
+  it("answers a check with no dispatch, and treats a level out of range as a plain title", () => {
+    const doc = docOf(headingToggle(2, "Title", p("body")))
+    const state = EditorState.create({ doc, selection: TextSelection.create(doc, startOf(doc, "Title")) })
+    expect(setToggleTitleLevel(3)(state)).toBe(true)
+    expect(shape(run(doc, startOf(doc, "Title"), setToggleTitleLevel(9)).state.doc)).toBe("toggle[title:Title p:body]")
+    expect(shape(run(doc, startOf(doc, "Title"), setToggleTitleLevel(-1)).state.doc)).toBe("toggle[title:Title p:body]")
+  })
+
+  it("works with a selection inside the title, and in a toggle inside a toggle", () => {
+    const doc = docOf(toggle("Outer", toggle("Inner", p("deep"))))
+    const state = EditorState.create({ doc, selection: TextSelection.create(doc, startOf(doc, "Inner"), startOf(doc, "Inner") + 3) })
+    let applied: Transaction | null = null
+    expect(setToggleTitleLevel(2)(state, (tr) => (applied = tr))).toBe(true)
+    expect(shape(state.apply(applied as unknown as Transaction).doc)).toBe("toggle[title:Outer toggle[title2:Inner p:deep]]")
+  })
+
+  it("returns false outside a toggle title, so a heading, a paragraph, and a body line keep the commands of Milkdown", () => {
+    const doc = docOf(p("para"), h(1, "Head"), toggle("Title", p("body")))
+    for (const text of ["para", "Head", "body"]) {
+      const result = run(doc, startOf(doc, text), setToggleTitleLevel(2))
+      expect(result.ran, text).toBe(false)
+      expect(result.tr, text).toBeNull()
+    }
+  })
+
+  it("makes a new toggle with a heading title, with the caret in the title", () => {
+    const doc = docOf(p("before"), p())
+    for (const level of [1, 2, 3]) {
+      const result = run(doc, startOf(doc, ""), (state, dispatch) => insertToggle(state, dispatch, level))
+      expect(result.ran).toBe(true)
+      expect(shape(result.state.doc)).toBe(`p:before toggle[title${level}: p:]`)
+      expect(result.state.selection.$from.parent.type.name).toBe("toggle_title")
+      expect(result.state.selection.$from.parent.attrs["level"]).toBe(level)
+    }
+    expect(shape(run(doc, startOf(doc, ""), (state, dispatch) => insertToggle(state, dispatch)).state.doc)).toBe("p:before toggle[title: p:]")
+  })
+
+  it("makes the toggle of newToggle with the level, and 0 for a level out of range", () => {
+    const state = EditorState.create({ doc: docOf(p("x")) })
+    expect(newToggle(state, "T", 2)?.firstChild?.attrs["level"]).toBe(2)
+    expect(newToggle(state, "T")?.firstChild?.attrs["level"]).toBe(0)
+    expect(newToggle(state, "T", 7)?.firstChild?.attrs["level"]).toBe(0)
   })
 })

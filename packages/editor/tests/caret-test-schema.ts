@@ -49,7 +49,7 @@ const colorToggle = colorSchema.spec.nodes.get("toggle_block") as Record<string,
 const toggleRunner = (state: P, node: MdRaw, type: never): void => {
   const toggle = node as unknown as MdNode
   state.openNode(type, { color: toggle.color ?? null })
-  state.openNode(caretSchema.nodes["toggle_title"] as never)
+  state.openNode(caretSchema.nodes["toggle_title"] as never, { level: toggle.level ?? 0 })
   if (toggle.title) state.addText(toggle.title)
   state.closeNode()
   if ((toggle.children ?? []).length > 0) state.next(toggle.children as never)

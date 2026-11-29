@@ -61,22 +61,37 @@ function value(body: string, property: string): string {
   return (match[1] ?? "").trim()
 }
 
+// Unit 38J (Q-A 38.3): the tint of a sidebar row is `--x-row-tint-boost` times
+// the page tint. `:root` of `colors.css` sets the boost of 2. A theme that
+// cannot keep the text at 4.5:1 sets a lower boost in its own rule of
+// `colors.css`. The page tint (`--x-color-tint`) is not changed.
+const DEFAULT_BOOST = Number(/--x-row-tint-boost:\s*([\d.]+);/.exec(rootRule)?.[1] ?? Number.NaN)
+
+function boostOf(themeName: string): number {
+  const rule = new RegExp(`\\[data-x-theme="${themeName}"\\],\\s*html\\[data-x-colors="${themeName}"\\]\\s*\\{[^}]*--x-row-tint-boost:\\s*([\\d.]+);[^}]*\\}`).exec(colorsCss)
+  return rule ? Number(rule[1]) : DEFAULT_BOOST
+}
+
 interface Chrome {
   name: string
   surface: Rgb
   text: Rgb
   accent: Rgb
   tint: number
+  /** The alpha of a sidebar row tint: the boost times the page tint. */
+  rowTint: number
 }
 
 const chromes: Chrome[] = THEME_NAMES.map((themeName) => {
   const body = colourRule(themeName)
+  const tint = Number(value(body, "--x-color-tint"))
   return {
     name: themeName,
     surface: hex(value(body, "--x-surface-color")),
     text: hex(value(body, "--x-chrome-text-color")),
     accent: hex(value(body, "--x-accent-color")),
-    tint: Number(value(body, "--x-color-tint")),
+    tint,
+    rowTint: Math.min(1, tint * boostOf(themeName)),
   }
 })
 
@@ -97,7 +112,7 @@ describe("the text of a tinted sidebar row (Unit 34B)", () => {
   const openRows: Array<{ theme: string; ratio: number }> = []
   for (const chrome of chromes) {
     for (const name of COLOR_NAMES) {
-      const tint = over(tintSource(name), chrome.tint, chrome.surface)
+      const tint = over(tintSource(name), chrome.rowTint, chrome.surface)
       rows.push({ theme: chrome.name, color: name, plain: contrast(chrome.text, tint) })
     }
     // The open row with no tag: the accent tint over the surface.
@@ -116,12 +131,48 @@ describe("the text of a tinted sidebar row (Unit 34B)", () => {
 
   it("shows why an open row with a tag gets no accent tint: two tints over each other fall below the minimum in some themes", () => {
     const stacked = chromes.flatMap((chrome) =>
-      COLOR_NAMES.map((name) => ({ theme: chrome.name, ratio: contrast(chrome.text, over(chrome.accent, OPEN_TINT, over(tintSource(name), chrome.tint, chrome.surface))) })),
+      COLOR_NAMES.map((name) => ({ theme: chrome.name, ratio: contrast(chrome.text, over(chrome.accent, OPEN_TINT, over(tintSource(name), chrome.rowTint, chrome.surface))) })),
     )
     const low = new Set(stacked.filter((row) => row.ratio < MINIMUM).map((row) => row.theme))
     // If this list turns empty, the accent tint can go over the tag tint again.
     // Unit 38A: Master has a bright mint accent, so it joins the list.
-    expect([...low].sort()).toEqual(["gruvbox-dark", "high-contrast-dark", "master", "nord"])
+    // Unit 38J: the row tint is about twice as strong, so Warm reading joins.
+    expect([...low].sort()).toEqual(["gruvbox-dark", "high-contrast-dark", "master", "nord", "warm-reading"])
+  })
+
+  // Unit 38J (Q-A 38.3 "About twice as strong"). The row tint of a tagged
+  // group and of a tagged row is `--x-row-tint-boost` times the page tint.
+  it("makes the row tint twice as strong as the page tint in the 11 themes that keep 4.5:1 at that boost", () => {
+    expect(DEFAULT_BOOST).toBe(2)
+    const full = chromes.filter((chrome) => boostOf(chrome.name) === 2).map((chrome) => chrome.name)
+    expect(full).toHaveLength(11)
+    for (const chrome of chromes.filter((entry) => full.includes(entry.name))) expect(chrome.rowTint).toBeCloseTo(chrome.tint * 2, 10)
+  })
+
+  it("caps four dark themes below the full boost, and each cap is the largest step of 0.1 that holds 4.5:1", () => {
+    const capped = chromes.filter((chrome) => boostOf(chrome.name) < 2)
+    expect(capped.map((chrome) => `${chrome.name} ${boostOf(chrome.name)}`).sort()).toEqual(["gruvbox-dark 1.1", "high-contrast-dark 1.7", "master 1.7", "nord 1.1"])
+    const worst = (chrome: Chrome, boost: number): number => Math.min(...COLOR_NAMES.map((name) => contrast(chrome.text, over(tintSource(name), Math.min(1, chrome.tint * boost), chrome.surface))))
+    for (const chrome of capped) {
+      expect(worst(chrome, boostOf(chrome.name))).toBeGreaterThanOrEqual(MINIMUM)
+      // One more step of 0.1 breaks the contrast, so the cap is not lower than it must be.
+      expect(worst(chrome, boostOf(chrome.name) + 0.1)).toBeLessThan(MINIMUM)
+    }
+  })
+
+  it("gives every theme a row tint of at least 1.1 times the page tint and never above 2 times", () => {
+    for (const chrome of chromes) {
+      expect(boostOf(chrome.name), chrome.name).toBeGreaterThanOrEqual(1.1)
+      expect(boostOf(chrome.name), chrome.name).toBeLessThanOrEqual(2)
+    }
+  })
+
+  it("defines the nine row colors with the same rgb as the page tints and the boost, and leaves the page tints as they were", () => {
+    for (const name of COLOR_NAMES) {
+      const [red, green, blue] = tintSource(name)
+      expect(rootRule).toContain(`--x-color-row-${name}: rgb(${red} ${green} ${blue} / calc(var(--x-color-tint) * var(--x-row-tint-boost)));`)
+      expect(rootRule).toContain(`--x-color-bg-${name}: rgb(${red} ${green} ${blue} / var(--x-color-tint));`)
+    }
   })
 
   it("reports the lowest ratios", () => {
@@ -178,5 +229,12 @@ describe("the rules of the style sheet of the sidebar (Unit 34B)", () => {
   it("tints with the nine colors of the text colors and no new color value", () => {
     expect(sidebarCss).toMatch(/\.x-sidebar-item\[data-tint\],\s*\.x-sidebar-section-header\[data-tint\]\s*\{\s*background-color: var\(--x-row-tint\);/)
     expect(sidebarCss).not.toMatch(/--x-color-bg-(?:gray|brown|orange|yellow|green|blue|purple|pink|red)\s*:/)
+    expect(sidebarCss).not.toMatch(/--x-color-row-(?:gray|brown|orange|yellow|green|blue|purple|pink|red)\s*:/)
+  })
+
+  it("sets the row tint from the row colors (Unit 38J), not from the page tints", () => {
+    const sidebarTs = readFileSync(path.join(SRC, "sidebar/sidebar.ts"), "utf-8")
+    expect(sidebarTs).toContain('element.style.setProperty("--x-row-tint", `var(--x-color-row-${color})`)')
+    expect(sidebarTs).not.toContain("var(--x-color-bg-")
   })
 })

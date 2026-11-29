@@ -62,6 +62,24 @@ describe("renderWebMarkdown x-editor forms", () => {
     expect(html('<details style="background-color: blue">\n<summary>Hi</summary>\n\nB\n\n</details>')).toContain('data-background-color="blue"')
   })
 
+  it("renders a toggle with a heading title as details, summary and the heading (unit 38J)", () => {
+    expect(html("<details>\n<summary><h2>Results</h2></summary>\n\nBody\n\n</details>")).toBe(
+      '<details class="x-web-toggle"><summary><h2 id="results">Results</h2></summary><p>Body</p></details>',
+    )
+    expect(html("<details>\n<summary><h6>Deep &amp; low</h6></summary>\n\nB\n\n</details>")).toContain('<summary><h6 id="deep-low">Deep &amp; low</h6></summary>')
+  })
+
+  it("gives a heading title and a heading with the same text different ids (unit 38J)", () => {
+    expect(html("## Same\n\n<details>\n<summary><h2>Same</h2></summary>\n\nB\n\n</details>")).toBe(
+      '<h2 id="same">Same</h2><details class="x-web-toggle"><summary><h2 id="same-2">Same</h2></summary><p>B</p></details>',
+    )
+  })
+
+  it("keeps a summary with other HTML as a plain title (unit 38J)", () => {
+    expect(html("<details>\n<summary><h2 id=\"x\">Results</h2></summary>\n\nBody\n\n</details>")).toBe('<details class="x-web-toggle"><summary>Results</summary><p>Body</p></details>')
+    expect(html("<details>\n<summary><h2><b>T</b></h2></summary>\n\nBody\n\n</details>")).toBe('<details class="x-web-toggle"><summary>T</summary><p>Body</p></details>')
+  })
+
   it("renders columns as a grid with their widths", () => {
     const out = html("<!-- columns 60% -->\n\nLeft\n\n<!-- column -->\n\nRight\n\n<!-- /columns -->")
     expect(out).toBe(

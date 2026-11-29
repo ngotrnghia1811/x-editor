@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { extractOutline, findNearestEntryIndex } from "../src/outline/outline-logic"
+import { docOf, h, headingToggle, p, toggle } from "./blocks-test-schema"
 import { testSchema } from "./pm-test-schema"
 
 function doc(...blocks: ReturnType<typeof testSchema.node>[]) {
@@ -53,6 +54,43 @@ describe("extractOutline", () => {
     const entries = extractOutline(document)
     expect(entries).toHaveLength(1)
     expect(entries[0]!.text).toBe("a real heading")
+  })
+})
+
+// Unit 38J: a fold title with a heading level is a heading of the document.
+describe("extractOutline with a fold title that has a heading level (unit 38J)", () => {
+  it("lists a heading title in the place of the document, with its level and text", () => {
+    const document = docOf(h(1, "Top"), headingToggle(2, "Results", p("body")), h(2, "After"))
+    const entries = extractOutline(document)
+    expect(entries.map((entry) => [entry.level, entry.text])).toEqual([
+      [1, "Top"],
+      [2, "Results"],
+      [2, "After"],
+    ])
+  })
+
+  it("points at the title node and lists a heading title inside a fold", () => {
+    const inner = headingToggle(3, "Inner", p("x"))
+    const outer = headingToggle(1, "Outer", inner)
+    const document = docOf(p("lead"), outer)
+    const entries = extractOutline(document)
+    expect(entries.map((entry) => [entry.level, entry.text])).toEqual([
+      [1, "Outer"],
+      [3, "Inner"],
+    ])
+    for (const entry of entries) expect(document.nodeAt(entry.pos)?.type.name).toBe("toggle_title")
+  })
+
+  it("leaves out a plain fold title and any heading inside the body is still listed", () => {
+    const document = docOf(toggle("Plain title", h(2, "In the body")))
+    const entries = extractOutline(document)
+    expect(entries.map((entry) => entry.text)).toEqual(["In the body"])
+  })
+
+  it("lists each level from 1 to 6 and ignores level 0 and a level out of range", () => {
+    const document = docOf(...[1, 2, 3, 4, 5, 6].map((level) => headingToggle(level, `T${level}`, p("b"))))
+    expect(extractOutline(document).map((entry) => entry.level)).toEqual([1, 2, 3, 4, 5, 6])
+    expect(extractOutline(docOf(headingToggle(0, "zero", p("b"))))).toHaveLength(0)
   })
 })
 

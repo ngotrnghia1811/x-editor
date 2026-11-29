@@ -184,6 +184,20 @@ function webFacts(page) {
       captions: [...article.querySelectorAll("figcaption")].map((caption) => caption.textContent),
       layouts: [...article.querySelectorAll(".x-web-columns")].map((row) => ({ display: getComputedStyle(row).display, columns: columnsOf(row), separator: getComputedStyle(row.querySelector(":scope > .x-web-column + .x-web-column") ?? row).borderLeftWidth })),
       details: [...article.querySelectorAll("details")].map((details) => ({ open: details.open, summary: details.querySelector("summary")?.textContent ?? "", height: Math.round(details.getBoundingClientRect().height), bodyText: [...details.children].filter((child) => child.tagName !== "SUMMARY").map((child) => child.textContent).join(" ").trim() })),
+      // Unit 38J: a fold whose title is a heading, as <details><summary><h2>.
+      headingFolds: [...article.querySelectorAll("details > summary > :is(h1, h2, h3, h4, h5, h6)")].map((heading) => {
+        const summary = heading.parentElement
+        const body = article.querySelector("p")
+        return {
+          tag: heading.tagName.toLowerCase(),
+          text: heading.textContent,
+          id: heading.id,
+          display: getComputedStyle(heading).display,
+          ratio: Math.round((Number.parseFloat(getComputedStyle(heading).fontSize) / Number.parseFloat(getComputedStyle(body ?? article).fontSize)) * 100) / 100,
+          sameLine: Math.abs(heading.getBoundingClientRect().top - summary.getBoundingClientRect().top) < 12,
+          summaryHeight: Math.round(summary.getBoundingClientRect().height),
+        }
+      }),
       tableRows: article.querySelectorAll("table tr").length,
       codeText: article.querySelector("pre code")?.textContent ?? "",
       quote: article.querySelector("blockquote")?.textContent ?? "",
@@ -392,6 +406,13 @@ const BLOG_DOC = [
   "<summary>Open me</summary>",
   "",
   "Hidden text",
+  "",
+  "</details>",
+  "",
+  "<details>",
+  "<summary><h2>Fold with a heading</h2></summary>",
+  "",
+  "Text under the heading fold",
   "",
   "</details>",
   "",
@@ -637,6 +658,30 @@ async function main() {
       closed?.summary === "Open me" && closed.open === false && closed.bodyText.length > 0 && opened?.open === true && opened.height > closed.height + 10,
       JSON.stringify({ closed, opened }),
     )
+    // Unit 38J: a fold whose title is a heading shows as <details><summary><h2>.
+    const headingFoldSummary = page.locator("#web-root details summary:has(> h2)").first()
+    const headingFoldFacts = (await webFacts(page))?.headingFolds ?? []
+    const headingFoldClosed = (await webFacts(page))?.details.find((entry) => entry.summary === "Fold with a heading")
+    await headingFoldSummary.click()
+    await sleep(200)
+    const headingFoldOpened = (await webFacts(page))?.details.find((entry) => entry.summary === "Fold with a heading")
+    await page.evaluate(() => document.querySelector("#web-root details > summary > h2")?.scrollIntoView({ block: "center", behavior: "instant" }))
+    await sleep(300)
+    await shot(page, "web-view-fold-heading")
+    add(
+      "A fold with a heading title (<summary><h2>) shows in the Web view as <details><summary><h2> with an id, the heading drawn on the line of the arrow at the size of a level 2 heading, and a click on it opens the fold",
+      headingFoldFacts.length === 1 &&
+        headingFoldFacts[0].tag === "h2" &&
+        headingFoldFacts[0].text === "Fold with a heading" &&
+        headingFoldFacts[0].id === "fold-with-a-heading" &&
+        headingFoldFacts[0].display === "inline" &&
+        headingFoldFacts[0].ratio > 1.3 &&
+        headingFoldFacts[0].sameLine &&
+        headingFoldClosed?.open === false &&
+        headingFoldOpened?.open === true &&
+        headingFoldOpened.height > headingFoldClosed.height + 10,
+      JSON.stringify({ headingFoldFacts, headingFoldClosed, headingFoldOpened }),
+    )
 
     // B2. Unit 37D: math in the Web view, drawn with KaTeX.
     // WHY `behavior: "instant"`: the page scrolls smooth by default, and a picture taken at 500 ms showed the lines above the formulas.
@@ -813,6 +858,11 @@ async function main() {
         pictures: [...document.querySelectorAll("img")].map((image) => [image.getAttribute("alt"), image.naturalWidth]),
         sameTop: columns.length === 2 && Math.round(columns[0].top) === Math.round(columns[1].top),
         details: document.querySelectorAll("details").length,
+        // Unit 38J: the exported page keeps the heading fold and its inline look.
+        headingFold: (() => {
+          const heading = document.querySelector("details > summary > h2")
+          return heading ? { text: heading.textContent, display: getComputedStyle(heading).display } : null
+        })(),
         articleWidth: Math.round(rect(document.querySelector(".x-web-page")).width),
         pwned: window.__pwned ?? null,
         redColor: getComputedStyle(document.querySelector('[data-text-color="red"]')).color,
@@ -829,7 +879,7 @@ async function main() {
     await shot(viewPage, "web-view-exported-dark")
     add(
       "The exported page opens in a browser with no app: the title, the local pictures with their widths, the columns side by side, the toggle, a column of 720 px, no script run, and a dark scheme gives a dark page",
-      view.title !== "" && view.pictures.filter(([alt]) => ["Figure one", "two", "ink", "linked", "remote"].includes(alt)).every(([, width]) => width > 0) && view.sameTop && view.details === 1 && view.articleWidth <= 760 && view.pwned === null && lightness(viewDark.background) < 200 && lightness(viewDark.text) > 450,
+      view.title !== "" && view.pictures.filter(([alt]) => ["Figure one", "two", "ink", "linked", "remote"].includes(alt)).every(([, width]) => width > 0) && view.sameTop && view.details === 2 && view.headingFold?.text === "Fold with a heading" && view.headingFold.display === "inline" && view.articleWidth <= 760 && view.pwned === null && lightness(viewDark.background) < 200 && lightness(viewDark.text) > 450,
       JSON.stringify({ view, viewDark }),
     )
     // Unit 37D: the exported page draws the math with no app and no network. The KaTeX style and the 20 woff2 fonts are inside the file as data: addresses.
@@ -909,7 +959,7 @@ async function main() {
     await shot(ipadPage, "web-view-ipad")
     add(
       `WebKit, "${DEVICE}" over https: the Web mode shows the post with its pictures (the top-level blog-figures/ files), the columns, the toggle, and no script run`,
-      ipadMode === "web" && ipadFacts !== null && ipadFacts.visible && ipadFacts.layouts.length === 1 && ipadFacts.layouts[0].columns.length === 2 && ipadFacts.details.length === 1 && ipadFacts.scripts === 0 && ipadFacts.pwned === null && ipadFacts.captions.includes("First figure caption"),
+      ipadMode === "web" && ipadFacts !== null && ipadFacts.visible && ipadFacts.layouts.length === 1 && ipadFacts.layouts[0].columns.length === 2 && ipadFacts.details.length === 2 && ipadFacts.scripts === 0 && ipadFacts.pwned === null && ipadFacts.captions.includes("First figure caption"),
       JSON.stringify({ ipadMode, visible: (ipadFacts ?? lastIpad)?.visible, layouts: (ipadFacts ?? lastIpad)?.layouts.length, columns: (ipadFacts ?? lastIpad)?.layouts[0]?.columns.length, details: (ipadFacts ?? lastIpad)?.details.length, scripts: (ipadFacts ?? lastIpad)?.scripts, pwned: (ipadFacts ?? lastIpad)?.pwned, captions: (ipadFacts ?? lastIpad)?.captions, pictures: (ipadFacts ?? lastIpad)?.pictures.map((picture) => [picture.alt, picture.naturalWidth]) }),
     )
     // Unit 37D (Q-A 28.1): the same rule in WebKit over https, the iPad web app. The remote https picture loads, the http picture is blocked, and no script runs.

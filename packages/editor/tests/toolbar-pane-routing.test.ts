@@ -1,11 +1,14 @@
-import { commandsCtx } from "@milkdown/kit/core"
+import { commandsCtx, editorViewCtx } from "@milkdown/kit/core"
 import type { Ctx } from "@milkdown/kit/ctx"
+import type { Node as PMNode } from "@milkdown/kit/prose/model"
+import { EditorState, TextSelection, type Transaction } from "@milkdown/kit/prose/state"
 import { createCodeBlockCommand, insertHrCommand, toggleEmphasisCommand, toggleInlineCodeCommand, toggleStrongCommand, wrapInBlockquoteCommand, wrapInBulletListCommand, wrapInHeadingCommand, wrapInOrderedListCommand } from "@milkdown/kit/preset/commonmark"
 import { insertTableCommand, toggleStrikethroughCommand } from "@milkdown/kit/preset/gfm"
 import { describe, expect, it } from "vitest"
 import { toggleHighlightCommand } from "../src/markdown/highlight-mark"
 import { toggleTaskListCommand } from "../src/markdown/task-list"
 import { buildToolbarItems, type ToolbarContext } from "../src/toolbar/toolbar-items"
+import { docOf, headingToggle, p, startOf } from "./blocks-test-schema"
 
 // Unit 38C. A split view holds up to four editors. `command.run()` of
 // Milkdown calls the editor that was created last, so a toolbar button of
@@ -17,7 +20,10 @@ interface Call {
   payload: unknown
 }
 
-function fakePane(): { context: ToolbarContext; calls: Call[] } {
+// Unit 38J: the paragraph style menu reads the editor state to know whether the
+// caret is in a toggle title, so the context also holds a small view. The
+// default document is one paragraph, as in a pane with no toggle.
+function fakePane(doc: PMNode = docOf(p("text")), at = 1): { context: ToolbarContext; calls: Call[]; view: { state: EditorState; dispatch: (tr: Transaction) => void } } {
   const calls: Call[] = []
   const commands = {
     call: (key: unknown, payload?: unknown): boolean => {
@@ -25,13 +31,20 @@ function fakePane(): { context: ToolbarContext; calls: Call[] } {
       return true
     },
   }
+  const view = {
+    state: EditorState.create({ doc, selection: TextSelection.create(doc, at) }),
+    dispatch: (tr: Transaction): void => {
+      view.state = view.state.apply(tr)
+    },
+  }
   const ctx = {
     get: (slice: unknown) => {
       if (slice === commandsCtx) return commands
-      throw new Error("the test context holds only the commands")
+      if (slice === editorViewCtx) return view
+      throw new Error("the test context holds only the commands and the view")
     },
   } as unknown as Ctx
-  return { context: { ctx } as unknown as ToolbarContext, calls }
+  return { context: { ctx } as unknown as ToolbarContext, calls, view }
 }
 
 const BUTTONS: ReadonlyArray<readonly [string, { key: unknown }]> = [
@@ -74,6 +87,27 @@ describe("each toolbar button acts on its own pane (unit 38C)", () => {
     item.setValue(first.context, "2")
     expect(first.calls).toEqual([{ key: wrapInHeadingCommand.key, payload: 2 }])
     expect(second.calls).toEqual([])
+  })
+
+  // Unit 38J (Q-A 38.4): with the caret in a toggle title the menu reads and
+  // sets the level of the title, and it calls no heading command.
+  it("the paragraph style menu reads and sets the level of a toggle title in its own pane (unit 38J)", () => {
+    const item = items.find((entry) => entry.kind === "dropdown" && entry.id === "heading")
+    expect(item?.kind).toBe("dropdown")
+    if (item?.kind !== "dropdown") return
+    const doc = docOf(headingToggle(2, "Results", p("body")))
+    const first = fakePane(doc, startOf(doc, "Results"))
+    const second = fakePane()
+    expect(item.getValue(first.context)).toBe("2")
+    item.setValue(first.context, "3")
+    expect(item.getValue(first.context)).toBe("3")
+    expect(first.view.state.doc.firstChild?.firstChild?.attrs["level"]).toBe(3)
+    item.setValue(first.context, "0")
+    expect(first.view.state.doc.firstChild?.firstChild?.attrs["level"]).toBe(0)
+    expect(item.getValue(first.context)).toBe("0")
+    expect(first.calls).toEqual([])
+    expect(second.calls).toEqual([])
+    expect(second.view.state.doc.eq(docOf(p("text")))).toBe(true)
   })
 })
 

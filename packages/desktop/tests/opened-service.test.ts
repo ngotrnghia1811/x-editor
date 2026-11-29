@@ -82,6 +82,17 @@ describe("opened service (unit 35B)", () => {
       expect((await stat(file)).mtimeMs).toBe(before.mtimeMs)
     })
 
+    // Unit 38J (Q-A 38.2): the status line shows the real path. The list still
+    // holds no path, and the main process answers one id at a time.
+    it("gives the real path of one entry to the status line, and null for an unknown id", async () => {
+      const svc = service()
+      const file = await put("notes.md", "# Notes\n")
+      const { id } = await openOk(svc, file)
+      expect(svc.pathOf(id)).toBe(await (await import("node:fs/promises")).realpath(file))
+      expect(svc.pathOf("nobody")).toBeNull()
+      expect(JSON.stringify(svc.list())).not.toContain(files)
+    })
+
     it("keeps the path, the hash, and the base text in the user data, never in the file", async () => {
       const svc = service()
       const file = await put("notes.md", "# Notes\n")

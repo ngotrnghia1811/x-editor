@@ -319,6 +319,21 @@ describe("the place of a caret in the source and back (unit 32B)", () => {
     expect(docPointToPos(doc, point(text.indexOf("</details>") + 3))).toBe(textPos(doc, "body words here"))
   })
 
+  it("keeps a place in a heading title and puts the tag lines inside the heading text (unit 38J)", () => {
+    const body = "before\n\n<details>\n<summary><h2>Results here</h2></summary>\n\nbody words here\n\n</details>\n\nafter"
+    const result = trip(body, "Results here", 7)
+    expect(result.text.slice(0, result.offset).endsWith("<summary><h2>Results")).toBe(true)
+    expect(result.back).toBe(result.pos)
+    const doc = parseBody(body)
+    const text = serializeBody(doc)
+    const point = (offset: number): DocPoint => docPointsOf(text, [offset], parseBody, countBlocks(doc))[0] as DocPoint
+    // The <details> line and the <summary> tag: the start of the title text, behind the <h2> tag.
+    expect(docPointToPos(doc, point(text.indexOf("<details>") + 3))).toBe(textPos(doc, "Results here", 0))
+    expect(docPointToPos(doc, point(text.indexOf("<summary>") + 4))).toBe(textPos(doc, "Results here", 0))
+    // The </summary> tag: the end of the title text.
+    expect(docPointToPos(doc, point(text.indexOf("</summary>") + 4))).toBe(textPos(doc, "Results here"))
+  })
+
   it("puts a place on the marker lines of a column layout into the text (unit 36A)", () => {
     const text = "before\n\n<!-- columns -->\n\n## Left\n\nText A\n\n<!-- column 40% -->\n\nText B\n\n<!-- /columns -->\n\nafter"
     const at = (needle: string, shift = 0): number => text.indexOf(needle) + shift

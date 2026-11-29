@@ -14,7 +14,7 @@ import { parseMarkdown, serializeMarkdown } from "../src/markdown/pipeline"
 import { parseSizeOpenTag, SIZE_LIST } from "../src/markdown/size-logic"
 import { findTags } from "../src/tags/tag-rule"
 import { THEME_NAMES } from "../src/themes"
-import { detailsColor } from "../src/toggle/toggle-markdown"
+import { detailsColor, summaryHeading, toggleMarkdown } from "../src/toggle/toggle-markdown"
 
 // Unit 38H (Q-A 35.3, 36.2): the format guide `docs/x-editor-format-guide.md`
 // is the text that other agents read to write a fully formatted x-editor
@@ -163,6 +163,7 @@ describe("the task lines", () => {
       "Lists and blocks: To write a horizontal rule",
       "Lists and blocks: To write a toggle",
       "Lists and blocks: To write a toggle with a color",
+      "Lists and blocks: To write a toggle with a heading",
       "Columns: To write two columns side by side",
       "Columns: To write two columns with widths",
       "Columns: To copy the markers of the columns as raw text",
@@ -291,6 +292,13 @@ describe("the forms of the tasks, read by the real parsers", () => {
     expect(taskOf("To write a toggle").block).toBe("<details>\n<summary>Toggle title</summary>\n\nThe body of the toggle.\n\n</details>")
     expect(detailsColor('<details style="background-color: blue">')).toBe("blue")
     expect(taskOf("To write a toggle with a color").block.startsWith('<details style="background-color: blue">\n<summary>')).toBe(true)
+  })
+
+  it("toggle with a heading: the form that the toggle writer uses for a title with a level (unit 38J)", () => {
+    const block = taskOf("To write a toggle with a heading").block
+    expect(block).toBe("<details>\n<summary><h2>Toggle heading</h2></summary>\n\nThe body of the heading toggle.\n\n</details>")
+    expect(toggleMarkdown("Toggle heading", "The body of the heading toggle.", undefined, 2)).toBe(block)
+    expect(summaryHeading("<h2>Toggle heading</h2>")).toEqual({ level: 2, text: "Toggle heading" })
   })
 
   it("columns: the markers, with and without a width, and a raw copy of the markers", () => {

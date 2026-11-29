@@ -393,6 +393,69 @@ async function main() {
       `second app exit ${openRun.code} after ${openRun.ms} ms, section visible=${sectionVisible} title=${JSON.stringify(sectionTitle)}, title field=${JSON.stringify(fieldTitle)}, text=${JSON.stringify((alphaText ?? "").slice(0, 60))}, synced documents ${docsBefore.length} -> ${docsAfter.length}`,
     )
 
+    // ---- Unit 38J: the status line shows the real path of the file -----
+    // WHY the main process stub: a click on the path copies it. The stub keeps
+    // the text from the clipboard of the user and records it instead.
+    {
+      const expectedPath = await realpath(alphaFile)
+      await app.evaluate(({ clipboard }) => {
+        globalThis.__xStatusCopied = []
+        globalThis.__xStatusOriginalWrite = clipboard.writeText
+        clipboard.writeText = (text) => {
+          globalThis.__xStatusCopied.push(text)
+          return Promise.resolve()
+        }
+      })
+      try {
+        await page.waitForFunction((want) => document.querySelector(".x-word-count-bar .x-status-path")?.getAttribute("title") === want, expectedPath, { timeout: 10000 }).catch(() => {})
+        const pathFacts = await page.evaluate(() => {
+          const bar = document.querySelector(".x-word-count-bar")
+          const button = bar?.querySelector(".x-status-path") ?? null
+          const count = bar?.querySelector(".x-word-count-text")?.getBoundingClientRect() ?? null
+          const rect = button?.getBoundingClientRect() ?? null
+          return {
+            title: button?.getAttribute("title") ?? null,
+            label: button?.getAttribute("aria-label") ?? null,
+            tail: bar?.querySelector(".x-status-path-tail")?.textContent ?? null,
+            afterCount: count !== null && rect !== null ? rect.left >= count.right - 1 : false,
+          }
+        })
+        await page.locator(".x-word-count-bar .x-status-path").click()
+        const noteShown = await page
+          .waitForFunction(() => document.querySelector(".x-word-count-bar .x-status-path-note")?.textContent === "Path copied", null, { timeout: 5000 })
+          .then(
+            () => true,
+            () => false,
+          )
+        const copied = await app.evaluate(() => globalThis.__xStatusCopied ?? [])
+        await shot(page, "status-path-desktop-opened.png")
+        await page.locator(".x-word-count-bar .x-status-path").click({ button: "right" })
+        const menuLabel = await page.locator(".x-row-menu .x-row-menu-item[data-action='reveal']").first().textContent({ timeout: 5000 }).catch(() => null)
+        await page.locator(".x-row-menu .x-row-menu-item[data-action='reveal']").first().click({ timeout: 5000 }).catch(() => {})
+        const pathRevealed = await waitUntil(async () => {
+          const list = await app.evaluate(() => globalThis.__xEditorFolderReveals ?? [])
+          return list.some((entry) => entry.path === expectedPath) ? list : null
+        }, 8000)
+        add(
+          "Unit 38J status path: the status line of an Opened file shows its real path after the word count, a click copies it, and a right click offers Show in Finder for that file",
+          pathFacts.title === expectedPath &&
+            pathFacts.label === `File path: ${expectedPath}. Press to copy.` &&
+            pathFacts.tail === "/Alpha Note.md" &&
+            pathFacts.afterCount &&
+            noteShown &&
+            JSON.stringify(copied) === JSON.stringify([expectedPath]) &&
+            (menuLabel ?? "").includes(REVEAL_LABEL) &&
+            pathRevealed !== null,
+          `facts ${JSON.stringify(pathFacts)}, note shown=${noteShown}, copied ${JSON.stringify(copied)}, menu label ${JSON.stringify(menuLabel)}, recorded ${JSON.stringify(pathRevealed)}, want ${expectedPath}`,
+        )
+      } finally {
+        await app.evaluate(({ clipboard }) => {
+          if (globalThis.__xStatusOriginalWrite) clipboard.writeText = globalThis.__xStatusOriginalWrite
+        })
+        await page.keyboard.press("Escape").catch(() => {})
+      }
+    }
+
     // ---- The hub never gets the room ----------------------------------
     // WHY the wait: the hub writes a room file 1 s after an update. A leak
     // would show here, and the control row proves that the check can see it.

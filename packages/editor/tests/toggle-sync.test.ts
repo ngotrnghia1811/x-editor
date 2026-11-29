@@ -4,7 +4,7 @@ import { prosemirrorToYXmlFragment, updateYFragment, yXmlFragmentToProseMirrorRo
 import * as Y from "yjs"
 import { describe, expect, it } from "vitest"
 import { extractPlainText, extractPlainTextWithLinks } from "../src/search/plain-text"
-import { blocksSchema, coloredToggle, docOf, h, p, shape, startOf, toggle } from "./blocks-test-schema"
+import { blocksSchema, coloredToggle, docOf, h, headingToggle, p, shape, startOf, toggle } from "./blocks-test-schema"
 
 // Unit 28C: the toggle block syncs between two clients through
 // y-prosemirror, the same binding as the editor (`@milkdown/plugin-collab`).
@@ -75,6 +75,44 @@ describe("the toggle block in Yjs", () => {
     const outer = read(b).firstChild
     expect(outer?.attrs["color"]).toBe("gray")
     expect(outer?.child(2).attrs["color"]).toBe("blue")
+  })
+
+  // Unit 38J: the heading level of a title is an attribute of the title
+  // node, so a change of it reaches the other client with the text, the
+  // colour of the toggle, and the body kept.
+  it("syncs the heading level of a toggle title to a second client, a change of it, and its removal", () => {
+    const a = new Y.Doc()
+    const b = new Y.Doc()
+    prosemirrorToYXmlFragment(docOf(coloredToggle("blue", "Details", p("hidden text"))), fragmentOf(a))
+    sync(a, b)
+    expect(read(b).firstChild?.firstChild?.attrs["level"]).toBe(0)
+
+    const setLevel = (doc: PMNode, level: number): PMNode => EditorState.create({ doc }).tr.setNodeMarkup(1, undefined, { level }).doc
+    write(a, setLevel(read(a), 2))
+    sync(a, b)
+    expect(read(b).firstChild?.firstChild?.attrs["level"]).toBe(2)
+    expect(read(b).firstChild?.attrs["color"]).toBe("blue")
+    expect(shape(read(b))).toBe("toggle[title2:Details p:hidden text]")
+
+    write(b, setLevel(read(b), 5))
+    sync(b, a)
+    expect(shape(read(a))).toBe("toggle[title5:Details p:hidden text]")
+
+    write(a, setLevel(read(a), 0))
+    sync(a, b)
+    expect(shape(read(b))).toBe("toggle[title:Details p:hidden text]")
+  })
+
+  it("keeps a heading title and typing in it in Yjs", () => {
+    const a = new Y.Doc()
+    const b = new Y.Doc()
+    prosemirrorToYXmlFragment(docOf(headingToggle(3, "Results", p("body"))), fragmentOf(a))
+    sync(a, b)
+    expect(shape(read(b))).toBe("toggle[title3:Results p:body]")
+    const onB = read(b)
+    write(b, EditorState.create({ doc: onB }).tr.insertText(" of B", startOf(onB, "Results") + "Results".length).doc)
+    sync(b, a)
+    expect(shape(read(a))).toBe("toggle[title3:Results of B p:body]")
   })
 
   it("gives its title and its body to the search text, the backlinks, and the tags", () => {

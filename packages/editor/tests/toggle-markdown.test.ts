@@ -1,8 +1,8 @@
 import { ParserState, SerializerState } from "@milkdown/kit/transformer"
 import { remark } from "remark"
 import { describe, expect, it } from "vitest"
-import { detailsColor, escapeSummary, summaryText, toggleHandler, toggleMarkdown, TOGGLE_MDAST_TYPE, wrapToggles, type MdNode } from "../src/toggle/toggle-markdown"
-import { blocksSchema, coloredToggle, docOf, h, p, shape, toggle, ul, li } from "./blocks-test-schema"
+import { detailsColor, escapeSummary, summaryHeading, summaryText, toggleHandler, toggleMarkdown, TOGGLE_MDAST_TYPE, wrapToggles, type MdNode } from "../src/toggle/toggle-markdown"
+import { blocksSchema, coloredToggle, docOf, h, headingToggle, p, shape, toggle, ul, li } from "./blocks-test-schema"
 
 // Unit 28C: the Markdown form of the toggle block, `<details>` with
 // `<summary>`, through the real parser and serializer of Milkdown
@@ -198,5 +198,106 @@ describe("the colour of a toggle block", () => {
     const plain = processor.parse("<details>\n<summary>T</summary>\n\nbody\n\n</details>\n") as unknown as MdNode
     wrapToggles(plain)
     expect(plain.children?.[0]).not.toHaveProperty("color")
+  })
+})
+
+// Unit 38J (Q-A 38.4 "Heading inside summary"): a toggle title with a heading
+// level saves as `<summary><h2>Results</h2></summary>`. A plain title keeps
+// the bytes of before.
+describe("the heading level of a toggle title", () => {
+  const levels = (doc: ReturnType<typeof parse>): string[] => {
+    const result: string[] = []
+    doc.descendants((node) => {
+      if (node.type.name === "toggle_title") result.push(`${node.textContent}=${String(node.attrs["level"])}`)
+      return true
+    })
+    return result
+  }
+
+  it("reads the heading of a summary, with the level 1 to 6 and the plain text", () => {
+    expect(summaryHeading("<h2>Results</h2>")).toEqual({ level: 2, text: "Results" })
+    expect(summaryHeading("  <h6>Six &amp; more</h6>\n")).toEqual({ level: 6, text: "Six & more" })
+    expect(summaryHeading("<h1></h1>")).toEqual({ level: 1, text: "" })
+  })
+
+  it("reads no level from any other summary HTML", () => {
+    for (const html of ["Plain", "<h2 id='x'>T</h2>", "<h2><b>T</b></h2>", "<h2>T</h3>", "<h7>T</h7>", "<h0>T</h0>", "<h2>A</h2> tail", "<span>T</span>", "<h2>A</h2><h2>B</h2>"]) {
+      expect(summaryHeading(html), html).toBeNull()
+    }
+  })
+
+  it("writes the heading inside the summary, and the same bytes as before for level 0", () => {
+    expect(toggleMarkdown("Results", "", null, 2)).toBe("<details>\n<summary><h2>Results</h2></summary>\n\n</details>")
+    expect(toggleMarkdown("Results", "body", "red", 1)).toBe('<details style="background-color: red">\n<summary><h1>Results</h1></summary>\n\nbody\n\n</details>')
+    expect(toggleMarkdown("Results", "", null, 0)).toBe(toggleMarkdown("Results", ""))
+    expect(toggleMarkdown("Results", "", null, 7)).toBe(toggleMarkdown("Results", ""))
+    expect(toggleMarkdown("a < b & c", "", null, 3)).toBe("<details>\n<summary><h3>a &lt; b &amp; c</h3></summary>\n\n</details>")
+  })
+
+  it("saves a heading title as <summary><h2>, and reads it back with the level", () => {
+    const doc = docOf(p("before"), headingToggle(2, "Results", p("body one")), p("after"))
+    const markdown = "before\n\n<details>\n<summary><h2>Results</h2></summary>\n\nbody one\n\n</details>\n\nafter\n"
+    expect(serialize(doc)).toBe(markdown)
+    const back = parse(markdown)
+    expect(shape(back)).toBe("p:before toggle[title2:Results p:body one] p:after")
+    expect(levels(back)).toEqual(["Results=2"])
+    expect(back.eq(doc)).toBe(true)
+  })
+
+  it("keeps the round trip in both directions for the 6 levels, with a colour and a nested toggle", () => {
+    for (let level = 1; level <= 6; level += 1) {
+      const markdown = `<details>\n<summary><h${level}>T${level}</h${level}></summary>\n\nb\n\n</details>\n`
+      const doc = parse(markdown)
+      expect(levels(doc), `level ${level}`).toEqual([`T${level}=${level}`])
+      expect(serialize(doc), `level ${level}`).toBe(markdown)
+      expect(parse(serialize(doc)).eq(doc), `level ${level}`).toBe(true)
+    }
+    const nested =
+      '<details style="background-color: red">\n<summary><h1>Outer</h1></summary>\n\nbody\n\n<details>\n<summary><h3>Inner</h3></summary>\n\ndeep\n\n</details>\n\n<details>\n<summary>Inner plain</summary>\n\nplain\n\n</details>\n\n</details>\n'
+    const doc = parse(nested)
+    expect(levels(doc)).toEqual(["Outer=1", "Inner=3", "Inner plain=0"])
+    expect(serialize(doc)).toBe(nested)
+    expect(parse(serialize(doc)).eq(doc)).toBe(true)
+  })
+
+  it("keeps a heading title with no text, and a title with special characters", () => {
+    const empty = "<details>\n<summary><h4></h4></summary>\n\n</details>\n"
+    expect(levels(parse(empty))).toEqual(["=4"])
+    expect(serialize(parse(empty))).toBe(empty)
+    const doc = docOf(headingToggle(3, "a < b & c > d", p("x")))
+    expect(parse(serialize(doc)).eq(doc)).toBe(true)
+    expect(levels(parse(serialize(doc)))).toEqual(["a < b & c > d=3"])
+  })
+
+  it("loads a summary with other HTML as a plain title, as before, and writes the plain form", () => {
+    const cases: Record<string, string> = {
+      "<h2 id='x'>T</h2>": "T",
+      "<h2><b>T</b></h2>": "T",
+      "<h2>T</h3>": "T",
+      "<h2>A</h2> tail": "A tail",
+      "<span>T</span>": "T",
+    }
+    for (const [html, title] of Object.entries(cases)) {
+      const doc = parse(`<details>\n<summary>${html}</summary>\n\nbody\n\n</details>\n`)
+      expect(levels(doc), html).toEqual([`${title}=0`])
+      expect(serialize(doc), html).toBe(`<details>\n<summary>${title}</summary>\n\nbody\n\n</details>\n`)
+    }
+  })
+
+  it("keeps a heading title in one HTML block, and in a list item", () => {
+    expect(levels(parse("<details>\n<summary><h2>Empty</h2></summary>\n</details>\n"))).toEqual(["Empty=2"])
+    const doc = docOf(ul(li(p("item"), headingToggle(2, "In list", p("inner")))))
+    expect(parse(serialize(doc)).eq(doc)).toBe(true)
+    expect(serialize(parse(serialize(doc)))).toBe(serialize(doc))
+  })
+
+  it("puts the level in the node of the syntax tree only for a heading title", () => {
+    const tree = processor.parse("<details>\n<summary><h2>T</h2></summary>\n\nbody\n\n</details>\n") as unknown as MdNode
+    wrapToggles(tree)
+    expect(tree.children?.[0]?.level).toBe(2)
+    expect(tree.children?.[0]?.title).toBe("T")
+    const plain = processor.parse("<details>\n<summary>T</summary>\n\nbody\n\n</details>\n") as unknown as MdNode
+    wrapToggles(plain)
+    expect(plain.children?.[0]).not.toHaveProperty("level")
   })
 })

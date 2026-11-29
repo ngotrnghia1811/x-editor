@@ -227,6 +227,44 @@ function rowLocator(page, room) {
   return page.locator(`.x-sidebar-item[data-document-id="${room}"]`)
 }
 
+// Unit 38J (Q-A 38.2): the file path on the status line, after the word
+// count. `shown` is false when the path element has no button.
+function statusPathFacts(page) {
+  return page.evaluate(() => {
+    const bar = document.querySelector(".x-word-count-bar")
+    const area = bar?.querySelector(".x-status-path-area") ?? null
+    const button = area?.querySelector(".x-status-path") ?? null
+    if (!bar || !area) return { shown: false, area: false }
+    if (!button) return { shown: false, area: true, areaChildren: area.children.length }
+    const head = button.querySelector(".x-status-path-head")
+    const tail = button.querySelector(".x-status-path-tail")
+    const count = bar.querySelector(".x-word-count-text")
+    const save = bar.querySelector(".x-save-indicator")
+    const toggle = bar.querySelector(".x-connection-toggle")
+    const barBox = bar.getBoundingClientRect()
+    const buttonBox = button.getBoundingClientRect()
+    return {
+      shown: true,
+      area: true,
+      title: button.getAttribute("title"),
+      label: button.getAttribute("aria-label"),
+      head: head?.textContent ?? "",
+      tail: tail?.textContent ?? "",
+      text: button.textContent,
+      separator: area.querySelector(".x-status-path-sep")?.textContent ?? null,
+      headOverflow: head ? getComputedStyle(head).textOverflow : null,
+      headClipped: head ? head.scrollWidth > head.clientWidth + 1 : null,
+      tailWhole: tail ? tail.scrollWidth <= tail.clientWidth + 1 : null,
+      tailInside: tail ? tail.getBoundingClientRect().right <= barBox.right + 0.5 : null,
+      afterCount: count ? buttonBox.left >= count.getBoundingClientRect().right - 0.5 : null,
+      beforeSave: save ? buttonBox.right <= save.getBoundingClientRect().left + 0.5 : null,
+      beforeToggle: toggle ? buttonBox.right <= toggle.getBoundingClientRect().left + 0.5 : null,
+      barOverflow: bar.scrollWidth > bar.clientWidth + 1,
+      note: area.querySelector(".x-status-path-note")?.textContent ?? "",
+    }
+  })
+}
+
 function sectionLocator(page, name) {
   return page.locator(".x-sidebar-section", { has: page.locator(".x-sidebar-section-name", { hasText: name }) }).first()
 }
@@ -452,6 +490,56 @@ function tintOf(page, selector) {
     if (!element) return null
     const style = getComputedStyle(element)
     return { tint: element.getAttribute("data-tint"), source: element.getAttribute("data-tint-source"), background: style.backgroundColor, shadow: style.boxShadow }
+  }, selector)
+}
+
+// Unit 38J (Q-A 38.3): the strength of the row tint in the real page. It
+// reads the computed background of one tagged element, the page tint of the
+// same colour, and the contrast of the chrome text on the row over the
+// surface, for the nine row colours too. `selector` may be null.
+function rowTintLook(page, selector) {
+  return page.evaluate((query) => {
+    const colors = ["gray", "brown", "orange", "yellow", "green", "blue", "purple", "pink", "red"]
+    const parse = (text) => {
+      const match = /rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\)/.exec(text)
+      if (!match) return null
+      return [Number(match[1]), Number(match[2]), Number(match[3]), match[4] === undefined ? 1 : Number(match[4])]
+    }
+    const probe = (property, value) => {
+      const element = document.createElement("span")
+      element.style[property] = value
+      document.body.append(element)
+      const computed = getComputedStyle(element)[property]
+      element.remove()
+      return parse(computed)
+    }
+    const luminance = (rgb) => {
+      const channel = (value) => {
+        const srgb = value / 255
+        return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4
+      }
+      return 0.2126 * channel(rgb[0]) + 0.7152 * channel(rgb[1]) + 0.0722 * channel(rgb[2])
+    }
+    const contrast = (first, second) => {
+      const [light, dark] = [luminance(first), luminance(second)].sort((a, b) => b - a)
+      return (light + 0.05) / (dark + 0.05)
+    }
+    const text = probe("color", "var(--x-chrome-text-color)")
+    const surface = probe("backgroundColor", "var(--x-surface-color)")
+    const over = (top) => [0, 1, 2].map((index) => top[index] * top[3] + surface[index] * (1 - top[3]))
+    const perColor = {}
+    for (const name of colors) {
+      const row = probe("backgroundColor", `var(--x-color-row-${name})`)
+      const page = probe("backgroundColor", `var(--x-color-bg-${name})`)
+      perColor[name] = { rowAlpha: row[3], pageAlpha: page[3], ratio: contrast(text, over(row)) }
+    }
+    const element = query ? document.querySelector(query) : null
+    const own = element ? parse(getComputedStyle(element).backgroundColor) : null
+    return {
+      theme: document.documentElement.dataset.xTheme,
+      perColor,
+      element: own ? { alpha: own[3], ratio: contrast(text, over(own)) } : null,
+    }
   }, selector)
 }
 
@@ -1575,8 +1663,10 @@ async function main() {
     await page.locator(`${MENU} .x-row-menu-item[data-action="color"]`).click()
     await page.locator(`${MENU} .x-row-menu-item[data-color="red"]`).click()
     await page.mouse.move(900, 600)
-    const blueBg = await variableColor(page, "--x-color-bg-blue")
-    const redBg = await variableColor(page, "--x-color-bg-red")
+    // Unit 38J: the row colours are about twice as strong as the page tints.
+    const blueBg = await variableColor(page, "--x-color-row-blue")
+    const redBg = await variableColor(page, "--x-color-row-red")
+    const blueOld = await variableColor(page, "--x-color-bg-blue")
     const rowSelector = (room) => `.x-sidebar-item[data-document-id="${room}"]`
     const tagsNow = await waitUntil(async () => {
       const own = await tintOf(page, rowSelector(alpha))
@@ -1603,6 +1693,10 @@ async function main() {
     const tagShadows = {}
     for (const [name, theme] of themeShots) {
       await setTheme(theme)
+      // Unit 38J: a boost of 1 gives the tint of Unit 34B, so this picture is the "before".
+      await page.evaluate(() => document.documentElement.style.setProperty("--x-row-tint-boost", "1"))
+      await sidebarShot(`tags-${name}-before-38j.png`)
+      await page.evaluate(() => document.documentElement.style.removeProperty("--x-row-tint-boost"))
       await sidebarShot(`tags-${name}.png`)
       tagShadows[name] = (await tintOf(page, rowSelector(beta)))?.shadow ?? ""
       await openRowMenu(page, alpha)
@@ -1614,6 +1708,15 @@ async function main() {
       await page.locator(MENU).waitFor({ timeout: 5000 })
       await page.screenshot({ path: path.join(outDir, `menu-group-${name}.png`), clip: { x: 0, y: 0, width: 760, height: 900 } })
       await page.keyboard.press("Escape")
+    }
+    // Unit 38J (Q-A 38.3): the strength of the tint in the real page, in
+    // the themes of the pictures and in the four capped dark themes.
+    const tintThemes = ["default", "solarized-dark", "high-contrast", "nord", "gruvbox-dark", "high-contrast-dark", "master"]
+    const tintLooks = {}
+    for (const theme of tintThemes) {
+      await setTheme(theme)
+      await page.mouse.move(900, 600)
+      tintLooks[theme] = await rowTintLook(page, rowSelector(alpha))
     }
     await setTheme("default")
     await openRowMenu(page, gamma)
@@ -1641,7 +1744,7 @@ async function main() {
     }, 5000)
     const colorKeys = (colorList?.items ?? []).map((item) => item.key)
     add(
-      'Unit 34B: "Color tag" opens a list of "No color" and the nine colours with a check on the current one; a tag tints the row with --x-color-bg-<name>; a group tag tints its header and its rows; the tag of a document wins over the tag of its group; the open row keeps its 8 px bar on a tinted row; both tags show on the second page, survive a reload, and "No color" removes them',
+      'Unit 34B: "Color tag" opens a list of "No color" and the nine colours with a check on the current one; a tag tints the row with --x-color-row-<name> (Unit 38J, twice the page tint); a group tag tints its header and its rows; the tag of a document wins over the tag of its group; the open row keeps its 8 px bar on a tinted row; both tags show on the second page, survive a reload, and "No color" removes them',
       JSON.stringify(colorKeys) === JSON.stringify(["back", "none", "gray", "brown", "orange", "yellow", "green", "blue", "purple", "pink", "red"]) &&
         tagsNow !== null &&
         tagsNow.own.source === "own" &&
@@ -1658,6 +1761,47 @@ async function main() {
         checkedBlue === "true" &&
         cleared !== null,
       `list ${JSON.stringify(colorKeys)}, now ${JSON.stringify(tagsNow)}, expected blue ${blueBg} and red ${redBg}, page B ${JSON.stringify(tagsOnB)}, open tinted row ${JSON.stringify(openTinted)}, bars in themes ${JSON.stringify(tagShadows)}, after a reload ${JSON.stringify(afterTagReload)}, blue checked ${checkedBlue}, cleared ${JSON.stringify(cleared)}`,
+    )
+
+    // 18b. Unit 38J (Q-A 38.3 "About twice as strong"): the tint of a tagged
+    // row and of a tagged group is twice the page tint in the themes that
+    // keep 4.5:1 text, and a lower boost in the four capped dark themes.
+    // The pictures `tags-<light|dark|high-contrast>-before-38j.png` use a
+    // boost of 1, which is the tint of Unit 34B, and `tags-<name>.png` the
+    // new one.
+    const expectedBoost = { default: 2, "solarized-dark": 2, "high-contrast": 2, nord: 1.1, "gruvbox-dark": 1.1, "high-contrast-dark": 1.7, master: 1.7 }
+    const boostFacts = tintThemes.map((theme) => {
+      const look = tintLooks[theme]
+      const blue = look?.perColor?.blue
+      const ratios = Object.values(look?.perColor ?? {}).map((entry) => entry.rowAlpha / entry.pageAlpha)
+      const worstContrast = Math.min(...Object.values(look?.perColor ?? { none: { ratio: 0 } }).map((entry) => entry.ratio))
+      return {
+        theme,
+        rowAlpha: blue?.rowAlpha,
+        pageAlpha: blue?.pageAlpha,
+        boost: Math.min(...ratios),
+        worstContrast,
+        elementAlpha: look?.element?.alpha,
+        elementContrast: look?.element?.ratio,
+      }
+    })
+    const defaultFact = boostFacts.find((fact) => fact.theme === "default")
+    add(
+      "Unit 38J: the row tint of a tagged document and of a tagged group is about twice as strong as the page tint of the same colour (a boost of 2 in the default theme, Solarized dark and High contrast, 1.7 in High contrast dark and Master, 1.1 in Nord and Gruvbox dark), the tagged row shows that stronger colour, and the text of the chrome keeps 4.5:1 on all nine colours in each of the seven themes",
+      boostFacts.every(
+        (fact) =>
+          Math.abs(fact.boost - expectedBoost[fact.theme]) < 0.03 &&
+          fact.worstContrast >= 4.5 &&
+          fact.elementAlpha !== undefined &&
+          Math.abs(fact.elementAlpha - fact.rowAlpha) < 0.005 &&
+          fact.elementContrast >= 4.5,
+      ) &&
+        defaultFact !== undefined &&
+        tagsNow !== null &&
+        tagsNow.own.background === blueBg &&
+        blueBg !== blueOld &&
+        tagsNow.group.background === redBg,
+      `boost, contrast and row alpha per theme ${JSON.stringify(boostFacts)}, blue row now ${tagsNow?.own?.background}, old page tint ${blueOld}`,
     )
 
     // 19. Unit 38B (Q-A 31.5): each group header has a folder icon in the
@@ -1762,7 +1906,7 @@ async function main() {
     await page.locator(`${MENU} .x-row-menu-item[data-action="color"]`).click()
     await page.locator(`${MENU} .x-row-menu-item[data-color="green"]`).click()
     await page.mouse.move(900, 600)
-    const greenBg = await variableColor(page, "--x-color-bg-green")
+    const greenBg = await variableColor(page, "--x-color-row-green")
     const ungroupedTint = await waitUntil(async () => {
       const head = await tintOf(page, ".x-sidebar-section.is-ungrouped > .x-sidebar-section-header")
       const row = await tintOf(page, `.x-sidebar-item[data-document-id="${sortC}"]`)
@@ -2175,6 +2319,105 @@ async function main() {
         versionA.versionColor === versionA.muted,
       JSON.stringify(versionA),
     )
+    // 20h. Unit 38J (Q-A 38.2 "Left, after the word count"): the status line
+    // shows the file path after the word count. In the browser it is the
+    // sync folder path from the group name and the title. A long path gets a
+    // middle ellipsis (the start and the file name stay). A click copies the
+    // path. The path follows a rename and a move.
+    const longGroup = "Quarterly planning notes and meeting minutes for the whole product team across every region of the year"
+    await page.locator(".x-sidebar-new-group").click()
+    await nameField.fill(longGroup)
+    await nameField.press("Enter")
+    await waitUntil(async () => (groupNames(await sidebarFacts(page)).includes(longGroup) ? true : null), 8000)
+    const pathRoom = await newDocument(page, "Path check", "Path body.")
+    const ungroupedPath = await waitUntil(async () => {
+      const facts = await statusPathFacts(page)
+      return facts.shown && facts.title === "Path check.md" ? facts : null
+    }, 8000)
+    await rowMenuAction(page, pathRoom, "move")
+    await page.locator(".x-palette-backdrop:not([hidden])").waitFor({ timeout: 5000 })
+    await page.locator(".x-palette-input").fill("Quarterly planning")
+    await page.keyboard.press("Enter")
+    await waitUntil(async () => (sectionByName(await sidebarFacts(page), longGroup)?.rows.includes(pathRoom) ? true : null), 5000)
+    const inGroup = await waitUntil(async () => {
+      const facts = await statusPathFacts(page)
+      return facts.shown && facts.title === `${longGroup}/Path check.md` ? facts : null
+    }, 8000)
+    await page.screenshot({ path: path.join(outDir, "status-path-long-browser.png") })
+    await page.locator(".x-word-count-bar").screenshot({ path: path.join(outDir, "status-path-bar-light.png") })
+    await page.evaluate(() => {
+      window.__xCopied = null
+      Object.defineProperty(navigator.clipboard, "writeText", {
+        configurable: true,
+        value: async (text) => {
+          window.__xCopied = text
+        },
+      })
+    })
+    await page.locator(".x-status-path").click()
+    const copied = await waitUntil(async () => ((await page.evaluate(() => window.__xCopied)) !== null ? true : null), 3000)
+    const copiedText = await page.evaluate(() => window.__xCopied)
+    const copiedNote = (await waitUntil(async () => ((await statusPathFacts(page)).note !== "" ? (await statusPathFacts(page)).note : null), 3000)) ?? ""
+    await page.mouse.move(900, 600)
+    await page.locator(".x-status-path").click({ button: "right" })
+    const menuAfterRight = await page.locator(MENU).count()
+    await page.keyboard.press("Escape")
+    // A rename follows: the title is the file name.
+    await page.locator(".x-title-input").fill("Path renamed")
+    await page.locator(".x-title-input").press("Enter")
+    const afterRename = await waitUntil(async () => {
+      const facts = await statusPathFacts(page)
+      return facts.shown && facts.title === `${longGroup}/Path renamed.md` ? facts : null
+    }, 8000)
+    // A move to another group follows.
+    await rowMenuAction(page, pathRoom, "move")
+    await page.locator(".x-palette-backdrop:not([hidden])").waitFor({ timeout: 5000 })
+    await page.locator(".x-palette-input").fill("Work")
+    await page.keyboard.press("Enter")
+    const afterMove = await waitUntil(async () => {
+      const facts = await statusPathFacts(page)
+      return facts.shown && facts.title === "Work/Path renamed.md" ? facts : null
+    }, 8000)
+    // A name with a bad character changes by the name rule of the sync folder.
+    await page.locator(".x-title-input").fill("Plan: A/B?")
+    await page.locator(".x-title-input").press("Enter")
+    const afterBadName = await waitUntil(async () => {
+      const facts = await statusPathFacts(page)
+      return facts.shown && facts.title === "Work/Plan- A-B-.md" ? facts : null
+    }, 8000)
+    add(
+      "Unit 38J: the status line shows the file path after the word count and before the save indicator and the connection control. In the browser it is the group name and the title with .md (no group: the file name only). A long path keeps its start and its file name, with an ellipsis in the middle, and the line does not grow sideways. A click copies the full path and shows Path copied. A rename, a move, and a bad character in the title change the path",
+      ungroupedPath !== null &&
+        ungroupedPath.head === "" &&
+        ungroupedPath.tail === "Path check.md" &&
+        ungroupedPath.separator === "\u00B7" &&
+        ungroupedPath.afterCount === true &&
+        inGroup !== null &&
+        inGroup.head === longGroup &&
+        inGroup.tail === "/Path check.md" &&
+        inGroup.text === `${longGroup}/Path check.md` &&
+        inGroup.label === `File path: ${longGroup}/Path check.md. Press to copy.` &&
+        inGroup.headOverflow === "ellipsis" &&
+        inGroup.headClipped === true &&
+        inGroup.tailWhole === true &&
+        inGroup.tailInside === true &&
+        inGroup.afterCount === true &&
+        inGroup.beforeSave === true &&
+        inGroup.beforeToggle === true &&
+        inGroup.barOverflow === false &&
+        copied !== null &&
+        copiedText === `${longGroup}/Path check.md` &&
+        copiedNote === "Path copied" &&
+        menuAfterRight === 0 &&
+        afterRename !== null &&
+        afterMove !== null &&
+        afterBadName !== null,
+      `no group ${JSON.stringify(ungroupedPath)}, in the long group ${JSON.stringify(inGroup)}, copied ${JSON.stringify(copiedText)} note ${JSON.stringify(copiedNote)}, menu after a right click ${menuAfterRight}, renamed ${JSON.stringify(afterRename?.title)}, moved ${JSON.stringify(afterMove?.title)}, bad name ${JSON.stringify(afterBadName?.title)}`,
+    )
+    await setTheme("solarized-dark")
+    await page.locator(".x-word-count-bar").screenshot({ path: path.join(outDir, "status-path-bar-dark.png") })
+    await setTheme("default")
+
     // 20g. Unit 38H: the guide that the app makes by itself, on fresh hubs.
     await runGuideRows({ add, browser: chromiumBrowser, appOrigin, startHub, work, outDir, extraHubs })
 
@@ -2459,7 +2702,8 @@ async function runGuideRows({ add, browser, appOrigin, startHub, work, outDir, e
   await g1.locator("#editor-root .milkdown-code-block").last().scrollIntoViewIfNeeded()
   const guideLive = await waitUntil(async () => {
     const facts = await guideLiveFacts(g1)
-    return facts.katex >= 2 && facts.columns === 2 && facts.toggles === 2 ? facts : null
+    // Unit 38J: the guide holds three toggles (plain, colored, and a heading title).
+    return facts.katex >= 2 && facts.columns === 2 && facts.toggles === 3 ? facts : null
   }, 10000)
   const guideLiveNow = guideLive ?? (await guideLiveFacts(g1))
   // WHY the scroll back: the screenshots show the top of the guide.

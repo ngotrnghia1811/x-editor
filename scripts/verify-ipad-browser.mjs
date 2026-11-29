@@ -302,6 +302,44 @@ async function main() {
       `room ${room}, text on the hub ${JSON.stringify(hubText.slice(0, 160))}, WebSockets of the page: ${socketUrls.length}, all on wss://localhost:${webPort}=${socketUrls.every((url) => url.startsWith(`wss://localhost:${webPort}/`))}, the room socket opened=${socketUrls.includes(roomSocket)}`,
     )
 
+    // Unit 38J: the status line shows the sync-folder-relative path of the open
+    // document on the iPad and the browser. There is no sync folder here, so
+    // the path is the title plus ".md" (no group folder: the document is in
+    // Ungrouped). The button keeps the path in its title and its aria-label.
+    {
+      // The title of a new document stays "Untitled" until the user renames it,
+      // so the expected path comes from the title that the sidebar row shows.
+      const rowTitle = (await page.locator(".x-sidebar-item.is-current .x-sidebar-item-title").first().textContent())?.trim() ?? ""
+      const expected = `${rowTitle}.md`
+      await page
+        .waitForFunction((value) => document.querySelector(".x-status-path")?.getAttribute("title") === value, expected, { timeout: 10000 })
+        .catch(() => undefined)
+      const facts = await page.evaluate(() => {
+        const bar = document.querySelector(".x-word-count-bar")
+        const button = bar?.querySelector(".x-status-path") ?? null
+        const count = bar?.querySelector(".x-word-count-text")?.getBoundingClientRect() ?? null
+        const rect = button?.getBoundingClientRect() ?? null
+        const barRect = bar?.getBoundingClientRect() ?? null
+        return {
+          shown: button !== null,
+          title: button?.getAttribute("title") ?? null,
+          label: button?.getAttribute("aria-label") ?? null,
+          text: button?.textContent ?? null,
+          separators: bar?.querySelectorAll(".x-status-path-sep").length ?? 0,
+          afterCount: count !== null && rect !== null ? rect.left >= count.right - 1 : false,
+          inBar: rect !== null && barRect !== null ? rect.right <= barRect.right + 1 : false,
+          barHeight: barRect ? Math.round(barRect.height) : 0,
+        }
+      })
+      const shotAt = process.argv.indexOf("--out")
+      if (shotAt >= 0 && process.argv[shotAt + 1]) await page.locator(".x-word-count-bar").screenshot({ path: path.join(path.resolve(process.argv[shotAt + 1]), "status-path-ipad.png") })
+      add(
+        "The iPad status line shows the sync-folder-relative path after the word count: the title plus .md, with the full path in the title and the aria-label of the button",
+        rowTitle !== "" && facts.shown && facts.title === expected && facts.label === `File path: ${expected}. Press to copy.` && facts.text === expected && facts.separators === 1 && facts.afterCount && facts.inBar,
+        `facts=${JSON.stringify(facts)}, expected=${JSON.stringify(expected)}`,
+      )
+    }
+
     // Unit 34E: the visual issue tool on the TLS listener. The page posts from
     // its own origin, which is one of the origins of the web app, so the origin
     // policy lets the write in. The picture is the blank PNG of 1 x 1 pixel.
