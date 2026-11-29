@@ -19,12 +19,12 @@ Version 1.2.2. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
   - Headings, lists, task lists, quotes, code blocks, tables, links, and web images.
   - A divider (`---`, `Mod+Alt+R`) with room above and below it.
   - 15 themes for each document, with a picker that shows a live preview. **Master** is a dark theme with a green accent.
-  - Find and replace, a word count, a document outline, and line numbers next to the text, with a Normal or a Minimal left margin.
+  - Find and replace, a word count with the path of the open file, a document outline, and line numbers next to the text, with a Normal or a Minimal left margin.
   - Four view modes: Editor, Source (an editable Markdown source), Side by side, and Web. Type Markdown in the source, and the editor follows after a short pause.
   - Split view: 1 to 4 panes (Single, 1x2, 2x1, 2x2). Each pane holds its own document and its own view mode. Drag the lines between the panes to change the sizes. See "Split view" below.
   - Web view: the document as a clean web page, for a blog post. **Export HTML** saves it as a page file with its pictures. The Markdown file stays the source.
   - Folds: fold a heading with its section, or a list item with its sub-items. The folds belong to each machine and stay after a restart.
-  - A toggle block: a title line and a body that opens and closes. The Markdown is `<details>` with `<summary>`.
+  - A toggle block: a title line and a body that opens and closes. The Markdown is `<details>` with `<summary>`. The title can be a heading: `<summary><h2>Results</h2></summary>`.
   - Columns, like Notion: 2 to 4 blocks side by side. Drag a block by its handle to the side of another block, or type `/` and pick **2 columns**. Drag the gap to change the widths. A thin line in the gap separates the columns. The Markdown keeps hidden comment markers, so other apps show the blocks one after the other.
   - Indent guides in nested lists, in toggle blocks, in code blocks, and in the Markdown source, in three modes: under the parent markers, a grid inside the indents, or page rulers.
   - Page setup for each machine: page width, side margins, font size, line spacing, paragraph spacing, letter spacing, and the gap after a list marker, and a Color theme, a Text font, and a Code font for every document.
@@ -359,6 +359,7 @@ machine and the iPad.
 - **Color tag** opens a list of **No color** and the 9 colors of the text: gray, brown, orange, yellow, green, blue, purple, pink, and red. The color now in use has a check mark.
   - A document with a tag has the background of that color.
   - A group with a tag colors its header and all its rows.
+  - The tint of a tagged row or header is about twice as strong as the tint of the same color in the text (unit 38J). Four themes use a lower factor, so that the text keeps a contrast of 4.5 to 1: Nord and Gruvbox dark 1.1, High contrast dark and Master 1.7.
   - A tag on a document wins over the tag of its group.
   - The tags of documents and custom groups sync to every machine and the iPad. An older build of the app ignores the tags.
   - A **Files** row has no tag.
@@ -485,6 +486,7 @@ the document, in the export, and on the other machines.
 - The text after the cursor moves with Enter. It becomes a new first line of the body, in front of the old body. If the first body line is empty, the text goes into that line. No text is lost. At the start of the title, the whole title moves down, and the title is empty.
 - Shift+Enter in the title does nothing. It adds no space and no line, and the console shows no error. In every other block, Shift+Enter keeps its hard break.
 - Enter in a heading, in a list item, and in every other block keeps its own action. Backspace at the start of an empty title takes the toggle away and keeps the body as normal blocks.
+- The title of a toggle block can be a heading of level 1 to 6 (unit 38J). To make one, type `/` and pick **Toggle heading 1**, **Toggle heading 2**, or **Toggle heading 3**. With the cursor in a title, use the **¶** text style button of the toolbar, or `Mod+Alt+1` to `Mod+Alt+6` (`Mod+Alt+0` gives a plain title again). The title shows at the size of that heading, the **Outline** lists it, and the Web view and Export HTML show it as `<summary><h2>`.
 - Enter on an empty last line of a toggle body moves the line out, after the toggle, the same as Enter on an empty last item of a list.
 - Drag a block with the block handle onto the title of a closed toggle. The title gets a frame, and the block goes to the end of the body. The toggle stays closed. In an open toggle, drop the block at a place in the body.
 
@@ -512,6 +514,8 @@ the toggle blocks and the lists, like Notion.
 
   </details>
   ```
+
+  A title with a heading level 2 is saved as `<summary><h2>Title</h2></summary>`. A `<summary>` with other HTML loads as a plain title, as before.
 
 ## Columns
 
@@ -1021,6 +1025,7 @@ The desktop app checks the spelling of the document as you type.
 | Focus mode | Mod+Shift+Enter |
 | Fold or unfold the block at the cursor | Mod+Alt+Enter |
 | Enter in a toggle title: go into the toggle | Enter |
+| Heading level of a toggle title (0 is a plain title) | Mod+Alt+0 to Mod+Alt+6 |
 | Undo, redo | Mod+Z, Mod+Y |
 | Bold, italic, inline code | Mod+B, Mod+I, Mod+E |
 | Strikethrough, highlight | Mod+Alt+X, Mod+Alt+H |
@@ -1131,6 +1136,9 @@ heading, `- ` for a list, `> ` for a quote, or `**text**` for bold.
 - The iPad web app has no sync folder. Its documents reach the folder of each desktop machine through the hub.
 - The search of Settings finds the text that a row shows in this build. It does not find a setting by another name, and it does not search the text of a section that the app does not show, for example Spelling in a browser.
 - In a very long document, a change of the mode puts the cursor at the same share of the text and not on the same word. The limit is about 150,000 characters of Markdown when you change from **Source**, and about 400,000 characters when you change from **Editor**. A test document of 10,000 lines (183,892 characters) landed on the same word, but a document with other markup can land a few lines away.
+- The path on the status line (unit 38J) is the full path of the file on the desktop app. The iPad web app and a browser tab show the path that the sync folder gives the document: the folder of its group and the title, for example `BLOGPOST/BlogPost-OComp.md`. They do not know the number that the desktop app adds after a name clash, for example `Same 2.md`.
+- The path on the status line of a document that is also linked to an **Opened** file shows the path in the sync folder. A row of the **Opened** section shows the real path of its file.
+- A fold title that has a heading level is saved as `<summary><h2>...</h2></summary>`. A `<summary>` with a tag attribute or with another tag inside the heading loads as a plain title. How GitHub and other Markdown apps draw a heading inside `<summary>` is not tested.
 
 ## More documentation
 

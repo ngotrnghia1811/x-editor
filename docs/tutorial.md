@@ -27,7 +27,9 @@ The app opens with one empty document.
 3. Type your text.
 
 The document list on the left shows the new title. The status row shows the
-word count, and `Saved on this machine` after you stop typing.
+word count, the path of the file, and `Saved on this machine` after you stop typing.
+Point at the path to see the full text. Click it to copy it. In the desktop
+app, right-click it to see **Show in Finder**.
 
 To make another document, click **New document** at the top of the list.
 
@@ -573,7 +575,7 @@ To tag a document or a group with a color:
 
 1. Open the row menu of a document, or the group menu of a custom group.
 2. Click **Color tag**. A list shows **No color** and 9 colors, each with a swatch.
-3. Click a color. The row gets the background of that color. A group tints its header and all its rows.
+3. Click a color. The row gets the background of that color, about twice as strong as the color of the text. A group tints its header and all its rows.
 4. To remove the tag, open **Color tag** again and click **No color**.
 
 - The open color has a check mark in the list.
@@ -672,6 +674,7 @@ the document, in the export, and on your other machines.
 8. Press Enter on an empty last line of the body. The line moves out, after the toggle.
 9. Click the arrow left of the title. The body closes. Click it again to open it.
 10. Close the toggle, put the cursor in the title, and press Enter. The toggle opens, and the cursor goes to the start of the first body line. Enter adds no new line. If the cursor is inside the title, the text after the cursor moves to a new first line of the body.
+11. To give a toggle a heading, put the cursor in its title and press `Mod+Alt+2`. The title gets the size of a level 2 heading. Press `Mod+Alt+0` to make it plain again. You can also type `/` and pick **Toggle heading 2**, or use the **¶** text style button in the toolbar.
 
 ![A folded heading with its marker, a closed toggle block, and the guides of a nested list](images/folds.png)
 
@@ -685,6 +688,7 @@ the document, in the export, and on your other machines.
 - Backspace at the start of an empty toggle title takes the toggle away. The body stays as normal blocks.
 - `Mod+Enter` in a task item ticks or unticks its checkbox. In a table and in a code block, it keeps its own action.
 - **Export Markdown** writes a toggle block as `<details>`, with the title in `<summary>`. An import of that Markdown gives a toggle block again.
+- A title with a heading level 2 is saved as `<summary><h2>Title</h2></summary>`. The **Outline**, the Web view, and Export HTML show it as a heading.
 
 ### Move blocks between levels
 
