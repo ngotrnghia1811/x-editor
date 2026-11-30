@@ -5,7 +5,8 @@ import { PENDING_PICTURE_URL, PictureContext, type PictureBridge } from "../src/
 // documents show. Fake timers, a fake desktop bridge, and a fake hub list.
 
 // Unit 35D: the app answers a set-references call with the keys that have a
-// file on this Mac. `present` null means every key has a file. `answer` can
+// file on this Mac. `present` null means every key has a file, except an ink
+// copy (unit 38K: a picture has no ink copy until a test says so). `answer` can
 // replace the whole answer, for example with a rejection or with `true`.
 interface FakeBridge extends PictureBridge {
   sent: string[][]
@@ -28,7 +29,9 @@ function fakeBridge(): FakeBridge {
     setPictureReferences: (keys) => {
       bridge.sent.push([...keys])
       if (bridge.answer !== null) return bridge.answer(keys)
-      return Promise.resolve(bridge.present === null ? [...keys] : keys.filter((key) => bridge.present?.has(key) === true))
+      return Promise.resolve(
+        bridge.present === null ? keys.filter((key) => !key.endsWith(" (ink).png")) : keys.filter((key) => bridge.present?.has(key) === true),
+      )
     },
     documentFolder: (id) => {
       bridge.questions.push(id)
@@ -115,7 +118,8 @@ describe("PictureContext on the desktop app", () => {
     await settle(60)
     expect(bridge.sent).toEqual([])
     await settle(100)
-    expect(bridge.sent).toEqual([["blog-figures/a.png", "blog-figures/b.png"]])
+    // Unit 38K: each png key brings its ink copy key.
+    expect(bridge.sent).toEqual([["blog-figures/a (ink).png", "blog-figures/a.png", "blog-figures/b (ink).png", "blog-figures/b.png"]])
     releaseA()
     releaseB()
     releaseSame()
@@ -130,10 +134,10 @@ describe("PictureContext on the desktop app", () => {
     first()
     first()
     await settle()
-    expect(bridge.sent).toEqual([["blog-figures/a.png"]])
+    expect(bridge.sent).toEqual([["blog-figures/a (ink).png", "blog-figures/a.png"]])
     second()
     await settle()
-    expect(bridge.sent).toEqual([["blog-figures/a.png"], []])
+    expect(bridge.sent).toEqual([["blog-figures/a (ink).png", "blog-figures/a.png"], []])
   })
 
   it("sends nothing for a path that is not a picture path and for an image of unit 35A", async () => {
@@ -191,7 +195,7 @@ describe("PictureContext on the desktop app", () => {
     expect(views).toHaveBeenCalled()
     expect(context.display("fig.png", "doc-top")).toBe("x-editor-image://picture/Work/fig.png")
     // The paths go to the app again with the new folder, both candidates.
-    expect(bridge.sent[bridge.sent.length - 1]).toEqual(["Work/fig.png", "fig.png"])
+    expect(bridge.sent[bridge.sent.length - 1]).toEqual(["Work/fig (ink).png", "Work/fig.png", "fig (ink).png", "fig.png"])
   })
 
   // Unit 35D (Q-A 22.2): the root fallback.
@@ -204,14 +208,14 @@ describe("PictureContext on the desktop app", () => {
     it("sends both paths of a picture in a group folder, the one next to the document first", async () => {
       context.track("doc-work", TOP)
       await settle()
-      expect(bridge.sent).toEqual([[NEAR, TOP]])
+      expect(bridge.sent).toEqual([["Work/blog-figures/f (ink).png", NEAR, "blog-figures/f (ink).png", TOP]])
     })
 
     it("sends one path for a document at the top and for a path that goes up from the group", async () => {
       context.track("doc-top", TOP)
       context.track("doc-work", "../blog-figures/g.png")
       await settle()
-      expect(bridge.sent).toEqual([["blog-figures/f.png", "blog-figures/g.png"]])
+      expect(bridge.sent).toEqual([["blog-figures/f (ink).png", "blog-figures/f.png", "blog-figures/g (ink).png", "blog-figures/g.png"]])
     })
 
     it("shows a blank picture until the app tells which file exists", async () => {
@@ -329,7 +333,7 @@ describe("PictureContext on the desktop app", () => {
       bridge.folders.set("doc-top", "")
       await settle(5_100)
       expect(context.display(TOP, "doc-top")).toBe(TOP_URL)
-      expect(bridge.sent[bridge.sent.length - 1]).toEqual([TOP])
+      expect(bridge.sent[bridge.sent.length - 1]).toEqual(["blog-figures/f (ink).png", TOP])
     })
 
     it("never lets a path that goes above the sync folder fall back", async () => {
@@ -338,6 +342,135 @@ describe("PictureContext on the desktop app", () => {
       await settle()
       expect(bridge.sent).toEqual([])
       expect(context.display("../../f.png", "doc-work")).toBe("x-editor-image://picture/refused")
+    })
+  })
+
+  // Unit 38K (Q-A 19.5, 19.6, 41.4): the ink copy of x-pdf shows in place of
+  // the original. The text of the document never changes.
+  describe("ink copy", () => {
+    const ORIGINAL = "blog-figures/fig.png"
+    const INK = "blog-figures/fig (ink).png"
+    const ORIGINAL_URL = "x-editor-image://picture/blog-figures/fig.png"
+    const INK_URL = "x-editor-image://picture/blog-figures/fig%20(ink).png"
+
+    it("asks the app for the copy of each png and for no copy of another type", async () => {
+      context.track("doc-top", ORIGINAL)
+      context.track("doc-top", "blog-figures/photo.jpg")
+      context.track("doc-top", INK)
+      await settle()
+      expect(bridge.sent).toEqual([[INK, ORIGINAL, "blog-figures/photo.jpg"]])
+    })
+
+    it("shows the original while no copy exists", async () => {
+      bridge.present = new Set([ORIGINAL])
+      context.track("doc-top", ORIGINAL)
+      await settle()
+      expect(context.display(ORIGINAL, "doc-top")).toBe(ORIGINAL_URL)
+      expect(context.keyFor(ORIGINAL, "doc-top")).toBe(ORIGINAL)
+    })
+
+    it("shows the copy when it exists, with the path of the document as it was", async () => {
+      bridge.present = new Set([ORIGINAL, INK])
+      context.track("doc-top", ORIGINAL)
+      await settle()
+      expect(context.display(ORIGINAL, "doc-top")).toBe(INK_URL)
+      expect(context.keyFor(ORIGINAL, "doc-top")).toBe(INK)
+    })
+
+    it("shows the copy even when the original is gone", async () => {
+      bridge.present = new Set([INK])
+      context.track("doc-top", ORIGINAL)
+      await settle()
+      expect(context.display(ORIGINAL, "doc-top")).toBe(INK_URL)
+    })
+
+    it("shows the original while the app has not told about the copy yet", async () => {
+      let finish: (value: unknown) => void = () => undefined
+      bridge.answer = () => new Promise((resolve) => { finish = resolve })
+      context.track("doc-top", ORIGINAL)
+      await settle()
+      expect(context.display(ORIGINAL, "doc-top")).toBe(ORIGINAL_URL)
+      const views = vi.fn()
+      context.subscribe(views)
+      finish([ORIGINAL, INK])
+      await settle()
+      expect(views).toHaveBeenCalled()
+      expect(context.display(ORIGINAL, "doc-top")).toBe(INK_URL)
+    })
+
+    it("switches to the copy when it appears, and back to the original when it goes", async () => {
+      bridge.present = new Set([ORIGINAL])
+      context.track("doc-top", ORIGINAL)
+      await settle()
+      const views = vi.fn()
+      context.subscribe(views)
+      bridge.emit({ key: INK, version: "30-1732450000123" })
+      expect(views).toHaveBeenCalledTimes(1)
+      // No original version yet: the part before the "_" is empty.
+      expect(context.display(ORIGINAL, "doc-top")).toBe(`${INK_URL}?v=_30-1732450000123`)
+      bridge.emit({ key: INK, version: "" })
+      expect(context.display(ORIGINAL, "doc-top")).toBe(ORIGINAL_URL)
+    })
+
+    it("gives a new address when the copy changes and when the original changes (Q-A 41.4)", async () => {
+      bridge.present = new Set([ORIGINAL, INK])
+      context.track("doc-top", ORIGINAL)
+      await settle()
+      bridge.emit({ key: ORIGINAL, version: "10-1000" })
+      bridge.emit({ key: INK, version: "20-2000" })
+      const first = context.display(ORIGINAL, "doc-top")
+      expect(first).toBe(`${INK_URL}?v=10-1000_20-2000`)
+      bridge.emit({ key: INK, version: "21-3000" })
+      const afterCopy = context.display(ORIGINAL, "doc-top")
+      expect(afterCopy).toBe(`${INK_URL}?v=10-1000_21-3000`)
+      bridge.emit({ key: ORIGINAL, version: "11-4000" })
+      const afterOriginal = context.display(ORIGINAL, "doc-top")
+      expect(afterOriginal).toBe(`${INK_URL}?v=11-4000_21-3000`)
+      expect(new Set([first, afterCopy, afterOriginal]).size).toBe(3)
+    })
+
+    it("shows a path that names the copy as itself, with no second copy", async () => {
+      bridge.present = new Set([INK])
+      context.track("doc-top", INK)
+      await settle()
+      expect(bridge.sent).toEqual([[INK]])
+      expect(context.display(INK, "doc-top")).toBe(INK_URL)
+      expect(context.keyFor(INK, "doc-top")).toBe(INK)
+      bridge.emit({ key: INK, version: "5-6" })
+      expect(context.display(INK, "doc-top")).toBe(`${INK_URL}?v=5-6`)
+    })
+
+    it("shows the copy next to the document in a group", async () => {
+      bridge.present = new Set(["Work/blog-figures/fig.png", "Work/blog-figures/fig (ink).png", "blog-figures/fig.png"])
+      context.track("doc-work", ORIGINAL)
+      await settle()
+      expect(context.display(ORIGINAL, "doc-work")).toBe("x-editor-image://picture/Work/blog-figures/fig%20(ink).png")
+    })
+
+    it("shows the copy of the top picture for a document in a group (root fallback)", async () => {
+      bridge.present = new Set([ORIGINAL, INK])
+      context.track("doc-work", ORIGINAL)
+      await settle()
+      expect(context.display(ORIGINAL, "doc-work")).toBe(INK_URL)
+    })
+
+    it("does not let the copy of the top picture win over a picture next to the document", async () => {
+      bridge.present = new Set(["Work/blog-figures/fig.png", ORIGINAL, INK])
+      context.track("doc-work", ORIGINAL)
+      await settle()
+      expect(context.display(ORIGINAL, "doc-work")).toBe("x-editor-image://picture/Work/blog-figures/fig.png")
+    })
+
+    it("forgets the copy of a picture that no view shows", async () => {
+      bridge.present = new Set([ORIGINAL, INK])
+      const release = context.track("doc-top", ORIGINAL)
+      await settle()
+      bridge.emit({ key: INK, version: "1-1" })
+      expect(context.display(ORIGINAL, "doc-top")).toContain("?v=")
+      release()
+      await settle()
+      context.track("doc-top", ORIGINAL)
+      expect(context.display(ORIGINAL, "doc-top")).toBe(ORIGINAL_URL)
     })
   })
 })
@@ -516,5 +649,95 @@ describe("PictureContext in the web app and on the iPad", () => {
     await vi.advanceTimersByTimeAsync(6_000)
     expect(failing.display("a/fig.png", "doc-top")).toBe("https://hub.local:17018/pictures/a/fig.png")
     failing.dispose()
+  })
+
+  // Unit 38K (Q-A 41.4): the ink copy shows in place of the original. The hub
+  // list tells which files exist, and the poll of 5 s finds a new copy.
+  describe("ink copy", () => {
+    const hub = "https://hub.local:17018/pictures/"
+    const ORIGINAL = "blog-figures/fig.png"
+    const INK = "blog-figures/fig (ink).png"
+    const entry = (path: string, letter: string) => ({ path, sha256: letter.repeat(64), bytes: 10 })
+    const short = (letter: string) => letter.repeat(12)
+
+    it("shows the copy from the hub, with a version of both files", async () => {
+      list = { pictures: [entry(ORIGINAL, "a"), entry(INK, "b")] }
+      context.track("doc-top", ORIGINAL)
+      await vi.advanceTimersByTimeAsync(150)
+      expect(context.display(ORIGINAL, "doc-top")).toBe(`${hub}blog-figures/fig%20(ink).png?v=${short("a")}_${short("b")}`)
+      expect(context.keyFor(ORIGINAL, "doc-top")).toBe(INK)
+    })
+
+    it("shows the original when the hub has no copy", async () => {
+      list = { pictures: [entry(ORIGINAL, "a")] }
+      context.track("doc-top", ORIGINAL)
+      await vi.advanceTimersByTimeAsync(150)
+      expect(context.display(ORIGINAL, "doc-top")).toBe(`${hub}blog-figures/fig.png?v=${short("a")}`)
+    })
+
+    it("finds a new copy within one poll, then a changed copy, then no copy", async () => {
+      list = { pictures: [entry(ORIGINAL, "a")] }
+      context.track("doc-top", ORIGINAL)
+      await vi.advanceTimersByTimeAsync(150)
+      const views = vi.fn()
+      context.subscribe(views)
+      list = { pictures: [entry(ORIGINAL, "a"), entry(INK, "b")] }
+      await vi.advanceTimersByTimeAsync(5_100)
+      expect(views).toHaveBeenCalledTimes(1)
+      const first = context.display(ORIGINAL, "doc-top")
+      expect(first).toBe(`${hub}blog-figures/fig%20(ink).png?v=${short("a")}_${short("b")}`)
+      // The copy changes: a new address.
+      list = { pictures: [entry(ORIGINAL, "a"), entry(INK, "c")] }
+      await vi.advanceTimersByTimeAsync(5_100)
+      const second = context.display(ORIGINAL, "doc-top")
+      expect(second).toBe(`${hub}blog-figures/fig%20(ink).png?v=${short("a")}_${short("c")}`)
+      // The original changes: a new address too.
+      list = { pictures: [entry(ORIGINAL, "d"), entry(INK, "c")] }
+      await vi.advanceTimersByTimeAsync(5_100)
+      const third = context.display(ORIGINAL, "doc-top")
+      expect(third).toBe(`${hub}blog-figures/fig%20(ink).png?v=${short("d")}_${short("c")}`)
+      expect(new Set([first, second, third]).size).toBe(3)
+      // The copy goes: the original shows again.
+      list = { pictures: [entry(ORIGINAL, "d")] }
+      await vi.advanceTimersByTimeAsync(5_100)
+      expect(context.display(ORIGINAL, "doc-top")).toBe(`${hub}blog-figures/fig.png?v=${short("d")}`)
+    })
+
+    it("shows the copy of a picture that has no original on the hub", async () => {
+      list = { pictures: [entry(INK, "b")] }
+      context.track("doc-top", ORIGINAL)
+      await vi.advanceTimersByTimeAsync(150)
+      expect(context.display(ORIGINAL, "doc-top")).toBe(`${hub}blog-figures/fig%20(ink).png?v=_${short("b")}`)
+    })
+
+    it("shows a path that names the copy as itself", async () => {
+      list = { pictures: [entry(INK, "b")] }
+      context.track("doc-top", INK)
+      await vi.advanceTimersByTimeAsync(150)
+      expect(context.display(INK, "doc-top")).toBe(`${hub}blog-figures/fig%20(ink).png?v=${short("b")}`)
+    })
+
+    it("shows the copy next to a document in a group, and the copy of the top picture as a fallback", async () => {
+      list = { pictures: [entry("Work/blog-figures/fig.png", "a"), entry("Work/blog-figures/fig (ink).png", "b")] }
+      context.track("doc-work", ORIGINAL)
+      await vi.advanceTimersByTimeAsync(150)
+      expect(context.display(ORIGINAL, "doc-work")).toBe(`${hub}Work/blog-figures/fig%20(ink).png?v=${short("a")}_${short("b")}`)
+      list = { pictures: [entry(ORIGINAL, "a"), entry(INK, "b")] }
+      await vi.advanceTimersByTimeAsync(5_100)
+      expect(context.display(ORIGINAL, "doc-work")).toBe(`${hub}blog-figures/fig%20(ink).png?v=${short("a")}_${short("b")}`)
+    })
+
+    it("shows the original when the hub list fails", async () => {
+      const failing = new PictureContext({
+        bridge: () => undefined,
+        hubOrigin: () => origin,
+        folderOfDocument: () => "",
+        fetchList: () => Promise.reject(new Error("offline")),
+      })
+      failing.track("doc-top", ORIGINAL)
+      await vi.advanceTimersByTimeAsync(6_000)
+      expect(failing.display(ORIGINAL, "doc-top")).toBe(`${hub}blog-figures/fig.png`)
+      failing.dispose()
+    })
   })
 })

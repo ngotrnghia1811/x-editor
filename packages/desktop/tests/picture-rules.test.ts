@@ -76,10 +76,28 @@ describe("readPictureReferences", () => {
   })
 
   // Unit 35D: a document in a group asks for two keys for one picture.
-  it("allows 200 pictures with two keys each, and no more", () => {
-    expect(MAX_PICTURE_REFERENCES).toBe(400)
-    const keys = Array.from({ length: 200 }, (_, index) => [`Work/a/${index}.png`, `a/${index}.png`]).flat()
-    expect(readPictureReferences(keys)).toHaveLength(400)
+  // Unit 38K: each png key brings its ink copy key, so a png picture in a
+  // group asks for four keys, and the cap doubled from 400 to 800.
+  it("allows 200 png pictures with four keys each, and no more", () => {
+    expect(MAX_PICTURE_REFERENCES).toBe(800)
+    const keys = Array.from({ length: 200 }, (_, index) => [
+      `Work/a/${index}.png`,
+      `Work/a/${index} (ink).png`,
+      `a/${index}.png`,
+      `a/${index} (ink).png`,
+    ]).flat()
+    expect(readPictureReferences(keys)).toHaveLength(800)
     expect(readPictureReferences([...keys, "a/more.png"])).toBe(null)
+  })
+
+  it("accepts the ink copy key of a picture", () => {
+    expect(readPictureReferences(["blog-figures/fig.png", "blog-figures/fig (ink).png"])).toEqual([
+      "blog-figures/fig.png",
+      "blog-figures/fig (ink).png",
+    ])
+  })
+
+  it("refuses a hidden temp file of x-pdf as a key", () => {
+    expect(readPictureReferences(["blog-figures/.x-pdf-abcdef123456.tmp"])).toBe(null)
   })
 })

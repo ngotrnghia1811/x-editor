@@ -1,11 +1,14 @@
 import { describe, expect, it, vi } from "vitest"
 import {
   groupFolderNameOf,
+  inkKeyOf,
   isPictureKey,
   pickPictureKey,
+  pickShownKey,
   pictureKeyToUrlPath,
   resolvePictureCandidates,
   resolvePictureSrc,
+  withInkKeys,
 } from "../src/images/picture-path"
 
 // Unit 35C (Q-A 19.5): the pure rules for a picture path in a document.
@@ -37,9 +40,75 @@ const KEY_VECTORS: Array<[string, boolean]> = [
   [`${"a/".repeat(8)}fig.png`, false],
 ]
 
+// Unit 38K (Q-A 19.5, 19.6, 41.4): the ink copy of a key. The same list sits
+// in packages/hub/tests/pictures.test.ts and
+// packages/desktop/tests/markdown-pictures.test.ts. A change of one rule must
+// change all three lists.
+const INK_VECTORS: Array<[string, string | null]> = [
+  ["fig.png", "fig (ink).png"],
+  ["blog-figures/fig.png", "blog-figures/fig (ink).png"],
+  ["BLOGPOST/blog-figures/OComp-1.png", "BLOGPOST/blog-figures/OComp-1 (ink).png"],
+  ["blog-figures/my fig (v2).png", "blog-figures/my fig (v2) (ink).png"],
+  ["blog-figures/fig(ink).png", "blog-figures/fig(ink) (ink).png"],
+  ["Café/é.png", "Café/é (ink).png"],
+  ["blog-figures/src/Fig.PNG", "blog-figures/src/Fig (ink).png"],
+  [`${"a".repeat(190)}.png`, `${"a".repeat(190)} (ink).png`],
+  [`${"a".repeat(191)}.png`, null],
+  // A copy shows as itself: no second copy.
+  ["blog-figures/fig (ink).png", null],
+  ["blog-figures/fig (ink).PNG", null],
+  ["blog-figures/fig (ink) (ink).png", null],
+  // Only a png has a copy.
+  ["blog-figures/fig.jpg", null],
+  ["blog-figures/fig.jpeg", null],
+  ["blog-figures/fig.webp", null],
+  ["blog-figures/fig.gif", null],
+  ["blog-figures/fig.svg", null],
+  ["blog-figures/fig.png.jpg", null],
+  ["blog-figures/fig.pngx", null],
+  ["blog-figures/fig", null],
+  // A key that is no safe key, and the hidden temp file of x-pdf.
+  ["", null],
+  ["../fig.png", null],
+  ["/abs/fig.png", null],
+  ["a\\fig.png", null],
+  [".hidden/fig.png", null],
+  ["a/.fig.png", null],
+  ["blog-figures/.x-pdf-abcdef123456.tmp", null],
+  [".x-pdf-abcdef123456.tmp", null],
+]
+
 describe("isPictureKey", () => {
   it.each(KEY_VECTORS)("isPictureKey(%j) is %s", (key, expected) => {
     expect(isPictureKey(key)).toBe(expected)
+  })
+})
+
+describe("inkKeyOf", () => {
+  it.each(INK_VECTORS)("inkKeyOf(%j) is %j", (key, expected) => {
+    expect(inkKeyOf(key)).toBe(expected)
+  })
+
+  it("gives a copy that is a safe key, in the folder of the original", () => {
+    for (const [key, ink] of INK_VECTORS) {
+      if (ink === null) continue
+      expect(isPictureKey(ink)).toBe(true)
+      expect(ink.slice(0, ink.lastIndexOf("/") + 1)).toBe(key.slice(0, key.lastIndexOf("/") + 1))
+    }
+  })
+})
+
+describe("withInkKeys", () => {
+  it("puts the copy after each png key and keeps the order", () => {
+    expect(withInkKeys(["Work/f.png", "f.png"])).toEqual(["Work/f.png", "Work/f (ink).png", "f.png", "f (ink).png"])
+  })
+
+  it("adds no copy for a jpg, a copy or a key with a hidden part", () => {
+    expect(withInkKeys(["a/f.jpg", "a/g (ink).png", "a/.h.png"])).toEqual(["a/f.jpg", "a/g (ink).png", "a/.h.png"])
+  })
+
+  it("names a key once", () => {
+    expect(withInkKeys(["a/f.png", "a/f (ink).png", "a/f.png"])).toEqual(["a/f.png", "a/f (ink).png"])
   })
 })
 
@@ -256,6 +325,89 @@ describe("pickPictureKey", () => {
 
   it("does not wait for the top file when the file next to the document exists", () => {
     expect(pickPictureKey(["Work/f.png", "f.png"], (key) => (key === "Work/f.png" ? true : undefined))).toBe("Work/f.png")
+  })
+})
+
+// Unit 38K (Q-A 41.4): the ink copy always wins when it exists.
+describe("pickShownKey", () => {
+  const files = (...present: string[]) => (key: string): boolean | undefined => present.includes(key)
+  const shown = (key: string, original: string) => ({ key, original })
+
+  it("gives null for no key", () => {
+    expect(pickShownKey([], () => true)).toBe(null)
+  })
+
+  it("shows the original when no copy exists", () => {
+    expect(pickShownKey(["blog-figures/fig.png"], files("blog-figures/fig.png"))).toEqual(shown("blog-figures/fig.png", "blog-figures/fig.png"))
+  })
+
+  it("shows the copy when it exists, even next to a present original", () => {
+    expect(pickShownKey(["blog-figures/fig.png"], files("blog-figures/fig.png", "blog-figures/fig (ink).png"))).toEqual(
+      shown("blog-figures/fig (ink).png", "blog-figures/fig.png"),
+    )
+  })
+
+  it("shows the copy of a picture that has no original", () => {
+    expect(pickShownKey(["blog-figures/fig.png"], files("blog-figures/fig (ink).png"))).toEqual(
+      shown("blog-figures/fig (ink).png", "blog-figures/fig.png"),
+    )
+  })
+
+  it("shows the original while the copy is not known yet", () => {
+    const exists = (key: string): boolean | undefined => (key === "fig.png" ? true : undefined)
+    expect(pickShownKey(["fig.png"], exists)).toEqual(shown("fig.png", "fig.png"))
+  })
+
+  it("shows the placeholder key when neither file exists", () => {
+    expect(pickShownKey(["fig.png"], files())).toEqual(shown("fig.png", "fig.png"))
+    expect(pickShownKey(["Work/f.png", "f.png"], files())).toEqual(shown("Work/f.png", "Work/f.png"))
+  })
+
+  it("keeps the 35D order: the file next to the document wins over the top file", () => {
+    const both = files("Work/f.png", "f.png", "f (ink).png")
+    // The copy of the top file does not win over the file next to the document.
+    expect(pickShownKey(["Work/f.png", "f.png"], both)).toEqual(shown("Work/f.png", "Work/f.png"))
+  })
+
+  it("shows the copy of the picture next to the document", () => {
+    expect(pickShownKey(["Work/f.png", "f.png"], files("Work/f.png", "Work/f (ink).png", "f.png"))).toEqual(
+      shown("Work/f (ink).png", "Work/f.png"),
+    )
+  })
+
+  it("shows the copy of the top picture when the group has no such picture (root fallback)", () => {
+    expect(pickShownKey(["Work/f.png", "f.png"], files("f.png", "f (ink).png"))).toEqual(shown("f (ink).png", "f.png"))
+  })
+
+  it("counts a copy next to the document as the picture next to the document", () => {
+    expect(pickShownKey(["Work/f.png", "f.png"], files("Work/f (ink).png", "f.png"))).toEqual(shown("Work/f (ink).png", "Work/f.png"))
+  })
+
+  it("waits while the first key is not known, as the 35D rule does", () => {
+    expect(pickShownKey(["Work/f.png", "f.png"], () => undefined)).toBe(null)
+    // The first original is absent and its copy is not known yet.
+    expect(pickShownKey(["Work/f.png", "f.png"], (key) => (key === "Work/f.png" ? false : undefined))).toBe(null)
+  })
+
+  it("does not wait for the copy of the first key when the second key decides nothing", () => {
+    expect(pickShownKey(["Work/f.png", "f.png"], (key) => (key === "Work/f.png" ? true : undefined))).toEqual(
+      shown("Work/f.png", "Work/f.png"),
+    )
+  })
+
+  it("shows a path that already names a copy as itself, with no second copy", () => {
+    expect(pickShownKey(["blog-figures/fig (ink).png"], files("blog-figures/fig (ink).png"))).toEqual(
+      shown("blog-figures/fig (ink).png", "blog-figures/fig (ink).png"),
+    )
+  })
+
+  it("never looks for a copy of a jpg", () => {
+    const asked: string[] = []
+    pickShownKey(["a/fig.jpg"], (key) => {
+      asked.push(key)
+      return true
+    })
+    expect(asked).toEqual([])
   })
 })
 

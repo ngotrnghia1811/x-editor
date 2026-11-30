@@ -1,8 +1,9 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, utimes, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { hashBytes, readPicture, statPicture, writePicture } from "../src/main/images/picture-files"
+import { pictureVersion } from "../src/main/images/picture-rules"
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "base64")
 const PNG_OTHER = Buffer.concat([PNG, Buffer.from([0])])
@@ -73,6 +74,44 @@ describe("picture files", () => {
     await writeFile(path.join(root, "blog-figures", "real.png"), PNG)
     await symlink(path.join(root, "blog-figures", "real.png"), path.join(root, "alias.png"))
     expect((await readPicture(root, "alias.png")).kind).toBe("ok")
+  })
+
+  // Unit 38K (Q-A 19.5): x-pdf writes the ink copy into a hidden temp file
+  // and renames it onto the copy name. The rename gives the copy name a new
+  // inode and the mtime of the temp file, so the version changes. The copy
+  // name never disappears.
+  describe("a rename onto the ink copy name", () => {
+    const copy = "blog-figures/fig (ink).png"
+    const hiddenTemp = ".x-pdf-abcdef123456.tmp"
+
+    it("changes the version when the bytes change", async () => {
+      await writeFile(path.join(root, copy), PNG)
+      const before = pictureVersion(await statPicture(root, copy))
+      await writeFile(path.join(root, "blog-figures", hiddenTemp), PNG_OTHER)
+      await rename(path.join(root, "blog-figures", hiddenTemp), path.join(root, copy))
+      const after = pictureVersion(await statPicture(root, copy))
+      expect(after).not.toBe(before)
+      const read = await readPicture(root, copy)
+      expect(read.kind === "ok" && read.file.bytes.equals(PNG_OTHER)).toBe(true)
+    })
+
+    it("changes the version when the size stays and only the time changes", async () => {
+      await writeFile(path.join(root, copy), PNG)
+      const old = new Date("2026-01-01T00:00:00Z")
+      await utimes(path.join(root, copy), old, old)
+      const before = pictureVersion(await statPicture(root, copy))
+      const temp = path.join(root, "blog-figures", hiddenTemp)
+      await writeFile(temp, Buffer.from(PNG))
+      await rename(temp, path.join(root, copy))
+      const after = pictureVersion(await statPicture(root, copy))
+      expect(after).not.toBe(before)
+    })
+
+    it("never shows the hidden temp file as a picture", async () => {
+      await writeFile(path.join(root, "blog-figures", hiddenTemp), PNG)
+      expect((await readPicture(root, `blog-figures/${hiddenTemp}`)).kind).toBe("missing")
+      expect(await statPicture(root, `blog-figures/${hiddenTemp}`)).toBe(null)
+    })
   })
 
   describe("writePicture", () => {
