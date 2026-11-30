@@ -52,7 +52,7 @@ Version 1.2.2. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
   - One Settings dialog for the hub connection, the theme, Page setup, the offline copy, File storage, Spelling and Folder (in the desktop app), Visual issues, the keyboard shortcuts, and About. Open it with the gear (⚙) at the top of the document list, or with `Mod+,`. A search box at the top filters the rows of every section while you type.
   - A visual issue tool: a round button at the bottom right reports a problem with a picture of the screen, a red pen, and a comment. The hub stores each report, and Settings lists them with **Mark resolved**.
   - Images and file links in the desktop app: drop an image file into a document. x-editor copies it into the folder `images` of the sync folder, and the hub keeps a copy for the other Macs and the iPad. Drag the corner of an image to resize it. Add a caption, edit the alt text, align the image, put a link on it, view it full screen, copy it, replace it, and crop it into a new file (section "Images and file links"). Hide one image, or all images, on this Mac. Drop any other file to add a link to it, and `Mod+click` opens the file in its default app.
-  - Pictures from any folder of the sync folder: write `![fig](blog-figures/fig.png)` and the document shows the file. The hub keeps a copy, the other Macs and the iPad show it, and the picture updates when the file changes. A document that moves into a group still shows the pictures of the top of the sync folder.
+  - Pictures from any folder of the sync folder: write `![fig](blog-figures/fig.png)` and the document shows the file. The hub keeps a copy, the other Macs and the iPad show it, and the picture updates when the file changes. A document that moves into a group still shows the pictures of the top of the sync folder. When x-pdf writes `fig (ink).png` next to `fig.png`, x-editor shows the copy by itself.
   - Import and export of `.md` files.
   - **Export as PDF**: the desktop app saves a PDF file of the document. A browser and the iPad web app open the print sheet, where you can save a PDF.
 - Sync and hub
@@ -913,7 +913,7 @@ A document can show a picture from any folder inside the sync folder. You write 
 - Write the path of the picture relative to the folder of the document file. Examples:
   - A document at the top of the sync folder: `![fig](blog-figures/fig.png)`.
   - A document in a group folder: `![fig](../blog-figures/fig.png)`, or `![fig](blog-figures/fig.png)` when `blog-figures` is at the top (see the next point).
-  - A name with spaces or round brackets: `![fig](<blog-figures/fig (ink).png>)` or `![fig](blog-figures/fig%20(ink).png)`. Both forms work, as in Typora.
+  - A name with spaces or round brackets: `![fig](<blog-figures/fig (v2).png>)` or `![fig](blog-figures/fig%20(v2).png)`. Both forms work, as in Typora.
   - The path `images/photo.png` keeps its meaning from the section above. It is relative to the sync folder.
 - x-editor never changes the path. The file of the document and the export keep the text as you wrote it.
 - If x-editor does not find the picture next to the document file, it also looks from the top of the sync folder.
@@ -932,12 +932,21 @@ A document can show a picture from any folder inside the sync folder. You write 
   - Another Mac writes the picture to the same path in its own sync folder, for example `~/Documents/x-editor/blog-figures/fig.png`. It does this when the document is open and when it is closed.
   - x-editor never replaces a file on that Mac that differs from the hub copy and that x-editor did not write. It keeps both files and lists the file in **Settings, Folder** with "Differs from the hub copy. x-editor changed neither."
   - The iPad web app and a browser tab load the picture from the hub. A new version shows in 5 seconds at most.
-- The app x-pdf will write a copy with ink as `<name> (ink).png` next to the original later. Add the path of that copy to the document once, and it shows like any other picture.
+- The app x-pdf writes a copy with ink as `<name> (ink).png` in the same folder as `<name>.png` (unit 38K). x-editor shows the copy in place of the original. You type nothing.
+  - Write the path of the original, for example `![fig](blog-figures/fig.png)`. When `blog-figures/fig (ink).png` exists, x-editor shows it. When it does not exist, x-editor shows `fig.png`.
+  - The copy always wins, also when it is older than the original. x-editor puts no mark on the picture.
+  - The text of the document does not change. The file and the export keep `blog-figures/fig.png`.
+  - The picture redraws by itself. A Mac shows a new copy in about 1 second. The iPad and a browser tab show it in 5 seconds at most.
+  - The hub keeps the copy, so the other Macs, the iPad, and a browser tab show it too.
+  - A path that already names a copy, for example `<blog-figures/fig (ink).png>`, shows that file and nothing else.
+  - A copy with no original file shows too.
+  - The copy of `Fig.PNG` is `Fig (ink).png`. This is the rule of x-pdf.
 - Limits:
-  - x-editor sends at most 400 picture paths of all `.md` files together. A document in a group counts 2 paths for each picture. The paths are taken in file order, and later paths wait.
+  - x-editor sends at most 800 picture paths of all `.md` files together (400 before unit 38K). A `.png` path counts 2 paths, the original and its copy. A document in a group counts 2 more. The paths are taken in file order, and later paths wait.
   - x-editor does not read a picture that is written as a reference, for example `![alt][ref]`. It does not read a `.md` file over 2 MB or a file that is not UTF-8 text.
   - Typora and Obsidian still read a path from the folder of the document file. A path that works in x-editor through the top of the sync folder shows no picture in them.
-  - If you delete a picture on one Mac, it comes back from the hub while a document shows it.
+  - If you delete a picture on one Mac, it comes back from the hub while a document shows it. This holds for an ink copy too. A deleted copy shows the original again only on a Mac with no hub connection.
+  - Typora and Obsidian show the original, never the ink copy.
   - Ubuntu is not tested.
 
 ## Open a Markdown file from Finder
@@ -1059,6 +1068,7 @@ heading, `- ` for a list, `> ` for a quote, or `**text**` for bold.
 - Copy image needs the desktop app. A browser tab and the iPad web app copy only when the browser allows the clipboard and the page loads the picture from the hub. **Show in Finder**, **Replace image…**, and **Crop image…** need the desktop app.
 - **Crop image…** cannot crop an `.svg` or a `.gif` picture. A crop box works on a picture file that x-editor can read, up to 20 MB.
 - The bar of a pointed image can cover the caption of the image above it while the pointer stays on the lower image. Move the pointer away to see the caption.
+- Ink copy of x-pdf: x-editor shows `<name> (ink).png` in place of `<name>.png` on every screen, but Typora, Obsidian, and GitHub show the original. A copy that you delete on a Mac comes back from the hub. `Copy image`, **Show in Finder**, and **Crop image…** act on the picture that you see, so on the copy.
 - A document group titled `images` gets the folder name `images 2` in the sync folder, because the folder `images` is the image folder of the app.
 - An older build of the app shows **Pinned** on top and **Ungrouped** last, with no color tag on them and no **Custom** order. It keeps the order and the tags of a newer build when it edits the list. A group that an older build makes can show below a moved **Ungrouped** on a newer build.
 - The list does not scroll by itself while you drag a row or a header. Fold a section or scroll first to reach a far place.

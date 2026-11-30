@@ -23,6 +23,18 @@ The version stays 1.2.2 until the user asks for a release.
 
 - Test (unit 38D, user choice "Fix them", Q-A 33.3): five check rows that failed once now wait for the state that they need. They are **Colored text**, **Spelling first suggestion**, the step `reopenRoom`, the WebKit tap on **Background color: Green**, and the heading menu. Only scripts changed. `verify-desktop.mjs` has the new flags `--only=` and `--skip-build`. The cause of each row is in `docs/development.md`, "Flaky rows (unit 38D)".
 
+### The ink copy of x-pdf shows by itself (unit 38K)
+
+- New (unit 38K, user choices "Live link, both apps", "Separate ink copy", and "Keep all three", Q-A 19.5, 19.6, 41.4): when `blog-figures/fig (ink).png` exists next to `blog-figures/fig.png`, a document with `![fig](blog-figures/fig.png)` shows the copy in place of the original. It works on the desktop app, the iPad web app, a browser tab, the Web view, and Export HTML. The copy always wins, also when it is older than the original. The picture has no mark.
+- New: the text of the document never changes. The file and the export keep the path of the original, so Typora and Obsidian read the original. A path that already names a copy shows as itself. A copy with no original shows too.
+- New: the picture redraws by itself. A Mac shows a new copy in about 1 second. The iPad and a browser tab show it in 5 seconds at most. The version in the address uses both files, so a change of either file redraws the picture.
+- New: the hub keeps the copy. A Mac adds the sibling `<name> (ink).png` of each `.png` path to the paths that it watches, also for a closed document. The hidden temp file `.x-pdf-<12>.tmp` of x-pdf is never watched, sent, or shown. The name rule follows x-pdf: the original ends in `.png` in any case, and the copy name has a lower case `.png`.
+- Change: the cap of picture paths for all files together is 800 (400 before), because a `.png` of a document in a group asks 4 paths. The same number of pictures fits as before.
+- Change: Copy image, **Show in Finder**, and **Crop image…** act on the picture that shows, so on the copy.
+- Test: no new dependency. New unit tests: editor 65, hub 29, desktop 44 (the sibling rule has one test table in each package). `verify-drop-desktop` has 11 new rows (59 rows), `verify-images-browser` 5 (39 rows), and `verify-ipad-browser` 1 (22 rows). A rename onto the copy name changes the version, which a unit test and a row prove.
+- Fix (test only): the 35C rows used `fig (ink).png` as a plain file name. They now use `fig (v2).png`, because a file with the `(ink)` name now shows in place of `fig.png`.
+- Known limits: a copy that you delete on a Mac comes back from the hub (the limit of unit 35C, no hub delete route), so the original shows again only on a Mac with no hub connection. Typora, Obsidian, and GitHub show the original. A `.png` that has a copy shows the original for a moment, until the page learns that the copy exists.
+
 ### Repair escaped math (unit 38E)
 
 - New (unit 38E, user choice "Repair command", Q-A 34.2, user note "The latex is not rendering in rich md view and html view (they should)", Q-A 33.5): the palette (`Mod+P`) has **Repair escaped math**. An older build saved a formula as escaped text, for example `\$X\$`, and such a document shows the dollar signs and the LaTeX text. The command counts those runs in all documents, open and closed. A dialog says `Found N math runs in M documents.` and lists the documents. A click on **Repair** writes them as real math. **Cancel** changes nothing. A count of zero says `No escaped math found.`
