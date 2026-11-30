@@ -53,6 +53,7 @@ Version 1.2.2. See [CHANGELOG.md](CHANGELOG.md) for the changes and the roadmap.
   - A visual issue tool: a round button at the bottom right reports a problem with a picture of the screen, a red pen, and a comment. The hub stores each report, and Settings lists them with **Mark resolved**.
   - Images and file links in the desktop app: drop an image file into a document. x-editor copies it into the folder `images` of the sync folder, and the hub keeps a copy for the other Macs and the iPad. Drag the corner of an image to resize it. Add a caption, edit the alt text, align the image, put a link on it, view it full screen, copy it, replace it, and crop it into a new file (section "Images and file links"). Hide one image, or all images, on this Mac. Drop any other file to add a link to it, and `Mod+click` opens the file in its default app.
   - Pictures from any folder of the sync folder: write `![fig](blog-figures/fig.png)` and the document shows the file. The hub keeps a copy, the other Macs and the iPad show it, and the picture updates when the file changes. A document that moves into a group still shows the pictures of the top of the sync folder.
+  - A link on a picture: it stays after a reload, on every machine, in the Web view, and in exported pages.
   - Import and export of `.md` files.
   - **Export as PDF**: the desktop app saves a PDF file of the document. A browser and the iPad web app open the print sheet, where you can save a PDF.
 - Sync and hub
@@ -308,6 +309,7 @@ rename, a trash restore, or the undo of a delete.
 - The command **Show linked documents** puts the focus on the first row of the panel.
 - A link to a deleted document shows with a line through. `Mod+click` or **Open** tells you that the document was deleted. Restore the document from the Trash, and the link works again.
 - **Export Markdown** and the **Copy** button of the Markdown source write a link as its title only, because the `x-editor://` address works only inside x-editor.
+  - A picture with such a link is written as the picture only.
 
 ## Groups, templates, and the daily note
 
@@ -894,6 +896,7 @@ Drop a file from Finder (or the file manager) into a document in the desktop app
   - **Full screen**: a double click on the image, or the **Full screen** button, shows the image large over the page. Press `Esc` or click to close. This works on the iPad (tap the button).
   - **Align left**, **Align center**, **Align right**: the image is saved as `<img src="fig.png" alt="alt" width="300" title="My caption" align="center">`. A second press on the same button goes back to the plain form. An aligned image has its own line.
   - **Link**: the **Link** button adds, edits, or removes a link on the image. The text is the standard form `[![alt](fig.png)](https://example.com/)`. `Mod+click` on the image opens the link (`Ctrl+click` on Ubuntu). A plain click selects the image. x-editor opens only web addresses, mail addresses, and documents, never a program or a script.
+    - The link stays after a reload and on every machine. The Web view, **Export HTML**, and print keep it.
   - **More** (the `…` button) lists the actions of the next points. The desktop app shows all of them. A browser tab and the iPad web app show **Copy image** only, and only when the browser allows the clipboard.
   - **Copy image** puts the picture on the system clipboard as a PNG.
   - **Show in Finder** (**Show in folder** on Ubuntu) shows the picture file in Finder. It works for a picture file inside the sync folder.
@@ -1060,6 +1063,8 @@ heading, `- ` for a list, `> ` for a quote, or `**text**` for bold.
 - **Crop image…** cannot crop an `.svg` or a `.gif` picture. A crop box works on a picture file that x-editor can read, up to 20 MB.
 - The bar of a pointed image can cover the caption of the image above it while the pointer stays on the lower image. Move the pointer away to see the caption.
 - A document group titled `images` gets the folder name `images 2` in the sync folder, because the folder `images` is the image folder of the app.
+- A picture loses its link after a reload when the link also holds text or a second picture. A link with a title does the same. Give each picture its own link with no title.
+- An older build of the app shows a linked picture with no link, and writes it with no link. A change of that picture on the older build removes the link for every machine. Update every machine and reload the iPad web app.
 - An older build of the app shows **Pinned** on top and **Ungrouped** last, with no color tag on them and no **Custom** order. It keeps the order and the tags of a newer build when it edits the list. A group that an older build makes can show below a moved **Ungrouped** on a newer build.
 - The list does not scroll by itself while you drag a row or a header. Fold a section or scroll first to reach a far place.
 - An emoji icon needs one emoji of at most 16 bytes. A long sequence, for example a family with skin tones, is refused. An older build of the app ignores the icon and keeps it when it edits the list.

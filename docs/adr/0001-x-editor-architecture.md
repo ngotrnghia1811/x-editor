@@ -138,6 +138,13 @@
     - Replace and Crop (desktop app only) change only the `src` of the image. A crop writes a new file `<name> (crop).<ext>` next to the source, then `(crop 2)` and so on. It never overwrites a file, and the original stays. The new `src` keeps the style of the old one, with spaces and round brackets as `%20`, `%28`, and `%29`.
     - Decision 18 (desktop IPC): five new trusted channels, `images:read`, `images:copy`, `images:show`, `images:replace`, and `images:crop`. Each answers the x-editor page only (`handleTrusted`). A key must pass `isPictureKey`, a file stays inside the real sync folder, and the bytes have a cap (20 MB to read and to write, 64 MB for the clipboard). The write uses a hidden temp file and a hard link, so an existing file is never replaced. The page reads the bytes through `images:read` because the picture scheme has no CORS headers, and it decodes them from a `data:` address because the window policy allows no `blob:` image (`tests/image-csp-guard.test.ts`).
 
+  - Amendment, 2026-11-29 (Unit 38I, user choice "Fix it (Unit 38I)", Q-A 37.2): the link of a picture is the attribute `href` of the `image` node, not a `link` mark. An empty value means no link.
+    - Reason: `y-prosemirror` 1.3.7 stores the attributes of a node that is not text, and drops its marks. A link mark on a picture was lost after a reload and on a second client.
+    - The file form does not change. A plain picture saves `[![alt](fig.png "title")](url)`. A resized or aligned picture saves `[<img ...>](url)`. A file in these forms from before loads as a picture with a link.
+    - Only a link that holds one picture and nothing else becomes the attribute. A link with a title, with text next to the picture, or with two pictures stays a link mark, as before. Its picture parts still lose the link after a reload.
+    - A paste or a link tool can put a link mark on a lone picture. The same step then moves the address into the attribute (`images/image-link-plugin.ts`). A load needs no step, because a file gives the attribute and the stored Yjs document holds no such mark.
+    - A copy writes the picture inside an `<a>` with `data-x-image-href`. A paste keeps a web, relative, file, or document address. It drops a script address.
+
   - Amendment, 2026-11-25 (Unit 36A, user choice "Hidden markers", Q-A 24.2): a layout of 2 to 4 columns is saved with HTML comment markers. A comment shows nothing in other Markdown tools, so they show the blocks one after the other, as the Markdown export of Notion does.
     - The grammar has three markers. Each marker is the only content of its line, and the write form has a blank line around it.
       - Open: `<!-- columns -->` or `<!-- columns NN% -->`. The number is the width of the first column.

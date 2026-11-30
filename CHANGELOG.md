@@ -6,6 +6,15 @@ Units 33A, 34A, 34B, 34E, 34C-1, 34C-2, 34F, 35A, 35B, 34D, 35C, 34G, 34H, 35D, 
 Unit 34E also follows Q-A 9.9 and 10.4 to 10.7. Unit 34C-1 follows Q-A 4.3, 6.3, 9.2, 9.4, 9.5, and 11.5. Unit 34C-2 follows Q-A 9.3, 9.4, 9.6, 12.5, and 12.6. Unit 35A follows Q-A 4.1, 11.7, 14.2, 14.4 to 14.6, 16.4, and 16.5. Unit 35B follows Q-A 4.1, 14.7, 17.2, and 17.5. Unit 34D follows Q-A 4.7, 9.7, 18.2, and 18.5. Unit 35C follows Q-A 18.6, 19.1, 19.5, and 19.6. Unit 34G follows Q-A 20.2. Unit 34H follows Q-A 21.1 and 22.3. Unit 35D follows Q-A 21.2 and 22.2. Unit 35E follows Q-A 28.4 and 29.2. Unit 36B follows Q-A 24.6. Unit 37A follows Q-A 24.2 and 25.3. Unit 37D follows Q-A 26.3, 26.4, 28.1, and 28.3. Unit 38C follows Q-A 31.1, 32.2, and 32.3. Unit 38F follows Q-A 33.4, 34.3, 34.4, 34.5, and 34.6. Unit 38H follows Q-A 34.5, 35.3, 36.2, and 36.3.
 The version stays 1.2.2 until the user asks for a release.
 
+### A link on a picture
+
+- Fix (unit 38I, Q-A 37.2, user choice "Fix it (Unit 38I)"): a link on a picture stays after a reload and a restart, and syncs to every machine and the iPad. The Yjs binding drops a mark on a picture, so the link is now the attribute `href` of the picture. The Web view, **Export HTML**, and print show it too.
+- The Markdown text does not change: `[![alt](fig.png "title")](url)`, or `[<img ...>](url)` for a resized or aligned picture. Old files in these forms load with the link.
+- Change: a copy of a linked picture keeps its link on paste, also a relative or file address. A script address is dropped.
+- Change: **Export Markdown** writes a picture with a link to a document as the picture only, like a text link to a document.
+- Change: the format guide shows the form of a document link as inline code. It also has the new line `To link a picture:`. A guide that you did not edit gets the new text.
+- Known limits: a picture in a link with text, a second picture, or a title loses the link after a reload. An older build shows no link on the picture.
+
 ### The format guide as `To <do X>:` lines, made by the app
 
 - Change (unit 38H, user note "To change Text side: <span style=\"font-size: 8pt\">...</span> To change text color: ...", Q-A 35.3, user choice "One line per task", Q-A 36.2): `docs/x-editor-format-guide.md` is a list of lines `To <do X>: <raw markup>` under six headings (**Text**, **Lists and blocks**, **Columns**, **Pictures and links**, **Math**, **Document**). In **Source** you see the tags. In **Editor** you see the result. A form of many lines, for example a table, a toggle, columns, or a math block, has a short `To <do X>:` line and the live block under it. The columns and the theme have a short fence of the raw text, because **Editor** hides their markers. The list **Rules for agents** is at the end.
