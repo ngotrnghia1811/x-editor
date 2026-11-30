@@ -36,7 +36,7 @@
 // its own check, `scripts/verify-visual-issues-browser.mjs`.
 //
 // Unit 35C: one row checks the pictures of a sub folder. The hub holds
-// `blog-figures/fig.png` and `blog-figures/fig (ink).png`. A document of the
+// `blog-figures/fig.png` and `blog-figures/fig (v2).png`. A document of the
 // iPad web app points at them by a relative path, and the page loads them
 // from `/pictures/<path>` of the TLS listener. A path that leaves the top
 // shows the broken state.
@@ -668,7 +668,7 @@ async function main() {
     )
 
     // Unit 35C: the iPad web app shows a picture of a sub folder from the hub.
-    // The hub holds `blog-figures/fig.png` and `blog-figures/fig (ink).png`,
+    // The hub holds `blog-figures/fig.png` and `blog-figures/fig (v2).png`,
     // as a desktop app would upload them. A new document points at them by a
     // relative path. The page has no folder, so the picture must come from
     // `<web app origin>/pictures/<path>` over https. A path that leaves the
@@ -677,9 +677,11 @@ async function main() {
     {
       const hubHttp = `http://127.0.0.1:${hubPort}`
       const figBytes = await readFile(path.join(REPO_ROOT, "packages/editor/public/icons/icon-512.png"))
-      const inkBytes = await readFile(path.join(REPO_ROOT, "packages/editor/public/icons/icon-192.png"))
+      const v2Bytes = await readFile(path.join(REPO_ROOT, "packages/editor/public/icons/icon-192.png"))
+      // WHY "(v2)" and not "(ink)": since unit 38K a file `fig (ink).png` shows
+      // in place of fig.png. This file only tests a name with a space and brackets.
       const putFig = await fetch(`${hubHttp}/pictures/blog-figures/fig.png`, { method: "PUT", body: figBytes })
-      const putInk = await fetch(`${hubHttp}/pictures/blog-figures/fig%20(ink).png`, { method: "PUT", body: inkBytes })
+      const putV2 = await fetch(`${hubHttp}/pictures/blog-figures/fig%20(v2).png`, { method: "PUT", body: v2Bytes })
       const pictureContext = await browser.newContext({ ...devices[DEVICE], ignoreHTTPSErrors: true })
       const picturePage = await pictureContext.newPage()
       const pictureRequests = []
@@ -695,7 +697,7 @@ async function main() {
       await picturePage.locator(".milkdown .ProseMirror").first().waitFor({ timeout: TIMEOUT_MS })
       await picturePage.locator(".x-title-input").fill("Pictures")
       await picturePage.locator(".x-title-input").press("Enter")
-      const pictureMarkdown = ["![fig](blog-figures/fig.png)", "", "![ink](<blog-figures/fig (ink).png>)", "", "![out](../secret.png)", ""].join("\n")
+      const pictureMarkdown = ["![fig](blog-figures/fig.png)", "", "![v2](<blog-figures/fig (v2).png>)", "", "![out](../secret.png)", ""].join("\n")
       await picturePage.locator('.x-view-switch-option[data-mode="source"]').click()
       await picturePage.locator(".x-source .cm-content").waitFor({ state: "visible", timeout: 5000 })
       await picturePage.evaluate((next) => {
@@ -723,7 +725,7 @@ async function main() {
       const shotIndex = process.argv.indexOf("--out")
       if (shotIndex >= 0 && process.argv[shotIndex + 1]) await picturePage.screenshot({ path: path.join(path.resolve(process.argv[shotIndex + 1]), "ipad-picture-from-hub.png") })
       const figSrc = `${origin}/pictures/blog-figures/fig.png`
-      const inkSrc = `${origin}/pictures/blog-figures/fig%20(ink).png`
+      const v2Src = `${origin}/pictures/blog-figures/fig%20(v2).png`
       const sourceNow = await picturePage.evaluate(async () => {
         document.querySelector('.x-view-switch-option[data-mode="source"]')?.click()
         await new Promise((resolve) => setTimeout(resolve, 600))
@@ -735,25 +737,123 @@ async function main() {
       })
       const escapeRequests = pictureRequests.filter((requested) => requested.includes("secret"))
       add(
-        "Unit 35C: the iPad web app shows `blog-figures/fig.png` and `<blog-figures/fig (ink).png>` of a document from the hub over https, refuses `../secret.png` with the broken state, and keeps the three paths in the Markdown source",
+        "Unit 35C: the iPad web app shows `blog-figures/fig.png` and `<blog-figures/fig (v2).png>` of a document from the hub over https, refuses `../secret.png` with the broken state, and keeps the three paths in the Markdown source",
         putFig.status === 201 &&
-          putInk.status === 201 &&
+          putV2.status === 201 &&
           seen.length === 3 &&
           // WHY the split: after the first poll of the hub list, the page adds `?v=<version>` to the URL.
           seen[0].srcAttr.split("?")[0] === figSrc &&
           seen[0].naturalWidth === 512 &&
-          seen[1].srcAttr.split("?")[0] === inkSrc &&
+          seen[1].srcAttr.split("?")[0] === v2Src &&
           seen[1].naturalWidth === 192 &&
           seen[2].broken &&
           seen[2].naturalWidth === 0 &&
           seen[2].alt.includes("../secret.png") &&
           escapeRequests.length === 0 &&
           sourceNow.includes("![fig](blog-figures/fig.png)") &&
-          sourceNow.includes("![ink](<blog-figures/fig (ink).png>)") &&
+          sourceNow.includes("![v2](<blog-figures/fig (v2).png>)") &&
           sourceNow.includes("![out](../secret.png)"),
-        `PUT ${putFig.status} and ${putInk.status}, pictures ${JSON.stringify(seen)}, picture requests ${JSON.stringify(pictureRequests)}, source ${JSON.stringify(sourceNow)}`,
+        `PUT ${putFig.status} and ${putV2.status}, pictures ${JSON.stringify(seen)}, picture requests ${JSON.stringify(pictureRequests)}, source ${JSON.stringify(sourceNow)}`,
       )
       await pictureContext.close()
+    }
+
+    // Unit 38K (Q-A 19.5, 19.6, 41.4): the ink copy `<name> (ink).png` of x-pdf
+    // shows by itself on the iPad page. The hub holds the original first. The
+    // copy arrives later and shows within one poll of the hub list (5 s, 8 s
+    // with slack). A new write of the copy redraws the picture. The text of the
+    // document keeps the path of the original.
+    {
+      const hubHttp = `http://127.0.0.1:${hubPort}`
+      const pngWidth = (bytes) => bytes.readUInt32BE(16)
+      const originalBytes = await readFile(path.join(REPO_ROOT, "packages/editor/public/icons/icon-512.png"))
+      const copyBytes = await readFile(path.join(REPO_ROOT, "packages/editor/public/icons/icon-192.png"))
+      const newCopyBytes = await readFile(path.join(REPO_ROOT, "packages/editor/public/icons/apple-touch-icon.png"))
+      const widths = { original: pngWidth(originalBytes), copy: pngWidth(copyBytes), newCopy: pngWidth(newCopyBytes) }
+      const putOriginal = await fetch(`${hubHttp}/pictures/ink-figures/ipad38k.png`, { method: "PUT", body: originalBytes })
+      const inkContext = await browser.newContext({ ...devices[DEVICE], ignoreHTTPSErrors: true })
+      const inkPage = await inkContext.newPage()
+      await inkPage.goto(`${origin}/`, { timeout: TIMEOUT_MS })
+      await inkPage.waitForSelector(".milkdown .ProseMirror", { timeout: TIMEOUT_MS })
+      await inkPage.waitForFunction(() => document.querySelector(".x-connection-label")?.textContent === "Synced", undefined, { timeout: TIMEOUT_MS })
+      const inkStartRoom = await inkPage.evaluate(() => new URL(location.href).searchParams.get("room"))
+      await inkPage.getByRole("button", { name: "New document", exact: true }).click()
+      await inkPage.waitForFunction((previous) => new URL(location.href).searchParams.get("room") !== previous, inkStartRoom, { timeout: TIMEOUT_MS })
+      await inkPage.locator(".milkdown .ProseMirror").first().waitFor({ timeout: TIMEOUT_MS })
+      await inkPage.locator(".x-title-input").fill("Ink copy")
+      await inkPage.locator(".x-title-input").press("Enter")
+      const inkMarkdown = "![ink](ink-figures/ipad38k.png)\n"
+      await inkPage.locator('.x-view-switch-option[data-mode="source"]').click()
+      await inkPage.locator(".x-source .cm-content").waitFor({ state: "visible", timeout: 5000 })
+      await inkPage.evaluate((next) => {
+        const content = document.querySelector(".x-source .cm-content")
+        const view = content?.cmTile?.root?.view ?? content?.cmView?.rootView?.view ?? null
+        if (!view) throw new Error("no CodeMirror view")
+        view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: next } })
+      }, inkMarkdown)
+      await sleep(1500)
+      const inkSource = () =>
+        inkPage.evaluate(() => {
+          const content = document.querySelector(".x-source .cm-content")
+          const view = content?.cmTile?.root?.view ?? content?.cmView?.rootView?.view ?? null
+          return view ? view.state.doc.toString() : ""
+        })
+      const sourceBeforeCopy = await inkSource()
+      await inkPage.locator('.x-view-switch-option[data-mode="editor"]').click()
+      await inkPage.locator(".milkdown .ProseMirror").first().waitFor({ state: "visible", timeout: 5000 })
+      const inkFacts = () =>
+        inkPage.evaluate(() => {
+          const picture = document.querySelector(".milkdown .x-image .x-image-picture")
+          return { srcAttr: picture?.getAttribute("src") ?? "", naturalWidth: picture?.naturalWidth ?? 0 }
+        })
+      let shownOriginal = null
+      await waitUntil(async () => {
+        shownOriginal = await inkFacts()
+        return shownOriginal.naturalWidth === widths.original
+      }, 20000)
+      const copyAt = Date.now()
+      const putCopy = await fetch(`${hubHttp}/pictures/ink-figures/ipad38k%20(ink).png`, { method: "PUT", body: copyBytes })
+      let shownCopy = null
+      const copyShown = await waitUntil(async () => {
+        shownCopy = await inkFacts()
+        return shownCopy.naturalWidth === widths.copy
+      }, 15000)
+      const copyTook = Date.now() - copyAt
+      const shotIndexInk = process.argv.indexOf("--out")
+      if (shotIndexInk >= 0 && process.argv[shotIndexInk + 1]) await inkPage.screenshot({ path: path.join(path.resolve(process.argv[shotIndexInk + 1]), "ipad-ink-copy-shown.png") })
+      const newAt = Date.now()
+      const putNewCopy = await fetch(`${hubHttp}/pictures/ink-figures/ipad38k%20(ink).png`, { method: "PUT", body: newCopyBytes })
+      let shownNew = null
+      const newShown = await waitUntil(async () => {
+        shownNew = await inkFacts()
+        return shownNew.naturalWidth === widths.newCopy
+      }, 15000)
+      const newTook = Date.now() - newAt
+      const sourceAfterCopy = await inkPage.evaluate(async () => {
+        document.querySelector('.x-view-switch-option[data-mode="source"]')?.click()
+        await new Promise((resolve) => setTimeout(resolve, 600))
+        const content = document.querySelector(".x-source .cm-content")
+        const view = content?.cmTile?.root?.view ?? content?.cmView?.rootView?.view ?? null
+        return view ? view.state.doc.toString() : ""
+      })
+      add(
+        "Unit 38K: the iPad web app shows the original of ![ink](ink-figures/ipad38k.png), then the ink copy `ipad38k (ink).png` by itself within 8 s of its arrival on the hub, redraws a new write of the copy within 8 s, and the Markdown keeps the path of the original",
+        putOriginal.status === 201 &&
+          putCopy.status === 201 &&
+          putNewCopy.status === 200 &&
+          shownOriginal !== null &&
+          shownOriginal.srcAttr.split("?")[0] === `${origin}/pictures/ink-figures/ipad38k.png` &&
+          copyShown !== null &&
+          copyTook <= 8000 &&
+          shownCopy.srcAttr.split("?")[0] === `${origin}/pictures/ink-figures/ipad38k%20(ink).png` &&
+          newShown !== null &&
+          newTook <= 8000 &&
+          shownNew.srcAttr !== shownCopy.srcAttr &&
+          sourceBeforeCopy === sourceAfterCopy &&
+          sourceAfterCopy.includes("![ink](ink-figures/ipad38k.png)"),
+        `PUT ${putOriginal.status} ${putCopy.status} ${putNewCopy.status}, original ${JSON.stringify(shownOriginal)}, copy after ${copyTook} ms ${JSON.stringify(shownCopy)}, new copy after ${newTook} ms ${JSON.stringify(shownNew)}, source same ${sourceBeforeCopy === sourceAfterCopy}`,
+      )
+      await inkContext.close()
     }
 
     // Unit 35D (Q-A 21.2, 22.2): the root fallback on the iPad page. The real

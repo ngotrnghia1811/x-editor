@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { IMAGE_BYTE_LIMIT } from "../src/image-names"
-import { isPictureKey, pictureKeyFromUrlPath, pictureKeyToUrlPath } from "../src/picture-paths"
+import { inkKeyOf, isPictureKey, pictureKeyFromUrlPath, pictureKeyToUrlPath } from "../src/picture-paths"
 import { createPictureStore } from "../src/pictures"
 import { startHub, type Hub } from "../src/server"
 
@@ -42,9 +42,58 @@ const KEY_VECTORS: Array<[string, boolean]> = [
   [`${"a/".repeat(8)}fig.png`, false],
 ]
 
+// Unit 38K (Q-A 19.5, 19.6, 41.4): the ink copy of a key. The same list sits
+// in packages/editor/tests/picture-path.test.ts and
+// packages/desktop/tests/markdown-pictures.test.ts. A change of one rule must
+// change all three lists.
+const INK_VECTORS: Array<[string, string | null]> = [
+  ["fig.png", "fig (ink).png"],
+  ["blog-figures/fig.png", "blog-figures/fig (ink).png"],
+  ["BLOGPOST/blog-figures/OComp-1.png", "BLOGPOST/blog-figures/OComp-1 (ink).png"],
+  ["blog-figures/my fig (v2).png", "blog-figures/my fig (v2) (ink).png"],
+  ["blog-figures/fig(ink).png", "blog-figures/fig(ink) (ink).png"],
+  ["Café/é.png", "Café/é (ink).png"],
+  ["blog-figures/src/Fig.PNG", "blog-figures/src/Fig (ink).png"],
+  [`${"a".repeat(190)}.png`, `${"a".repeat(190)} (ink).png`],
+  [`${"a".repeat(191)}.png`, null],
+  // A copy shows as itself: no second copy.
+  ["blog-figures/fig (ink).png", null],
+  ["blog-figures/fig (ink).PNG", null],
+  ["blog-figures/fig (ink) (ink).png", null],
+  // Only a png has a copy.
+  ["blog-figures/fig.jpg", null],
+  ["blog-figures/fig.jpeg", null],
+  ["blog-figures/fig.webp", null],
+  ["blog-figures/fig.gif", null],
+  ["blog-figures/fig.svg", null],
+  ["blog-figures/fig.png.jpg", null],
+  ["blog-figures/fig.pngx", null],
+  ["blog-figures/fig", null],
+  // A key that is no safe key, and the hidden temp file of x-pdf.
+  ["", null],
+  ["../fig.png", null],
+  ["/abs/fig.png", null],
+  ["a\\fig.png", null],
+  [".hidden/fig.png", null],
+  ["a/.fig.png", null],
+  ["blog-figures/.x-pdf-abcdef123456.tmp", null],
+  [".x-pdf-abcdef123456.tmp", null],
+]
+
 describe("picture key rules", () => {
   it.each(KEY_VECTORS)("isPictureKey(%j) is %s", (key, expected) => {
     expect(isPictureKey(key)).toBe(expected)
+  })
+
+  it.each(INK_VECTORS)("inkKeyOf(%j) is %j", (key, expected) => {
+    expect(inkKeyOf(key)).toBe(expected)
+  })
+
+  it("gives a copy that is a safe key, in the folder of the original", () => {
+    for (const [, ink] of INK_VECTORS) {
+      if (ink === null) continue
+      expect(isPictureKey(ink)).toBe(true)
+    }
   })
 
   it("builds a URL path with one encoded part for each folder", () => {

@@ -25,6 +25,12 @@
 //   second Mac writes it, and an atomic rewrite of the file by another app
 //   (a new picture line) sends the new picture too. A path that leaves the
 //   folder, a link that points out, and a missing file never reach the hub.
+// - Unit 38K (Q-A 19.5, 19.6, 41.4): x-pdf writes `<name> (ink).png` next to
+//   `<name>.png` (a hidden temp file, then one rename). The app shows the copy
+//   by itself in place of the original. The text never changes. A new write
+//   redraws within about 1 s, the hub and the second Mac follow, and a copy
+//   deleted on a Mac shows the original again (the hub then writes the copy
+//   back, the known limit of unit 35C). A fake copy of two small PNGs.
 // - Unit 36B (Q-A 24.6): the image menu of the desktop app. Copy image puts a
 //   PNG on the system clipboard. Show in Finder reveals the real file (the
 //   test run records the path and opens nothing). Replace takes a file from
@@ -395,6 +401,47 @@ function pictureFacts(page) {
       return { srcAttr: picture?.getAttribute("src") ?? "", naturalWidth: picture?.naturalWidth ?? 0, broken: element.classList.contains("x-image-broken"), alt: picture?.getAttribute("alt") ?? "" }
     }),
   )
+}
+
+// Unit 38K helpers. The colour of the middle pixel of what the page draws for
+// `locator`. WHY a screenshot of the element: it is the decoded picture that a
+// person sees, not the address.
+async function pixelOfElement(page, locator) {
+  const shot = await locator.screenshot()
+  return page.evaluate(async (base64) => {
+    const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0))
+    const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }))
+    const canvas = document.createElement("canvas")
+    canvas.width = bitmap.width
+    canvas.height = bitmap.height
+    const context = canvas.getContext("2d")
+    context.drawImage(bitmap, 0, 0)
+    const data = context.getImageData(Math.floor(bitmap.width / 2), Math.floor(bitmap.height / 2), 1, 1).data
+    return [data[0], data[1], data[2]]
+  }, shot.toString("base64"))
+}
+const nearColor = (pixel, want, tolerance = 14) => pixel !== null && want.every((channel, index) => Math.abs(pixel[index] - channel) <= tolerance)
+
+// The bytes that the scheme handler of the app answers for an address of a
+// picture. WHY the main process: the page CSP (`connect-src`) blocks a fetch
+// of `x-editor-image:` from the page.
+const servedBytes = (app, address) =>
+  app
+    .evaluate(async ({ net }, url) => {
+      const response = await net.fetch(url)
+      return response.ok ? Buffer.from(await response.arrayBuffer()).toString("base64") : ""
+    }, address)
+    .then(
+      (base64) => (base64 ? Buffer.from(base64, "base64") : null),
+      () => null,
+    )
+
+// x-pdf writes a copy as a hidden temp file in the same folder, then ONE
+// rename onto the copy name. This is the same pattern.
+async function writeInkCopy(dir, name, bytes) {
+  const temp = path.join(dir, `.x-pdf-${randomUUID().replaceAll("-", "").slice(0, 12)}.tmp`)
+  await writeFile(temp, bytes)
+  await rename(temp, path.join(dir, name))
 }
 
 const folderStatus = (page) => page.evaluate(() => window.xEditorHostFolder?.getStatus() ?? null)
@@ -831,14 +878,16 @@ async function main() {
     const outsideA = path.join(work, "mac-a", "outside.png")
     const outsideB = path.join(work, "mac-b", "outside.png")
     const pngFig = makePng(200, 120, [40, 170, 60])
-    const pngInk = makePng(160, 90, [40, 60, 200])
+    const pngV2 = makePng(160, 90, [40, 60, 200])
     const pngFigNew = makePng(120, 80, [220, 140, 20])
     const pngUserA = makePng(50, 40, [10, 10, 10])
     const pngUserB = makePng(64, 48, [250, 250, 0])
     const pngOutside = makePng(77, 33, [9, 9, 9])
     await mkdir(figDirA, { recursive: true })
     await writeFile(path.join(figDirA, "fig.png"), pngFig)
-    await writeFile(path.join(figDirA, "fig (ink).png"), pngInk)
+    // WHY "(v2)" and not "(ink)": since unit 38K a file `fig (ink).png` shows in
+    // place of fig.png. This file only tests a name with a space and brackets.
+    await writeFile(path.join(figDirA, "fig (v2).png"), pngV2)
     await writeFile(path.join(figDirA, "unused.png"), makePng(30, 30, [1, 2, 3]))
     await writeFile(outsideA, pngOutside)
     // A link inside the sync folder that points outside it.
@@ -857,7 +906,7 @@ async function main() {
     }
     const listNames = async (dir) => ((await readdir(dir).catch(() => [])).slice().sort())
 
-    const figuresMarkdown = ["![fig](blog-figures/fig.png)", "", "![ink](<blog-figures/fig (ink).png>)", "", "![out](../outside.png)", "", "![link](blog-figures/link.png)", ""].join("\n")
+    const figuresMarkdown = ["![fig](blog-figures/fig.png)", "", "![v2](<blog-figures/fig (v2).png>)", "", "![out](../outside.png)", "", "![link](blog-figures/link.png)", ""].join("\n")
     const figuresId = await newTitledDocument(pageA, "Figures", "")
     await setSourceText(pageA, figuresMarkdown)
     let figuresFacts = []
@@ -870,15 +919,15 @@ async function main() {
     const figuresFile = path.join(rootA, "Figures.md")
     const figuresText = await waitUntil(async () => {
       const text = (await readText(figuresFile)) ?? ""
-      return text.includes("![ink](<blog-figures/fig (ink).png>)") && text.includes("![link](blog-figures/link.png)") ? text : null
+      return text.includes("![v2](<blog-figures/fig (v2).png>)") && text.includes("![link](blog-figures/link.png)") ? text : null
     }, 15000)
     add(
-      "Pictures: a document at the top shows ![fig](blog-figures/fig.png) and ![ink](<blog-figures/fig (ink).png>) from a sub folder, and Figures.md keeps all four paths as typed",
+      "Pictures: a document at the top shows ![fig](blog-figures/fig.png) and ![v2](<blog-figures/fig (v2).png>) from a sub folder, and Figures.md keeps all four paths as typed",
       figuresFacts.length === 4 &&
         figuresFacts[0].naturalWidth === 200 &&
         figuresFacts[0].srcAttr.startsWith("x-editor-image://picture/blog-figures/fig.png") &&
         figuresFacts[1].naturalWidth === 160 &&
-        figuresFacts[1].srcAttr.includes("blog-figures/fig%20(ink).png") &&
+        figuresFacts[1].srcAttr.includes("blog-figures/fig%20(v2).png") &&
         figuresText !== null &&
         figuresText.includes("![fig](blog-figures/fig.png)") &&
         figuresText.includes("![out](../outside.png)") &&
@@ -889,13 +938,13 @@ async function main() {
 
     // The hub copy: only the referenced pictures that stay inside the folder.
     const hubFig = await waitUntil(async () => (sameBytes(await hubPicture("blog-figures/fig.png"), pngFig) ? true : null), 20000)
-    const hubInk = await waitUntil(async () => (sameBytes(await hubPicture("blog-figures/fig (ink).png"), pngInk) ? true : null), 20000)
+    const hubV2 = await waitUntil(async () => (sameBytes(await hubPicture("blog-figures/fig (v2).png"), pngV2) ? true : null), 20000)
     const hubListed = await hubPictureList()
     const hubFolderNames = await listNames(path.join(hubDataDir, "pictures", "blog-figures"))
     add(
-      "Pictures hub copy: the hub keeps blog-figures/fig.png and blog-figures/fig (ink).png with the same bytes in its data folder, and no unused, outside, or linked file",
-      hubFig !== null && hubInk !== null && JSON.stringify(hubListed) === JSON.stringify(["blog-figures/fig (ink).png", "blog-figures/fig.png"]) && JSON.stringify(hubFolderNames) === JSON.stringify(["fig (ink).png", "fig.png"]),
-      `fig equal=${hubFig !== null}, ink equal=${hubInk !== null}, list ${JSON.stringify(hubListed)}, hub folder ${JSON.stringify(hubFolderNames)}`,
+      "Pictures hub copy: the hub keeps blog-figures/fig.png and blog-figures/fig (v2).png with the same bytes in its data folder, and no unused, outside, or linked file",
+      hubFig !== null && hubV2 !== null && JSON.stringify(hubListed) === JSON.stringify(["blog-figures/fig (v2).png", "blog-figures/fig.png"]) && JSON.stringify(hubFolderNames) === JSON.stringify(["fig (v2).png", "fig.png"]),
+      `fig equal=${hubFig !== null}, ink equal=${hubV2 !== null}, list ${JSON.stringify(hubListed)}, hub folder ${JSON.stringify(hubFolderNames)}`,
     )
 
     // A change of the file shows in the open document with no reload.
@@ -930,12 +979,12 @@ async function main() {
     await sleep(600)
     factsFigB = await pictureFacts(pageB)
     const figB = await waitUntil(async () => (sameBytes(await readBytes(path.join(figDirB, "fig.png")), pngFigNew) ? true : null), 20000)
-    const inkB = await waitUntil(async () => (sameBytes(await readBytes(path.join(figDirB, "fig (ink).png")), pngInk) ? true : null), 20000)
+    const v2B = await waitUntil(async () => (sameBytes(await readBytes(path.join(figDirB, "fig (v2).png")), pngV2) ? true : null), 20000)
     const namesB = await listNames(figDirB)
     add(
       "Pictures second Mac: with no local file, app B shows the hub copy and writes it to the same relative path blog-figures/fig.png, and writes no unused, outside, or linked file",
-      figB !== null && inkB !== null && factsFigB[0]?.naturalWidth === 120 && factsFigB[1]?.naturalWidth === 160 && JSON.stringify(namesB) === JSON.stringify(["fig (ink).png", "fig.png", "user.png"]) && !existsSync(outsideB),
-      `fig equal=${figB !== null}, ink equal=${inkB !== null}, pictures on B ${JSON.stringify(factsFigB.map((entry) => entry.naturalWidth))}, folder on B ${JSON.stringify(namesB)}, outside on B ${existsSync(outsideB)}`,
+      figB !== null && v2B !== null && factsFigB[0]?.naturalWidth === 120 && factsFigB[1]?.naturalWidth === 160 && JSON.stringify(namesB) === JSON.stringify(["fig (v2).png", "fig.png", "user.png"]) && !existsSync(outsideB),
+      `fig equal=${figB !== null}, ink equal=${v2B !== null}, pictures on B ${JSON.stringify(factsFigB.map((entry) => entry.naturalWidth))}, folder on B ${JSON.stringify(namesB)}, outside on B ${existsSync(outsideB)}`,
     )
     if (OUT_DIR) await pageB.screenshot({ path: path.join(shotDir, "35c-03-second-app-hub-copy.png") })
 
@@ -1123,6 +1172,314 @@ async function main() {
       `hub got n.png after ${laterHub} ms, the post on A keeps the new line=${(await readText(closedFile)).includes("![later](blog-figures/n.png)")}, for information: the post on B has the new line=${postOnBHasNewLine}, n.png on B=${pictureOnB}, hub list ${JSON.stringify(await hubPictureList())}`,
     )
     if (OUT_DIR) await pageA.screenshot({ path: path.join(shotDir, "35e-01-closed-document-pictures.png") })
+
+    // ---- Unit 38K: the ink copy of x-pdf (Q-A 19.5, 19.6, 41.4) ----------
+    // x-pdf writes `<name> (ink).png` next to `<name>.png` (a hidden temp file,
+    // then ONE rename). x-editor shows the copy by itself, the text of the
+    // document never changes, and the original stays on disk. A FAKE folder
+    // only: two small different PNGs, never the real blog-figures folder.
+    {
+      const INK_SHOWN_LIMIT_MS = 4000
+      const INK_HUB_LIMIT_MS = 30000
+      const INK_MAC_LIMIT_MS = 40000
+      const inkName = "inkfig (ink).png"
+      const pngInkOriginal = makePng(140, 100, [90, 90, 90])
+      const pngInkOriginalNew = makePng(140, 100, [95, 95, 95])
+      const pngInkCopy = makePng(100, 140, [220, 40, 80])
+      const pngInkCopyNew = makePng(130, 90, [30, 200, 220])
+      const pngInkSolo = makePng(60, 80, [20, 120, 20])
+      const pngInkDirect = makePng(70, 50, [200, 200, 20])
+      const pngInkGroup = makePng(50, 90, [140, 30, 200])
+      const pngInkTrap = makePng(33, 44, [1, 1, 1])
+      await writeFile(path.join(figDirA, "inkfig.png"), pngInkOriginal)
+      // An ink copy with no original, and a path that is already a copy.
+      await writeFile(path.join(figDirA, "inksolo (ink).png"), pngInkSolo)
+      await writeFile(path.join(figDirA, "inkdirect (ink).png"), pngInkDirect)
+      // A copy OUTSIDE the sync folder, and a hidden temp file of x-pdf that never got its rename.
+      const trapPath = path.join(work, "mac-a", "inkfig (ink).png")
+      await writeFile(trapPath, pngInkTrap)
+      const strayTemp = path.join(figDirA, ".x-pdf-0123456789ab.tmp")
+      await writeFile(strayTemp, pngInkCopy)
+
+      const inkText = ["![fig](blog-figures/inkfig.png)", "", "![solo](blog-figures/inksolo.png)", "", "![direct](<blog-figures/inkdirect (ink).png>)", "", "![up](../inkfig.png)", ""].join("\n")
+      const inkId = await newTitledDocument(pageA, "Ink figures", "")
+      await setSourceText(pageA, inkText)
+      const inkFile = path.join(rootA, "Ink figures.md")
+      const inkFileBefore = await waitUntil(async () => {
+        const text = (await readText(inkFile)) ?? ""
+        return text.includes("![direct](<blog-figures/inkdirect (ink).png>)") && text.includes("![up](../inkfig.png)") ? text : null
+      }, 15000)
+      let inkFactsBefore = []
+      await waitUntil(async () => {
+        inkFactsBefore = await pictureFacts(pageA)
+        return inkFactsBefore.length === 4 && inkFactsBefore[0].naturalWidth === 140 && inkFactsBefore[1].naturalWidth === 60 && inkFactsBefore[2].naturalWidth === 70 ? true : null
+      }, 25000)
+      await sleep(600)
+      inkFactsBefore = await pictureFacts(pageA)
+      const firstPicture = pageA.locator("#editor-root .x-image-picture").first()
+      const markOf = () =>
+        pageA.evaluate(() => {
+          const element = document.querySelector("#editor-root .x-image")
+          return element ? { className: element.className, text: element.textContent ?? "", elements: element.querySelectorAll("*").length } : null
+        })
+      const markBefore = await markOf()
+      const pixelBefore = await pixelOfElement(pageA, firstPicture)
+      add(
+        "Ink copy, before a copy exists: ![fig](blog-figures/inkfig.png) shows the original, a picture that has only a copy shows the copy, a path that already is a copy shows as itself, and ../inkfig.png stays a placeholder",
+        inkFileBefore !== null &&
+          inkFactsBefore.length === 4 &&
+          inkFactsBefore[0].naturalWidth === 140 &&
+          inkFactsBefore[0].srcAttr.startsWith("x-editor-image://picture/blog-figures/inkfig.png") &&
+          nearColor(pixelBefore, [90, 90, 90]) &&
+          inkFactsBefore[1].naturalWidth === 60 &&
+          inkFactsBefore[1].srcAttr.includes("blog-figures/inksolo%20(ink).png") &&
+          inkFactsBefore[2].naturalWidth === 70 &&
+          inkFactsBefore[2].srcAttr.includes("blog-figures/inkdirect%20(ink).png") &&
+          !inkFactsBefore[2].srcAttr.includes("(ink)%20(ink)") &&
+          inkFactsBefore[3].srcAttr === "x-editor-image://picture/refused",
+        `pictures ${JSON.stringify(inkFactsBefore)}, pixel of the first ${JSON.stringify(pixelBefore)}, file text kept=${inkFileBefore !== null}`,
+      )
+      if (OUT_DIR) await pageA.screenshot({ path: path.join(shotDir, "38k-desktop-before-ink-copy.png") })
+
+      // The copy arrives the way x-pdf writes it.
+      const inkStart = Date.now()
+      await writeInkCopy(figDirA, inkName, pngInkCopy)
+      const inoFirst = (await stat(path.join(figDirA, inkName))).ino
+      const inkShownMs = await waitUntil(async () => ((await pictureFacts(pageA))[0]?.naturalWidth === 100 ? Date.now() - inkStart : null), 12000)
+      await sleep(400)
+      const inkFacts = await pictureFacts(pageA)
+      const markAfter = await markOf()
+      const pixelAfter = await pixelOfElement(pageA, firstPicture)
+      const servedInk = inkFacts[0] ? await servedBytes(appA, inkFacts[0].srcAttr) : null
+      const exportInk = await captureExport(pageA)
+      await sleep(2500)
+      const inkFileAfter = await readText(inkFile)
+      add(
+        `Ink copy, shown by itself: a temp file and a rename of "${inkName}" shows the copy within ${INK_SHOWN_LIMIT_MS / 1000} s with the same bytes and pixels, no mark, a version in the address, the text and Export Markdown keep the original path, and the original file stays`,
+        inkShownMs !== null &&
+          inkShownMs <= INK_SHOWN_LIMIT_MS &&
+          inkFacts[0].naturalWidth === 100 &&
+          inkFacts[0].srcAttr.startsWith("x-editor-image://picture/blog-figures/inkfig%20(ink).png") &&
+          inkFacts[0].srcAttr.includes("?v=") &&
+          nearColor(pixelAfter, [220, 40, 80]) &&
+          sameBytes(servedInk, pngInkCopy) &&
+          JSON.stringify(markBefore) === JSON.stringify(markAfter) &&
+          inkFileAfter === inkFileBefore &&
+          exportInk.includes("![fig](blog-figures/inkfig.png)") &&
+          !exportInk.includes("inkfig (ink)") &&
+          !exportInk.includes("inkfig%20(ink)") &&
+          sameBytes(await readBytes(path.join(figDirA, "inkfig.png")), pngInkOriginal),
+        `shown after ${inkShownMs} ms, src ${inkFacts[0]?.srcAttr}, pixel ${JSON.stringify(pixelAfter)}, served equal=${sameBytes(servedInk, pngInkCopy)}, mark before ${JSON.stringify(markBefore)}, mark after ${JSON.stringify(markAfter)}, text kept=${inkFileAfter === inkFileBefore}, export has the original path=${exportInk.includes("![fig](blog-figures/inkfig.png)")}`,
+      )
+      if (OUT_DIR) await pageA.screenshot({ path: path.join(shotDir, "38k-desktop-after-ink-copy.png") })
+
+      // The hub keeps the copy, so a second Mac and the iPad can load it.
+      const hubInk = await waitUntil(async () => (sameBytes(await hubPicture(`blog-figures/${inkName}`), pngInkCopy) ? true : null), INK_HUB_LIMIT_MS)
+      const hubInkOriginal = await waitUntil(async () => (sameBytes(await hubPicture("blog-figures/inkfig.png"), pngInkOriginal) ? true : null), INK_HUB_LIMIT_MS)
+      const hubInkSolo = await waitUntil(async () => (sameBytes(await hubPicture("blog-figures/inksolo (ink).png"), pngInkSolo) ? true : null), INK_HUB_LIMIT_MS)
+      const hubInkDirect = await waitUntil(async () => (sameBytes(await hubPicture("blog-figures/inkdirect (ink).png"), pngInkDirect) ? true : null), INK_HUB_LIMIT_MS)
+      const hubInkList = await hubPictureList()
+      add(
+        "Ink copy on the hub: the hub keeps inkfig (ink).png, inkfig.png, inksolo (ink).png and inkdirect (ink).png with the same bytes, and never a hidden temp file, a second copy of a copy, a missing original, or the copy outside the folder",
+        hubInk !== null &&
+          hubInkOriginal !== null &&
+          hubInkSolo !== null &&
+          hubInkDirect !== null &&
+          !hubInkList.some((entry) => entry.includes(".x-pdf") || entry.includes(".tmp") || entry.includes("(ink) (ink)") || entry === "blog-figures/inksolo.png" || entry === "blog-figures/inkdirect.png" || entry === "inkfig (ink).png" || entry.startsWith("..")) &&
+          sameBytes(await readBytes(trapPath), pngInkTrap),
+        `hub list ${JSON.stringify(hubInkList)}, copy=${hubInk !== null}, original=${hubInkOriginal !== null}, solo=${hubInkSolo !== null}, direct=${hubInkDirect !== null}`,
+      )
+
+      // The second Mac has no local file at all. It loads the copy from the hub.
+      await waitUntil(async () => ((await rowOfId(pageB, inkId).count()) > 0 ? true : null), INK_MAC_LIMIT_MS)
+      await openDocument(pageB, inkId)
+      let inkFactsB = []
+      await waitUntil(async () => {
+        inkFactsB = await pictureFacts(pageB)
+        return inkFactsB.length === 4 && inkFactsB[0].naturalWidth === 100 && inkFactsB[1].naturalWidth === 60 && inkFactsB[2].naturalWidth === 70 ? true : null
+      }, INK_MAC_LIMIT_MS)
+      await sleep(600)
+      inkFactsB = await pictureFacts(pageB)
+      const copyOnB = await waitUntil(async () => (sameBytes(await readBytes(path.join(figDirB, inkName)), pngInkCopy) ? true : null), INK_MAC_LIMIT_MS)
+      const originalOnB = await waitUntil(async () => (sameBytes(await readBytes(path.join(figDirB, "inkfig.png")), pngInkOriginal) ? true : null), INK_MAC_LIMIT_MS)
+      const textOnB = await waitUntil(async () => ((await readText(path.join(rootB, "Ink figures.md"))) === inkFileBefore ? true : null), INK_MAC_LIMIT_MS)
+      const pixelB = await pixelOfElement(pageB, pageB.locator("#editor-root .x-image-picture").first())
+      add(
+        "Ink copy, second Mac: app B with no local file shows the copy from the hub, writes inkfig (ink).png and inkfig.png with the same bytes, and the text of the document is the same on both Macs",
+        inkFactsB.length === 4 && inkFactsB[0].naturalWidth === 100 && inkFactsB[0].srcAttr.includes("blog-figures/inkfig%20(ink).png") && nearColor(pixelB, [220, 40, 80]) && inkFactsB[1].naturalWidth === 60 && inkFactsB[2].naturalWidth === 70 && copyOnB !== null && originalOnB !== null && textOnB !== null,
+        `pictures on B ${JSON.stringify(inkFactsB)}, pixel ${JSON.stringify(pixelB)}, copy equal=${copyOnB !== null}, original equal=${originalOnB !== null}, text equal=${textOnB !== null}, folder on B ${JSON.stringify(await listNames(figDirB))}`,
+      )
+      if (OUT_DIR) await pageB.screenshot({ path: path.join(shotDir, "38k-second-app-shows-ink-from-hub.png") })
+
+      // A NEW write of the copy. The rename gives a new inode, and the page
+      // redraws on both Macs with no reload.
+      await openDocument(pageA, inkId)
+      const addressBefore = (await pictureFacts(pageA))[0]?.srcAttr ?? ""
+      const redrawStart = Date.now()
+      await writeInkCopy(figDirA, inkName, pngInkCopyNew)
+      const inoSecond = (await stat(path.join(figDirA, inkName))).ino
+      const redrawMs = await waitUntil(async () => ((await pictureFacts(pageA))[0]?.naturalWidth === 130 ? Date.now() - redrawStart : null), 12000)
+      await sleep(300)
+      const redrawFacts = await pictureFacts(pageA)
+      const servedNew = redrawFacts[0] ? await servedBytes(appA, redrawFacts[0].srcAttr) : null
+      const pixelNew = await pixelOfElement(pageA, firstPicture)
+      const hubInkNew = await waitUntil(async () => (sameBytes(await hubPicture(`blog-figures/${inkName}`), pngInkCopyNew) ? true : null), INK_HUB_LIMIT_MS)
+      const redrawStartB = Date.now()
+      const redrawB = await waitUntil(async () => ((await pictureFacts(pageB))[0]?.naturalWidth === 130 ? Date.now() - redrawStartB : null), INK_MAC_LIMIT_MS)
+      add(
+        `Ink copy, a new write: a second temp file and rename (a new inode) redraws the picture within ${INK_SHOWN_LIMIT_MS / 1000} s with a new address, the same pixels as the bytes, and the hub and the second Mac follow`,
+        redrawMs !== null &&
+          redrawMs <= INK_SHOWN_LIMIT_MS &&
+          inoSecond !== inoFirst &&
+          redrawFacts[0].srcAttr !== addressBefore &&
+          sameBytes(servedNew, pngInkCopyNew) &&
+          nearColor(pixelNew, [30, 200, 220]) &&
+          hubInkNew !== null &&
+          redrawB !== null,
+        `redrawn after ${redrawMs} ms, inode ${inoFirst} -> ${inoSecond}, address changed=${redrawFacts[0]?.srcAttr !== addressBefore}, served equal=${sameBytes(servedNew, pngInkCopyNew)}, pixel ${JSON.stringify(pixelNew)}, hub new=${hubInkNew !== null}, app B redrawn after ${redrawB} ms`,
+      )
+
+      // The token uses BOTH files: a new original changes the address while the copy still wins.
+      const addressWithCopy = redrawFacts[0]?.srcAttr ?? ""
+      const originalStart = Date.now()
+      await writeFile(path.join(figDirA, "inkfig.png"), pngInkOriginalNew)
+      const addressChangedMs = await waitUntil(async () => (((await pictureFacts(pageA))[0]?.srcAttr ?? "") !== addressWithCopy ? Date.now() - originalStart : null), 12000)
+      await sleep(300)
+      const afterOriginal = await pictureFacts(pageA)
+      add(
+        "Ink copy, token of both files: a new inkfig.png changes the address of the picture within 4 s while the copy still shows",
+        addressChangedMs !== null && addressChangedMs <= INK_SHOWN_LIMIT_MS && afterOriginal[0].naturalWidth === 130 && afterOriginal[0].srcAttr.startsWith("x-editor-image://picture/blog-figures/inkfig%20(ink).png"),
+        `address changed after ${addressChangedMs} ms, ${addressWithCopy} -> ${afterOriginal[0]?.srcAttr}, width ${afterOriginal[0]?.naturalWidth}`,
+      )
+
+      // A copy deleted on a Mac that is connected to a hub. The hub keeps its
+      // copy and has no delete route (the known limit of unit 35C), so the next
+      // pass writes the copy back from the cached hub list. This row proves
+      // that the page and the file agree again. The row with app D shows the
+      // original again when no hub holds the copy.
+      await sleep(1500)
+      const deleteStart = Date.now()
+      let sawOriginal = false
+      await unlink(path.join(figDirA, inkName))
+      const backMs = await waitUntil(async () => {
+        const width = (await pictureFacts(pageA))[0]?.naturalWidth
+        if (width === 140) sawOriginal = true
+        return width === 130 && sameBytes(await readBytes(path.join(figDirA, inkName)), pngInkCopyNew) ? Date.now() - deleteStart : null
+      }, 30000)
+      add(
+        "Ink copy, deleted on a Mac with a hub: the hub writes the copy back (known limit of unit 35C, no hub delete route) and the page shows the copy again with the same bytes",
+        backMs !== null,
+        `copy back and shown after ${backMs} ms, for information: the original showed in between=${sawOriginal}`,
+      )
+
+      // The same rule in a group folder: the top-level copy of g.png.
+      if (blogId !== null) {
+        await openDocument(pageA, blogId)
+        await writeInkCopy(figDirA, "g (ink).png", pngInkGroup)
+        const groupStart = Date.now()
+        const groupShownMs = await waitUntil(async () => ((await pictureFacts(pageA))[0]?.naturalWidth === 50 ? Date.now() - groupStart : null), 12000)
+        const groupFacts = await pictureFacts(pageA)
+        const hubGroupInk = await waitUntil(async () => (sameBytes(await hubPicture("blog-figures/g (ink).png"), pngInkGroup) ? true : null), INK_HUB_LIMIT_MS)
+        await openDocument(pageB, blogId)
+        let groupFactsB = []
+        await waitUntil(async () => {
+          groupFactsB = await pictureFacts(pageB)
+          return groupFactsB.length === 1 && groupFactsB[0].naturalWidth === 50 ? true : null
+        }, INK_MAC_LIMIT_MS)
+        const groupInkOnB = await waitUntil(async () => (sameBytes(await readBytes(path.join(figDirB, "g (ink).png")), pngInkGroup) ? true : null), INK_MAC_LIMIT_MS)
+        add(
+          "Ink copy in a group folder: a document of BLOGPOST with ![g](blog-figures/g.png) shows the top-level g (ink).png, its text stays as typed, the hub gets the top key, and no BLOGPOST/blog-figures folder is made on either Mac",
+          groupShownMs !== null &&
+            groupShownMs <= INK_SHOWN_LIMIT_MS &&
+            groupFacts[0].srcAttr.includes("blog-figures/g%20(ink).png") &&
+            !groupFacts[0].srcAttr.includes("BLOGPOST") &&
+            (await readText(path.join(groupDirA, "Blog Post.md"))) === blogText &&
+            hubGroupInk !== null &&
+            !(await hubPictureList()).some((entry) => entry.startsWith("BLOGPOST/")) &&
+            groupFactsB[0]?.naturalWidth === 50 &&
+            groupInkOnB !== null &&
+            !existsSync(path.join(groupDirA, "blog-figures")) &&
+            !existsSync(path.join(groupDirB, "blog-figures")),
+          `shown after ${groupShownMs} ms, pictures on A ${JSON.stringify(groupFacts)}, hub top copy=${hubGroupInk !== null}, pictures on B ${JSON.stringify(groupFactsB)}, copy on B=${groupInkOnB !== null}`,
+        )
+        if (OUT_DIR) await pageA.screenshot({ path: path.join(shotDir, "38k-desktop-group-document-ink-copy.png") })
+      }
+
+      // A CLOSED post (unit 35E): no window opens it, and its copy still goes
+      // to the hub and to the second Mac. The text names only the original.
+      const pngInkClosed = makePng(80, 60, [10, 100, 160])
+      const pngInkClosedCopy = makePng(60, 80, [250, 120, 10])
+      await writeFile(path.join(figDirA, "inkclosed.png"), pngInkClosed)
+      await writeInkCopy(figDirA, "inkclosed (ink).png", pngInkClosedCopy)
+      const inkClosedText = '<img src="blog-figures/inkclosed.png" alt="1.00" width="500">\n'
+      const inkClosedFile = path.join(groupDirA, "Ink Post.md")
+      await writeFile(inkClosedFile, inkClosedText)
+      const inkClosedStart = Date.now()
+      const hubClosedCopy = await waitUntil(async () => (sameBytes(await hubPicture("blog-figures/inkclosed (ink).png"), pngInkClosedCopy) ? Date.now() - inkClosedStart : null), INK_HUB_LIMIT_MS)
+      const hubClosedOriginal = await waitUntil(async () => (sameBytes(await hubPicture("blog-figures/inkclosed.png"), pngInkClosed) ? true : null), INK_HUB_LIMIT_MS)
+      const closedCopyOnB = await waitUntil(async () => (sameBytes(await readBytes(path.join(figDirB, "inkclosed (ink).png")), pngInkClosedCopy) ? Date.now() - inkClosedStart : null), 60000)
+      add(
+        `Ink copy of a closed document: BLOGPOST/Ink Post.md names only blog-figures/inkclosed.png and no window opens it, yet the hub gets "inkclosed (ink).png" within ${INK_HUB_LIMIT_MS / 1000} s and the second Mac writes it within 60 s, and the text of the post is unchanged`,
+        hubClosedCopy !== null && hubClosedOriginal !== null && closedCopyOnB !== null && (await readText(inkClosedFile)) === inkClosedText,
+        `hub got the copy after ${hubClosedCopy} ms, app B wrote the copy after ${closedCopyOnB} ms, original on hub=${hubClosedOriginal !== null}, text unchanged=${(await readText(inkClosedFile)) === inkClosedText}`,
+      )
+
+      // The hidden temp file of x-pdf never shows, never goes to the hub, and never reaches the second Mac.
+      const finalHubList = await hubPictureList()
+      const hubFolderInk = await listNames(path.join(hubDataDir, "pictures", "blog-figures"))
+      const namesOnB = await listNames(figDirB)
+      add(
+        "Ink copy, hidden temp file: .x-pdf-<12>.tmp (left in the folder of app A) never reaches the hub or the second Mac",
+        existsSync(strayTemp) &&
+          !finalHubList.some((entry) => entry.includes(".x-pdf") || entry.includes(".tmp")) &&
+          !hubFolderInk.some((name) => name.startsWith(".") || name.endsWith(".tmp")) &&
+          !namesOnB.some((name) => name.startsWith(".x-pdf") || name.endsWith(".tmp")),
+        `hub list ${JSON.stringify(finalHubList)}, hub folder ${JSON.stringify(hubFolderInk)}, folder on B ${JSON.stringify(namesOnB)}`,
+      )
+      await unlink(strayTemp).catch(() => {})
+
+      // A Mac with no hub: a copy that goes away shows the original again.
+      // App D never connects to a hub, so nothing writes the copy back.
+      const rootD = path.join(work, "mac-d", "x-editor")
+      assertSafeTestFolder(rootD)
+      const figDirD = path.join(rootD, "blog-figures")
+      await mkdir(figDirD, { recursive: true })
+      const profileD = path.join(work, "mac-d", "profile")
+      await mkdir(profileD, { recursive: true })
+      await writeFile(path.join(figDirD, "dfig.png"), pngInkOriginal)
+      const d = await launchApp("d", profileD, rootD)
+      const pageD = d.page
+      try {
+        await newTitledDocument(pageD, "Ink alone", "")
+        await setSourceText(pageD, "![fig](blog-figures/dfig.png)\n")
+        let dBefore = []
+        await waitUntil(async () => {
+          dBefore = await pictureFacts(pageD)
+          return dBefore.length === 1 && dBefore[0].naturalWidth === 140 ? true : null
+        }, 25000)
+        await sleep(800)
+        await writeInkCopy(figDirD, "dfig (ink).png", pngInkCopy)
+        const dShown = await waitUntil(async () => ((await pictureFacts(pageD))[0]?.naturalWidth === 100 ? true : null), 12000)
+        await sleep(1500)
+        const dDeleteStart = Date.now()
+        await unlink(path.join(figDirD, "dfig (ink).png"))
+        const dOriginalMs = await waitUntil(async () => ((await pictureFacts(pageD))[0]?.naturalWidth === 140 ? Date.now() - dDeleteStart : null), 12000)
+        const pixelD = await pixelOfElement(pageD, pageD.locator("#editor-root .x-image-picture").first())
+        if (OUT_DIR) await pageD.screenshot({ path: path.join(shotDir, "38k-desktop-no-hub-copy-deleted-shows-original.png") })
+        await sleep(6000)
+        const dStays = (await pictureFacts(pageD))[0]?.naturalWidth === 140
+        // The copy comes back by a temp file and a rename: the page switches to it again.
+        await writeInkCopy(figDirD, "dfig (ink).png", pngInkCopyNew)
+        const dBack = await waitUntil(async () => ((await pictureFacts(pageD))[0]?.naturalWidth === 130 ? true : null), 12000)
+        add(
+          "Ink copy, deleted on a Mac with no hub: the page shows the original again within 4 s and keeps it, and a new temp file and rename of the copy shows the copy again",
+          dShown !== null && dOriginalMs !== null && dOriginalMs <= INK_SHOWN_LIMIT_MS && nearColor(pixelD, [90, 90, 90]) && dStays && dBack !== null && existsSync(path.join(figDirD, "dfig (ink).png")),
+          `copy shown=${dShown !== null}, original again after ${dOriginalMs} ms, pixel ${JSON.stringify(pixelD)}, still the original 6 s later=${dStays}, copy shown again=${dBack !== null}`,
+        )
+      } finally {
+        await d.app.close().catch(() => {})
+      }
+    }
 
     // ---- Unit 36B: the image menu of the desktop app (Q-A 24.6) --------
     // Copy image, Show in Finder, Replace and Crop need the desktop app. The

@@ -828,6 +828,15 @@
   - The folder layout (`buildFolderLayout`) reads only `documents` and `groups`. It never reads the map `sections` or the `order:` fields, so a sort, a Custom order, a move of a virtual section, and its color tag move, rename, write, and trash no file.
   - Only a move into another real group moves a file, as before. A drop of a row between two rows of another group is such a move.
   - The 34G join and merge rules do not change. A new group from a folder gets its place among the sections only when its id is new.
+- **Amendment, 2026-11-29 (Unit 38K, user choices "Live link, both apps", "Separate ink copy", and "Keep all three", Q-A 19.5, 19.6, 41.4):** x-editor shows the ink copy `<name> (ink).png` of x-pdf in place of `<name>.png`. This is display only. The text of the document never changes.
+  - Rule: when a `.png` picture has a sibling `<name> (ink).png` in the same folder as the resolved original, the sibling shows. The original shows when there is no sibling. A path that is already a copy shows as itself. A copy with no original shows too. The rule works after the root fallback of Unit 35D, on the desktop, the iPad web app, a browser tab, the Web view, and Export HTML.
+  - Decisions of the user: the copy always wins, also when it is older than the original. The picture has no mark. The version token holds both files, so a change of either file redraws the picture.
+  - Rule copies: the sibling rule has three copies that change together, `inkKeyOf` in the hub, `inkKeyOf` in the editor, and `pictureKeysWithInk` in the desktop main process, with one test table in each package.
+  - Hub copy: the Mac adds the sibling key of each `.png` key to the keys that it watches, so the hub, the other Macs, and the iPad get the copy. The hub does not change. The cap of keys goes from 400 to 800, because a `.png` of a document in a group asks 4 keys.
+  - Name rule: x-pdf writes the copy of `Fig.PNG` as `Fig (ink).png`, so the original ends in `.png` in any case and the copy name has a lower case `.png`. A hidden temp file `.x-pdf-<12>.tmp` is a hidden name and is never a key.
+  - Reasons: the user draws on figures in x-pdf and wants to see the result in x-editor with no typing (Q-A 19.5, 19.6). x-pdf never changes an original, so the copy is the only place of the ink.
+  - Rejected: a mark or a setting for the ink (the user asked for neither, Q-A 41.4), a change of the text to the copy path (the path stays as written, so Typora and Obsidian keep the original), and a hub delete route for the copy (a limit of Unit 35C, left for the user to decide).
+  - Consequences: Typora, Obsidian, and GitHub show the original. A copy that the user deletes on a Mac comes back from the hub, so the original shows again only on a Mac with no hub connection.
 
 ## Markdown fidelity contract
 

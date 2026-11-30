@@ -895,13 +895,13 @@ A `.md` file that the system opens shows in the sidebar section **Opened** on th
 
 ### Pictures from any folder of the sync folder (unit 35C)
 
-A document shows a picture of any folder inside the sync folder by its relative path. The hub keeps a copy of each shown picture. The user choices are in Q-A 18.6, 19.5, and 19.6. The x-pdf side (the file `<name> (ink).png`) is not part of this repo.
+A document shows a picture of any folder inside the sync folder by its relative path. The hub keeps a copy of each shown picture. The user choices are in Q-A 18.6, 19.5, and 19.6. The x-pdf side (the file `<name> (ink).png`) is not part of this repo. Unit 38K shows that file in place of the original. See the section "The ink copy of x-pdf (unit 38K)".
 
 - The path rule (`packages/editor/src/images/picture-path.ts`, `resolvePictureSrc`):
   - A path is relative to the folder of the `.md` file of the document, as in Typora and Obsidian. A document at the top uses `blog-figures/fig.png`. A document in a group folder uses `../blog-figures/fig.png`. Since unit 35D, a path that is not found next to the `.md` file is also looked up from the top of the sync folder. See the section "Pictures after a move: the root fallback (unit 35D)".
   - The 35A form stays. A source that is exactly `images/<name>` stays relative to the sync folder, so the 35A route and the scheme host `local` work as before. A path that resolves to `images/<name>` (for example `../images/x.png`) is the same image.
   - The result is `images` (35A), `picture` with a key, `refused`, or no answer. No answer means: not a local path (a URL scheme, `//`, `#`, no picture extension). `refused` means: an absolute path, a backslash, an encoded slash, a `..` above the sync folder, or a hidden part.
-  - Each part is decoded with `decodeURIComponent`, and the raw part stays when that throws. Both forms of Typora work: `![fig](<blog-figures/fig (ink).png>)` and `![fig](blog-figures/fig%20(ink).png)`.
+  - Each part is decoded with `decodeURIComponent`, and the raw part stays when that throws. Both forms of Typora work: `![fig](<blog-figures/fig (v2).png>)` and `![fig](blog-figures/fig%20(v2).png)`.
   - The Markdown text never changes. `image-markdown.ts` writes the path as the user wrote it (`rawImageMarkdown`), because the standard writer escapes round brackets in a link address.
   - The folder of a document comes from the main process on the desktop (`pictures:document-folder`, `FolderLinkService.documentFolder`, the exact folder, also `Work 2`). The web page and the iPad use the group name with the folder name rule (`groupFolderNameOf`).
 - The key rule (`packages/hub/src/picture-paths.ts`, `isPictureKey`, and a copy in the editor with the same test vectors):
@@ -914,7 +914,7 @@ A document shows a picture of any folder inside the sync folder by its relative 
   - It replaces, unlike `PUT /images/<name>` (409 on other bytes), because a picture file changes on purpose. The write goes through a temp file in the target folder and a rename, under one write lock. There is no delete route.
   - A foreign `Origin` gets 403 on every picture route. A request with no `Origin` is allowed. Both listeners (17017 and 17018) serve the routes. The store is `<hub data dir>/pictures/`.
 - The desktop main process (`packages/desktop/src/main/images/`):
-  - The page sends the keys of the pictures that its open documents show (`pictures:set-references`, 400 keys at most since unit 35D, two keys for each picture, and it answers the keys that have a file on this Mac). Since unit 35E, the main process adds the keys of every `.md` file of the sync folder, also of a closed document. See the section "Pictures of closed documents (unit 35E)".
+  - The page sends the keys of the pictures that its open documents show (`pictures:set-references`, 800 keys at most since unit 38K (400 before), and it answers the keys that have a file on this Mac). Since unit 35E, the main process adds the keys of every `.md` file of the sync folder, also of a closed document. See the section "Pictures of closed documents (unit 35E)".
   - `picture-sync.ts` runs a local pass every 1 s and a hub pass every 5 s. The version of a file is `<size>-<mtime>`. The first sight of a file is a base and no change. A later change sends `pictures:changed` to the page, and the page shows the new picture in about 1 s.
   - A file goes to the hub only when its version stayed the same for 900 ms, so a half-written file is not sent. Before it replaces a hub copy, the Mac reads the hub list again.
   - The receiving rule (`picture-rules.ts`, `decidePicture`) uses three hashes: the record (the last hash that this Mac and the hub both had), the local file, and the hub copy.
@@ -969,7 +969,7 @@ A document that moves between the top and a group keeps its pictures. The text o
   - `PictureSync.setReferences` runs the local pass, then the hub pass, and returns the keys with a file. It waits at most `PRESENT_WAIT_MS` (2 s) for the pass. The local pass runs first, so a silent hub never hides a local file.
   - Both keys are watched. A key with no file at any place does nothing.
   - A local file at key 2 goes to the hub at key 2. A second Mac with no local file gets the hub copy at key 2, at the same relative path. It never makes the folder of key 1.
-  - The cap is 400 keys (`MAX_PICTURE_REFERENCES`), two for each of 200 pictures.
+  - The cap was 400 keys (`MAX_PICTURE_REFERENCES`), two for each of 200 pictures. Unit 38K raised it to 800.
 - Rows:
   - `verify-folder-desktop.mjs` has 9 new rows (51 rows), and the flag `--pictures-only` runs only them: a picture at the top, a move in the app, a move in Finder, a group to the top, a group to a group, the hub copy, a same-name file next to the document, the escape refusal, and no console error. On the code of 35C, 5 of these rows failed.
   - `verify-drop-desktop.mjs` has 2 new rows (37 rows): app A and app B show the top-level `g.png` in a document of `BLOGPOST`. App B has no local file, gets the hub copy, and writes `blog-figures/g.png` with the same bytes.
@@ -991,7 +991,7 @@ The pictures of every `.md` file of the sync folder go to the hub and to the oth
   - It does not walk the disk. The scan of unit 34C-2 already lists every `.md` file with its inode, size, and time. `FolderLinkService.collectChanges` gives that listing to the index right after `listDisk`.
   - A file is read again only when its inode, size, or time changed. A scan of unchanged files reads nothing.
   - A file over 2 MB or a file that is not UTF-8 text has no keys, because the app does not open it either (Q-A 12.6 d). A file that cannot be read keeps its old keys, so a half-written file never removes the pictures of a post from the hub.
-  - The keys of all files are merged in path order and each key appears once. The cap is 400 keys (`MAX_PICTURE_REFERENCES`, the same as the page). The cap counts keys, so a document in a group asks two keys for each picture (the 35D pair). The cut is the same on every Mac.
+  - The keys of all files are merged in path order and each key appears once. The cap is 800 keys since unit 38K, 400 before (`MAX_PICTURE_REFERENCES`, the same as the page). The cap counts keys, so a document in a group asks two keys for each picture (the 35D pair). Unit 38K adds the ink copy key of each `.png` key. The cut is the same on every Mac.
   - The index answers only when the key list changed. `FolderLinkService.setPictureKeysListener` gets it. A listener that registers late gets the last list at once. The scan runs 300 ms after a file event in the folder, at start, and every 30 s (`folder-watch.ts`).
   - A folder that is not linked, a missing folder, or a new folder (`setRoot`) gives the empty list. WHY: the keys of the old folder must not fetch pictures into the new folder.
 - The key rule (`packages/desktop/src/main/images/markdown-pictures.ts`, a pure function with no disk access):
@@ -1001,7 +1001,7 @@ The pictures of every `.md` file of the sync folder go to the hub and to the oth
   - It resolves each source with `pictureKeysOfSrc(src, folder)`: the key from the folder of the file first, then the same path from the top for a document in a group (unit 35D). A `..` above the sync folder, an absolute path, a backslash, an encoded slash, and a hidden part give no key.
   - It does not read a reference-style picture (`![alt][ref]`). The editor does not write that form.
   - The work is bounded. A hostile text with many backticks, brackets, or open tags ends in less than 3 s in the test.
-  - One rule has two copies. `resolvePictureCandidates` in `packages/editor/src/images/picture-path.ts` is the first, and `pictureKeysOfSrc` is the second. The desktop main process cannot import the editor package. Both use `isPictureKey` of the hub. Both test files carry the same vectors (`packages/editor/tests/picture-path.test.ts` and `packages/desktop/tests/markdown-pictures.test.ts`). Change both together.
+  - One rule has two copies (three since unit 38K, see the section "The ink copy of x-pdf (unit 38K)"). `resolvePictureCandidates` in `packages/editor/src/images/picture-path.ts` is the first, and `pictureKeysOfSrc` is the second. The desktop main process cannot import the editor package. Both use `isPictureKey` of the hub. Both test files carry the same vectors (`packages/editor/tests/picture-path.test.ts` and `packages/desktop/tests/markdown-pictures.test.ts`). Change both together.
 - Merge in `PictureSync` (`packages/desktop/src/main/images/picture-sync.ts`):
   - The page keys (`setReferences`) and the folder keys (`setFolderReferences`) are two sets. The watched keys are their union.
   - A key leaves the watched keys only when it leaves both sets. Then its version, hash, and skip state go.
@@ -1018,8 +1018,52 @@ The pictures of every `.md` file of the sync folder go to the hub and to the oth
 - Limits:
   - A Mac sends and fetches only while x-editor runs and has the hub address. A post that changes while x-editor is closed is read at the next start.
   - A second Mac reads the pictures from its own copy of the post. An edit that another app makes to a closed post reaches the hub text at once, but it reaches the other Mac through the offline copy queue (`replication-queue.ts`). That queue revisits a closed document every 10 minutes (`REVISIT_INTERVAL_MS`), because the outside merge (`mergeFolderEdit`) writes no new `updatedAt`. In the verify run, the copy on the second Mac had no new line after 60 s. The pictures of that line reach the hub at once, so the iPad is not affected. This is a limit of unit 34C-2 and not of unit 35E.
-  - The cap of 400 keys is for all files together. A sync folder with more pictures sends the first 400 keys in path order.
+  - The cap of 800 keys (400 before unit 38K) is for all files together. A sync folder with more pictures sends the first 800 keys in path order.
   - A picture that a `.md` file names, and that is not in the sync folder of any Mac, goes nowhere.
+
+### The ink copy of x-pdf (unit 38K)
+
+x-editor shows `<name> (ink).png` in place of `<name>.png` when the copy exists. The text of the document never changes. The user choices are "Live link, both apps" (Q-A 19.5), "Separate ink copy" (Q-A 19.6), and "Keep all three" (Q-A 41.4).
+
+- What x-pdf does (read only, `x-pdf/packages/editor/src/figures/figure-path.ts`):
+  - It writes the copy in the same folder as the original, about 5 s after the last ink change.
+  - It writes a hidden temp file `.x-pdf-<12 characters>.tmp` in that folder, then makes one rename onto the copy name. The copy name never disappears.
+  - It never changes the original and never deletes a copy. A copy with no ink holds the bytes of the original.
+- The decisions of the user (Q-A 41.4):
+  - The copy always wins when it exists, also when it is older than the original.
+  - The picture has no mark that says "ink".
+  - The version token uses both files, so a change of either file redraws the picture.
+- The sibling rule (`inkKeyOf`, three copies, one test table):
+  - The original key must end in `.png` (any case, as in x-pdf). The copy key is the same key with `.png` cut off and ` (ink).png` added. The copy name has a lower case `.png`, as x-pdf writes it.
+  - A key that already ends in ` (ink).png` (any case) is a copy and has no second copy. The manual form `<blog-figures/fig (ink).png>` shows that file and nothing else.
+  - Only a `.png` has a copy. A `.jpg`, `.gif`, `.webp`, and `.svg` have none.
+  - The copy must be a valid picture key itself. A hidden part (so `.x-pdf-<12>.tmp`), a bad key, and a key over the limit give no copy.
+  - The copy is in the folder of the resolved original, so it never leaves the sync folder. A refused path has no copy.
+  - The three copies are `inkKeyOf` in `packages/hub/src/picture-paths.ts` (exported by `lib.ts`, used by the desktop), `inkKeyOf` in `packages/editor/src/images/picture-path.ts` (the editor package cannot import the hub), and `pictureKeysWithInk` in `packages/desktop/src/main/images/markdown-pictures.ts`. Each test file holds the same table `INK_VECTORS`: `packages/hub/tests/pictures.test.ts`, `packages/editor/tests/picture-path.test.ts`, and `packages/desktop/tests/markdown-pictures.test.ts`. Change the three together.
+- The display (`packages/editor/src/images/picture-path.ts` and `picture-context.ts`):
+  - `withInkKeys(keys)` puts the copy key after each key. `currentKeys` sends the union to the main process and the hub list check, so the page learns when a copy appears or goes.
+  - `pickShownKey(keys, exists)` picks the original with the rule of unit 35D (`pickPictureKey`), where an original counts as present when it or its copy exists. It then shows the copy when the copy exists, and the original when it does not.
+  - A copy with no original shows the copy (a real picture). A picture that has neither file keeps the placeholder of 35D.
+  - The answer for a single key never waits. The original shows until the page learns that the copy exists. For a document in a group, the 35D wait covers the copy too.
+  - The token is the own token of the original. When the copy shows, it is `<token of the original>_<token of the copy>`, and a part that is empty stays empty. A change of either file changes the address, and the address switches from the original to the copy key and back.
+  - `keyFor` gives the key that shows. Copy image, **Show in Finder**, **Crop image…**, and Export HTML act on the picture that the user sees.
+- The desktop main process:
+  - `FolderPictureIndex` keys (`folder-pictures.ts`, `keysOf`) go through `pictureKeysWithInk`, so the hub holds the copy of a picture of a closed document too. `pictureKeysOfMarkdown` and `pictureKeysOfSrc` stay as before.
+  - The cap `MAX_PICTURE_REFERENCES` counts keys. It is 800 now (400 before), because a `.png` of a document in a group asks 4 keys (the 35D pair and a copy of each). So the same number of `.png` pictures fits as before, and a copy never pushes an original out.
+  - The local pass sees a rename onto the copy name as a change, because `statPicture` stats the real path and the rename gives a new inode and time. The page redraws in about 1 s. `picture-files.test.ts` writes a copy with a temp file and a rename and shows that the version changes.
+  - The hub needs no change. It stores the copy as any key. The hidden temp file is never a key, so it is never watched, sent, or shown.
+  - Every guard stays: the real path inside the real sync folder, no link out, 20 MB, the `isPictureKey` guard.
+- Rows:
+  - `verify-drop-desktop.mjs` has 11 new rows (59 rows). They use a temp folder with a fake original and a fake copy (two distinct PNGs) and a write with a hidden temp file and a rename. They cover: the picture before the copy exists, the copy by itself (the pixel and the served bytes of the copy, the same class, the text of the file unchanged, the export with the original path), the hub copy, the second Mac, a new write that redraws (about 1 s, and the inode changes), the token of both files, a deleted copy with a hub, a document in a group, a closed post, the hidden temp file, and a deleted copy with no hub.
+  - `verify-images-browser.mjs` has 5 new rows (39 rows): Chromium and WebKit (the iPad profile) show the copy by itself within 8 s, a new copy redraws, a copy that leaves the hub shows the original again, and a group document finds the copy at the top of the sync folder.
+  - `verify-ipad-browser.mjs` has 1 new row (22 rows): the iPad page shows the original, then the copy within the poll of 5 s, then a new copy.
+  - On the code of unit 38H, 4 rows of the images script and 10 rows of the drop script failed. A break test turned off `pictureKeysWithInk` (a marker was in the code). The unit tests of the folder keys failed (50 tests), and the row "Ink copy of a closed document" failed. The marker was removed, all packages were built again, and a search of `src`, `dist`, `tests`, and `scripts` found no marker.
+- Limits:
+  - A copy that the user deletes on a Mac comes back from the hub (the 35C limit, because the hub has no delete route). The page shows the original again only on a Mac with no hub connection. The hub list of a browser and the iPad shows the original again when the copy leaves the hub folder.
+  - Typora, Obsidian, and GitHub show the original, because they read the text.
+  - The copy wins even when the user edits the original later. The user must erase the ink in x-pdf, or remove the copy from the hub folder, to see the new original.
+  - The first display of a `.png` that has a copy shows the original for a moment, until the page learns that the copy exists (a 2 s answer on the desktop, a 5 s poll on the web). Then the copy takes its place.
+  - The crop of a copy is named `<name> (ink) (crop).png`.
 
 ## Google Drive tier
 

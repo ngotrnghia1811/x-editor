@@ -119,7 +119,7 @@ describe("folder link and pictures (unit 35C)", () => {
       await mkdir(path.join(root, "BLOGPOST"), { recursive: true })
       await writeFile(path.join(root, "BLOGPOST", "Post.md"), '<img src="blog-figures/f.png" alt="1.00" width="876">\n')
       await link.scanForNotice()
-      expect(announced).toEqual([["BLOGPOST/blog-figures/f.png", "blog-figures/f.png"]])
+      expect(announced).toEqual([["BLOGPOST/blog-figures/f.png", "BLOGPOST/blog-figures/f (ink).png", "blog-figures/f.png", "blog-figures/f (ink).png"]])
     })
 
     it("announces again when a file changes, and not when nothing changed", async () => {
@@ -129,10 +129,13 @@ describe("folder link and pictures (unit 35C)", () => {
       await writeFile(path.join(root, "Top.md"), "![a](blog-figures/a.png)\n")
       await link.scanForNotice()
       await link.scanForNotice()
-      expect(announced).toEqual([["blog-figures/a.png"]])
+      expect(announced).toEqual([["blog-figures/a.png", "blog-figures/a (ink).png"]])
       await writeFile(path.join(root, "Top.md"), "![a](blog-figures/a.png)\n\n![b](blog-figures/b.png)\n")
       await link.scanForNotice()
-      expect(announced).toEqual([["blog-figures/a.png"], ["blog-figures/a.png", "blog-figures/b.png"]])
+      expect(announced).toEqual([
+        ["blog-figures/a.png", "blog-figures/a (ink).png"],
+        ["blog-figures/a.png", "blog-figures/a (ink).png", "blog-figures/b.png", "blog-figures/b (ink).png"],
+      ])
     })
 
     it("announces an empty list when the last picture line goes", async () => {
@@ -143,7 +146,7 @@ describe("folder link and pictures (unit 35C)", () => {
       await link.scanForNotice()
       await writeFile(path.join(root, "Top.md"), "No pictures now, and a longer line to change the size.\n")
       await link.scanForNotice()
-      expect(announced).toEqual([["blog-figures/a.png"], []])
+      expect(announced).toEqual([["blog-figures/a.png", "blog-figures/a (ink).png"], []])
     })
 
     it("gives the last keys to a listener that comes after the first scan", async () => {
@@ -152,7 +155,7 @@ describe("folder link and pictures (unit 35C)", () => {
       await writeFile(path.join(root, "Top.md"), "![a](blog-figures/a.png)\n")
       await link.scanForNotice()
       listening(link)
-      expect(announced).toEqual([["blog-figures/a.png"]])
+      expect(announced).toEqual([["blog-figures/a.png", "blog-figures/a (ink).png"]])
     })
 
     it("announces an empty list when the folder is gone", async () => {
@@ -163,7 +166,7 @@ describe("folder link and pictures (unit 35C)", () => {
       await link.scanForNotice()
       await rm(root, { recursive: true, force: true })
       await link.scanForNotice()
-      expect(announced).toEqual([["blog-figures/a.png"], []])
+      expect(announced).toEqual([["blog-figures/a.png", "blog-figures/a (ink).png"], []])
     })
 
     it("announces an empty list when another folder is linked", async () => {
@@ -175,7 +178,7 @@ describe("folder link and pictures (unit 35C)", () => {
       const other = path.join(base, "other")
       await mkdir(other, { recursive: true })
       await link.setRoot(other)
-      expect(announced).toEqual([["blog-figures/a.png"], []])
+      expect(announced).toEqual([["blog-figures/a.png", "blog-figures/a (ink).png"], []])
     })
 
     it("does not stop the scan when the listener throws", async () => {
@@ -198,7 +201,7 @@ describe("folder link and pictures (unit 35C)", () => {
       await writeFile(path.join(root, "notes.txt"), "![t](text.png)\n")
       await writeFile(path.join(root, "Group", "In.md"), "![i](in.png)\n")
       await link.scanForNotice()
-      expect(announced).toEqual([["Group/in.png", "in.png"]])
+      expect(announced).toEqual([["Group/in.png", "Group/in (ink).png", "in.png", "in (ink).png"]])
     })
   })
 })

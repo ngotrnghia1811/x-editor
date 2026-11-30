@@ -1,5 +1,5 @@
 import { MAX_PICTURE_REFERENCES } from "../images/picture-rules"
-import { pictureKeysOfMarkdown } from "../images/markdown-pictures"
+import { pictureKeysOfMarkdown, pictureKeysWithInk } from "../images/markdown-pictures"
 import { MAX_NEW_FILE_BYTES, readMarkdownBytes, type DiskFile } from "./folder-scan"
 import { parentOf } from "./folder-plan"
 
@@ -79,7 +79,9 @@ export class FolderPictureIndex {
     if (bytes === null) return null
     const check = readMarkdownBytes(bytes)
     if (!check.ok) return []
-    return pictureKeysOfMarkdown(check.text, parentOf(file.path))
+    // Unit 38K: x-pdf writes an ink copy that the text never names. Each png
+    // key brings its copy key, so the hub holds the copy for the other devices.
+    return pictureKeysWithInk(pictureKeysOfMarkdown(check.text, parentOf(file.path)))
   }
 
   // Files in path order, so the cut of the cap is the same on every Mac.

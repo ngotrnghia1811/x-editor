@@ -919,7 +919,7 @@ Use the desktop app with a sync folder from step 32. For example, you have the f
 2. Type `![fig](blog-figures/fig.png)`. The path is relative to the folder of the document file.
 3. Click ¶ **Editor**. The document shows the picture.
 4. For a document in a group folder, type `![fig](../blog-figures/fig.png)`. The two dots go up one folder.
-5. For a name with spaces, type `![fig](<blog-figures/fig (ink).png>)`. The form `blog-figures/fig%20(ink).png` works too.
+5. For a name with spaces, type `![fig](<blog-figures/fig (v2).png>)`. The form `blog-figures/fig%20(v2).png` works too.
 6. Save the file `fig.png` again from another app. The document shows the new picture in about 1 second. You do not reload.
 7. A path that leaves the sync folder, for example `../../secret.png`, shows a placeholder. x-editor reads nothing from it.
 8. In a document in a group folder, type `![fig](blog-figures/fig.png)` with no two dots. The document still shows the picture.
@@ -943,6 +943,17 @@ Other Macs and the iPad show the picture too:
 - If that Mac has a different file at that path, x-editor keeps it and does not replace it. **Settings**, then **Folder**, lists the file with "Differs from the hub copy. x-editor changed neither."
 - The iPad web app and a browser tab load the picture from the hub. A new version shows in 5 seconds at most.
 - The text of the document keeps the path as you wrote it.
+
+Show the ink that you draw in x-pdf (unit 38K):
+
+1. In the document, write the path of the original picture, for example `![fig](blog-figures/fig.png)`.
+2. Open `blog-figures/fig.png` in x-pdf and draw on it. About 5 seconds after your last stroke, x-pdf saves the result as `blog-figures/fig (ink).png` in the same folder.
+3. Look at the document in x-editor. The picture shows your ink in about 1 second on a Mac, and in 5 seconds at most on the iPad. You do not reload and you type nothing.
+4. Draw more in x-pdf. The picture in x-editor updates again by itself.
+5. Look at the text of the document. It still has `blog-figures/fig.png`. A picture with ink has no mark.
+6. Open the same document in Typora or Obsidian. They show the original picture, without the ink.
+
+The copy always wins when it exists. A figure that you never drew on has no copy, and x-editor shows the original.
 
 ## 35. Show a document as a web page and export HTML
 

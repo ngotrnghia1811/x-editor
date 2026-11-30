@@ -1,6 +1,6 @@
-import { isPictureKey } from "@x-editor/hub"
+import { inkKeyOf, isPictureKey } from "@x-editor/hub"
 import { describe, expect, it } from "vitest"
-import { pictureKeysOfMarkdown, pictureKeysOfSrc, unescapeMarkdownText } from "../src/main/images/markdown-pictures"
+import { pictureKeysOfMarkdown, pictureKeysOfSrc, pictureKeysWithInk, unescapeMarkdownText } from "../src/main/images/markdown-pictures"
 
 // Unit 35E (Q-A 28.4, 29.2): the picture keys of a Markdown text.
 
@@ -32,9 +32,104 @@ const KEY_VECTORS: Array<[string, boolean]> = [
   [`${"a/".repeat(8)}fig.png`, false],
 ]
 
+// Unit 38K (Q-A 19.5, 19.6, 41.4): the ink copy of a key. The same list sits
+// in packages/hub/tests/pictures.test.ts and
+// packages/editor/tests/picture-path.test.ts. A change of one rule must
+// change all three lists.
+const INK_VECTORS: Array<[string, string | null]> = [
+  ["fig.png", "fig (ink).png"],
+  ["blog-figures/fig.png", "blog-figures/fig (ink).png"],
+  ["BLOGPOST/blog-figures/OComp-1.png", "BLOGPOST/blog-figures/OComp-1 (ink).png"],
+  ["blog-figures/my fig (v2).png", "blog-figures/my fig (v2) (ink).png"],
+  ["blog-figures/fig(ink).png", "blog-figures/fig(ink) (ink).png"],
+  ["Café/é.png", "Café/é (ink).png"],
+  ["blog-figures/src/Fig.PNG", "blog-figures/src/Fig (ink).png"],
+  [`${"a".repeat(190)}.png`, `${"a".repeat(190)} (ink).png`],
+  [`${"a".repeat(191)}.png`, null],
+  // A copy shows as itself: no second copy.
+  ["blog-figures/fig (ink).png", null],
+  ["blog-figures/fig (ink).PNG", null],
+  ["blog-figures/fig (ink) (ink).png", null],
+  // Only a png has a copy.
+  ["blog-figures/fig.jpg", null],
+  ["blog-figures/fig.jpeg", null],
+  ["blog-figures/fig.webp", null],
+  ["blog-figures/fig.gif", null],
+  ["blog-figures/fig.svg", null],
+  ["blog-figures/fig.png.jpg", null],
+  ["blog-figures/fig.pngx", null],
+  ["blog-figures/fig", null],
+  // A key that is no safe key, and the hidden temp file of x-pdf.
+  ["", null],
+  ["../fig.png", null],
+  ["/abs/fig.png", null],
+  ["a\\fig.png", null],
+  [".hidden/fig.png", null],
+  ["a/.fig.png", null],
+  ["blog-figures/.x-pdf-abcdef123456.tmp", null],
+  [".x-pdf-abcdef123456.tmp", null],
+]
+
 describe("the key rule that the desktop shares with the hub", () => {
   it.each(KEY_VECTORS)("isPictureKey(%j) is %s", (key, expected) => {
     expect(isPictureKey(key)).toBe(expected)
+  })
+
+  it.each(INK_VECTORS)("inkKeyOf(%j) is %j", (key, expected) => {
+    expect(inkKeyOf(key)).toBe(expected)
+  })
+})
+
+describe("pictureKeysWithInk", () => {
+  it("puts the ink copy key after each png key", () => {
+    expect(pictureKeysWithInk(["BLOGPOST/blog-figures/a.png", "blog-figures/a.png"])).toEqual([
+      "BLOGPOST/blog-figures/a.png",
+      "BLOGPOST/blog-figures/a (ink).png",
+      "blog-figures/a.png",
+      "blog-figures/a (ink).png",
+    ])
+  })
+
+  it("gives the same answer as inkKeyOf for each row of the shared table", () => {
+    for (const [key, ink] of INK_VECTORS) {
+      expect(pictureKeysWithInk([key])).toEqual(ink === null ? [key] : [key, ink])
+    }
+  })
+
+  it("adds no copy for a jpg, for an ink path, or for a hidden temp name", () => {
+    expect(pictureKeysWithInk(["a/b.jpg", "a/c (ink).png"])).toEqual(["a/b.jpg", "a/c (ink).png"])
+    expect(pictureKeysWithInk(["a/.x-pdf-abcdef123456.tmp"])).toEqual(["a/.x-pdf-abcdef123456.tmp"])
+  })
+
+  it("gives each key once", () => {
+    expect(pictureKeysWithInk(["a.png", "a (ink).png", "a.png"])).toEqual(["a.png", "a (ink).png"])
+  })
+
+  it("names the copy in the folder of the picture after the 35D fallback", () => {
+    // A document in a group: near and top keys, each with its own copy.
+    expect(pictureKeysWithInk(pictureKeysOfSrc("blog-figures/fig.png", "BLOGPOST"))).toEqual([
+      "BLOGPOST/blog-figures/fig.png",
+      "BLOGPOST/blog-figures/fig (ink).png",
+      "blog-figures/fig.png",
+      "blog-figures/fig (ink).png",
+    ])
+  })
+
+  it("keeps a refused path refused, so it gets no copy", () => {
+    expect(pictureKeysWithInk(pictureKeysOfSrc("../../fig.png", "Work"))).toEqual([])
+    expect(pictureKeysWithInk(pictureKeysOfSrc("/etc/fig.png", ""))).toEqual([])
+    expect(pictureKeysWithInk(pictureKeysOfSrc(".git/fig.png", "Work"))).toEqual([])
+  })
+
+  it("gives a path that already ends with (ink) as itself", () => {
+    expect(pictureKeysWithInk(pictureKeysOfSrc("blog-figures/fig%20(ink).png", "Work"))).toEqual([
+      "Work/blog-figures/fig (ink).png",
+      "blog-figures/fig (ink).png",
+    ])
+  })
+
+  it("does not change the keys that pictureKeysOfMarkdown gives for the text", () => {
+    expect(pictureKeysOfMarkdown("![a](blog-figures/a.png)", "")).toEqual(["blog-figures/a.png"])
   })
 })
 
@@ -334,9 +429,9 @@ describe("pictureKeysOfMarkdown", () => {
     expect(pictureKeysOfMarkdown(text, "", 0)).toEqual([])
   })
 
-  it("uses the cap of 400 keys of the page by default", () => {
-    const text = Array.from({ length: 500 }, (_, index) => `![n](x/${index}.png)`).join("\n\n")
-    expect(pictureKeysOfMarkdown(text, "")).toHaveLength(400)
+  it("uses the cap of 800 keys of the page by default", () => {
+    const text = Array.from({ length: 900 }, (_, index) => `![n](x/${index}.png)`).join("\n\n")
+    expect(pictureKeysOfMarkdown(text, "")).toHaveLength(800)
   })
 
   it("reads a hostile text in a short time", () => {

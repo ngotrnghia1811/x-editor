@@ -1,4 +1,4 @@
-import { IMAGES_FOLDER_NAME, imageExtensionOf, isPictureKey } from "@x-editor/hub"
+import { IMAGES_FOLDER_NAME, imageExtensionOf, inkKeyOf, isPictureKey } from "@x-editor/hub"
 import { MAX_PICTURE_REFERENCES } from "./picture-rules"
 
 // Unit 35E (Q-A 28.4, 29.2): the picture paths of one Markdown text, as keys.
@@ -13,6 +13,13 @@ import { MAX_PICTURE_REFERENCES } from "./picture-rules"
 // carry the same vectors as `packages/editor/tests/picture-path.test.ts`. A
 // change of one rule must change both. The key rule itself is not copied: it is
 // `isPictureKey` of the hub.
+//
+// Unit 38K (Q-A 19.5, 19.6, 41.4): the ink copy of a picture is
+// `<name> (ink).png` next to `<name>.png`. The text never names it, so the
+// reader adds it for each `.png` key (`pictureKeysWithInk`). The rule is
+// `inkKeyOf` of the hub. It has three copies that must change together: the
+// hub, `inkKeyOf` in `packages/editor/src/images/picture-path.ts`, and this
+// use. The tests of the three carry the same table of names.
 //
 // The text can come from any app, so every scan has a length bound and a work
 // budget of 8 characters for each character of the text. A hostile file with
@@ -376,6 +383,21 @@ function htmlImageSources(text: string, add: (src: string) => boolean, budget: B
     }
     start.lastIndex = at + 1
   }
+}
+
+// Each key, then its ink copy key. A key with no copy (not a png, a copy
+// already, or a copy that is no safe key) stays alone. No key twice.
+export function pictureKeysWithInk(keys: readonly string[]): string[] {
+  const all: string[] = []
+  const seen = new Set<string>()
+  for (const key of keys) {
+    for (const next of [key, inkKeyOf(key)]) {
+      if (next === null || seen.has(next)) continue
+      seen.add(next)
+      all.push(next)
+    }
+  }
+  return all
 }
 
 // The picture keys that a Markdown text names, in this order: the images

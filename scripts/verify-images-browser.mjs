@@ -19,6 +19,12 @@
 // path from the hub route `/pictures/<path>` (a new PUT shows with no reload,
 // a path above the top shows the broken state), and the origin rules and the
 // path rules of the `/pictures` routes.
+// Unit 38K adds the ink copy rows: `<name> (ink).png` shows by itself in place
+// of `<name>.png` (same bytes, size and colour as the copy), the text stays,
+// a new write of the copy and a change of the original redraw the picture, an
+// ink-only picture and an ink path show, a copy of the top folder and a copy
+// next to a document in a group, a copy that leaves the hub list, and the same
+// on the iPad profile.
 // WebKit rows, iPad Pro 11 profile over https: the picture from the https
 // hub route, a tap that shows the handle, a resize by key, Hide image by tap,
 // Show images from the palette, no Opened section, and a tap on a file link.
@@ -140,6 +146,27 @@ function makePng(width, height, [red, green, blue]) {
   }
   const raw = Buffer.concat(Array.from({ length: height }, () => row))
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", header), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))])
+}
+
+// The hub URL path of a picture key: one encoded part for each folder.
+const encodeKey = (key) => key.split("/").map(encodeURIComponent).join("/")
+
+// The colour of the middle pixel of what the browser draws for `locator`.
+// A screenshot of the element is decoded in the page, so the pixel is the
+// decoded picture that a person sees, not the address.
+async function pixelOfElement(page, locator) {
+  const shot = await locator.screenshot()
+  return page.evaluate(async (base64) => {
+    const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0))
+    const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }))
+    const canvas = document.createElement("canvas")
+    canvas.width = bitmap.width
+    canvas.height = bitmap.height
+    const context = canvas.getContext("2d")
+    context.drawImage(bitmap, 0, 0)
+    const data = context.getImageData(Math.floor(bitmap.width / 2), Math.floor(bitmap.height / 2), 1, 1).data
+    return [data[0], data[1], data[2]]
+  }, shot.toString("base64"))
 }
 
 const roomOf = (page) => page.evaluate(() => new URL(location.href).searchParams.get("room"))
@@ -971,6 +998,146 @@ async function main() {
         !brokenAfterMove[2].broken,
       `PUT ${putLaterGroup.status}, shown after ${laterTook} ms ${JSON.stringify(laterWins?.map((entry) => [entry.naturalWidth, entry.srcAttr]))}, boxes ${JSON.stringify(brokenAfterMove)}`,
     )
+    // 11d. Unit 38K (Q-A 19.5, 19.6, 41.4): x-pdf writes `<name> (ink).png`
+    // next to `<name>.png`. x-editor shows the copy by itself in place of the
+    // original, when it exists. The text of the document never changes. The
+    // page learns of the copy from the 5 s poll of the hub list. The hub has no
+    // delete route (35C limit), so this script removes a copy from the hub data
+    // folder to prove that the picture goes back to the original.
+    const inkPut = (key, bytes) => fetch(`${hubHttp}/pictures/${encodeKey(key)}`, { method: "PUT", body: bytes })
+    const inkStore = path.join(work, "hub-data", "pictures")
+    // E. A document in the group Work: the top-level copy shows (35D fallback),
+    // and a copy next to the document wins over it.
+    const giTopInk = makePng(37, 20, [200, 30, 200])
+    const giNearInk = makePng(41, 20, [30, 200, 200])
+    const giPuts = await Promise.all([inkPut("blog-figures/gi.png", makePng(33, 20, [30, 200, 30])), inkPut("blog-figures/gi (ink).png", giTopInk)])
+    await setSourceText(page, `${groupMarkdown}![gi](blog-figures/gi.png)\n`)
+    const giTopShown = await waitUntil(async () => {
+      const found = await imageFacts(page)
+      return found.length === 6 && found[5].naturalWidth === 37 ? found : null
+    }, 12000)
+    const giNearAt = Date.now()
+    const giNearPut = await inkPut("Work/blog-figures/gi (ink).png", giNearInk)
+    const giNearShown = await waitUntil(async () => {
+      const found = await imageFacts(page)
+      return found.length === 6 && found[5].naturalWidth === 41 ? found : null
+    }, 15000)
+    const giNearTook = Date.now() - giNearAt
+    const giExport = await captureExport(page)
+    add(
+      "Chromium: a document in the group Work with ![gi](blog-figures/gi.png) shows the top-level ink copy (blog-figures/gi (ink).png), a copy next to the document (Work/blog-figures/gi (ink).png) wins within 8 s, and the Markdown keeps the path as typed",
+      giPuts.every((response) => response.status === 201) &&
+        giNearPut.status === 201 &&
+        giTopShown !== null &&
+        giTopShown[5].srcAttr.split("?")[0] === `${hubHttp}/pictures/blog-figures/gi%20(ink).png` &&
+        giNearShown !== null &&
+        giNearTook <= 8000 &&
+        giNearShown[5].srcAttr.split("?")[0] === `${hubHttp}/pictures/Work/blog-figures/gi%20(ink).png` &&
+        giExport.includes("![gi](blog-figures/gi.png)") &&
+        !giExport.includes("(ink)"),
+      `PUT ${JSON.stringify(giPuts.map((response) => response.status))} ${giNearPut.status}, top ${JSON.stringify(giTopShown?.[5])}, near after ${giNearTook} ms ${JSON.stringify(giNearShown?.[5])}, export has ink text ${giExport.includes("(ink)")}`,
+    )
+    // A to D. A top-level document with four pictures.
+    const inkRoom = await newDocument(page, "Ink figures")
+    const inkPng = {
+      orig: makePng(64, 40, [200, 40, 40]),
+      solo: makePng(72, 44, [40, 200, 40]),
+      direct: makePng(80, 48, [200, 200, 40]),
+      first: makePng(88, 56, [40, 60, 220]),
+      second: makePng(96, 60, [220, 40, 200]),
+      changed: makePng(50, 30, [120, 120, 120]),
+    }
+    const inkBase = await Promise.all([inkPut("ink-figures/fig.png", inkPng.orig), inkPut("ink-figures/solo (ink).png", inkPng.solo), inkPut("ink-figures/direct (ink).png", inkPng.direct)])
+    await setSourceText(page, ["![fig](ink-figures/fig.png)", "", "![solo](ink-figures/solo.png)", "", "![direct](<ink-figures/direct (ink).png>)", ""].join("\n"))
+    const inkBefore = await waitUntil(async () => {
+      const found = await imageFacts(page)
+      return found.length === 3 && found[0].naturalWidth === 64 && found[1].naturalWidth === 72 && found[2].naturalWidth === 80 ? found : null
+    }, 12000)
+    const inkSourceBefore = await readSourceText(page)
+    const inkFigure = page.locator("#editor-root .x-image").nth(0)
+    const inkClassBefore = await inkFigure.evaluate((node) => node.className)
+    await page.screenshot({ path: path.join(outDir, "browser-ink-before-copy.png") })
+    const inkAt = Date.now()
+    const inkFirstPut = await inkPut("ink-figures/fig (ink).png", inkPng.first)
+    const inkShown = await waitUntil(async () => {
+      const found = await imageFacts(page)
+      return found.length === 3 && found[0].naturalWidth === 88 ? found : null
+    }, 15000)
+    const inkTook = Date.now() - inkAt
+    const inkSrc = inkShown?.[0]?.srcAttr ?? ""
+    const inkServed = inkSrc ? Buffer.from(await (await fetch(inkSrc)).arrayBuffer()) : Buffer.alloc(0)
+    const inkPixel = inkShown ? await pixelOfElement(page, inkFigure.locator(".x-image-picture")) : null
+    const inkSourceAfter = await readSourceText(page)
+    const inkClassAfter = await inkFigure.evaluate((node) => node.className)
+    const inkExport = await captureExport(page)
+    await page.screenshot({ path: path.join(outDir, "browser-ink-after-copy.png") })
+    const closeTo = (pixel, color) => pixel !== null && pixel.every((value, index) => Math.abs(value - color[index]) <= 3)
+    add(
+      "Chromium: ![fig](ink-figures/fig.png) shows the original until the copy fig (ink).png reaches the hub, then shows the copy by itself within 8 s (same bytes, size and colour as the copy), with no mark, an ink-only picture shows, an ink path shows as itself, and the Markdown source and the export keep every path",
+      inkBase.every((response) => response.status === 201) &&
+        inkFirstPut.status === 201 &&
+        inkBefore !== null &&
+        inkBefore[0].srcAttr.split("?")[0] === `${hubHttp}/pictures/ink-figures/fig.png` &&
+        inkShown !== null &&
+        inkTook <= 8000 &&
+        inkSrc.split("?")[0] === `${hubHttp}/pictures/ink-figures/fig%20(ink).png` &&
+        /\?v=[0-9a-f]{12}_[0-9a-f]{12}$/.test(inkSrc) &&
+        inkServed.equals(inkPng.first) &&
+        closeTo(inkPixel, [40, 60, 220]) &&
+        inkClassBefore === inkClassAfter &&
+        inkShown[1].srcAttr.split("?")[0] === `${hubHttp}/pictures/ink-figures/solo%20(ink).png` &&
+        inkShown[2].srcAttr.split("?")[0] === `${hubHttp}/pictures/ink-figures/direct%20(ink).png` &&
+        inkSourceAfter === inkSourceBefore &&
+        inkSourceAfter.includes("![fig](ink-figures/fig.png)") &&
+        inkSourceAfter.includes("![solo](ink-figures/solo.png)") &&
+        inkExport.includes("![fig](ink-figures/fig.png)") &&
+        inkExport.includes("![solo](ink-figures/solo.png)"),
+      `PUT ${JSON.stringify(inkBase.map((response) => response.status))} ${inkFirstPut.status}, before ${JSON.stringify(inkBefore?.map((entry) => [entry.naturalWidth, entry.srcAttr]))}, copy shown after ${inkTook} ms ${JSON.stringify(inkShown?.map((entry) => [entry.naturalWidth, entry.srcAttr]))}, served bytes equal the copy ${inkServed.equals(inkPng.first)}, pixel ${JSON.stringify(inkPixel)}, class same ${inkClassBefore === inkClassAfter}, source same ${inkSourceAfter === inkSourceBefore}, export ${JSON.stringify(inkExport)}`,
+    )
+    // A new write of the copy redraws the picture with no reload. A change of
+    // the original changes the address too, and the copy keeps winning.
+    const inkSecondAt = Date.now()
+    const inkSecondPut = await inkPut("ink-figures/fig (ink).png", inkPng.second)
+    const inkRedrawn = await waitUntil(async () => {
+      const found = await imageFacts(page)
+      return found.length === 3 && found[0].naturalWidth === 96 ? found : null
+    }, 15000)
+    const inkSecondTook = Date.now() - inkSecondAt
+    const inkSecondSrc = inkRedrawn?.[0]?.srcAttr ?? ""
+    const inkSecondPixel = inkRedrawn ? await pixelOfElement(page, inkFigure.locator(".x-image-picture")) : null
+    const inkOriginalPut = await inkPut("ink-figures/fig.png", inkPng.changed)
+    const inkTokenMoved = await waitUntil(async () => {
+      const found = await imageFacts(page)
+      return found.length === 3 && found[0].srcAttr !== inkSecondSrc ? found : null
+    }, 15000)
+    add(
+      "Chromium: a new write of the copy redraws the picture within 8 s with no reload, and a change of the original changes the address (the token holds both files) while the copy keeps winning",
+      inkSecondPut.status === 200 &&
+        inkRedrawn !== null &&
+        inkSecondTook <= 8000 &&
+        inkSecondSrc !== inkSrc &&
+        closeTo(inkSecondPixel, [220, 40, 200]) &&
+        inkOriginalPut.status === 200 &&
+        inkTokenMoved !== null &&
+        inkTokenMoved[0].srcAttr.split("?")[0] === `${hubHttp}/pictures/ink-figures/fig%20(ink).png` &&
+        inkTokenMoved[0].naturalWidth === 96,
+      `copy PUT ${inkSecondPut.status}, redrawn after ${inkSecondTook} ms ${JSON.stringify(inkRedrawn?.[0])}, pixel ${JSON.stringify(inkSecondPixel)}, original PUT ${inkOriginalPut.status}, address then ${JSON.stringify(inkTokenMoved?.[0])}`,
+    )
+    // The copy goes from the hub: the picture goes back to the original. The
+    // product has no delete route, so the script removes the file.
+    await rm(path.join(inkStore, "ink-figures", "fig (ink).png"), { force: true })
+    const inkGone = await waitUntil(async () => {
+      const found = await imageFacts(page)
+      return found.length === 3 && found[0].naturalWidth === 50 ? found : null
+    }, 15000)
+    const inkGonePixel = inkGone ? await pixelOfElement(page, inkFigure.locator(".x-image-picture")) : null
+    await page.screenshot({ path: path.join(outDir, "browser-ink-copy-gone.png") })
+    add(
+      "Chromium: when the copy leaves the hub list, the picture shows the original again within 8 s (address, size and colour of the original)",
+      inkGone !== null && inkGone[0].srcAttr.split("?")[0] === `${hubHttp}/pictures/ink-figures/fig.png` && closeTo(inkGonePixel, [120, 120, 120]),
+      `after ${JSON.stringify(inkGone?.[0])}, pixel ${JSON.stringify(inkGonePixel)}`,
+    )
+
     // Unit 36B: caption, alt text, full screen, alignment, link and the image menu.
     await newDocument(page, "Image menu")
     const menuLines = [
@@ -1453,12 +1620,56 @@ async function main() {
       `aligned ${JSON.stringify(ipadAligned)}, cleared ${JSON.stringify(ipadCleared)}, captioned ${JSON.stringify(ipadCaptioned)}`,
     )
 
+    // Unit 38K: the iPad loads the ink copy from the https hub route, and a new
+    // write of the copy redraws within the 5 s hub poll. The page bytes are
+    // read in the page, because the test certificate stays out of Node.
+    const ipadInkPut = await inkPut("ink-figures/fig (ink).png", inkPng.first)
+    await openRoom(ipadPage, inkRoom, { tap: true })
+    const ipadInk = await waitUntil(async () => {
+      const found = await imageFacts(ipadPage)
+      return found.length === 3 && found[0].naturalWidth === 88 ? found : null
+    }, 15000)
+    await ipadPage.screenshot({ path: path.join(outDir, "ipad-webkit-ink-copy.png") })
+    const ipadInkAt = Date.now()
+    const ipadInkSecondPut = await inkPut("ink-figures/fig (ink).png", inkPng.second)
+    const ipadInkRedrawn = await waitUntil(async () => {
+      const found = await imageFacts(ipadPage)
+      return found.length === 3 && found[0].naturalWidth === 96 ? found : null
+    }, 15000)
+    const ipadInkTook = Date.now() - ipadInkAt
+    const ipadInkSrc = ipadInkRedrawn?.[0]?.srcAttr ?? ""
+    const ipadInkBytes = ipadInkSrc
+      ? await ipadPage.evaluate(async (url) => {
+          const bytes = new Uint8Array(await (await fetch(url)).arrayBuffer())
+          let text = ""
+          for (const value of bytes) text += String.fromCharCode(value)
+          return btoa(text)
+        }, ipadInkSrc)
+      : ""
+    await ipadPage.screenshot({ path: path.join(outDir, "ipad-webkit-ink-copy-redrawn.png") })
+    add(
+      "WebKit, \"iPad Pro 11\" over https: the document with ![fig](ink-figures/fig.png) shows the ink copy from the https hub route, a new write of the copy redraws within 8 s (same bytes as the copy), and the ink-only and ink-path pictures show",
+      ipadInkPut.status === 201 &&
+        ipadInkSecondPut.status === 200 &&
+        ipadInk !== null &&
+        ipadInk[0].srcAttr.split("?")[0] === `${webOrigin}/pictures/ink-figures/fig%20(ink).png` &&
+        ipadInk[1].naturalWidth === 72 &&
+        ipadInk[2].naturalWidth === 80 &&
+        ipadInkRedrawn !== null &&
+        ipadInkTook <= 8000 &&
+        ipadInkBytes === inkPng.second.toString("base64"),
+      `PUT ${ipadInkPut.status} ${ipadInkSecondPut.status}, first ${JSON.stringify(ipadInk?.map((entry) => [entry.naturalWidth, entry.srcAttr]))}, redrawn after ${ipadInkTook} ms ${JSON.stringify(ipadInkRedrawn?.[0])}, bytes equal the copy ${ipadInkBytes === inkPng.second.toString("base64")}`,
+    )
+
     // WHY the filter: a hub listener that has no Files routes answers 404 to
     // `/files/status`, as in `verify-links-browser.mjs`. Nothing else may fail.
     // Unit 35C: the page starts on the newest document, "Figures". Its refused
     // path ../../outside.png asks for /pictures/refused, and the hub answers 404.
-    const otherIpadErrors = ipadErrors.filter((text) => !text.includes("/files/status") && !text.includes("/pictures/refused"))
-    add("WebKit: no console error and no failed request, except the known 404 of /files/status of a listener with no Files routes and the 404 of the refused picture path", otherIpadErrors.length === 0, `errors ${JSON.stringify(otherIpadErrors.slice(0, 5))}, known 404 entries ${ipadErrors.length - otherIpadErrors.length}`)
+    // Unit 38K: the ink-only picture solo.png has no original on the hub. The
+    // page asks for the original once, until the first answer of the hub list
+    // tells that only the copy exists, and then it shows the copy.
+    const otherIpadErrors = ipadErrors.filter((text) => !text.includes("/files/status") && !text.includes("/pictures/refused") && !text.includes("/pictures/ink-figures/solo.png"))
+    add("WebKit: no console error and no failed request, except the known 404 of /files/status of a listener with no Files routes, the 404 of the refused picture path, and the one 404 of the original of the ink-only picture before the hub list answers", otherIpadErrors.length === 0, `errors ${JSON.stringify(otherIpadErrors.slice(0, 5))}, known 404 entries ${ipadErrors.length - otherIpadErrors.length}`)
   } finally {
     for (const browser of browsers) await browser.close().catch(() => {})
     await stop(preview)
