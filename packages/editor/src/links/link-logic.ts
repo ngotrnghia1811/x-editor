@@ -110,15 +110,27 @@ export function brokenLinkRanges(doc: ProseNode, linkType: MarkType, resolve: (i
   return documentLinkRanges(doc, linkType).filter((range) => resolve(range.id) === null)
 }
 
+// The positions of the pictures whose `href` is a document link (unit 38I).
+function documentLinkPictures(doc: ProseNode): number[] {
+  const positions: number[] = []
+  doc.descendants((node, pos) => {
+    if (node.type.name === "image" && documentIdFromHref(node.attrs["href"]) !== null) positions.push(pos)
+    return true
+  })
+  return positions
+}
+
 // Unit 27C: the export form of a document. The user chose that an export
 // writes a document link as its text only, because the address works only
-// inside x-editor. Every other mark, web links and Drive file links too,
-// stays.
+// inside x-editor. A picture with such a link is written as the picture only
+// (unit 38I). Every other link, web links and Drive file links too, stays.
 export function withoutDocumentLinks(doc: ProseNode, linkType: MarkType): ProseNode {
   const ranges = documentLinkRanges(doc, linkType)
-  if (ranges.length === 0) return doc
+  const pictures = documentLinkPictures(doc)
+  if (ranges.length === 0 && pictures.length === 0) return doc
   const transform = new Transform(doc)
   for (const range of ranges) transform.removeMark(range.from, range.to, linkType)
+  for (const pos of pictures) transform.setNodeAttribute(pos, "href", null)
   return transform.doc
 }
 

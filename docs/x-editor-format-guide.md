@@ -129,7 +129,7 @@ Narrow column text.
 
 To add a link: [x-editor on GitHub](https://github.com/example/x-editor "Project page")
 
-To link to another document: [x-editor format guide](x-editor://doc/x-editor-format-guide)
+To link to another document: type `[[` and pick a title. It saves as `[Title](x-editor://doc/<id>)`
 
 To add a picture:
 
@@ -138,6 +138,8 @@ To add a picture:
 To add a picture with a width and an alignment:
 
 <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAYCAIAAAAzn+mLAAAALElEQVR42u3OAQkAAAgDsCexonltYw3BwQIs1XNKhISEhISEhISEhISEfoUWCaNLW56syssAAAAASUVORK5CYII=" alt="Blue box" width="300" title="A blue box" align="center">
+
+To link a picture: [![a fig](blog-figures/fig.png)](https://example.com)
 
 ## Math
 

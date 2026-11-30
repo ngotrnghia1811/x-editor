@@ -2,7 +2,9 @@ import { $view } from "@milkdown/kit/utils"
 import { imageBlockSchema } from "@milkdown/kit/component/image-block"
 import type { MarkType, Node as ProseNode } from "@milkdown/kit/prose/model"
 import type { EditorView, NodeView } from "@milkdown/kit/prose/view"
+import { linkTargetOf, openLinkHint } from "../links/link-open"
 import { isMacPlatform } from "../palette/palette-logic"
+import { fileLinkTitle, filePathFromHref } from "./file-link"
 import { imageWidthSchema } from "./image-markdown"
 import { brokenImageText, clampImageWidth, hiddenImageLabel, IMAGE_ALIGNS, MIN_IMAGE_WIDTH, normalizeImageText, readImageAlign, type ImageAlign } from "./image-logic"
 import { fetchPictureBlob, toPngBlob } from "./image-bytes"
@@ -33,7 +35,8 @@ import { getPictureContext } from "./picture-context"
 // The view draws the node and changes nothing in the document except what a
 // person asks for: the width (a drag or a key of the handle), the caption, the
 // alt text, the alignment, the link, a replaced file, and a cropped file. Each
-// change is one `setNodeMarkup` or one mark step. A hidden image is a state of
+// change is one `setNodeMarkup`. The link is the attribute `href` of the node
+// (unit 38I). A hidden image is a state of
 // this machine (`image-visibility.ts`), so the document and the file text stay
 // the same.
 
@@ -75,6 +78,9 @@ class ImageNodeView implements NodeView {
   private releaseTrack: (() => void) | null = null
   private trackedFor = ""
   private readonly frame: HTMLElement
+  // Unit 38I: the link of the picture. It holds the picture, and it has an
+  // `href` only while the node has an `href` that the link rules open.
+  private readonly anchor: HTMLAnchorElement
   private readonly picture: HTMLImageElement
   private readonly caption: HTMLTextAreaElement
   private readonly handle: HTMLButtonElement
@@ -246,7 +252,16 @@ class ImageNodeView implements NodeView {
     this.caption.addEventListener("keydown", (event) => this.onCaptionKey(event))
     this.caption.addEventListener("blur", () => this.commitCaption())
 
-    this.frame.append(this.picture, this.bar, this.handle, this.hiddenLine)
+    // WHY an anchor in the view and not a `link` mark (unit 38I, Q-A 37.2): the
+    // link is an attribute of the node, so it survives a reload. The link
+    // plugin (`links/link-open-plugin.ts`) finds any `a[href]` of the editor,
+    // so Cmd/Ctrl+click opens it with the rules of unit 35A.
+    this.anchor = document.createElement("a")
+    this.anchor.className = "x-image-anchor"
+    this.anchor.draggable = false
+    this.anchor.append(this.picture)
+
+    this.frame.append(this.anchor, this.bar, this.handle, this.hiddenLine)
     this.dom.append(this.frame, this.caption)
     this.unsubscribe = this.visibility.subscribe(() => this.render())
     this.unsubscribePictures = getPictureContext().subscribe(() => this.render())
@@ -304,10 +319,24 @@ class ImageNodeView implements NodeView {
     return this.view.state.schema.marks["link"]
   }
 
+  // The link of the picture: the `href` of the node (unit 38I), else the
+  // `link` mark of a node from an old session or a pasted `<a>`.
   private linkHref(): string | null {
+    const own = this.node.attrs["href"]
+    if (typeof own === "string" && own !== "") return own
     const type = this.linkType()
     const mark = type ? this.node.marks.find((candidate) => candidate.type === type) : undefined
     return mark ? String(mark.attrs["href"] ?? "") : null
+  }
+
+  // The transaction that sets the link (an address) or removes it (null). One
+  // step writes the attribute and removes a `link` mark that the node still
+  // carries, so the two never both stay.
+  private linkTransaction(pos: number, href: string | null) {
+    const tr = this.view.state.tr
+    const type = this.linkType()
+    if (type && this.node.marks.some((mark) => mark.type === type)) tr.removeMark(pos, pos + this.node.nodeSize, type)
+    return tr.setNodeMarkup(pos, undefined, { ...this.node.attrs, href })
   }
 
   // The path of the picture file in the sync folder, or null for a web address.
@@ -373,6 +402,18 @@ class ImageNodeView implements NodeView {
     this.altButton.hidden = !editable
     this.linkButton.hidden = !editable
     const href = this.linkHref()
+    // A node with a `link` mark has its anchor from the mark (outside of this
+    // view), so only the `href` attribute fills the anchor of the view.
+    const own = this.node.attrs["href"]
+    if (typeof own === "string" && linkTargetOf(own) !== null) {
+      const hint = openLinkHint(isMacPlatform(navigator.platform))
+      const filePath = filePathFromHref(own)
+      this.anchor.setAttribute("href", own)
+      this.anchor.title = filePath === null ? hint : fileLinkTitle(filePath, hint)
+    } else {
+      this.anchor.removeAttribute("href")
+      this.anchor.removeAttribute("title")
+    }
     this.linkButton.setAttribute("aria-pressed", String(href !== null))
     this.linkButton.setAttribute("aria-label", href === null ? "Add a link" : "Edit the link")
     this.linkButton.title = href === null ? "Add a link" : `Link: ${href}`
@@ -514,20 +555,18 @@ class ImageNodeView implements NodeView {
 
   private setLink(href: string): void {
     const pos = this.getPos()
-    const type = this.linkType()
     this.closePopover()
-    if (pos === undefined || !type || !this.view.editable) return
-    if (href !== this.linkHref()) this.view.dispatch(this.view.state.tr.addMark(pos, pos + this.node.nodeSize, type.create({ href })))
+    if (pos === undefined || !this.view.editable) return
+    if (href !== this.linkHref()) this.view.dispatch(this.linkTransaction(pos, href))
     this.view.focus()
   }
 
   private removeLink(): void {
     const pos = this.getPos()
-    const type = this.linkType()
     const had = this.linkHref() !== null
     this.closePopover()
-    if (pos === undefined || !type || !this.view.editable) return
-    if (had) this.view.dispatch(this.view.state.tr.removeMark(pos, pos + this.node.nodeSize, type))
+    if (pos === undefined || !this.view.editable) return
+    if (had) this.view.dispatch(this.linkTransaction(pos, null))
     this.view.focus()
   }
 

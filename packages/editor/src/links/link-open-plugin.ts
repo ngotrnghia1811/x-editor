@@ -179,10 +179,11 @@ export function linkOpenPlugin(host: LinkOpenHost | null, tags: TagButtonHost | 
             open(target)
             return true
           },
-          // A middle click must not open a document address in a new tab.
+          // A middle click must not open a document address in a new tab. This
+          // covers a link on text and a link on a picture.
           auxclick(_view, event) {
-            const anchor = event.target instanceof Element ? event.target.closest("a.x-doc-link") : null
-            if (!anchor) return false
+            const anchor = event.target instanceof Element ? event.target.closest("a[href]") : null
+            if (!anchor || documentIdFromHref(anchor.getAttribute("href")) === null) return false
             event.preventDefault()
             return true
           },

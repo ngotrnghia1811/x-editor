@@ -15,6 +15,7 @@ import { extraShortcutsPlugins } from "./extra-keymap"
 import { imageRefusalPlugin } from "./image-refusal"
 import { insertImageWithForm } from "./link-image-actions"
 import { createImageDisplayUrl } from "../images/image-display"
+import { imageLinkMigrationPlugin } from "../images/image-link-plugin"
 import { imageWidthSchema, remarkImgTagPlugin } from "../images/image-markdown"
 import { imageViewPlugins, type ImageHost } from "../images/image-view"
 import { documentLinkPlugins, type DocumentLinkHost } from "../links/document-links-plugin"
@@ -237,6 +238,8 @@ export function createEditor(options: CreateEditorOptions): Crepe {
         ...(options.images?.notify ? { notify: options.images.notify } : {}),
       }),
     )
+    // Unit 38I: a link mark on a lone picture becomes its `href` attribute.
+    .use(imageLinkMigrationPlugin)
     .use(imageRefusalPlugin(options.onImageRefused, options.images?.pasteImages))
     // Unit 28A: Cmd+click (Ctrl+click) opens a link of any kind, and an
     // "Open" button shows at a link at the caret, for a touch screen.
