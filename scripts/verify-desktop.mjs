@@ -3234,7 +3234,8 @@ async function runBlocksChecks(rows, page, hub) {
     await editRoom(hub.hubUrl, toggleRoom, (doc) => {
       toggleHub = doc.getXmlFragment("prosemirror").toString()
     })
-    return toggleHub.includes("<toggle_block><toggle_title>Toggle title</toggle_title><paragraph>Toggle body</paragraph></toggle_block>")
+    // Unit 38J: the title has a level attribute (0 is a plain title).
+    return /<toggle_block><toggle_title level="0">Toggle title<\/toggle_title><paragraph>Toggle body<\/paragraph><\/toggle_block>/.test(toggleHub)
   }, 10000)
   const toggleExport = await captureExport(page)
   const beforeImport = await currentRoom(page)
@@ -3251,7 +3252,7 @@ async function runBlocksChecks(rows, page, hub) {
   addResult(
     rows,
     "Toggle block: Insert toggle block makes a toggle, its title and body reach the hub (the second client), Export writes <details><summary>, and the import of that file gives a toggle again",
-    toggleHub.includes("<toggle_title>Toggle title</toggle_title>") &&
+    toggleHub.includes('<toggle_title level="0">Toggle title</toggle_title>') &&
       toggleExport === "Before\n\n<details>\n<summary>Toggle title</summary>\n\nToggle body\n\n</details>\n" &&
       JSON.stringify(imported.filter((text, index) => text !== "" || index < imported.length - 1)) === JSON.stringify(["Before", "toggle:Toggle title"]),
     `hub fragment=${JSON.stringify(toggleHub.slice(0, 300))}, export=${JSON.stringify(toggleExport)}, imported blocks=${JSON.stringify(imported)}`,
