@@ -2,7 +2,15 @@ import { readHubUrl } from "@x-editor/sync"
 import { httpOriginFromHubUrl } from "../workspace/hub-http"
 import { getHostImagesBridge, type HostImagesBridge } from "./host-images-bridge"
 import { IMAGES_FOLDER } from "./image-logic"
-import { PICTURE_SCHEME_BASE, pickPictureKey, pictureKeyToUrlPath, resolvePictureCandidates, resolvePictureSrc } from "./picture-path"
+import {
+  PICTURE_SCHEME_BASE,
+  pickShownKey,
+  pictureKeyToUrlPath,
+  resolvePictureCandidates,
+  resolvePictureSrc,
+  withInkKeys,
+  type ShownPicture,
+} from "./picture-path"
 
 // Unit 35C (Q-A 19.5): what the page knows about the pictures that its open
 // documents show from any folder of the sync folder.
@@ -21,6 +29,9 @@ import { PICTURE_SCHEME_BASE, pickPictureKey, pictureKeyToUrlPath, resolvePictur
 //   The desktop app answers the keys that have a file, and then sends a change
 //   for each file that appears or goes. The web app and the iPad read the hub
 //   list.
+// - Unit 38K (Q-A 41.4): each `.png` key has an ink copy key, `<name> (ink).png`.
+//   The view shows the copy when it has a file. The version of the address
+//   holds the version of both files.
 // - The views that wait for a change.
 //
 // Everything that touches the world comes in through `PictureContextDeps`, so
@@ -105,23 +116,38 @@ export class PictureContext {
     if (!bridge && origin === null) return src
     // WHY the pending picture: the first key is not known yet, so a wrong
     // picture must not flash. The answer comes in a moment.
-    const key = target.kind === "picture" ? pickPictureKey(target.keys, (candidate) => this.presence.get(candidate)) : null
-    if (target.kind === "picture" && key === null) return PENDING_PICTURE_URL
-    const path = key === null ? REFUSED_PATH : pictureKeyToUrlPath(key)
-    const token = key === null ? undefined : this.tokens.get(key)
-    const query = token === undefined || token === "" ? "" : `?v=${encodeURIComponent(token)}`
+    // Unit 38K: the ink copy of the picture shows in place of the original when
+    // it exists. The text of the document stays as it is.
+    const shown = target.kind === "picture" ? pickShownKey(target.keys, (candidate) => this.presence.get(candidate)) : null
+    if (target.kind === "picture" && shown === null) return PENDING_PICTURE_URL
+    const path = shown === null ? REFUSED_PATH : pictureKeyToUrlPath(shown.key)
+    const token = shown === null ? "" : this.tokenOf(shown)
+    const query = token === "" ? "" : `?v=${encodeURIComponent(token)}`
     return `${bridge ? PICTURE_SCHEME_BASE : `${origin}/pictures/`}${path}${query}`
+  }
+
+  // The version in the address of a picture. For an ink copy it holds the
+  // version of the original and of the copy, so a change of either file gives
+  // a new address (Q-A 41.4). An empty part means that the version is not
+  // known yet.
+  private tokenOf(shown: ShownPicture): string {
+    const own = this.tokens.get(shown.key) ?? ""
+    if (shown.key === shown.original) return own
+    const original = this.tokens.get(shown.original) ?? ""
+    return original === "" && own === "" ? "" : `${original}_${own}`
   }
 
   // Unit 36B: the key of the file that a picture path means now, for the menu
   // of an image (copy, show, replace, crop). `images/<name>` of unit 35A is the
   // key `images/<name>`. A path with two keys (unit 35D) gives the key that has
-  // a file, else the first key. Null for a web address and a refused path.
+  // a file, else the first key. Unit 38K: the key of the ink copy when the
+  // picture shows it, so the menu acts on the picture that the user sees.
+  // Null for a web address and a refused path.
   keyFor(src: string, documentId: string | null): string | null {
     const target = resolvePictureCandidates(src, this.folderFor(documentId) ?? "")
     if (target === null || target.kind === "refused") return null
     if (target.kind === "images") return `${IMAGES_FOLDER}/${target.name}`
-    return pickPictureKey(target.keys, (candidate) => this.presence.get(candidate)) ?? target.keys[0] ?? null
+    return pickShownKey(target.keys, (candidate) => this.presence.get(candidate))?.key ?? target.keys[0] ?? null
   }
 
   // A view shows this path now. The call gives the release for the view. The
@@ -245,7 +271,8 @@ export class PictureContext {
   // document, without a repeat. A document in a group gives two keys for one
   // path (unit 35D). Both go to the desktop app and into the hub list check,
   // so a file at the top gets its hub copy, and a file next to the .md file
-  // wins as soon as it exists.
+  // wins as soon as it exists. Unit 38K: each `.png` key brings its ink copy
+  // (`withInkKeys`), so the page learns when the copy appears or goes.
   private currentKeys(): string[] {
     const keys = new Set<string>()
     for (const [id, sources] of this.tracked) {
@@ -253,7 +280,7 @@ export class PictureContext {
       if (folder === null) continue
       for (const src of sources.keys()) {
         const target = resolvePictureCandidates(src, folder)
-        if (target?.kind === "picture") for (const key of target.keys) keys.add(key)
+        if (target?.kind === "picture") for (const key of withInkKeys(target.keys)) keys.add(key)
       }
     }
     return [...keys].sort()

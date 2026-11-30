@@ -157,6 +157,69 @@ export function pickPictureKey(keys: readonly string[], exists: (key: string) =>
   return first
 }
 
+// Unit 38K (Q-A 19.5, 19.6, 41.4): the ink copy of a picture. x-pdf writes
+// `<name> (ink).png` next to `<name>.png` when the user draws on the picture.
+// x-editor shows the copy in place of the original, and the text of the
+// document never changes. The rule has three copies that must change together:
+// `inkKeyOf` in `packages/hub/src/picture-paths.ts`, this one, and the use in
+// `packages/desktop/src/main/images/markdown-pictures.ts`. Each test file holds
+// the same table of names.
+// WHY the same case rule as x-pdf: an original with the extension `.PNG` has a
+// copy too, and the copy always has a lower case `.png`.
+const INK_COPY_SUFFIX = " (ink).png"
+const PNG_EXTENSION = /\.png$/i
+const INK_COPY_NAME = /\s\(ink\)\.png$/i
+
+// The key of the ink copy of a picture key, in the same folder. Null for a key
+// that is no `.png` picture, for a key that is a copy already, and for a key
+// whose copy would be no safe key (too long, or a hidden part).
+export function inkKeyOf(key: string): string | null {
+  if (!PNG_EXTENSION.test(key) || INK_COPY_NAME.test(key)) return null
+  const ink = `${key.slice(0, -4)}${INK_COPY_SUFFIX}`
+  return isPictureKey(key) && isPictureKey(ink) ? ink : null
+}
+
+// The keys to ask for: each key, then its ink copy. No key twice.
+export function withInkKeys(keys: readonly string[]): string[] {
+  const all: string[] = []
+  for (const key of keys) {
+    for (const next of [key, inkKeyOf(key)]) {
+      if (next !== null && !all.includes(next)) all.push(next)
+    }
+  }
+  return all
+}
+
+export type ShownPicture = {
+  // The key of the file to show: the ink copy when it exists.
+  key: string
+  // The key that the path of the document means (the 35D rule).
+  original: string
+}
+
+// The picture to show for the keys of one path (Q-A 41.4: a copy always wins).
+// 1. The original is the key that `pickPictureKey` picks. A key with only an
+//    ink copy counts as present, so x-editor shows the copy of a picture that
+//    has no original (a real picture is better than a placeholder).
+// 2. The ink copy of that key shows when it exists, even if it is older.
+// 3. While the copy is not known yet, the original shows. When unsure, show
+//    the original (data safety first).
+// Null while the 35D rule must wait for an earlier key.
+export function pickShownKey(keys: readonly string[], exists: (key: string) => boolean | undefined): ShownPicture | null {
+  const original = pickPictureKey(keys, (key) => {
+    const found = exists(key)
+    if (found === true) return true
+    const ink = inkKeyOf(key)
+    const copy = ink === null ? false : exists(ink)
+    if (copy === true) return true
+    if (found === undefined || copy === undefined) return undefined
+    return false
+  })
+  if (original === null) return null
+  const ink = inkKeyOf(original)
+  return ink !== null && exists(ink) === true ? { key: ink, original } : { key: original, original }
+}
+
 // The folder name of a group, as the desktop app writes it
 // (`packages/desktop/src/main/folder-link/folder-plan.ts`, `groupFolderName`).
 // The web app and the iPad use it to find the folder of a document, because
