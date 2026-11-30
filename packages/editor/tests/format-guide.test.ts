@@ -6,6 +6,7 @@ import { markerOf } from "../src/columns/columns-markdown"
 import { FORMAT_GUIDE_MARKDOWN } from "../src/guide/format-guide"
 import { FORMAT_GUIDE_ID, FORMAT_GUIDE_TITLE, findFormatGuide } from "../src/guide/format-guide-logic"
 import { parseImgTag } from "../src/images/image-logic"
+import { convertLinkedImages, type MdNode } from "../src/images/image-markdown"
 import { documentIdFromHref } from "../src/links/document-link"
 import { COLOR_NAMES, parseColorOpenTag } from "../src/markdown/color-logic"
 import { extractFrontmatter } from "../src/markdown/frontmatter"
@@ -171,6 +172,7 @@ describe("the task lines", () => {
       "Pictures and links: To link to another document",
       "Pictures and links: To add a picture",
       "Pictures and links: To add a picture with a width and an alignment",
+      "Pictures and links: To link a picture",
       "Math: To add inline math",
       "Math: To write a dollar amount as text",
       "Math: To write a block of math",
@@ -194,6 +196,7 @@ describe("the task lines", () => {
       "To add a tag",
       "To add a link",
       "To link to another document",
+      "To link a picture",
       "To add inline math",
       "To write a dollar amount as text",
     ]) {
@@ -262,8 +265,22 @@ describe("the forms of the tasks, read by the real parsers", () => {
 
   it("links and the link to a document", () => {
     expect(taskOf("To add a link").inline).toMatch(/^\[[^\]]+\]\(https:\/\/[^ )]+ "[^"]+"\)$/)
-    const href = /\]\((x-editor:\/\/doc\/[^)]+)\)/.exec(taskOf("To link to another document").inline)?.[1]
+    // WHY code and not a live link (unit 38I): a .md file writes a document
+    // link as its title only. A live link here differed between the sync folder
+    // and x-editor.
+    const inline = taskOf("To link to another document").inline
+    expect(inline).toBe("type `[[` and pick a title. It saves as `[Title](x-editor://doc/<id>)`")
+    const href = /\]\((x-editor:\/\/doc\/<id>)\)`/.exec(inline)?.[1]?.replace("<id>", FORMAT_GUIDE_ID)
     expect(documentIdFromHref(href)).toBe(FORMAT_GUIDE_ID)
+    // No live document link stays in the guide.
+    expect(guide.replace(/`[^`\n]*`/g, "")).not.toContain("x-editor://doc/")
+  })
+
+  it("the link of a picture: one picture inside one link, which x-editor reads as a linked picture", () => {
+    const inline = taskOf("To link a picture").inline
+    expect(inline).toBe("[![a fig](blog-figures/fig.png)](https://example.com)")
+    const tree = convertLinkedImages(parseMarkdown(inline).tree) as unknown as MdNode
+    expect(tree.children?.[0]?.children).toEqual([expect.objectContaining({ type: "image", url: "blog-figures/fig.png", alt: "a fig", href: "https://example.com" })])
   })
 
   it("lists: bullets with stars, a nested bullet, ordered items, and tasks", () => {
@@ -451,7 +468,7 @@ describe("the command that opens the guide", () => {
     ).toBe(FORMAT_GUIDE_ID)
   })
 
-  it("uses an id that is a valid document id for the link to itself", () => {
+  it("uses a fixed id that is a valid document id", () => {
     expect(documentIdFromHref(`x-editor://doc/${FORMAT_GUIDE_ID}`)).toBe(FORMAT_GUIDE_ID)
   })
 })

@@ -540,7 +540,7 @@ in a browser, and on the iPad with a keyboard.
 - A link to a deleted document shows with a line through. `Mod+click` or **Open** shows a message, and nothing changes.
 - A web link and a file chip follow the same rule: `Mod+click` or **Open** opens it.
 - The panel hides when no document links to the open one.
-- **Export Markdown** writes a link as its title only.
+- **Export Markdown** writes a link as its title only. A picture with a link to a document is written as the picture only.
 
 ## 22. Put documents in groups
 
@@ -890,6 +890,7 @@ To work with an image (caption, alt text, full screen, alignment, link):
 4. Click **Full screen**, or double-click the image. The image shows large over the page. Press `Esc` or click anywhere to close it.
 5. Click one of the three align buttons to put the image left, center, or right. Click the same button again to go back. The text of a resized image is then `<img src="images/photo.png" alt="photo" width="300" align="center">`.
 6. Click **Link**, and type an address. The text is `[![photo](images/photo.png)](https://example.com)`. A plain click selects the image. Hold `Cmd` (`Ctrl` on Ubuntu) and click to open the link. Click **Link** again to edit or remove the link.
+7. Open the document on another machine, or switch to **Web**. The picture keeps its link there and after a reload.
 
 To copy, find, replace, or crop an image:
 

@@ -3,7 +3,7 @@ import { ParserState, SerializerState } from "@milkdown/kit/transformer"
 import { remark } from "remark"
 import remarkGfm from "remark-gfm"
 import { describe, expect, it } from "vitest"
-import { convertImgTags, type MdNode } from "../src/images/image-markdown"
+import { convertImgTags, convertLinkedImages, readImageElement, type MdNode } from "../src/images/image-markdown"
 import { imageSchema } from "./image-test-schema"
 
 // Unit 35A (Q-A 16.5): the Markdown form of an image, through the real
@@ -30,6 +30,8 @@ const withImages = remark()
   .use(remarkGfm)
   .use(() => (tree) => {
     convertImgTags(tree)
+    // Unit 38I: the same order as `remarkImgTagPlugin` of the editor.
+    convertLinkedImages(tree)
     wrapBlockHtml(tree as unknown as MdNode, true)
   })
   .data("settings", { bullet: "-" })
@@ -167,26 +169,43 @@ interface ImageFacts {
   href: string | null
 }
 
+// `href` is the attribute of the node (unit 38I). `markHref` lists the `link`
+// marks of the images, for a link that stays a mark.
 function facts(doc: PMNode): ImageFacts[] {
   const found: ImageFacts[] = []
   doc.descendants((node) => {
     if (node.type.name !== "image") return
-    const link = node.marks.find((mark) => mark.type.name === "link")
     found.push({
       src: String(node.attrs["src"]),
       alt: String(node.attrs["alt"]),
       title: String(node.attrs["title"]),
       width: (node.attrs["width"] as number | null) ?? null,
       align: (node.attrs["align"] as string | null) ?? null,
-      href: link ? String(link.attrs["href"]) : null,
+      href: (node.attrs["href"] as string | null) ?? null,
     })
   })
   return found
 }
 
+function markHrefs(doc: PMNode): Array<string | null> {
+  const found: Array<string | null> = []
+  doc.descendants((node) => {
+    if (node.type.name !== "image") return
+    const link = node.marks.find((mark) => mark.type.name === "link")
+    found.push(link ? String(link.attrs["href"]) : null)
+  })
+  return found
+}
+
+// The picture with an `href` attribute (the form of unit 38I).
 function docOf(attrs: Record<string, unknown>, href: string | null = null) {
-  const marks = href === null ? undefined : [imageSchema.marks["link"]!.create({ href })]
-  return imageSchema.node("doc", null, [imageSchema.node("paragraph", null, [imageSchema.node("image", attrs, undefined, marks)])])
+  return imageSchema.node("doc", null, [imageSchema.node("paragraph", null, [imageSchema.node("image", { ...attrs, href })])])
+}
+
+// The picture with a `link` mark (an old session, a pasted `<a>`).
+function docOfMarked(attrs: Record<string, unknown>, href: string, attrHref: string | null = null) {
+  const marks = [imageSchema.marks["link"]!.create({ href })]
+  return imageSchema.node("doc", null, [imageSchema.node("paragraph", null, [imageSchema.node("image", { ...attrs, href: attrHref }, undefined, marks)])])
 }
 
 describe("a caption", () => {
@@ -280,29 +299,117 @@ describe("an aligned image", () => {
   })
 })
 
+// Unit 38I (Q-A 37.2): the link of a picture is the attribute `href` of the
+// node, because the Yjs bridge drops the marks of a node that is not text.
+// The file text is the same as before, byte for byte.
 describe("a linked image", () => {
-  it("is the Markdown link around the image and stays byte for byte", () => {
-    for (const markdown of [
-      "[![a](images/a.png)](https://example.com/page)\n",
-      '[![a](images/a.png "cap")](https://example.com/page)\n',
-      '[<img src="images/a.png" alt="a" width="120" title="cap" align="center">](https://example.com/page)\n',
-      '[<img src="images/a.png" alt="a" align="right">](https://example.com/page)\n',
-    ]) {
-      const found = facts(parse(markdown))
+  const forms = [
+    "[![a](images/a.png)](https://example.com/page)\n",
+    '[![a](images/a.png "cap")](https://example.com/page)\n',
+    '[<img src="images/a.png" alt="a" width="120" title="cap" align="center">](https://example.com/page)\n',
+    '[<img src="images/a.png" alt="a" align="right">](https://example.com/page)\n',
+    "[![fig](blog-figures/fig.png)](https://example.com)\n",
+  ]
+
+  it("is the attribute href of the image, and the file text stays byte for byte", () => {
+    for (const markdown of forms) {
+      const doc = parse(markdown)
+      const found = facts(doc)
       expect(found, markdown).toHaveLength(1)
-      expect(found[0]?.href, markdown).toBe("https://example.com/page")
+      expect(found[0]?.href, markdown).toMatch(/^https:\/\/example\.com/)
+      expect(markHrefs(doc), markdown).toEqual([null])
+      expect(htmlNodes(doc), markdown).toBe(0)
       expect(roundTrip(markdown), markdown).toBe(markdown)
     }
   })
 
-  it("writes the link of an image node, with or without a width", () => {
-    expect(serialize(docOf({ src: "images/a.png", alt: "a", title: "cap" }, "https://example.com/"))).toBe('[![a](images/a.png "cap")](https://example.com/)\n')
-    expect(serialize(docOf({ src: "images/a.png", alt: "a", width: 60 }, "https://example.com/"))).toBe(
-      '[<img src="images/a.png" alt="a" width="60">](https://example.com/)\n',
-    )
+  it("keeps a linked image in a line of text, a quote, a list, and next to another linked image", () => {
+    for (const markdown of [
+      "See [![a](images/a.png)](https://example.com/a) here.\n",
+      "> [![a](images/a.png)](https://example.com/a)\n",
+      "- [![a](images/a.png)](https://example.com/a)\n",
+      "[![a](images/a.png)](https://example.com/u)[![b](images/b.png)](https://example.com/u)\n",
+      '[<img src="images/a.png" alt="a" width="50">](https://example.com/a) and [![b](images/b.png)](https://example.com/b)\n',
+    ]) {
+      const doc = parse(markdown)
+      expect(facts(doc).every((entry) => entry.href !== null), markdown).toBe(true)
+      expect(markHrefs(doc).every((entry) => entry === null), markdown).toBe(true)
+      expect(roundTrip(markdown), markdown).toBe(markdown)
+    }
   })
 
-  it("drops the link when the mark is gone", () => {
+  it("writes the same bytes for the attribute and for a link mark", () => {
+    const href = "https://example.com/"
+    for (const attrs of [
+      { src: "images/a.png", alt: "a", title: "cap" },
+      { src: "images/a.png", alt: "a", width: 60 },
+      { src: "images/a.png", alt: "a", title: "cap", width: 60, align: "center" },
+      { src: "images/a.png", alt: "a", align: "left" },
+      { src: "blog-figures/fig%20(ink).png", alt: "fig", title: "Ink" },
+    ]) {
+      const asAttribute = serialize(docOf(attrs, href))
+      expect(asAttribute, JSON.stringify(attrs)).toBe(serialize(docOfMarked(attrs, href)))
+      expect(roundTrip(asAttribute), asAttribute).toBe(asAttribute)
+    }
+    expect(serialize(docOf({ src: "images/a.png", alt: "a", title: "cap" }, href))).toBe('[![a](images/a.png "cap")](https://example.com/)\n')
+    expect(serialize(docOf({ src: "images/a.png", alt: "a", width: 60 }, href))).toBe('[<img src="images/a.png" alt="a" width="60">](https://example.com/)\n')
+  })
+
+  it("writes no link when the attribute is null or empty", () => {
     expect(serialize(docOf({ src: "images/a.png", alt: "a" }, null))).toBe("![a](images/a.png)\n")
+    expect(serialize(docOf({ src: "images/a.png", alt: "a" }, ""))).toBe("![a](images/a.png)\n")
+  })
+
+  it("writes one link when a node has both a mark and an attribute", () => {
+    expect(serialize(docOfMarked({ src: "images/a.png", alt: "a" }, "https://example.com/m", "https://example.com/a"))).toBe("[![a](images/a.png)](https://example.com/m)\n")
+  })
+
+  it("stays a link mark when the link has text, two images, a title, or no address", () => {
+    for (const markdown of [
+      "[text ![a](images/a.png)](https://example.com/page)\n",
+      "[![a](images/a.png) text](https://example.com/page)\n",
+      "[![a](images/a.png)![b](images/b.png)](https://example.com/page)\n",
+      '[![a](images/a.png)](https://example.com/page "Page")\n',
+    ]) {
+      const doc = parse(markdown)
+      expect(facts(doc).every((entry) => entry.href === null), markdown).toBe(true)
+      expect(markHrefs(doc).every((entry) => entry === "https://example.com/page"), markdown).toBe(true)
+      expect(roundTrip(markdown), markdown).toBe(markdown)
+    }
+    expect(facts(parse("[![a](images/a.png)]()\n")).every((entry) => entry.href === null)).toBe(true)
+  })
+
+  it("does not turn a link to a text into an image", () => {
+    const markdown = "[a link](https://example.com/page)\n"
+    expect(facts(parse(markdown))).toEqual([])
+    expect(roundTrip(markdown)).toBe(markdown)
+  })
+
+  it("loads the same document again after a save, for every linked form", () => {
+    for (const markdown of [...forms, "[![a](other.png)](other.md)\n", "[![a](a.png)](#section)\n", "[![a](a.png)](x-editor://doc/notes)\n", "[![a](a.png)](mailto:a@example.com)\n", "[![a](a.png)](</Users/me/a file.pdf>)\n"]) {
+      const doc = parse(markdown)
+      expect(facts(doc)[0]?.href, markdown).not.toBeNull()
+      expect(parse(serialize(doc)).eq(doc), markdown).toBe(true)
+      expect(roundTrip(markdown), markdown).toBe(markdown)
+    }
+    for (const attrs of [{}, { title: "cap" }, { width: 90 }, { width: 90, title: "cap", align: "right" }, { align: "center" }]) {
+      const doc = docOf({ src: "images/a.png", alt: "a", ...attrs }, "https://example.com/x?q=1&r=2#s")
+      expect(parse(serialize(doc)).eq(doc), JSON.stringify(attrs)).toBe(true)
+    }
+  })
+
+  it("keeps the attributes of a pasted img element, with no link of its own", () => {
+    const attributes: Record<string, string> = { src: "images/a.png", alt: "a", width: "40", href: "https://example.com/" }
+    expect(readImageElement((name) => attributes[name] ?? null)).toEqual({ src: "images/a.png", alt: "a", title: "", width: 40, align: null })
+  })
+})
+
+describe("convertLinkedImages", () => {
+  it("changes a link of one image into the image with an href, in any parent", () => {
+    const tree = remark().use(remarkGfm).parse("> - [![a](x.png)](https://example.com/u)\n")
+    convertLinkedImages(tree)
+    expect(JSON.stringify(tree)).toContain('"type":"image"')
+    expect(JSON.stringify(tree)).toContain('"href":"https://example.com/u"')
+    expect(JSON.stringify(tree)).not.toContain('"type":"link"')
   })
 })

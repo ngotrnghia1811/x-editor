@@ -3,10 +3,9 @@
 // guide" makes one document from it. These are the pure rules of that
 // command, so a plain Node test can check them.
 //
-// WHY a fixed id: the guide has a link to itself (the example of a document
-// link). The link needs the id of the document before the document exists.
-// The id is also how the command finds the document again on every machine,
-// because the id syncs in the index. A rename of the title does not break it.
+// WHY a fixed id: the id is how the command finds the document again on every
+// machine, because the id syncs in the index. A rename of the title does not
+// break it.
 export const FORMAT_GUIDE_ID = "x-editor-format-guide"
 export const FORMAT_GUIDE_TITLE = "x-editor format guide"
 

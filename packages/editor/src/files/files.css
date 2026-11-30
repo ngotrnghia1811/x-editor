@@ -301,8 +301,9 @@
 }
 
 /* Unit 26B: a link to a file of the Files table, in a document. The link
-   keeps its Markdown form. Only the look changes, to a small chip. */
-#editor-root .milkdown a[href^="https://drive.google.com/file/d/"] {
+   keeps its Markdown form. Only the look changes, to a small chip.
+   Unit 38I: the link of a picture is never a chip. */
+#editor-root .milkdown a[href^="https://drive.google.com/file/d/"]:not(.x-image-anchor) {
   display: inline-block;
   padding: 0 0.45em;
   border: 1px solid color-mix(in srgb, var(--x-accent-color, #1e6fd9) 55%, transparent);
@@ -315,7 +316,7 @@
   cursor: text;
 }
 
-#editor-root .milkdown a[href^="https://drive.google.com/file/d/"]::before {
+#editor-root .milkdown a[href^="https://drive.google.com/file/d/"]:not(.x-image-anchor)::before {
   content: "\2197\FE0E";
   margin-right: 0.3em;
   font-size: 0.8em;
