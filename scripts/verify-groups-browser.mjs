@@ -423,6 +423,9 @@ function guideLiveFacts(page) {
       toggles: q(".x-toggle").length,
       mark: q("mark").length,
       docLinks: q("a.x-doc-link").length,
+      // Unit 38I: the form of a document link is code, and the last link line is a linked picture.
+      docForm: q("code").some((code) => code.textContent === "[Title](x-editor://doc/<id>)"),
+      linkedPictures: q('.x-image a[href="https://example.com"] > img').length,
       todoBackground: todo ? getComputedStyle(todo).backgroundColor : null,
       sizeFont: size ? getComputedStyle(size).fontSize : null,
       images: q("img").length,
@@ -2466,6 +2469,11 @@ async function runGuideRows({ add, browser, appOrigin, startHub, work, outDir, e
   await g1.locator("#editor-root .ProseMirror h1").first().scrollIntoViewIfNeeded()
   await sleep(300)
   await g1.screenshot({ path: path.join(outDir, "guide-38h-editor.png") })
+  // Unit 38I: the two new link lines of "Pictures and links".
+  await g1.evaluate(() => [...document.querySelectorAll("#editor-root .ProseMirror p")].find((line) => line.textContent?.startsWith("To add a picture:"))?.scrollIntoView({ block: "center", behavior: "instant" }))
+  await sleep(1000)
+  await g1.screenshot({ path: path.join(outDir, "38i-guide-link-lines.png") })
+  await g1.locator("#editor-root .ProseMirror h1").first().scrollIntoViewIfNeeded()
   const sourceRadio = g1.getByRole("radio", { name: "Source" })
   await sourceRadio.click()
   await g1.locator(".x-source .cm-content").waitFor({ timeout: 8000 })
@@ -2491,7 +2499,9 @@ async function runGuideRows({ add, browser, appOrigin, startHub, work, outDir, e
       stored1 === guideFile &&
       guideLive !== null &&
       guideLive.mark === 1 &&
-      guideLive.docLinks === 1 &&
+      guideLive.docLinks === 0 &&
+      guideLive.docForm &&
+      guideLive.linkedPictures === 1 &&
       guideLive.todoBackground !== null &&
       guideLive.todoBackground !== "rgba(0, 0, 0, 0)" &&
       guideLive.sizeFont !== null &&

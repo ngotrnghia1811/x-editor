@@ -27,10 +27,17 @@
 // `verify-ipad-browser.mjs`. Playwright WebKit on macOS trusts the system
 // trust store only, and the test CA stays out of it.
 //
-// Usage: node scripts/verify-images-browser.mjs [--skip-build] [--out <dir>]
+// Unit 38I (Q-A 37.2) adds the link rows: a link on a picture is an attribute
+// of the image, so it survives a reload, a second Chromium client, an iPad
+// client, and Export Markdown. The rows also cover Add, Edit, and Remove link,
+// Cmd/Ctrl+click, the Web view, Export HTML, print, a paste or a copy of a
+// linked picture, and no file chip on a picture. `--link-only` runs those rows
+// alone.
+//
+// Usage: node scripts/verify-images-browser.mjs [--skip-build] [--link-only] [--out <dir>]
 // Prints one line per check and a RESULT line. Exit code 1 on a failure.
 import { spawn, spawnSync } from "node:child_process"
-import { mkdir, mkdtemp, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises"
 import http from "node:http"
 import { createRequire } from "node:module"
 import net from "node:net"
@@ -261,6 +268,18 @@ async function runPalette(page, text, { tap = false } = {}) {
   return label
 }
 
+// The address of the link of each picture box, and the state of its Link button.
+// WHY both places: the old form put the `<a>` around the box (a mark), the new
+// form puts it inside the box (an attribute).
+function linkFacts(page) {
+  return page.evaluate(() =>
+    Array.from(document.querySelectorAll("#editor-root .x-image")).map((box) => {
+      const anchor = box.closest("a[href]") ?? box.querySelector("a[href]")
+      return { href: anchor ? anchor.getAttribute("href") : null, pressed: box.querySelector(".x-image-link")?.getAttribute("aria-pressed") ?? null }
+    }),
+  )
+}
+
 const alertText = (page) => page.evaluate(() => document.querySelector(".x-app-alert-text")?.textContent ?? null)
 const sectionNames = (page) => page.evaluate(() => Array.from(document.querySelectorAll("#sidebar-root .x-sidebar-section-name")).map((node) => node.textContent?.trim() ?? ""))
 
@@ -325,6 +344,332 @@ async function main() {
     await page.goto(`${appOrigin}/`)
     await editor(page).waitFor({ timeout: TIMEOUT_MS })
     const synced = await connectPage(page, hubUrl)
+
+    // Unit 38I (Q-A 37.2): the link rows. A link on a picture is an attribute of
+    // the image node, so a reload, a second client, and the hub keep it.
+    const runLinkRows = async () => {
+      const linkLines = [
+        "Intro line",
+        "![alpha](images/photo.png)",
+        "[![beta](images/photo-two.png)](https://example.com/beta)",
+        '[<img src="images/photo.png" alt="gamma" width="150">](https://example.com/gamma)',
+        "Mixed [text ![delta](images/photo-two.png)](https://example.com/delta) end",
+      ]
+      const linkText = `${linkLines.join("\n\n")}\n`
+      const alphaLinked = "[![alpha](images/photo.png)](https://example.com/alpha)"
+      const betaLinked = "[![beta](images/photo-two.png)](https://example.com/beta)"
+      const gammaLinked = '[<img src="images/photo.png" alt="gamma" width="150">](https://example.com/gamma)'
+      const loaded = (facts) => facts.length === 4 && facts.every((entry) => entry.pictureShown && entry.naturalWidth > 0)
+      const linkRoom = await newDocument(page, "Linked pictures")
+      await setSourceText(page, linkText)
+      await waitUntil(async () => loaded(await imageFacts(page)), 12000)
+      const openedAddresses = (target) =>
+        target.evaluate(() => {
+          window.__opened = []
+          window.open = (...args) => {
+            window.__opened.push(String(args[0]))
+            return null
+          }
+        })
+      const reloadPage = async (target) => {
+        await target.reload()
+        await editor(target).waitFor({ timeout: TIMEOUT_MS })
+        await target.waitForFunction(() => document.querySelector(".x-connection-label")?.textContent === "Synced", undefined, { timeout: TIMEOUT_MS }).catch(() => {})
+        return waitUntil(async () => {
+          const found = await imageFacts(target)
+          return loaded(found) ? found : null
+        }, 15000)
+      }
+      const hrefsOf = (facts) => facts.slice(0, 3).map((entry) => entry.href)
+
+      // 1. The file text of the parse is the same text back, byte for byte.
+      const sourceBefore = await readSourceText(page)
+      add(
+        "Chromium: a document with a plain picture, a linked picture, a linked <img> tag, and a link with text and a picture keeps its Markdown text byte for byte",
+        sourceBefore.trimEnd() === linkText.trimEnd(),
+        `source ${JSON.stringify(sourceBefore)}`,
+      )
+
+      // 2. Add a link with the Link button of the bar.
+      await page.locator("#editor-root .x-image").nth(0).locator(".x-image-picture").hover()
+      await page.locator("#editor-root .x-image").nth(0).locator(".x-image-link").click()
+      await page.locator("#editor-root .x-image").nth(0).locator(".x-image-panel-input").fill("example.com/alpha")
+      await page.locator("#editor-root .x-image").nth(0).locator(".x-image-panel-input").press("Enter")
+      await sleep(600)
+      const sourceAdded = await readSourceText(page)
+      add(
+        "Chromium: the Link button on the first picture writes [![alpha](images/photo.png)](https://example.com/alpha) and the other forms stay as they were",
+        sourceAdded.includes(alphaLinked) && sourceAdded.includes(betaLinked) && sourceAdded.includes(gammaLinked),
+        `source ${JSON.stringify(sourceAdded)}`,
+      )
+
+      // 3. A reload of the page keeps the three links.
+      const afterReload = await reloadPage(page)
+      const reloadedLinks = await linkFacts(page)
+      const reloadedSource = await readSourceText(page)
+      await page.screenshot({ path: path.join(outDir, "38i-linked-picture-after-reload.png") })
+      add(
+        "Chromium: after a reload of the page the three linked pictures keep their links (the Link button is pressed) and the Markdown text holds the three forms",
+        afterReload !== null &&
+          JSON.stringify(hrefsOf(reloadedLinks)) === JSON.stringify(["https://example.com/alpha", "https://example.com/beta", "https://example.com/gamma"]) &&
+          reloadedLinks.slice(0, 3).every((entry) => entry.pressed === "true") &&
+          reloadedSource.includes(alphaLinked) &&
+          reloadedSource.includes(betaLinked) &&
+          reloadedSource.includes(gammaLinked),
+        `links ${JSON.stringify(reloadedLinks)}, source ${JSON.stringify(reloadedSource)}`,
+      )
+
+      // 4. After the reload, a plain click selects and Cmd/Ctrl+click opens.
+      await openedAddresses(page)
+      const betaPicture = page.locator("#editor-root .x-image").nth(1).locator(".x-image-picture")
+      await betaPicture.click()
+      await sleep(200)
+      const plainOpenedAfterReload = await page.evaluate(() => window.__opened.length)
+      await betaPicture.click({ modifiers: [MOD] })
+      await sleep(300)
+      const commandOpenedAfterReload = await page.evaluate(() => window.__opened.slice())
+      add(
+        "Chromium: after a reload a plain click on a linked picture opens nothing and Cmd/Ctrl+click opens its address",
+        plainOpenedAfterReload === 0 && JSON.stringify(commandOpenedAfterReload) === JSON.stringify(["https://example.com/beta"]) && page.url().startsWith(appOrigin),
+        `plain ${plainOpenedAfterReload}, command ${JSON.stringify(commandOpenedAfterReload)}, url ${page.url()}`,
+      )
+
+      // 5. Edit link: the panel shows the address, and a new one replaces it.
+      const alphaBox = page.locator("#editor-root .x-image").nth(0)
+      const alphaEdited = "[![alpha](images/photo.png)](https://example.com/alpha-two)"
+      const linkAddresses = ["https://example.com/alpha-two", "https://example.com/beta", "https://example.com/gamma"]
+      await alphaBox.locator(".x-image-picture").hover()
+      const linkButtonName = await alphaBox.locator(".x-image-link").getAttribute("aria-label")
+      await alphaBox.locator(".x-image-link").click()
+      const addressBefore = await alphaBox.locator(".x-image-panel-input").inputValue()
+      await alphaBox.locator(".x-image-panel-input").fill("https://example.com/alpha-two")
+      await alphaBox.locator(".x-image-panel-input").press("Enter")
+      await sleep(600)
+      const afterEdit = await reloadPage(page)
+      const editedLinks = await linkFacts(page)
+      const editedSource = await readSourceText(page)
+      add(
+        "Chromium: Edit link shows the address of the picture, a new address replaces it, and a reload keeps the new one",
+        linkButtonName === "Edit the link" &&
+          addressBefore === "https://example.com/alpha" &&
+          afterEdit !== null &&
+          JSON.stringify(hrefsOf(editedLinks)) === JSON.stringify(linkAddresses) &&
+          editedSource.includes(alphaEdited) &&
+          !editedSource.includes(alphaLinked),
+        `button ${JSON.stringify(linkButtonName)}, field ${JSON.stringify(addressBefore)}, links ${JSON.stringify(editedLinks)}, source ${JSON.stringify(editedSource)}`,
+      )
+
+      // 6. The Web view and Export HTML put each linked picture inside its link.
+      // WHY three links: the link with text and a picture is a `link` mark, and
+      // a reload drops it from the picture (a known limit, unit 38I).
+      await page.locator('.x-view-switch-option[data-mode="web"]').click()
+      const webAnchors = () => page.evaluate(() => Array.from(document.querySelectorAll("#web-root .x-web-page a > img")).map((picture) => picture.parentElement?.getAttribute("href") ?? null))
+      const webLinks = await waitUntil(async () => {
+        const found = await webAnchors()
+        return found.length >= 3 ? found : null
+      }, 10000)
+      await page.screenshot({ path: path.join(outDir, "38i-linked-picture-web-view.png") })
+      const downloading = page.waitForEvent("download", { timeout: 15000 })
+      await page.locator("#web-root .x-web-export").click()
+      const exportedFile = path.join(work, "linked-pictures.html")
+      await (await downloading).saveAs(exportedFile)
+      const exportedHtml = await readFile(exportedFile, "utf-8")
+      await page.locator('.x-view-switch-option[data-mode="editor"]').click()
+      await editor(page).waitFor({ state: "visible", timeout: 5000 })
+      const exportedLinks = linkAddresses.filter((address) => exportedHtml.includes(`<a href="${address}"><img `))
+      add(
+        "Chromium: the Web view and Export HTML put each linked picture inside its link",
+        JSON.stringify(webLinks) === JSON.stringify(linkAddresses) && exportedLinks.length === 3,
+        `web view ${JSON.stringify(webLinks)}, export HTML holds ${JSON.stringify(exportedLinks)}`,
+      )
+
+      // The print of the editor keeps the link of each picture. A PDF writes a
+      // link as `/URI (address)`.
+      const printed = (await page.pdf({ printBackground: true })).toString("latin1")
+      const printedLinks = linkAddresses.filter((address) => printed.includes(`/URI (${address})`))
+      add(
+        "Chromium: the print of the document (PDF) holds a link for each linked picture",
+        printedLinks.length === 3,
+        `the PDF of ${printed.length} bytes holds ${JSON.stringify(printedLinks)}`,
+      )
+
+      // 7. A second client in a new browser context sees the links and exports them.
+      const secondContext = await chromiumBrowser.newContext({ viewport: { width: 1280, height: 860 }, acceptDownloads: true })
+      const secondPage = await secondContext.newPage()
+      await secondPage.goto(`${appOrigin}/`)
+      await editor(secondPage).waitFor({ timeout: TIMEOUT_MS })
+      const secondSynced = await connectPage(secondPage, hubUrl)
+      await openRoom(secondPage, linkRoom)
+      const secondFacts = await waitUntil(async () => {
+        const found = await imageFacts(secondPage)
+        return loaded(found) ? found : null
+      }, 15000)
+      const secondLinks = await linkFacts(secondPage)
+      const secondExport = await captureExport(secondPage)
+      await secondPage.screenshot({ path: path.join(outDir, "38i-linked-picture-second-client.png") })
+      add(
+        "Chromium, second client: the same document shows the three links and Export Markdown holds the three linked forms",
+        secondSynced &&
+          secondFacts !== null &&
+          JSON.stringify(hrefsOf(secondLinks)) === JSON.stringify(linkAddresses) &&
+          secondExport.includes(alphaEdited) &&
+          secondExport.includes(betaLinked) &&
+          secondExport.includes(gammaLinked),
+        `links ${JSON.stringify(secondLinks)}, export ${JSON.stringify(secondExport)}`,
+      )
+
+      // 8. Remove link, then a reload and the second client agree.
+      await page.locator("#editor-root .x-image").nth(0).locator(".x-image-picture").hover()
+      await page.locator("#editor-root .x-image").nth(0).locator(".x-image-link").click()
+      const editValue = await page.locator("#editor-root .x-image").nth(0).locator(".x-image-panel-input").inputValue()
+      await page.locator("#editor-root .x-image").nth(0).locator(".x-image-panel-remove").click()
+      await sleep(600)
+      const afterRemove = await reloadPage(page)
+      const removedLinks = await linkFacts(page)
+      const removedSource = await readSourceText(page)
+      const secondRemoved = await waitUntil(async () => {
+        const found = await linkFacts(secondPage)
+        return found[0]?.href === null ? found : null
+      }, 12000)
+      add(
+        "Chromium: Remove link on the first picture, then a reload and the second client show it plain again, and the other two links stay",
+        editValue === "https://example.com/alpha-two" &&
+          afterRemove !== null &&
+          removedLinks[0]?.href === null &&
+          removedLinks[0]?.pressed === "false" &&
+          hrefsOf(removedLinks).slice(1).join(",") === "https://example.com/beta,https://example.com/gamma" &&
+          removedSource.includes("![alpha](images/photo.png)") &&
+          !removedSource.includes("https://example.com/alpha") &&
+          secondRemoved !== null,
+        `field ${JSON.stringify(editValue)}, links ${JSON.stringify(removedLinks)}, second ${JSON.stringify(secondRemoved)}, source ${JSON.stringify(removedSource)}`,
+      )
+      await secondContext.close()
+
+      // 9. The iPad profile in WebKit loads the same links from the hub.
+      const padBrowser = await webkit.launch()
+      browsers.push(padBrowser)
+      const padContext = await padBrowser.newContext({ ...devices[DEVICE], ignoreHTTPSErrors: true })
+      const padPage = await padContext.newPage()
+      await padPage.goto(`${webOrigin}/`, { timeout: TIMEOUT_MS })
+      await padPage.waitForSelector(".milkdown .ProseMirror", { timeout: TIMEOUT_MS })
+      await padPage.waitForFunction(() => document.querySelector(".x-connection-label")?.textContent === "Synced", undefined, { timeout: TIMEOUT_MS })
+      await openRoom(padPage, linkRoom, { tap: true })
+      const padFacts = await waitUntil(async () => {
+        const found = await imageFacts(padPage)
+        return loaded(found) ? found : null
+      }, 15000)
+      const padLinks = await linkFacts(padPage)
+      await openedAddresses(padPage)
+      await padPage.locator("#editor-root .x-image").nth(1).locator(".x-image-picture").tap()
+      await sleep(300)
+      const padOpened = await padPage.evaluate(() => window.__opened.length)
+      const padSelected = await padPage.evaluate(() => document.querySelectorAll("#editor-root .x-image.ProseMirror-selectednode").length)
+      const padSource = await readSourceText(padPage)
+      await padPage.screenshot({ path: path.join(outDir, "38i-linked-picture-ipad.png") })
+      add(
+        "WebKit, \"iPad Pro 11\": the same document shows the two links that remain, a tap on a linked picture selects it and opens nothing, and the text holds the linked forms",
+        padFacts !== null &&
+          padLinks[0]?.href === null &&
+          padLinks[1]?.href === "https://example.com/beta" &&
+          padLinks[2]?.href === "https://example.com/gamma" &&
+          padOpened === 0 &&
+          padSelected === 1 &&
+          padSource.includes(betaLinked) &&
+          padSource.includes(gammaLinked),
+        `links ${JSON.stringify(padLinks)}, opened ${padOpened}, selected ${padSelected}, source ${JSON.stringify(padSource)}`,
+      )
+      await padContext.close()
+
+      // 10. A paste of Markdown text, a paste of `<a><img>` from a web page, and
+      // a copy of a linked picture all give a link that a reload keeps. WHY
+      // events with their own `DataTransfer`: the system clipboard stays as it is.
+      await newDocument(page, "Pasted linked pictures")
+      await setSourceText(page, "Paste here\n")
+      const newLine = async () => {
+        await page.keyboard.press("End")
+        await page.keyboard.press("Enter")
+      }
+      const paste = async (type, value) => {
+        await page.evaluate(
+          ([dataType, dataValue]) => {
+            const data = new DataTransfer()
+            data.setData(dataType, dataValue)
+            document.querySelector("#editor-root .milkdown .ProseMirror").dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }))
+          },
+          [type, value],
+        )
+        await sleep(500)
+      }
+      const pastedMarkdown = "[![pasted](images/photo.png)](notes.md)"
+      const pastedHtml = "[![web](images/photo-two.png)](https://example.com/web)"
+      await editor(page).locator("p").first().click()
+      await newLine()
+      await paste("text/plain", pastedMarkdown)
+      await newLine()
+      await paste("text/html", '<p><a href="https://example.com/web"><img src="images/photo-two.png" alt="web"></a></p>')
+      await newLine()
+      await page.locator("#editor-root .x-image").nth(0).locator(".x-image-picture").click()
+      const copied = await page.evaluate(() => {
+        const data = new DataTransfer()
+        document.querySelector("#editor-root .milkdown .ProseMirror").dispatchEvent(new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }))
+        return data.getData("text/html")
+      })
+      await editor(page).locator("p").last().click()
+      await page.keyboard.press("End")
+      await paste("text/html", copied)
+      await sleep(600)
+      await page.reload()
+      await editor(page).waitFor({ timeout: TIMEOUT_MS })
+      const pastedFacts = await waitUntil(async () => {
+        const found = await imageFacts(page)
+        return found.length === 3 && found.every((entry) => entry.pictureShown && entry.naturalWidth > 0) ? found : null
+      }, 15000)
+      const pastedSource = await readSourceText(page)
+      const countOf = (text, part) => text.split(part).length - 1
+      add(
+        "Chromium: a pasted Markdown link, a pasted <a><img> of a web page, and a copy of a linked picture keep their links after a reload",
+        pastedFacts !== null && copied.includes('data-x-image-href="notes.md"') && countOf(pastedSource, pastedMarkdown) === 2 && countOf(pastedSource, pastedHtml) === 1,
+        `images ${pastedFacts?.length}, copied ${JSON.stringify(copied)}, source ${JSON.stringify(pastedSource)}`,
+      )
+
+      // 11. A text link to a Drive file is a chip (unit 26B). The link of a
+      // picture is not, although both are an `<a>` with the same address.
+      const driveAddress = "https://drive.google.com/file/d/x-verify/view"
+      await newDocument(page, "Drive linked picture")
+      await setSourceText(page, `[report](${driveAddress})\n\n[![drive](images/photo.png)](${driveAddress})\n`)
+      await waitUntil(async () => {
+        const found = await imageFacts(page)
+        return found.length === 1 && found[0].pictureShown && found[0].naturalWidth > 0
+      }, 12000)
+      const chips = await page.evaluate((address) => {
+        const widthOf = (element) => Math.round(element.getBoundingClientRect().width)
+        return Array.from(document.querySelectorAll(`#editor-root .milkdown a[href="${address}"]`)).map((anchor) => ({
+          picture: anchor.querySelector("img") !== null,
+          border: getComputedStyle(anchor).borderTopWidth,
+          padding: getComputedStyle(anchor).paddingLeft,
+          mark: getComputedStyle(anchor, "::before").content,
+          extraWidth: anchor.querySelector("img") ? widthOf(anchor) - widthOf(anchor.querySelector("img")) : null,
+        }))
+      }, driveAddress)
+      const textChip = chips.find((chip) => !chip.picture)
+      const pictureChip = chips.find((chip) => chip.picture)
+      add(
+        "Chromium: a picture with a link to a Drive file has no border, padding, or mark of a file chip, and a text link to the same file stays a chip",
+        chips.length === 2 &&
+          textChip?.border === "1px" &&
+          textChip.mark !== "none" &&
+          pictureChip?.border === "0px" &&
+          pictureChip.padding === "0px" &&
+          pictureChip.mark === "none" &&
+          pictureChip.extraWidth === 0,
+        `anchors ${JSON.stringify(chips)}`,
+      )
+    }
+    if (process.argv.includes("--link-only")) {
+      await runLinkRows()
+      await context.close()
+      return report()
+    }
 
     const imagesRoom = await newDocument(page, "Images")
     const markdown = ["![photo](images/photo.png)", "", '<img src="images/photo-two.png" alt="photo two" width="150">', "", "[report.pdf](/tmp/x-verify/report%20one.pdf)", ""].join("\n")
@@ -922,6 +1267,8 @@ async function main() {
       otherConsoleErrors.length === 0,
       `errors ${JSON.stringify(otherConsoleErrors.slice(0, 5))}, known picture 404 entries ${knownPictureErrors.length}`,
     )
+    // WHY after the console row: the reloads of the link rows close sockets.
+    await runLinkRows()
     await context.close()
 
     // 12. The iPad web app over https in WebKit.
@@ -1119,6 +1466,10 @@ async function main() {
     tls.remove()
     await rm(work, { recursive: true, force: true })
   }
+  return report()
+}
+
+function report() {
   const passed = rows.filter((row) => row.passed).length
   const failed = rows.length - passed
   console.log(`RESULT: ${passed} passed, ${failed} failed`)
