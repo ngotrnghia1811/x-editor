@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// v1.0: makes the screenshots of `docs/tutorial.md` and `README.md` again.
+// v1.0: makes the screenshots of `docs/tutorial.md`, `docs/manual.md` and `README.md` again.
 // It builds the editor, serves the build with `vite preview` on a loopback
 // port, starts a test hub on a free port (never 17017) with Drive off and a
 // temporary data folder, and drives headless Chromium through Playwright.

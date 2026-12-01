@@ -30,6 +30,7 @@
 - `docs/development.md`: workspace, commands, environment variables, hub, Drive tier, Files table, desktop app, checks, three-machine test, fleet install, machine setup. Code: `packages/hub`, `packages/desktop`, `scripts`.
 - `docs/adr/0001-x-editor-architecture.md`: architecture decisions 1 to 18, sync, Yjs, Drive, editor, Markdown fidelity contract, risks. Code: `packages/sync`, `packages/editor`.
 - `docs/tutorial.md`: user steps for each feature. Code: `packages/editor`.
-- `README.md`: features, install, sync, iPad, shortcuts, known limits. Code: `packages/editor`, `packages/desktop`.
+- `README.md`: the 5-minute intro: what x-editor does and how to try it. Links to the manual. Code: `packages/editor`, `packages/desktop`.
+- `docs/manual.md`: the full manual: features, install, sync, iPad, shortcuts, known limits. Code: `packages/editor`, `packages/desktop`.
 - `docs/x-editor-format-guide.md`: the Markdown forms that x-editor reads and writes. Read it before you write an x-editor file. Code: `packages/editor/src/markdown`, `packages/editor/src/guide`.
 - `docs/visual-issues.md`: the visual issue tool, its storage, hub routes, tests, and the review commands. Code: `packages/editor/src/visual-issues`, `packages/hub/src/visual-issues.ts`, `packages/desktop/src/main/hub-visual-issues.ts`.

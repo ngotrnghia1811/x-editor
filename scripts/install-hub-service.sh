@@ -8,7 +8,7 @@ set -euo pipefail
 # starts before any login, and is NOT subject to the macOS local network
 # privacy prompt, but it needs sudo to install and a root-owned process
 # reading a user-owned repository invites file-permission problems. This
-# project installs the agent by default. README.md documents the daemon
+# project installs the agent by default. docs/development.md documents the daemon
 # alternative and its local-network-privacy trade-off for anyone who
 # wants that path instead.
 

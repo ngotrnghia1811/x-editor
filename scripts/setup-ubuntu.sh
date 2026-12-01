@@ -6,7 +6,7 @@ set -euo pipefail
 # stale node_modules tree was built under the old Node version, and a plain
 # `pnpm install` afterward reports "Already up to date" and skips repair,
 # because pnpm does not verify that every native binary exists on disk. See
-# README.md, "If `pnpm dev` still fails with a missing native binding," for
+# docs/development.md, "If `pnpm dev` still fails with a missing native binding," for
 # the full story. This script clears node_modules, reinstalls, and checks
 # that the exact missing file from that defect now exists.
 

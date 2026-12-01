@@ -10,7 +10,7 @@ them again.
 
 ## 1. Install
 
-Build the app on the machine where you use it. [README.md](../README.md#install)
+Build the app on the machine where you use it. [docs/manual.md](manual.md#install)
 lists the commands for macOS and Ubuntu.
 
 - On macOS, drag `x-editor.app` from the DMG into `/Applications`, then open it.

@@ -1,7 +1,8 @@
 # x-editor development guide
 
 This guide covers the workspace, the commands, the checks, and the setup of
-the machines. [README.md](../README.md) is the user front page.
+the machines. [docs/manual.md](manual.md) is the user manual.
+[README.md](../README.md) is the short intro.
 [docs/tutorial.md](tutorial.md) is the user tutorial.
 [docs/adr/0001-x-editor-architecture.md](adr/0001-x-editor-architecture.md)
 records the architecture decisions.
@@ -755,7 +756,7 @@ Unit 28D. ADR 0001, Decision 18, holds the reasons.
 
 ### The sync folder (units 34C-1 and 34C-2)
 
-The desktop app writes every document as a `.md` file into a folder (unit 34C-1). Changes in Finder or in another app come back into the documents (unit 34C-2). README.md, "Sync folder (desktop app)", has the rules for the user.
+The desktop app writes every document as a `.md` file into a folder (unit 34C-1). Changes in Finder or in another app come back into the documents (unit 34C-2). docs/manual.md, "Sync folder (desktop app)", has the rules for the user.
 
 - The page side (`packages/editor/src/folder-link/`):
   - `folder-writer.ts` sends the layout (id, title, group, `createdAt` of each document, and the groups) 300 ms after a change of the index, and only when it changed. It sends the text of the open document 2 s after the last change (`onContentChange`), before a switch to another document, and at quit.
